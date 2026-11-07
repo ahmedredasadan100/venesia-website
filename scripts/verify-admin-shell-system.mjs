@@ -638,6 +638,51 @@ check("Official Module Header negatives reject old default output, unnormalized 
   try { verifyOfficialModuleHeaderDefault(source); return false; } catch { return true; }
 }));
 
+function verifyModuleEditorHeaderComposition(source = pageHeader, tokens = loadAdminStyleTokens()) {
+  const Header = loadHeader(source, tokens), styles = tokens.ADMIN_CINEMATIC_GOLD_V1.module;
+  const elements = node => Array.isArray(node) ? node.flatMap(elements) : React.isValidElement(node) ? [node, ...elements(node.props.children)] : [];
+  const action = React.createElement("button", { type: "button", disabled: true }, "إجراء محفوظ");
+  for (const composition of [undefined, "default", "editor"]) {
+    const tree = Header({ composition, title: "عنوان عربي طويل يحتفظ بالتفافه الطبيعي", description: "وصف مستقل", visualPreset: "blocks", actions: action });
+    const all = elements(tree), find = marker => all.find(node => Object.hasOwn(node.props, marker));
+    const editor = composition === "editor";
+    assert.equal(tree.props["data-admin-page-header-composition"], editor ? "editor" : "default");
+    assert.equal(find("data-admin-page-header-layout").props.className, editor ? styles.editorLayout : styles.layout);
+    assert.equal(find("data-admin-page-header-identity").props.className, editor ? styles.editorIdentity : styles.identity);
+    assert.equal(find("data-admin-page-header-title").props.className, editor ? styles.editorTitle : styles.title);
+    assert.equal(find("data-admin-page-header-text").props.className, editor ? styles.editorText : "min-w-0");
+    const dock = find("data-admin-page-header-actions-dock");
+    assert.ok(dock.props.className.startsWith((editor ? styles.editorDock : styles.dock) + " "));
+    assert.equal(all.filter(node => node === action).length, 1, "The real action node and its disabled/pending contract are retained");
+    assert.equal(tree.props.dir, "rtl");
+  }
+  assert.match(styles.editorLayout, /\bgrid\b/u);
+  assert.match(styles.editorLayout, /\bgrid-cols-1\b/u);
+  assert.ok(styles.editorLayout.includes("@min-[48rem]/admin-module:grid-cols-[minmax(0,1fr)_minmax(0,auto)]"));
+  assert.match(styles.editorIdentity, /\bitems-center\b/u);
+  assert.ok(!styles.editorIdentity.includes("items-start"), "Editor identity centers its fixed icon against the complete text block instead of pinning it to the outer padding");
+  assert.equal(styles.editorText, "min-w-0 text-start");
+  assert.equal(styles.editorTitle, styles.title.replace(/^mt-2 /u, ""), "Editor titles retain canonical typography without the old top margin");
+  assert.equal(styles.editorActions, "min-w-0 max-w-full justify-self-end", "One explicit action track aligns externally left in RTL");
+  assert.equal(styles.editorDock, styles.dock.slice(0, styles.dock.indexOf(" @min-")), "Both compositions use the same native wrap/scroll/control frame without a second visual owner");
+  assert.ok(styles.editorDock.includes("flex-wrap") && styles.editorDock.includes("overflow-x-auto") && styles.editorDock.includes("[&>*]:max-w-full"));
+  assert.ok(!styles.editorDock.includes("max-w-[58%]") && !styles.editorLayout.includes("h-["));
+  return true;
+}
+check("Module editors opt into one RTL identity/action grid and balanced icon/text clearance while all omitted Header defaults and native actions remain unchanged", verifyModuleEditorHeaderComposition());
+const editorHeaderTokens = loadAdminStyleTokens();
+const withEditorHeaderToken = (key, value) => ({ ...editorHeaderTokens, ADMIN_CINEMATIC_GOLD_V1: { ...editorHeaderTokens.ADMIN_CINEMATIC_GOLD_V1, module: { ...editorHeaderTokens.ADMIN_CINEMATIC_GOLD_V1.module, [key]: value } } });
+check("Editor Header negatives reject ignored adoption, top-pinned icons, lost responsive tracks, wrong RTL action placement and detached typography/dock ownership", [
+  { source: pageHeader.replace('const editorComposition = composition === "editor";', "const editorComposition = false;") },
+  { tokens: withEditorHeaderToken("editorIdentity", editorHeaderTokens.ADMIN_CINEMATIC_GOLD_V1.module.editorIdentity.replace("items-center", "items-start")) },
+  { tokens: withEditorHeaderToken("editorLayout", "flex min-w-0 flex-col") },
+  { tokens: withEditorHeaderToken("editorActions", "min-w-0 max-w-full justify-self-start") },
+  { tokens: withEditorHeaderToken("editorTitle", editorHeaderTokens.ADMIN_CINEMATIC_GOLD_V1.module.title) },
+  { tokens: withEditorHeaderToken("editorDock", editorHeaderTokens.ADMIN_CINEMATIC_GOLD_V1.module.editorDock.replace("flex-wrap", "flex-nowrap")) },
+].every(({ source = pageHeader, tokens = editorHeaderTokens }) => {
+  try { verifyModuleEditorHeaderComposition(source, tokens); return false; } catch { return true; }
+}));
+
 function verifyHeaderWrapperForwarding(sourceOverrides = {}) {
   const Header = () => null, BlockHeader = () => null, Action = () => null;
   const loadFunction = (file, name, bindings) => {
@@ -650,7 +695,7 @@ function verifyHeaderWrapperForwarding(sourceOverrides = {}) {
   };
   const icon = React.createElement("svg", { "data-actual-icon-slot": "" });
   const action = React.createElement("button", { type: "button" }, "إجراء قائم");
-  const props = { title: "عنوان قائم", description: "وصف قائم", icon, artwork: "statistics", visualPreset: "series", actions: action, meta: "بيانات قائمة" };
+  const props = { title: "عنوان قائم", description: "وصف قائم", icon, artwork: "statistics", visualPreset: "series", actions: action, meta: "بيانات قائمة", composition: "editor" };
   const Basic = loadFunction("src/components/admin/ui/AdminPageHeader.tsx", "AdminPageHeader", { AdminPageContextHeader: Header });
   const basic = Basic(props);
   assert.equal(basic.type, Header);
@@ -658,7 +703,7 @@ function verifyHeaderWrapperForwarding(sourceOverrides = {}) {
   const Context = loadFunction("src/components/admin/page-blocks/BlockEditorContextHeader.tsx", "BlockEditorContextHeader", { AdminPageContextHeader: Header, AdminActionButton: Action, statusMeta: () => ({ label: "مسودة" }) });
   const context = Context({ ...props, backHref: "/admin/pages-blocks/blocks", backLabel: "العودة" });
   assert.equal(context.type, Header);
-  for (const key of ["title", "description", "icon", "artwork", "visualPreset", "meta"]) assert.equal(context.props[key], props[key]);
+  for (const key of ["title", "description", "icon", "artwork", "visualPreset", "meta", "composition"]) assert.equal(context.props[key], props[key]);
   const actions = context.props.actions.props.children;
   assert.ok(Array.isArray(actions));
   assert.equal(actions[0], action); assert.equal(actions[1].type, Action);
@@ -674,6 +719,7 @@ function verifyHeaderWrapperForwarding(sourceOverrides = {}) {
     const result = Module({ ...props, moduleKind: "content", ...(mode === "back" ? { backHref: "/admin/pages-blocks/blocks", backLabel: "العودة" } : {}) });
     assert.equal(result.type, mode === "direct" ? Header : BlockHeader);
     assert.equal(result.props.title, metadata.titleAr); assert.equal(result.props.description, metadata.descriptionAr);
+    assert.equal(result.props.composition, "editor", "Direct, Back and contextual module headers all adopt the canonical distribution");
     for (const key of ["icon", "artwork", "visualPreset", "actions", "meta"]) assert.equal(result.props[key], props[key]);
     if (returnNavigation) assert.equal(result.props.backHref, returnNavigation.backHref);
   }
@@ -688,6 +734,8 @@ const wrapperMutants = [
   ["src/components/admin/page-blocks/ModuleEditorPresentation.tsx", "actions={contextualProps.actions}", "actions={undefined}"],
   ["src/components/admin/ui/AdminPageHeader.tsx", "visualPreset={visualPreset}", "visualPreset={undefined}"],
   ["src/components/admin/page-blocks/BlockEditorContextHeader.tsx", "visualPreset={visualPreset}", "visualPreset={undefined}"],
+  ["src/components/admin/page-blocks/BlockEditorContextHeader.tsx", "composition={composition}", "composition={undefined}"],
+  ["src/components/admin/page-blocks/ModuleEditorPresentation.tsx", 'composition: "editor"', 'composition: "default"'],
 ];
 check("Header wrapper negatives reject dropped explicit artwork/icons or actions on direct and return-navigation branches", wrapperMutants.every(([file, before, after]) => {
   const source = read(file); assert.ok(source.includes(before));
@@ -823,6 +871,14 @@ function layoutProperties(className, width, descendant = null) {
   });
   return properties;
 }
+
+const editorClearanceStyles = loadAdminStyleTokens().ADMIN_CINEMATIC_GOLD_V1.module;
+check("Compiled editor identity keeps balanced icon/text centering with the unchanged shared frame, glyph and logical gap", [390, 1440].every(width => {
+  const identity = layoutProperties(editorClearanceStyles.editorIdentity, width), icon = layoutProperties(editorClearanceStyles.icon, width), glyph = layoutProperties(editorClearanceStyles.icon, width, "svg");
+  return identity["align-items"] === "center" && identity.gap === "calc(var(--spacing) * 4)" && icon.width === "calc(var(--spacing) * 14)" && icon.height === "calc(var(--spacing) * 14)" && glyph.width === "calc(var(--spacing) * 8)" && glyph.height === "calc(var(--spacing) * 8)";
+}));
+const clearanceFixture = read("scripts/fixtures/cinematic-admin-browser.mjs");
+check("Existing normal cinematic Browser run reaches registered editor-family clearance and actual unchanged Article Header reference proof", clearanceFixture.includes("const verifyEditorClearance = !refinementOnly && !dataGridOnly;") && clearanceFixture.includes(".PAGE_MODULE_KINDS") && clearanceFixture.includes("topicEditorHeader = topicHeaders[0].getText(topicAst)") && clearanceFixture.includes("if (verifyEditorClearance) await verifyModuleEditorClearance();") && clearanceFixture.includes("data-editor-clearance-kind") && clearanceFixture.includes("geometry.identityCenterDelta"));
 
 function loadOfficialAdminActionModule(source = read("src/components/admin/ui/AdminActionButton.tsx")) {
   const actionModule = { exports: {} };
@@ -2039,9 +2095,9 @@ const dockMutants = [
   { tokens: mutateModuleDock(value => value.replace("overscroll-x-contain", "overscroll-x-auto")) },
   { tokens: mutateModuleDock(value => value.replace("[&>*]:max-w-full", "[&>*]:max-w-none")) },
   { source: pageHeader.replace("${ADMIN_SCROLLBAR_VISUAL_CLASSES}", "") },
-  { source: pageHeader.replace('className="ms-auto min-w-0 max-w-full', 'className="me-auto min-w-0 max-w-full') },
-  { source: pageHeader.replace('className="ms-auto min-w-0 max-w-full', 'className="ms-auto w-full min-w-0 max-w-full') },
-  { source: pageHeader.replace('className="ms-auto min-w-0 max-w-full', 'className="ms-auto basis-96 min-w-0 max-w-full') },
+  { source: pageHeader.replace('"ms-auto min-w-0 max-w-full', '"me-auto min-w-0 max-w-full') },
+  { source: pageHeader.replace('"ms-auto min-w-0 max-w-full', '"ms-auto w-full min-w-0 max-w-full') },
+  { source: pageHeader.replace('"ms-auto min-w-0 max-w-full', '"ms-auto basis-96 min-w-0 max-w-full') },
   { source: pageHeader.replace('role={minimal ? undefined : "region"}', "role={undefined}") },
   { source: pageHeader.replace('aria-label={minimal ? undefined : "إجراءات الصفحة وبياناتها"}', "aria-label={undefined}") },
   { source: pageHeader.replace("tabIndex={minimal ? undefined : 0}", "tabIndex={undefined}") },

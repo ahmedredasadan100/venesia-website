@@ -15,7 +15,7 @@ import { ADMIN_FORM_STACK_CLASS_NAME,
   AdminFormSwitch,
 } from "../../ui";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import { adminFormLabelClassName, adminFormHintClassName } from "../../../../lib/admin/admin-ui-styles";
+import { adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import { resolvePageBlockTextFormat } from "../../../../lib/page-blocks/configs";
 import {
@@ -25,6 +25,7 @@ import {
 
 type ProjectsHubFeaturedModuleEditorProps = {
   config: ProjectsHubFeaturedModuleConfig;
+  section?: "all" | "content" | "cards" | "presentation";
 };
 
 const FEATURED_SELECTION_MODE_OPTIONS =
@@ -58,6 +59,7 @@ function VisibilityToggle({
 
 export default function ProjectsHubFeaturedModuleEditor({
   config,
+  section = "all",
 }: ProjectsHubFeaturedModuleEditorProps) {
   const titleFormat = resolvePageBlockTextFormat(config, "title", {
     bold: true,
@@ -65,13 +67,9 @@ export default function ProjectsHubFeaturedModuleEditor({
   const subtitleFormat = resolvePageBlockTextFormat(config, "subtitle");
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-      <input type="hidden" name="config_schema" value="projects-hub-featured" />
+      {section === "all" ? <input type="hidden" name="config_schema" value="projects-hub-featured" /> : null}
 
-      <>
-        <p className={adminFormHintClassName({ textInset: true })}>
-          يتحكّم في عنوان القسم فقط، وليس في بيانات المشروعات.
-        </p>
-
+      {section === "all" || section === "content" ? <>
         <ModuleEditorFieldGrid>
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
@@ -114,15 +112,10 @@ export default function ProjectsHubFeaturedModuleEditor({
             </ModuleEditorVisibilityAlignRow>
           </ModuleEditorField>
         </ModuleEditorFieldGrid>
-      </>
+      </> : null}
 
+      {section === "all" || section === "cards" ? (
       <ModuleEditorSection presentation="panel" title="البيانات الظاهرة داخل المشروع المميز">
-
-        <p className={adminFormHintClassName({ textInset: true })}>
-          إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة الرئيسية والبطاقات
-          الجانبية. لا يغيّر قيم المشروع.
-        </p>
-
         <AdminFormGrid columns={3}>
           <VisibilityToggle
             name="show_project_image"
@@ -161,7 +154,9 @@ export default function ProjectsHubFeaturedModuleEditor({
           />
         </AdminFormGrid>
       </ModuleEditorSection>
+      ) : null}
 
+      {section === "all" || section === "presentation" ? (
       <ModuleEditorSection presentation="panel" title="إعدادات عرض المشروعات المميزة" actions={
             <VisibilityToggle
               name="show_slider_dots"
@@ -215,6 +210,7 @@ export default function ProjectsHubFeaturedModuleEditor({
           </AdminCard>
         </AdminFormGrid>
       </ModuleEditorSection>
+      ) : null}
     </div>
   );
 }

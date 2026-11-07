@@ -506,6 +506,7 @@ export default function HeroEditClient({
         <AdminFormListboxSelect
           name="variant"
           label="نمط العرض"
+          sizing="full"
           presentation="panel"
           defaultValue={hero.variant}
           onChange={setGuidanceVariant}

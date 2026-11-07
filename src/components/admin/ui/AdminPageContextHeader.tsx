@@ -52,6 +52,8 @@ export type AdminPageContextHeaderProps = {
   presentation?: "default" | "cinematic";
   /** Action scale defaults to the header presentation; header and dock chrome stay independent. */
   actionsPresentation?: "default" | "cinematic";
+  /** Registered module editors opt into the shared identity/actions distribution. */
+  composition?: "default" | "editor";
   icon?: ReactNode;
   /** Explicit module identity supplies the complete shared icon/artwork pair. */
   visualPreset?: AdminHeaderVisualPreset;
@@ -76,6 +78,7 @@ export default function AdminPageContextHeader({
   variant = "default",
   presentation = "default",
   actionsPresentation = presentation,
+  composition = "default",
   icon,
   visualPreset,
   artwork,
@@ -88,6 +91,7 @@ export default function AdminPageContextHeader({
   const visual = visualPreset ? resolveHeaderVisual(visualPreset) : undefined;
   const resolvedIcon = icon ?? (visual ? <AdminModuleTabIcon name={visual.icon} /> : null);
   const resolvedArtwork = artwork ?? visual?.artwork;
+  const editorComposition = composition === "editor";
 
   return (
     <section
@@ -99,6 +103,7 @@ export default function AdminPageContextHeader({
       data-admin-page-header-presentation={resolvedPresentation}
       data-admin-page-header-actions-presentation={resolvedActionsPresentation}
       data-admin-page-header-visual-preset={visualPreset}
+      data-admin-page-header-composition={composition}
     >
       <div className={cinematicStyles.light} aria-hidden="true" />
       <svg className={cinematicStyles.ribbon} data-admin-header-background-lines viewBox="0 0 1200 180" preserveAspectRatio="none" fill="none" aria-hidden="true" focusable="false">
@@ -178,10 +183,10 @@ export default function AdminPageContextHeader({
         </span>
       ) : resolvedIcon ? <span className={cinematicStyles.watermark} aria-hidden="true">{resolvedIcon}</span> : null}
 
-      <div className={cinematicStyles.layout}>
-        <div className={cinematicStyles.identity}>
+      <div className={editorComposition ? cinematicStyles.editorLayout : cinematicStyles.layout} data-admin-page-header-layout>
+        <div className={editorComposition ? cinematicStyles.editorIdentity : cinematicStyles.identity} data-admin-page-header-identity>
           {resolvedIcon ? <span className={cinematicStyles.icon} data-admin-header-icon={visual?.icon ?? "custom"} aria-hidden="true">{resolvedIcon}</span> : null}
-          <div className="min-w-0">
+          <div className={editorComposition ? cinematicStyles.editorText : "min-w-0"} data-admin-page-header-text>
           {badge ? (
             <span className="inline-flex rounded-full border border-[var(--admin-accent)]/25 bg-[var(--admin-accent)]/10 px-4 py-2 text-xs font-semibold text-[var(--admin-accent)]">
               {badge}
@@ -194,7 +199,7 @@ export default function AdminPageContextHeader({
             </p>
           ) : null}
 
-          <h1 className={cinematicStyles.title} data-admin-page-header-title>
+          <h1 className={editorComposition ? cinematicStyles.editorTitle : cinematicStyles.title} data-admin-page-header-title>
             {title}
           </h1>
 
@@ -211,9 +216,9 @@ export default function AdminPageContextHeader({
         </div>
 
         {hasActionsDock ? (
-          <div className="ms-auto min-w-0 max-w-full @min-[64rem]/admin-module:contents">
+          <div className={editorComposition ? cinematicStyles.editorActions : "ms-auto min-w-0 max-w-full @min-[64rem]/admin-module:contents"}>
             <div
-              className={`${cinematicStyles.dock} ${CINEMATIC_ACTIONS_CONTROL_CLASSES} ${ADMIN_SCROLLBAR_VISUAL_CLASSES}`.trim()}
+              className={`${editorComposition ? cinematicStyles.editorDock : cinematicStyles.dock} ${CINEMATIC_ACTIONS_CONTROL_CLASSES} ${ADMIN_SCROLLBAR_VISUAL_CLASSES}`.trim()}
               data-admin-page-header-actions-dock
               role={minimal ? undefined : "region"}
               aria-label={minimal ? undefined : "إجراءات الصفحة وبياناتها"}

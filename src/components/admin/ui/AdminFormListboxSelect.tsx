@@ -18,6 +18,8 @@ export type AdminFormListboxSelectProps = {
   label?: ReactNode;
   /** Optional canonical title-row styling; does not alter control geometry. */
   labelClassName?: string;
+  /** Optional label/control row; native selection and the default stack are unchanged. */
+  layout?: "stack" | "inline";
   /** @deprecated Both values resolve to the canonical field presentation. */
   presentation?: "default" | "panel";
   value?: string;
@@ -52,6 +54,7 @@ export default function AdminFormListboxSelect({
   ariaDescribedBy,
   label,
   labelClassName,
+  layout = "stack",
   value: controlledValue,
   defaultValue = "",
   onChange,
@@ -111,10 +114,11 @@ export default function AdminFormListboxSelect({
       dir={dir}
       data-admin-form-field=""
       data-admin-form-listbox=""
+      data-admin-form-listbox-layout={layout}
       data-admin-form-listbox-state={
         loading ? "loading" : error ? "error" : unavailable ? "empty" : "ready"
       }
-      className={`min-w-0 space-y-2 ${className}`.trim()}
+      className={`min-w-0 ${layout === "inline" ? "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-2" : "space-y-2"} ${className}`.trim()}
     >
       {label ? (
         <span id={labelId} className={titleClassName}>
@@ -149,7 +153,7 @@ export default function AdminFormListboxSelect({
         ))}
       </select>
 
-      <div data-admin-form-field-control="" className="min-w-0">
+      <div data-admin-form-field-control="" className={`min-w-0 ${layout === "inline" && !label ? "col-span-2" : ""}`.trim()}>
       <AdminListboxSelect
         id={controlId}
         triggerId={focusTargetId}
@@ -178,23 +182,23 @@ export default function AdminFormListboxSelect({
       </div>
 
       {loading ? (
-        <p id={statusId} role="status" className="text-xs text-white/45">
+        <p id={statusId} role="status" className={`text-xs text-white/45 ${layout === "inline" ? "col-span-2" : ""}`.trim()}>
           {loadingMessage}
         </p>
       ) : error ? (
         <p
           id={statusId}
           role="alert"
-          className="text-xs font-semibold text-red-300"
+          className={`text-xs font-semibold text-red-300 ${layout === "inline" ? "col-span-2" : ""}`.trim()}
         >
           {error}
         </p>
       ) : unavailable ? (
-        <p id={statusId} role="status" className="text-xs text-white/45">
+        <p id={statusId} role="status" className={`text-xs text-white/45 ${layout === "inline" ? "col-span-2" : ""}`.trim()}>
           {emptyMessage}
         </p>
       ) : hint ? (
-        <p id={statusId} className={adminFormHintClassName({ textInset: true })}>
+        <p id={statusId} className={`${adminFormHintClassName({ textInset: true })} ${layout === "inline" ? "col-span-2" : ""}`.trim()}>
           {hint}
         </p>
       ) : null}

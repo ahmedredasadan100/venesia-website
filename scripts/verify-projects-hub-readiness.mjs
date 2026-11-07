@@ -152,13 +152,27 @@ const topFieldIndexes = ["project_type", "limit", "autoplay_ms"].map((field) =>
 assert(topFieldIndexes.every((value) => value >= 0), "top-row fields must exist");
 assert(topFieldIndexes.every((value, index) => index === 0 || value > topFieldIndexes[index - 1]), "top-row field order drifted");
 assert(heroEditorSrc.indexOf('name="empty_state"') > topFieldIndexes.at(-1), "empty-state message must be a separate later row");
-assert(
-  heroEditorSrc.includes('<ModuleEditorFieldGrid className="mt-4">') &&
-    (heroEditorSrc.match(/span=\{3\}/g)?.length ?? 0) === 3 &&
-    (heroEditorSrc.match(/className="xl:col-span-2!"/g)?.length ?? 0) === 2 &&
-    heroEditorSrc.includes('<AdminFormGrid columns={2} className="mt-4">'),
-  "Projects Hub source controls must keep a natural-width row and Hero visibility must keep two cards per row",
-);
+function hasProjectHubSourceLayout(source) {
+  const tree = ts.createSourceFile('ProjectsHubHeroModuleEditor.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), nodes = [];
+  function visit(node) { if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) nodes.push(node); ts.forEachChild(node, visit); }
+  visit(tree);
+  const named = name => nodes.filter(node => node.tagName.getText(tree) === name);
+  const attr = (node, name) => node.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(tree) === name)?.initializer?.getText(tree);
+  const inside = (node, parent) => { for (let current = node.parent; current; current = current.parent) if (current === parent) return true; return false; };
+  const fields = named('ModuleEditorField'), grid = named('ModuleEditorFieldGrid');
+  if (grid.length !== 1) return false;
+  for (const name of ['project_type', 'limit', 'autoplay_ms']) {
+    const input = nodes.find(node => attr(node, 'name') === '"' + name + '"');
+    if (!input || !inside(input, grid[0].parent) || !fields.some(field => inside(input, field.parent) && attr(field, 'span') === '{4}')) return false;
+  }
+  const empty = named('textarea').find(node => attr(node, 'name') === '"empty_state"');
+  return Boolean(empty && fields.some(field => inside(empty, field.parent) && attr(field, 'span') === '{12}') &&
+    named('AdminFormGrid').some(row => attr(row, 'columns') === '{2}' && named('HeroVisibilityAlignRow').filter(node => inside(node, row.parent)).length === 4));
+}
+assert(hasProjectHubSourceLayout(heroEditorSrc), 'Projects Hub source controls retain three canonical four-column tracks, full-width empty-state and two-card visibility rows');
+for (const [from, to] of [['span={4}', 'span={8}'], ['columns={2}', 'columns={1}'], ['name="project_type"', 'name="unrelated_type"'], ['span={12}', 'span={4}']]) {
+  const mutant = heroEditorSrc.replace(from, to); assert(mutant !== heroEditorSrc && !hasProjectHubSourceLayout(mutant), 'Projects Hub layout rejects lost field/row ownership: ' + from);
+}
 
 assert(contentEditorSrc.includes("HeroCtaFields"), "Projects Hub must adopt the shared CTA editor");
 assert(contentEditorSrc.includes("HeroElementOrderEditor"), "Projects Hub must adopt the shared element-order editor");
@@ -249,14 +263,25 @@ assert(
   "shared CTA editor must own text/link/visibility/bold/alignment UX",
 );
 assert(!contentEditorSrc.includes("الأزرار والإجراءات"), "Projects Hub must not duplicate the shared Hero CTA tab heading");
-assert(
-  ctaOwnerSrc.includes('linkSource === "project-domain"') &&
-    ctaOwnerSrc.includes('label="زر فتح تفاصيل المشروع"') &&
-    ctaOwnerSrc.includes('aria-label="نص زر فتح تفاصيل المشروع"') &&
-    ctaOwnerSrc.includes('controlsPlacement="header"') &&
-    !ctaOwnerSrc.includes("يفتح الزر صفحة المشروع الحالية تلقائيًا"),
-  "Project-domain CTA must keep automatic link ownership without a fake editable link control",
-);
+function hasProjectDomainCtaOwnership(source) {
+  const tree = ts.createSourceFile('HeroCtaFields.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), nodes = [];
+  function visit(node) { nodes.push(node); ts.forEachChild(node, visit); } visit(tree);
+  const branch = nodes.find(node => ts.isIfStatement(node) && node.expression.getText(tree) === 'linkSource === "project-domain"');
+  if (!branch) return false;
+  const label = nodes.find(node => ts.isVariableDeclaration(node) && node.name.getText(tree) === 'projectActionLabelField')?.initializer;
+  if (!label || !ts.isParenthesizedExpression(label) || !ts.isJsxSelfClosingElement(label.expression)) return false;
+  const labelField = label.expression;
+  const labelAttr = name => labelField.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(tree) === name)?.initializer?.getText(tree);
+  const returned = branch.thenStatement.getText(tree);
+  return returned.includes('<HeroVisibilityAlignRow') && returned.includes('label="زر فتح تفاصيل المشروع"') &&
+    returned.includes('alignmentName="cta_alignment"') && returned.includes('showName="show_cta"') && returned.includes('boldName="cta_bold"') &&
+    returned.includes('{projectActionLabelField}') && returned.includes('<AdminFormField label="نص زر فتح التفاصيل"') && !returned.includes('<AdminLinkField') &&
+    labelAttr('name') === '"primary_cta_label"' && labelAttr('aria-label') === '"نص زر فتح تفاصيل المشروع"' && labelAttr('maxLength') === '{100}' && labelAttr('defaultValue') === '{primaryLabel}';
+}
+assert(hasProjectDomainCtaOwnership(ctaOwnerSrc), 'Project-domain CTA retains canonical formatting/default header and the sole native label without an editable link owner');
+for (const [from, to] of [['linkSource === "project-domain"', 'linkSource === "admin"'], ['{projectActionLabelField}', '<AdminLinkField prefix="primary_cta" />'], ['name="primary_cta_label"', 'name="lost_cta"'], ['showName="show_cta"', 'showName="lost_visibility"']]) {
+  const mutant = ctaOwnerSrc.replace(from, to); assert(mutant !== ctaOwnerSrc && !hasProjectDomainCtaOwnership(mutant), 'Project-domain CTA rejects lost domain/native ownership: ' + from);
+}
 
 assert(
   moduleRegistrySrc.includes("resolveModuleProductKind") &&

@@ -230,7 +230,7 @@ export default function MediaHubModuleEditClient({
                 <AdminFormListboxSelect
                   name="section_key"
                   label="نوع السكشن"
-                  sizing={isActiveHub ? "full" : undefined}
+                  sizing="full"
                   value={sectionKey}
                   onChange={(value) => handleSectionChange(readInitialSectionKey(value))}
                   options={SECTION_KEYS.map((key) => ({

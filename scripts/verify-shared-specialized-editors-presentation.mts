@@ -65,6 +65,7 @@ if (process.argv.includes("--unified-header-owner")) {
   verifyExplicitEmbeddedHeaderContexts();
   verifyCurrentEditorNavigation();
   verifyCurrentModuleIdentity();
+  verifyCurrentIdentityLayoutAdoption();
   console.log(`Unified Section Header verification passed (${passed} affected checks; source/SSR only).`);
   process.exit(0);
 }
@@ -791,10 +792,36 @@ function hasBoundedEqualHeightGrid(source: string) {
   };
   if (!presentation) return false;
   visit(presentation);
+  const unwrap = (node: ts.Expression | undefined): ts.Expression | undefined => node && ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+  const returns = grid.body.statements.filter(ts.isReturnStatement);
+  if (returns.length !== 1) return false;
+  const returned = unwrap(returns[0].expression), hasWidths = binding.elements.some(node => node.name.getText(tree) === "columnWidths" && node.initializer === undefined);
+  let rendered = returned, columns = unwrap(constants.get("columnsClassName"));
+  const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === name)?.initializer?.getText(tree);
+  if (hasWidths) {
+    if (!returned || !ts.isConditionalExpression(returned) || returned.condition.getText(tree) !== "columnWidths" || returned.whenFalse.getText(tree) !== "grid" || !ts.isJsxElement(returned.whenTrue) ||
+      returned.whenTrue.openingElement.tagName.getText(tree) !== "div" || attribute(returned.whenTrue.openingElement, "className") !== '"@container/admin-form-grid min-w-0"' ||
+      returned.whenTrue.children.filter(ts.isJsxExpression).map(node => node.expression?.getText(tree)).join("|") !== "grid" || returned.whenTrue.children.some(node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node))) return false;
+    const renderDeclarations = declarations.filter(node => node.name.getText(tree) === "grid");
+    if (renderDeclarations.length !== 1 || !(renderDeclarations[0].parent.flags & ts.NodeFlags.Const)) return false;
+    rendered = unwrap(renderDeclarations[0].initializer);
+    if (!columns || !ts.isConditionalExpression(columns) || columns.condition.getText(tree) !== "columnWidths" || resolveLiteral(columns.whenTrue) !== "grid-cols-1 @min-[48rem]/admin-form-grid:grid-cols-[var(--admin-form-grid-columns)]") return false;
+    columns = unwrap(columns.whenFalse);
+    const widthStyle = unwrap(constants.get("columnWidthStyle")), sizing = unwrap(constants.get("fieldSizingClassName"));
+    if (!widthStyle || !ts.isConditionalExpression(widthStyle) || widthStyle.condition.getText(tree) !== "columnWidths" || widthStyle.whenFalse.getText(tree) !== "undefined" ||
+      !sizing || !ts.isConditionalExpression(sizing) || sizing.condition.getText(tree) !== "columnWidths" || resolveLiteral(sizing.whenFalse) !== "") return false;
+  }
+  if (!columns || !ts.isConditionalExpression(columns) || columns.condition.getText(tree).replace(/\s+/gu, "") !== 'columns===2&&columnRatio==="3:2"' ||
+    !ts.isConditionalExpression(columns.whenTrue) || columns.whenTrue.condition.getText(tree) !== 'presentation === "equal-height-columns"' ||
+    resolveLiteral(columns.whenTrue.whenTrue) !== "grid-cols-1 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" ||
+    resolveLiteral(columns.whenTrue.whenFalse) !== "grid-cols-1 items-start md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]") return false;
+  if (!rendered || !ts.isJsxElement(rendered) || rendered.openingElement.tagName.getText(tree) !== "div" || attribute(rendered.openingElement, "data-admin-form-grid") !== "{presentation}" ||
+    rendered.openingElement.attributes.properties.some(ts.isJsxSpreadAttribute) || !attribute(rendered.openingElement, "className")?.includes("${presentationClassName}") ||
+    rendered.children.filter(ts.isJsxExpression).map(node => node.expression?.getText(tree)).join("|") !== "children" ||
+    (hasWidths && attribute(rendered.openingElement, "style") !== "{columnWidthStyle}")) return false;
   return branches.get('presentation === "control-cards"') === "items-stretch [&>*]:rounded-2xl [&>*]:border [&>*]:border-white/10 [&>*]:bg-[#05070B] [&>*]:p-3" &&
-    branches.get('presentation === "aligned-fields"') === "items-start [&>*]:row-span-3 [&>*]:grid [&>*]:grid-rows-subgrid [&>*]:items-start [&>*]:gap-2 [&>*]:space-y-0 [&>*>*]:mt-0 [&>[data-admin-form-grid-item]_[data-admin-form-field]]:contents [&>[data-admin-form-grid-item]_[data-admin-form-field]>[data-admin-form-field-control]]:min-w-0 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents [&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1" &&
-    branches.get('presentation === "equal-height-columns"') === "items-stretch [&>*]:self-stretch" &&
-    grid.body.statements.some((node) => ts.isReturnStatement(node) && node.expression?.getText(tree).includes("${presentationClassName}"));
+    branches.get('presentation === "aligned-fields"') === "items-start [&>*]:row-span-3 [&>*]:grid [&>*]:grid-rows-subgrid [&>*]:items-start [&>*]:gap-2 [&>*]:space-y-0 [&>*>*]:mt-0 [&>[data-admin-form-grid-item]_[data-admin-form-field]:not([data-admin-form-listbox-layout=inline])]:contents [&>[data-admin-form-grid-item]_[data-admin-form-field]>[data-admin-form-field-control]]:min-w-0 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents [&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1" &&
+    branches.get('presentation === "equal-height-columns"') === "items-stretch [&>*]:self-stretch";
 }
 
 function hasCanonicalFaqEqualHeightColumns(source: string) {
@@ -844,10 +871,16 @@ verifyCurrentAlignedGridSelectors();
 function verifyCurrentAlignedGridSelectors() {
   const source = read("src/components/admin/ui/AdminFormRuntime.tsx"); assert.ok(hasBoundedEqualHeightGrid(source));
   for (const [from, to] of [
-    ["[&>[data-admin-form-grid-item]_[data-admin-form-field]]:contents", "[&_[data-admin-form-field]]:contents"],
+    ['columnRatio === "3:2"', 'columnRatio === "1:1"'],
+    ["[&>[data-admin-form-grid-item]_[data-admin-form-field]:not([data-admin-form-listbox-layout=inline])]:contents", "[&_[data-admin-form-field]]:contents"],
     ["[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2", ""],
     ["[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents", "[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]]:contents"],
     ["[&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1", "[&_[data-admin-form-switch-surface]]:grid-cols-1"],
+    ["return columnWidths ?", "return true ?"],
+    ['{grid}</div> : grid', '{grid}</div> : null'],
+    ['{grid}</div> : grid', '{null}</div> : grid'],
+    ['${presentationClassName}${fieldContainerClassName}', '${fieldContainerClassName}'],
+    ['as CSSProperties : undefined', 'as CSSProperties : {}'],
   ]) { const mutant = source.replaceAll(from, to); assert.notEqual(mutant, source); assert.equal(hasBoundedEqualHeightGrid(mutant), false); }
   check("Aligned Grid retains current bounded field and embedded Switch routing while rejecting descendant widening and inline loss", true);
 }
@@ -2769,7 +2802,7 @@ check(
 );
 
 function hasCurrentModuleIdentity(source: string) {
-  const tree = ts.createSourceFile("ModuleEditorPresentation.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const tree = ts.createSourceFile(resolve(ROOT, "src/components/admin/page-blocks/ModuleEditorPresentation.tsx"), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const identity = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ModuleEditorIdentitySection");
   const returned = identity?.body?.statements.filter(ts.isReturnStatement) ?? []; let element = returned[0]?.expression;
   while (element && ts.isParenthesizedExpression(element)) element = element.expression;
@@ -2787,6 +2820,14 @@ function hasCurrentModuleIdentity(source: string) {
   const active = (node: ts.Node, scope: ts.Node) => { let cursor: ts.Node | undefined = node; while (cursor && cursor !== scope) { if (ts.isConditionalExpression(cursor) || ts.isBinaryExpression(cursor) || ts.isCallExpression(cursor) || ts.isArrowFunction(cursor) || ts.isFunctionExpression(cursor)) return false; cursor = cursor.parent; } return cursor === scope; };
   let optional = fields[1].parent; while (ts.isParenthesizedExpression(optional)) optional = optional.parent;
   if (grids[0].parent !== element || fields[0].parent !== grids[0] || fields[2].parent !== grids[0] || !ts.isConditionalExpression(optional) || optional.condition.getText(tree) !== "children" || optional.whenFalse.kind !== ts.SyntaxKind.NullKeyword || !within(fields[1], optional.whenTrue) || !ts.isJsxExpression(optional.parent) || optional.parent.parent !== grids[0]) return false;
+  if (value(grids[0].openingElement, "columnWidths")?.replace(/\s+/gu, "") !== "{children?ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus:ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}") return false;
+  const grid = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ModuleEditorFieldGrid");
+  const forwarded: ts.JsxOpeningLikeElement[] = [];
+  const findGrid = (node: ts.Node) => { if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === "AdminFormGrid") forwarded.push(node); ts.forEachChild(node, findGrid); };
+  if (!grid) return false;
+  findGrid(grid);
+  if (forwarded.length !== 1 || value(forwarded[0], "columnWidths") !== "{columnWidths}" || value(forwarded[0], "columns") !== "{12}" || value(forwarded[0], "presentation") !== '"aligned-fields"' ||
+    !canonicalIdentityImport(tree, "AdminFormGrid", "src/components/admin/ui") || !canonicalIdentityImport(tree, "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS", "src/lib/admin/admin-ui-styles")) return false;
   return fields.every((node, index) => within(node, grids[0]) && value(node.openingElement, "nature") === (index === 2 ? '"binary-state"' : '"standard"') && value(node.openingElement, "span") === (index === 1 ? "{4}" : "{children ? 4 : 6}")) &&
     within(labels[0], fields[0]) && active(labels[0], fields[0]) && value(labels[0].openingElement, "label") === "{nameLabel}" && Boolean(attribute(labels[0].openingElement, "required")) && labels[0].children.filter(node => ts.isJsxExpression(node) && node.expression?.getText(tree) === "nameControl").length === 1 &&
     all.filter(node => ts.isJsxExpression(node) && node.expression?.getText(tree) === "children" && within(node, fields[1]) && active(node, fields[1])).length === 1 &&
@@ -2794,15 +2835,134 @@ function hasCurrentModuleIdentity(source: string) {
 }
 function verifyCurrentModuleIdentity() {
   const source = read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx"); assert.ok(hasCurrentModuleIdentity(source));
-  for (const [from, to] of [['name="name" defaultValue={name}', 'name="foreign_name" defaultValue={name}'], ['{nameControl}', '{null}'], ['label={nameLabel}', 'label={undefined}'], ['nature="binary-state"', 'nature="standard"'], ['span={children ? 4 : 6}', 'span={12}'], ['status={status}', 'status={undefined}']]) {
+  for (const [from, to] of [['name="name" defaultValue={name}', 'name="foreign_name" defaultValue={name}'], ['{nameControl}', '{null}'], ['label={nameLabel}', 'label={undefined}'], ['nature="binary-state"', 'nature="standard"'], ['span={children ? 4 : 6}', 'span={12}'], ['status={status}', 'status={undefined}'], ['ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus', 'ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus'], ['columnWidths={columnWidths}', 'columnWidths={undefined}']]) {
     const mutant = source.replace(from, to); assert.notEqual(mutant, source); assert.equal((ts.createSourceFile("mutant.tsx", mutant, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX) as ts.SourceFile & {parseDiagnostics:readonly ts.Diagnostic[]}).parseDiagnostics.length, 0); assert.equal(hasCurrentModuleIdentity(mutant), false);
   }
   const tree = ts.createSourceFile("ModuleEditorPresentation.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), identity = tree.statements.find((node):node is ts.FunctionDeclaration=>ts.isFunctionDeclaration(node)&&node.name?.text === "ModuleEditorIdentitySection"); assert.ok(identity);
   let firstField: ts.JsxElement | undefined; const findField = (node:ts.Node) => { if (!firstField && ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "ModuleEditorField") firstField = node; ts.forEachChild(node, findField); }; findField(identity); assert.ok(firstField);
   const inactive = source.slice(0, firstField.getStart(tree)) + `{false && (${firstField.getText(tree)})}` + source.slice(firstField.end); assert.notEqual(inactive,source); assert.equal((ts.createSourceFile("mutant.tsx", inactive, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX) as ts.SourceFile & {parseDiagnostics:readonly ts.Diagnostic[]}).parseDiagnostics.length, 0); assert.equal(hasCurrentModuleIdentity(inactive), false);
-  check("Module identity uses actual active Field Grid name, optional children and publication bindings with seven effective negatives", true);
+  check("Module identity retains active native fields and spans while selecting and forwarding the approved shared A/B widths; original and width-ownership negatives reject regressions", true);
 }
 verifyCurrentModuleIdentity();
+verifyCurrentIdentityLayoutAdoption();
+
+/** Source inventory is derived before checking adoption; a width prop alone grants no consumer credit. */
+function canonicalIdentityImportNames(tree: ts.SourceFile, symbol: string, sourceFile: string): Set<string> {
+  return new Set(tree.statements.flatMap(statement => {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return [];
+    const imported = statement.importClause?.namedBindings;
+    if (!imported || !ts.isNamedImports(imported) || statement.importClause?.isTypeOnly) return [];
+    if (resolve(dirname(tree.fileName), statement.moduleSpecifier.text).replace(/\.[cm]?[jt]sx?$/u, "") !== resolve(ROOT, sourceFile)) return [];
+    return imported.elements.filter(entry => !entry.isTypeOnly && (entry.propertyName ?? entry.name).text === symbol).map(entry => entry.name.text);
+  }));
+}
+
+function canonicalIdentityImport(tree: ts.SourceFile, symbol: string, sourceFile: string): boolean {
+  return canonicalIdentityImportNames(tree, symbol, sourceFile).has(symbol);
+}
+
+function activeCanonicalModuleIdentity(file: string, source: string): number {
+  const tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const names = canonicalIdentityImportNames(tree, "ModuleEditorIdentitySection", "src/components/admin/page-blocks/ModuleEditorPresentation");
+  if (names.size === 0) return 0;
+  let count = 0;
+  const visit = (node: ts.Node) => {
+    const opening = ts.isJsxSelfClosingElement(node) ? node : ts.isJsxElement(node) ? node.openingElement : undefined;
+    if (opening && names.has(opening.tagName.getText(tree))) {
+      let cursor: ts.Node | undefined = node.parent, active = true;
+      while (cursor) {
+        if ((ts.isBinaryExpression(cursor) && cursor.left.kind === ts.SyntaxKind.FalseKeyword) ||
+          (ts.isConditionalExpression(cursor) && cursor.condition.kind === ts.SyntaxKind.FalseKeyword && node.pos >= cursor.whenTrue.pos && node.end <= cursor.whenTrue.end)) active = false;
+        cursor = cursor.parent;
+      }
+      if (active) count++;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return count;
+}
+
+function hasTaxonomyIdentityWidths(file: string, source: string, selectionName: string): boolean {
+  const tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  if (!canonicalIdentityImport(tree, "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS", "src/lib/admin/admin-ui-styles") || !canonicalIdentityImport(tree, "AdminFormGrid", "src/components/admin/ui/AdminFormRuntime") || !canonicalIdentityImport(tree, "AdminFormField", "src/components/admin/ui")) return false;
+  const all: ts.Node[] = []; const visit = (node: ts.Node) => { all.push(node); ts.forEachChild(node, visit); }; visit(tree);
+  const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((row): row is ts.JsxAttribute => ts.isJsxAttribute(row) && row.name.getText(tree) === name)?.initializer?.getText(tree).replace(/\s+/gu, "");
+  const grids = all.filter((node): node is ts.JsxElement => ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "AdminFormGrid" && attribute(node.openingElement, "columnWidths") !== undefined);
+  if (grids.length !== 1) return false;
+  const grid = grids[0];
+  if (attribute(grid.openingElement, "columns") !== "{isEdit?3:4}" || attribute(grid.openingElement, "columnWidths") !== "{isEdit?ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus:undefined}" || attribute(grid.openingElement, "presentation") !== '"aligned-fields"') return false;
+  const inside = (node: ts.Node) => node.pos >= grid.pos && node.end <= grid.end;
+  const controls = all.filter((node): node is ts.JsxOpeningLikeElement => (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && inside(node));
+  const input = controls.filter(node => node.tagName.getText(tree) === "input" && attribute(node, "name") === '"name"');
+  const selection = controls.filter(node => node.tagName.getText(tree) === "AdminFormListboxSelect" && attribute(node, "name") === JSON.stringify(selectionName));
+  const publication = controls.filter(node => node.tagName.getText(tree) === "AdminFormSwitch" && attribute(node, "name") === '"is_published"');
+  const slug = controls.filter(node => node.tagName.getText(tree) === "AdminSlugField");
+  if (input.length !== 1 || selection.length !== 1 || publication.length !== 1 || slug.length !== 1 || !(input[0].pos < selection[0].pos && selection[0].pos < publication[0].pos)) return false;
+  let slugBranch: ts.Node | undefined = slug[0].parent;
+  while (slugBranch && !ts.isConditionalExpression(slugBranch)) slugBranch = slugBranch.parent;
+  return Boolean(slugBranch && ts.isConditionalExpression(slugBranch) && slugBranch.condition.getText(tree).replace(/\s+/gu, "") === "!isEdit" && slugBranch.whenFalse.kind === ts.SyntaxKind.NullKeyword &&
+    attribute(input[0], "disabled") === "{pending}" && attribute(selection[0], "disabled") === "{pending}" && attribute(selection[0], "sizing") === '"full"' && attribute(publication[0], "disabled") === "{pending}");
+}
+
+function verifyCurrentIdentityLayoutAdoption() {
+  const files = discoverSourceFiles("src"), sources = new Map(files.map(file => [file, read(file)]));
+  const actual = files.filter(file => activeCanonicalModuleIdentity(file, sources.get(file)!) > 0).sort();
+  const registered = ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST.filter((entry): entry is RegisteredModuleEditor => "registryModuleKind" in entry && entry.registryModuleKind !== undefined);
+  assert.deepEqual(registered.map(entry => entry.registryModuleKind).sort(), [...PAGE_MODULE_KINDS].sort(), "The independently derived consumer scope retains every current registered module kind");
+  const expected = registered.map(entry => {
+    const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: entry.sourceFiles, symbolAware: true });
+    const owners = [...graph].filter(([file, source]) => activeCanonicalModuleIdentity(file, source.getFullText()) > 0).map(([file]) => normalizePath(file).replace(normalizePath(ROOT) + "/", ""));
+    assert.equal(owners.length, 1, `${entry.id}: one reachable identity consumer, independently of width success`);
+    return owners[0];
+  }).sort();
+  assert.equal(new Set(expected).size, PAGE_MODULE_KINDS.length);
+  assert.deepEqual(actual, expected, "Every actual identity consumer reconciles with current registered Page Module routes");
+  for (const file of actual) {
+    assert.equal(activeCanonicalModuleIdentity(file, sources.get(file)!), 1, `${file}: one active canonical identity owner`);
+    const source = sources.get(file)!, tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const identity: ts.Node[] = []; const visit = (node: ts.Node) => { if ((ts.isJsxElement(node) ? node.openingElement.tagName.getText(tree) : ts.isJsxSelfClosingElement(node) ? node.tagName.getText(tree) : "") === "ModuleEditorIdentitySection") identity.push(node); ts.forEachChild(node, visit); }; visit(tree);
+    assert.equal(identity.length, 1);
+    const inactive = source.slice(0, identity[0].getStart(tree)) + `{false && (${identity[0].getText(tree)})}` + source.slice(identity[0].end);
+    assert.equal(activeCanonicalModuleIdentity(file, inactive), 0, `${file}: inactive canonical markup is not adoption`);
+  }
+  const taxonomy = [
+    ["src/app/admin/content/categories/CategoryForm.tsx", "parent_id"],
+    ["src/app/admin/content/series/SeriesForm.tsx", "category_id"],
+  ] as const;
+  const candidateGridNames = (file: string, source: string) => {
+    const tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), grids: ts.JsxElement[] = [];
+    const find = (node: ts.Node) => { if (ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "AdminFormGrid") grids.push(node); ts.forEachChild(node, find); }; find(tree);
+    return grids.flatMap(grid => {
+      const names = new Set<string>(); let namedInput = false, switchControl = false;
+      const visit = (node: ts.Node) => {
+        const control = ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node) ? node : undefined;
+        if (control && ["input", "select", "AdminFormListboxSelect", "AdminFormSwitch"].includes(control.tagName.getText(tree))) {
+          const name = control.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === "name")?.initializer;
+          if (name && ts.isStringLiteral(name)) { names.add(name.text); namedInput ||= control.tagName.getText(tree) === "input" && name.text === "name"; switchControl ||= control.tagName.getText(tree) === "AdminFormSwitch"; }
+        }
+        ts.forEachChild(node, visit);
+      }; visit(grid);
+      return namedInput && switchControl ? [[...names].sort()] : [];
+    });
+  };
+  const menuDefault = "src/app/admin/pages-blocks/menus/MenuBuilderClient.tsx";
+  const candidates = files.filter(file => sources.get(file)!.includes('name="name"') && sources.get(file)!.includes("AdminFormSwitch") && candidateGridNames(file, sources.get(file)!).length > 0).sort();
+  assert.deepEqual(candidates, [...taxonomy.map(([file]) => file), menuDefault].sort(), "Identity-row candidates are discovered from actual name and Switch composition before considering any width adoption");
+  const menuNames = candidateGridNames(menuDefault, sources.get(menuDefault)!);
+  assert.ok(menuNames.length > 0 && menuNames.every(names => JSON.stringify(names) === JSON.stringify(["is_active", "location", "name", "slug"])) && !sources.get(menuDefault)!.includes("columnWidths"), "The distinct four-field Menu Edit composition retains its existing default; it is not an A/B header strip");
+  for (const [file, selection] of taxonomy) {
+    const source = sources.get(file)!;
+    assert.deepEqual(candidateGridNames(file, source.replaceAll("columnWidths", "detachedWidths")), candidateGridNames(file, source), "Missing width adoption cannot hide an applicable candidate");
+    assert.ok(hasTaxonomyIdentityWidths(file, source, selection), `${file}: Edit adopts B while Create retains its four fields and native owners`);
+    for (const [from, to] of [["isEdit ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : undefined", "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus"], ['name="is_published"', 'name="foreign_status"'], ['columns={isEdit ? 3 : 4}', 'columns={3}'], ['sizing="full"', 'sizing="compact"']]) {
+      const mutant = source.replace(from, to); assert.notEqual(mutant, source); assert.equal(hasTaxonomyIdentityWidths(file, mutant, selection), false);
+    }
+  }
+  const widthSites = files.filter(file => /\bcolumnWidths\s*=/u.test(sources.get(file)!));
+  assert.deepEqual(widthSites.sort(), ["src/components/admin/page-blocks/ModuleEditorPresentation.tsx", ...taxonomy.map(([file]) => file)].sort(), "Other Admin form compositions keep their default Grid contract; width sites cannot escape classification");
+  check(`Header field layout scope reconciles ${actual.length} registered Module consumers and ${taxonomy.length} Edit taxonomy consumers; Create and unrelated width sites remain excluded`, true);
+}
 check(
   "identity composition is shared by every root and no empty Settings tab survives",
   moduleEditorRootSources

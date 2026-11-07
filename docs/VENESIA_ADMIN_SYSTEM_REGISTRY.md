@@ -4913,3 +4913,435 @@ AC Offline alone remains a warning. Historical Zone OOM stays closed
 **Unresolved / not Fixed** without further reproduction; WebP stays a preserved
 study. Six human reviews remain Pending under the PR230-only deferral, Admin
 Smoke remains unperformed, and `globalClosed=false`.
+
+### 27.67 Unified Product & Admin Batch 01 + 02 — 6 November 2026
+
+| العائلة / المالك القائم | السابق ← الحالي ضمن التفويض | المستهلكون والقدرات المحفوظة / الفجوة |
+| --- | --- | --- |
+| Admin Form / Module Editors | Default Filter/View يختاران Listbox `layout=inline`؛108 Featured و109 Listing يتبنيان Tabs المالك الحالي؛107 له Header مصدر واحد؛115 يجمع الصورة وموضعها | Grid يستثني فقط الصف inline من display-contents، وبقية Listboxes تحتفظ بالافتراضي. جميع الحقول والخيارات والأفعال والحفظ الحالي باقية؛ لا Form Runtime أو Provider موازٍ. Manifest `block-template-*-editor` يحتفظ بالمحاور المشتقة القائمة. |
+| Module Header Metadata | Slug label كان يسبق الاسم ← الاسم الإداري المحفوظ بعد trim ثم fallback Metadata | الأنواع المسجلة تستخدم المالك نفسه؛ تغيير الاسم لا يغيّر title العام. Source/Fixture لا يثبت Hosted Revision/Permissions أو اعتماد المالك. |
+| Page Composition / Visual Map | عمود Sidebar يختفي عند فراغه ← يعكس Region المكوّن ولو فارغًا | Desktop RTL Sidebar يمين Main؛ custom ordered-stack يحتفظ بعقده. نفس Layout/Regions/Theme resolver وinstant.rows وatomic reorder؛ لا تغيير ترتيب أو ظهور الموقع العام. Manifest `page-composition-and-seo` مصان. |
+
+**Owner Review RCA and adoption correction — current:**
+
+| النطاق / المالك الحالي | Root Cause السابق → التصحيح | التبني والحدود |
+| --- | --- | --- |
+| Admin Header — AdminPageContextHeader / ADMIN_CINEMATIC_GOLD_V1 | توسيط الأيقونة مع كامل النص المتغير، وعتبة64rem وميزانية Dock58% وcontents جعلت التوزيع يتغير بحسب النص والأفعال. المالك الحالي يضيف `composition=editor` وتوزيع Grid/Identity/Actions منطقيًا ومتجاوبًا؛ ModuleEditorHeader وBlockEditorContextHeader يمررانه. | عائلات Hero/Content/CTA/Cards/Breadcrumb/Feed/Featured/MediaHub/MediaSidebar التسع تتبنى Port واحدًا. الجرد55 استعمالًا مباشرًا في48 ملفًا يشمل Wrapper Owners؛ بقية الاستعمالات التي لا تتبنى Port تحافظ على Defaults وتوكنزها المثبتة. الأزرار والعودة والمعاينة والـTargets والحالات مشروعة ومختلفة؛ لا فرض أفعال متطابقة أو ارتفاع ثابت. |
+| Hero identity — ModuleEditorIdentitySection / AdminFormGrid / AdminFormListboxSelect | Variant كان `sizing=content` داخل ثلاثة أعمدة أصلًا؛ أصبح `sizing=full` في المستهلك، مع بقاء spans والعقد الأصليين. | الاسم الإداري ونمط العرض وحالة النشر في ثلاثة مسارات متناسقة على Desktop، وGrid المتجاوب نفسه على Mobile؛ لا حقول أو ترتيب حفظ أو Runtime جديد. الحكم السابق Already Correct كان يخص الدليل الوظيفي الأصلي، ولا يغلق ملاحظة العرض الحالية. |
+| Content108 — ModuleEditorTabs / section metadata / ProjectsHubFeaturedModuleEditor | تبويب النصوص كان neutral بلا أقسام داخلية، وMetadata أخفت Section Heading بعقد implicit؛ أُعيد Panel والعنوان الدلالي عند المالكين الحاليين. أزيل الوصفان التكراريان المحددان فقط. | بقية تبويبات108 ذات الأقسام الوظيفية تحافظ على neutral. Validation والاختيار والحقول والحفظ محفوظة. مسافة Actions الحالية20px تطابق Topic Form عبر real `space-y-5`؛ لا CSS patch أو تغيير Spacing Owner دون عيب مثبت. |
+
+**Search Admin Editor — current UI cleanup/adoption completion:**
+التكليف الأحدث يجيز محرر Search وحده183 ثم182/184–188. Root Cause كان11
+وصف حقل يكرر Labels/Options و3 أوصاف تبويبات Search مكررة. أزيلت هذه النسخ
+فقط عند SearchPlatformModuleEditor وSearch metadata؛ inverse metadata proof
+يعيد بصمة الدخول نفسها بثلاثة استبدالات فعلية، وبقية Metadata باقية. حُفظت
+إرشادات generated-results-title وselected-types dependency وResults-only
+filters، وأسماء/قيم/خيارات25 حقلًا وتبويباتها الأربعة وValidation/Errors/Actions
+وعقود Config/Save/Read والصلاحيات وPublic Runtime. لا تعديل Content Client
+أو ترقية Header أو تحجيم Icon تخمينيًا.
+
+**Per-level adoption disposition:** Page/Identity عند ModuleEditorHeader/
+ModuleEditorIdentitySection؛ Section عند ModuleEditorTabs→AdminFormSection
+Panel→AdminModuleSectionHeader؛ Field Cards عند AdminCard وVisibilityAlignRow؛
+Labels/Icons عند AdminFormControlHeader وAdminModuleTabIcon؛ Grid/Stack عند
+AdminFormGrid وADMIN_FORM_STACK_CLASS_NAME؛ Actions عند ModuleEditorSaveArea
+→AdminStickyFormBar وAdminFormRuntime. جميع هذه المستويات Already Correct
+في النطاق المعاين. مجموعتا Types/Filters كل منهما حقل array متعدد الاختيار
+يلتزم fieldset/legend +Card+ControlHeader+Checkbox وفق ADMIN_UI_RULES11.a/
+11.c/11.d؛ conditional nestedSemanticSections لا يحولهما إلى أقسام وظيفية
+جديدة. لم يُنفّذ اقتراح Section Header بعدما لم يثبت انطباقه.
+
+**Current evidence:** FormApplicability وSourceProof للمستهلك القائم PASS؛
+Syntax4/ESLint4/TypeScript PASS ثم Guard نهائي10سلبيات hints جديدة مع7Public
+و18قائمة و25حقلًا و48roundtrip PASS. Current authenticated Browser لكل7×4tabs
+على1440×1100 و390×844 RTL:56 مشاهدة و280قياس Icon و560مقارنة نص محفوظ بلا
+فشل/overflow. Leading icons40×40/20×20,gap12؛ Compact24×24/16×16,gap4؛
+CSS padding الأيقونة0 ومحاذاة المركز مطابقة. Panel/Card padding12 وGridGap16
+وSection cadence20 وSaveBar padding16/bottom20 مثبتة؛ لا تغيير Tokens.
+الصور النهائية متزامنة مع AX وSelected Tab؛ محاولات Capture القديمة محفوظة
+ولا تحسب إثباتًا نهائيًا. Actual-component isolated Search fixture يعيد استخدام
+Content server وNextRedirectBoundary الحاليين عبر الخيارات القائمة:56Panel
+و14Save→Redirect→Read/Remount وحالتيPending/Failure/RetainedDraft/Retry PASS،
+217source/dependency hashes ثابتة وصفرPageErrors/CMSWrites؛ port4190مغلق.
+التنفيذ الافتراضي القديم وبيانات Fixture السبعة باقية؛ لا Runner/Owner موازٍ.
+CI يدعو Guard نفسه دون تغيير workflow؛ لا Hosted Save/Auth/Revision/Permissions
+أو CI/Release claim. تحفظ تقارير المحاولات Pre-TS وCRLF qualifier والقيد التصويري
+دون تغيير Product لأجل الدليل.
+[Search Admin report and direct review links](../.tmp-qa/unified-product-admin-batch-01-02/search-admin-editor/report.md)
+يفصل Component/Capability/Presentation/Behavior proof عن Owner Approval.
+لا قرار Product أو فجوة Search مثبتة متبقية ضمن النطاق؛ Owner Visual Review
+Pending، والتعديلات السابقة والحماية محفوظة. لا Commit/Push/PR/Merge/Deployment/
+Migration/Production Mutation ولا انتقال لموديول آخر؛ globalClosed=false.
+
+**Search Final Adoption / UX Simplification / Panel Presentation — 6–7 November 2026 / Local Owner Review:**
+هذه استكمالات Search المصرح بها على codex/unified-product-admin-batch-01-02؛
+HEAD171b6b8583282a9f09bfef616e48cb607c718638 محفوظ. لا انتقال لموديول آخر.
+لم تُنفذ تصحيحات Media Center العامة؛ أثر Header المشترك على Admin موثق أدناه.
+
+Previous→Current: Scope dropdown والمجموعتان داخل سطح واحد أصبحا قسمين فعليين
+متتاليين بعرض كامل: أنواع المحتوى المشمولة في البحث ثم الفلاتر المتاحة للزائر.
+SearchPlatformModuleEditor يتبنى AdminCard وAdminModuleSectionHeader وAdminFormGrid
+وAdminCheckbox وAdminActionButton القائمين. ContentModuleEditClient يختار neutral
+الدلالي؛ Metadata تزيل heading الداخلي المكرر فقط، مع بقاء اسم التبويب وأربعة
+تبويبات mounted. أول وآخر Card ملاصقان لحدي neutral Section؛ Feedback context
+الخارجي القائم16px ليس بقايا للعنوان المحذوف. لا Wrapper/CSS/Presentation جديد.
+
+جميع182–188 تمر عبر المحرر والعقد نفسيهما. CONTENT_TYPES الستة هي المصدر؛
+all6→hidden search_scope=all، subset→selected، empty→selected مع Validation
+الحالية التي ترفض الفراغ. SelectAll/ClearAll لا يعطلان الاختيارات، والفلاتر3
+مستقلة. بقيت25native config names وLabels والنصوص وVisibility/Bold/Alignment؛
+لا ConfigSchema/Parser/Action/Read/QueryEngine/Database/Permission أو Save contract
+تغير. لم يُنفذ Submit إلى CMS؛ السجل الحالي للسبعة قُرئ فقط.
+
+Header clarification: التحقيق السابق أثبت صحة frame/SVG/insets/gap الداخلية،
+ولم يقارن clearance الخارجية بمرجع Topic1521 الحالي. التكليف الحالي أثبت
+items-start عند editorIdentity مقابل center للمرجع. تغير Token واحد إلى
+items-center عند المالك القائم؛ جميع9ModuleEditorHeader families تتبناه دون
+Overrides. frame56/SVG32/insets12/gap16 وRootPadding/Actions/ReturnLinks محفوظة.
+Content183 external top12.8→20.8Desktop و12.8→41.05Mobile؛ Topic default بقي
+35.25Desktop/30.55Mobile. الارتفاعات تختلف مع النص ولف Actions؛ لا تثبيت أرقام
+المرجع ولا ادعاء Glyph-size defect أو ink measurement. Actual Search14 +Topic2
+D/M/RTL، وfixture لجميع9families؛ بقية8families لها روابط فعلية سابقة للمراجعة
+موسومة NotLiveThisTurn، لا ادعاء فحص حي بعد التغيير.
+
+ExistingContract/ActualAdoption/TerminologyOnly: Premium Panel Composition اسم
+وصفي لتركيب موجود، وComplete Form Visual Adoption عبارة وصفية لمعيار موثق
+بالفعل في AI_WORKING_RULES10.1.4 وADMIN_UI_RULES11.b وForm Manifest وRegistry
+acceptance1449–1465: Page→Section→Header→Fields→Actions→SaveBar مع Required/N/A
+وفصل Source/Behavior/OwnerApproval. ليست API أو Component أو Variant جديدًا.
+AdminCard.presentation compatibility، SectionHeader.sectionHeaderPresentation
+وSection.surface هي APIs الأصلية المختلفة؛ لا Prop موحد مفروض. AdminFormRuntime
+مالك Save/Dirty/Pending/Feedback، وSearch Builder يملك Validation. التبني الفعلي
+يتجاوز Panel Presentation: Header/Identity/Tabs/Fields/Checkbox/Grid/Actions/Runtime
+موجودة. جرد13عنصرًا:12منطبقًا وواحدTopic-domain N/A؛ ليس CapabilitySet منسوخًا.
+لا MissingAdoption إضافية ثبتت في النطاق المفحوص؛ OwnerApproval تبقى Pending.
+Topic image/rich-text/SEO/DomainGrid وClose ليست متطلبات Search save-only.
+
+Actual Admin14records تؤكد2panels/9enabled checkboxes/hiddenScope واحد/no visible
+Scope/3→1columns/20pxstack/nooverflow. Card12px/Header margins-12/-12/+12/-12/
+padding12/24/12/12/frame40/SVG20 تطابق Topic. Field variants40/20 و24/16 أصلية.
+الحفظ والفشل معزولان؛ لا HostedCMS/Auth/RLS/Revision/OwnerApproval أو Release
+claim. Protected originals359 وجميع تغييرات الدخول محفوظة؛ Registry prefix
+محفوظ؛ فحوص البصمات النهائية وروابط المراجعة الكاملة موثقة في التقرير.
+[Integrated report, source lines, native APIs, tests and all review links](../.tmp-qa/unified-product-admin-batch-01-02/search-final-adoption-ux-panel/report.md)
+
+**Shared Admin Header Fields Layout — 7 November 2026 / Local Implementation and Owner Review:**
+قرار Owner الحالي يعتمد توزيع حقول الهوية/الإعدادات الأساسية العلوية فقط؛
+ليس إعادة تصميم بقية الفورم أو Public Search Select. المرجع البصري المرفق
+Venesia CMS Arabic Header Field Guide.png عند C:\Users\Ahmed\Downloads\؛
+SHA256=1a1e67fe50408c7e4b7589fe69ca2a11aa992160a0b51331a81378f7d1a98e75.
+قُرئ المرجع الفعلي بعد إتاحته؛أكد A/B و16px وRTL وبقاء الفراغ،دون توسيع
+النطاق أو تغيير Premium Card/Header/Fields. المرجع A: اسم360px
+ونشر160px؛ B: اسم360px واختيار أصلي منطبق180px ونشر160px؛ المسافة16px.
+RTL يبدأ من اليمين المنطقي وتبقى المساحة المتبقية دون تمدد أو أعمدة1fr.
+على الحاوية الضيقة تتكدس الحقول بالترتيب نفسه، بعرض لا يتجاوز مقاسها المستهدف
+ولا مساحة الحاوية، دون فرض360px أو قص. ارتفاعات التحكم وLabels وحالاتها محفوظة.
+
+**Previous → Current / Canonical Owners:**
+ModuleEditorIdentitySection كان يستخدم ModuleEditorFieldGrid القائم بتقسيم12
+وspans6/4، فينتج مسارين أو ثلاثة متساوية تملأ العرض. مالك الهندسة الحالي
+AdminFormGrid يضيف منفذ columnWidths محدودًا دون Presentation Variant جديدة؛
+توكن ADMIN_FORM_IDENTITY_COLUMN_WIDTHS عند admin-ui-styles يحمل nameStatus
+وnameSelectionStatus. يمرر ModuleEditorFieldGrid الاختيار، ويتبنى مالك الهوية
+التوزيع للحالة الفعلية؛ Category/Series Edit يستهلكان التوكن الثلاثي نفسه.
+التوقع السابق المستبدل هو تساوي وتمدد مسارات الهوية المنطبقة فقط؛ Grid العام دون المنفذ
+يحافظ على Defaults وDOM والعروض plain/control-cards/aligned-fields/
+equal-height-columns وcolumnRatio القائمة. reset spans خاص بالمنفذ المحدود.
+المنفذ يستخدم الحاوية الحالية وعتبة48rem للصف الثابت ثم stack؛ ليس Layout
+Engine أو Component أو Runtime أو Capability أو مصدر حقيقة جديدًا.
+
+**Independent applicability inventory / Required adoption:**
+الجرد من مسارات Admin وملاك حقول name/title/status/visibility وForm Manifest،
+وليس من prop التبنّي أو import المالك وحده:11 مستهلك مصدر،11 Manifest IDs،
+و12 فرع تركيب =8A و4B؛ ليست هذه أعداد سجلات CMS أو محاور Capability Set.
+
+| Source consumer / current manifest | Required layout / scope | Direct and indirect route coverage |
+| --- | --- | --- |
+| ContentModuleEditClient / block-template-content-editor | A | /admin/pages-blocks/blocks/content/[id]؛16 مفاتيح محرر صريحة وgeneric من module-edit-registry؛ Search182–188 والمحتوى العام والمتخصص وProjects Hub Hero تتبع المالك نفسه |
+| CtaModuleEditClient / block-template-cta-editor | A | /admin/pages-blocks/blocks/cta/[id] |
+| CardsModuleEditClient / block-template-cards-editor | A | /admin/pages-blocks/blocks/cards/[id] |
+| BreadcrumbModuleEditClient / block-template-breadcrumb-editor | A | /admin/pages-blocks/blocks/breadcrumb/[id] |
+| FeedModuleEditClient / block-template-feed-editor | A | /admin/pages-blocks/blocks/feed/[id]؛الفروع الوظيفية القائـمة |
+| FeaturedModuleEditClient / block-template-featured-editor | A | /admin/pages-blocks/blocks/featured/[id]؛أنماط العرض الحالية |
+| MediaSidebarModuleEditClient / block-template-media-sidebar-editor | A | /admin/pages-blocks/blocks/media-sidebar/[id]؛sections/latest/popular؛تغيير هوية Admin المشتركة فقط، دون إصلاح Media Public المؤجل |
+| HeroEditClient / block-template-hero-editor | B | /admin/pages-blocks/blocks/hero/[id]؛variant الأصلي وخيارات Hero Template الثلاثة الحالية دون تغييرها |
+| MediaHubModuleEditClient / block-template-media-hub-editor | A عند Listing؛B عند section_key الأصلي | /admin/pages-blocks/blocks/media-hub/[id]؛لا حجز عمود اختيار فارغ في Listing |
+| CategoryForm / topic-category-create-edit | B في Edit فقط: name/parent_id/is_published | /admin/content/categories/[id]؛Category1 رابط فعلي موثق سابقًا؛Parent اختياري كما كان |
+| SeriesForm / topic-series-create-edit | B في Edit فقط: name/category_id/is_published | /admin/content/series/[id]؛Series187 رابط فعلي موثق سابقًا؛Category مطلوب كما كان |
+
+Required: المقاسات والمحاذاة والمسافة والتجاوب ونفس الترتيب وNative Fields/
+Labels/Required/Focus/Keyboard/Pending/Validation وSwitch/Listbox والحفظ الأصلي.
+Optional: وجود Select يحدده عقد المستهلك الحالي، لا حجم فراغ الصف. لا Control
+يضاف لإكمال صورة المرجع. Component/Capability/Visual/Behavior/Owner Approval
+محاور مستقلة؛11 مستهلكًا في المصدر لا تمنح11 اعتمادًا بصريًا تلقائيًا.
+
+**Legitimate different compositions / retained Defaults:**
+Taxonomy Create يضم Slug رابعًا بعقده وترتيبه الحالي؛ Hero Create يضم name/
+slug/description/variant/status بخمس وظائف؛ لا مقاس رابع/خامس معتمد ولا تصريح
+لإعادة تجميعهما. BlockModuleManager وContent Create يحتفظان بالحقول المتخصصة
+والنشر المخفي unpublished؛ لا Switch مصطنع. هذه فروع مستقلة في Manifest
+block-template-create-modals، وليست Legacy identity rendering للوظيفة نفسها.
+Topics/Media عنوان+Slug ومحتوى وتصنيف ونشر بتبويب مستقل؛ Project أسماء ثنائية
+وcode/Slug ومراجعة نشر؛Location أسماء وعلاقة وترتيب؛Tracking أسماء/وصف/تواريخ/
+حالة أو عنوان+DatePicker+نشر. Pages/Layout/Regions وMenus Name/Slug/Location/
+Active،وMenuItem Link/order/style/Visibility ليست مجموعة هوية A/B أعلى الفورم.
+Auth/Users/Security وSettings/SEO/Integrations/Footer/Media commands وظائف
+بيانات/صلاحيات/إعدادات مختلفة؛لا تُنقل حقول المرجع إليها. هذه أسباب وظيفية
+محددة، لا إعفاء مستمد من اسم Runtime أو optional prop. لم يثبت مسار محلي موازٍ
+آخر لنفس مجموعة الهوية؛الحالات غير المرصودة تبقى Pending ولا تصبح Adopted.
+
+**Exact existing manual review routes / current post-layout review pending:**
+المسارات التالية سجلات فعلية محفوظة من أدلة Search/Header وTaxonomy السابقة،
+ومربوطة بمسارات المصدر الحالية؛وجود الرابط ليس مشاهدة حية بعد تغيير العرض.
+كلها تتطلب Admin login، وتُراجع Desktop/Mobile/RTL والمقاسات والتفاعل:
+[Hero4](http://127.0.0.1:3000/admin/pages-blocks/blocks/hero/4?returnPageId=4)،
+[Content183](http://127.0.0.1:3000/admin/pages-blocks/blocks/content/183)،
+[CTA3](http://127.0.0.1:3000/admin/pages-blocks/blocks/cta/3)،
+[Cards1](http://127.0.0.1:3000/admin/pages-blocks/blocks/cards/1)،
+[Breadcrumb1](http://127.0.0.1:3000/admin/pages-blocks/blocks/breadcrumb/1)،
+[Feed2](http://127.0.0.1:3000/admin/pages-blocks/blocks/feed/2)،
+[Featured7](http://127.0.0.1:3000/admin/pages-blocks/blocks/featured/7)،
+[MediaHub2](http://127.0.0.1:3000/admin/pages-blocks/blocks/media-hub/2)،
+[MediaSidebar1](http://127.0.0.1:3000/admin/pages-blocks/blocks/media-sidebar/1)،
+[Category1](http://127.0.0.1:3000/admin/content/categories/1)،
+[Series187](http://127.0.0.1:3000/admin/content/series/187).
+Search182–188 جميعها عند مسار Content نفسه؛لا يصير نجاح183 اعتمادًا للبقية.
+Categories/Series لهما صفحات Edit فعلية؛إجراء Edit الحالي بالقائمة ينتقل إلى
+/admin/content/categories/{id} و/admin/content/series/{id} مع return_to،
+ثم يركب CategoryForm/SeriesForm mode=edit. ليستا Modal أو صفحاتTopics.
+**Preserved contracts / verification and approval:**
+لا تغيير Form lifecycle أو Save Owner أو Dirty/Pending/Feedback/Validation،
+ولا native name/value/default/order أو نشر/صلاحيات/Domain/Database/Storage.
+ModuleEditorStatusSwitch وAdminFormSwitch وAdminFormListboxSelect تبقى الملاك؛
+Search config/Hidden scope وكل إعداداته وHero variants/values باقية. Public
+Select Design Decision وMedia Center Public RCA خارج تصريح هذه الجولة.
+تحدّث presentationContract الحالي للتسع وTaxonomy Edit وشروط Create؛لا نسخ
+Current Shared Capability Set ولا IDs/Manifest/Registry جديدة.
+
+Applicability قبل التنفيذ وSource Proof بعده PASS للمستهلكين11 وفق Current
+Shared Capability Set الديناميكية؛adoption-summary.json يربطها ببصمة المانيفست
+الحالية دون نسخ محاور. Syntax للمصادر11 PASS وفق syntax.json. حد التنفيذ مثبت
+بـlayout-owner-boundary.json: من15 دالة في ملف Runtime تغير AdminFormGrid فقط،
+والدوال14 الأخرى مطابقة؛لا Runtime lifecycle أو Panel owner change.
+محاولة ESLint الأولى رفضت12 مخالفة react/no-children-prop في بناء SSR الجديد
+داخل الحارس القائم فقط؛هذا خطأ تركيب Fixture/Guard،وتصحيحه يمرر children
+كوسائط createElement الأصلية،دون تعطيل القاعدة أو تعديل Product لإرضاء الفحص.
+إعادة ESLint للحارسين بعد التصحيح PASS؛بقية المصادر الأصلية كانت نظيفة
+ولم يغيّر التصحيح Product. تبقى محاولة الفشل محفوظة؛تسجل نتائج التأهيل
+اللاحقة أدناه مع بقاء Owner Approval مستقلة.
+محاولة TypeScript الأولى رفضت4 أخطاء في SSR/inventory الجديد داخل الحارسين
+فقط:typing لوسائط GridItem/children وnarrowing لـregistryModuleKind. لا خطأ
+Product مثبت في هذه المحاولة؛typecheck.log الخام محفوظ. التصحيح في Typed
+Fixture/Guard الحالي،دون تغيير Assertion أو تحويل الفشل إلى PASS. إعادة
+TypeScript بعد التصحيح ثم آخر Guard adaptation PASS؛النتيجة الحالية
+typecheck-after-guard-adaptation.log exit0. Syntax11 مؤهلة؛ESLint الأول
+يثبت9 مصادر نظيفة،والحارسان المعدلان أعيدا بعد التصحيح PASS.
+PageBlock الحالية page-block-controls-attempt02.log PASS5 فحوص Source/SSR:
+Actual A/B widths وGrid defaults/ratio/native payload و6negative mutations.
+field-row-composition القائم PASS4 وفق form-field-rows.log؛لا Full QA جديدة.
+تصحيح الحارس الأول ربط AST بمتغير grid الفعلي والـconditional wrapper بدل
+افتراض JSX داخل return مباشرة،مع إبقاء فروع/defaults القديمة والسلبيات.
+تصحيح الحارس الثاني استبدل substring col-span-1 بعضوية Class Token كاملة؛
+المقارنة الجزئية كانت تقبل mutant col-span-12،والست سلبيات ترفض الآن. لم يتغير
+Product أثناء هذه التصحيحات؛المحاولتان الفاشلتان محفوظتان دون relabel.
+Specialized الحالي specialized-header-attempt02.log PASS8 Source/SSR؛يطابق
+العائلات9 وTaxonomy Edit2 وDefaults/Native والسلبيات القائمة دون Full Form claim.
+Taxonomy Browser profile القائم taxonomy-current-after PASS:مستهلكو Category/
+Series Create/Edit الأربعة×5RTLwidths،و8Desktop/Mobile lifecycle journeys،
+وEdit2 داخل Desktop container ضيق؛errors=[] وhostedDatabaseWrites=0
+وproductionMutations=0. الدليل يثبت Actual Components داخل النقل المعزول،
+ولا يثبت Save/Auth/RLS/Revision مستضافًا أو زيارة مسارات Admin الحقيقية الحالية.
+يحمل [Taxonomy current receipt](../.tmp-qa/admin-form-layout-taxonomy-current-7CJlVG/receipt.json)
+31source hashes؛مراجعة صور CategoryEdit Desktop وSeriesEdit Mobile تؤكد المقاسات
+وPremium الحالي،ولا تمنح Owner Approval. يُحتفظ بهذا النجاح عند ثبات مدخلاته
+ولا يُعاد بسبب تغيير Fixture آخر خارجها.
+
+محاولة Browser للعائلات الأولى توقفت قبل المتصفح بسبب fixture default key
+news غير المطابق للعقد القائم. محاولة Search الأولى فشلت في Helper جديد
+يعتمد data-module-editor-identity لا يصل إلى DOM عبر Section props؛المصدر
+المنتجي بقي كما هو. التصحيح محدود بـqa-home-story-presentation القائم:مفاتيح
+السجلات canonical وNormalizers الأصلية،ومرساة native name→Grid الفعلية،
+دون Marker/Product patch أو Runner/CLI/CI path جديدة. المحاولتان محفوظتان
+ومجمد Attempt01 موجود؛لا إعادة نسبتهما إلى PASS.
+
+Family attempt02 exit0 PASS:9 عائلات Actual Components و10فروع تركيب،
+و11سجل Fixture صناعيًا تشمل نمطي Featured،و33مشاهدة RTL عند Desktop1440
+وMobile390 وحاوية ضيقة داخل Desktop1440 بعرضGrid فعلي614px. تثبت المقاسات A/B و16px والبداية المنطقية
+والفراغ المحفوظ،والـstack/width cap وعدم Overflow وترتيب native keyboard/
+values. [Family current Browser receipt](../.tmp-qa/unified-product-admin-batch-01-02/header-fields-layout/families-attempt02/module-identity-browser.json)
+يربط مدخلات العائلات الحالية ويثبتerrors=[] وhostedDatabaseWrites=0 وproductionMutations=0؛
+لا يُستبدل Save owner للعائلات المضافة ولا يدعي لها Hosted Save proof.
+
+Search attempt02 exit0 PASS:7سجلات Fixture182–188×4تبويبات×2RTLwidths=56Panels،
+و21مشاهدة Identity،و14حالة اختيار all/subset/empty،و4legacy cases و25native
+config names. Actual ContentModuleEditClient/AdminFormRuntime وBuilder الحالي
+يثبتون Pending/Failure/RetainedDraft/Retry بحالتين وmemory save→redirect→read→
+remount،وصفرCMSwrites أوPageErrors. [Search current Browser receipt](../.tmp-qa/unified-product-admin-batch-01-02/header-fields-layout/search-attempt02/search-admin-editor-browser.json)
+يحمل217source/dependency hashes؛الـtransport والـreadback معزولان في الذاكرة،
+وليسا حفظًا مستضافًا أو Auth/RLS/Revision proof. لم يتغير Public Search Select.
+static-final.json يثبت Syntax11 وESLint11 PASS المؤهلة؛تصحيحMJS الأخير أعيد
+له node --check وESLint،والمدخلاتTyped9 وTS inputs ثابتة منذ آخرTypeScriptPASS.
+
+**Current scoped adoption and proof:**
+Component/Source Adoption:جميع11مستهلك مصدر/12فرعًا يستهلكون المالك والتوكن
+المشتركين،وفق Applicability/Source Proof والحراس الحالية؛Capability adoption
+وملاكSwitch/Select/Save/Dirty/Pending والحقول محفوظة ولا محاور جديدة.
+Visual Presentation:Actual-component isolated Browser يغطي9عائلات/10فروع
+وTaxonomy Edit2؛Create4/5 والمسارات المختلفة تحتفظ بتركيبها وDefaults.
+مراجعة صور ContentA Desktop وHeroB Desktop/Mobile وTaxonomy Desktop/Mobile
+تطابق المرجع الفعلي وتحفظ Premium؛لا يتحول ذلك إلى Owner Approval.
+Behavior:الـnative values وSwitch/Select/Focus/Keyboard ثابتة؛Search roundtrip
+وTaxonomy lifecycle proofs معزولة ومحددة أعلاه. بقية saves لا يُدعى اختبارها.
+Actual authenticated live Admin/CMS بعد التغيير لم يُشاهد؛روابط المراجعة
+الفعلية أعلاه تبقى مطلوبة من Owner،والاعتماد الوظيفي/البصري Pending.
+[Final current-source Browser audit](../.tmp-qa/unified-product-admin-batch-01-02/header-fields-layout/final-browser-summary.json)
+يطابق11عائلة/12فرعًا منطبقًا ويؤهل بصمات العائلات241 وSearch217 وTaxonomy31
+بانحراف0 لكل مجموعة. Family241 جرد compiled/owner وليس جردVerifier كاملًا؛
+بصمة qa-home MJS النهائية مربوطة بالـpre-run freeze وSyntax/ESLint وSearch
+attempt02 القائم،دون استنتاج غياب الأثر من Import Graph فقط.
+
+الإجمالي66مشاهدة Layout منطبقة=33Family+21Search+12Taxonomy Edit،
+مع10مشاهداتTaxonomy Create default مستقلة. توجد18حاوية ضيقة Module/Search
+و2Taxonomy داخلViewport1440،وعرضGrid الفعلي614px؛أقصى خطأ عرض الحقل والتحكم
+0px،وOverflow0. بقيت ارتفاعاتModule44/46px وTaxonomy44px،والترتيب وFocus
+ثابتين دون Layout Shift أثناء التفاعل.54Keyboard/native FormData roundtrips
+لـModule/Search و2Taxonomy narrow،و8Taxonomy lifecycle journeys؛هذه العدادات
+تتداخل مع66مشاهدة و56SearchPanels ولا تُجمع كرحلات فريدة.
+
+**Final preservation / cleanup:**
+[Pre-delivery preservation receipt](../.tmp-qa/unified-product-admin-batch-01-02/header-fields-layout/preservation-current.json)
+PASS:مقارنة1676ملفًا متتبعًا؛1663مطابقة و13فقط داخل النطاق المقصود،دون
+unexpected paths. الملفات359 غير المتتبعة/المحمية وبصماتها وقائمتها محفوظة
+بانحراف0؛Registry prefix الأصلي1005414bytes مطابق. HEAD171b6b8583282a9f09bfef616e48cb607c718638
+وفرع codex/unified-product-admin-batch-01-02 محفوظان،والـIndex فارغ؛الإجمالي
+الحالي57ملفًا متتبعًا معدّلًا مقابل53عند الدخول،وليس13بديلًا لتلك الأعمال.
+تغييراتRegistry الختامية تظل داخل أحدالـ13 ويعيدRoot فحصها بعد التوثيق.
+Root resource check يثبت إغلاق4190/4191 وصفرQA Node processes،مع بقاء خادم
+127.0.0.1:3000 الأصليPID95972. لا حذف للمصادر أو الأدلة أو الملفات المحمية.
+لا Full Gate أو Release/CI/Production closure claim.
+الفحص الأوسع verify:admin-form-system لم ينجح:form-system.log يحتفظ بفشل
+direct Block Editor action feedback عند Content. المقارنة بنفس Predicate
+وsourceOverrides قبل/بعد لكل العائلات التسع تعطي النتيجة نفسها؛المصدر المباشر
+هو AdminNotice لحالة Search empty-selection القائمة قبل هذه المهمة،مع ثبات
+debt/scopes/capability prefix. تحفظ form-baseline-comparison.json الإثبات؛لا
+يُصنف هذا نجاحًا أو Regression جديدًا سببه العرض،ولا يُحسم إصلاح Notice أو
+توسيع Allowlist بتغيير CSS. تبقى الملاحظة الأوسع مفتوحة دون تعديل Product أو
+Form guard أو إخفاء الفشل. لا Full Form Gate أو Whole Form Approval claim؛
+إثبات المهمة المحدود يراجع field-row-composition والـGrid defaults/ratio
+والهوية الحالية ضمن الفحوص القائمة.
+[Current scoped evidence and preservation baseline](../.tmp-qa/unified-product-admin-batch-01-02/header-fields-layout/)
+يحتفظ بالجرد والتصنيف وأثر الملاك ونتائج التحقق المنفصلة وبصمات الدخول.
+Owner Functional/Visual Review Pending؛globalClosed=false. لاCommit/Push/PR/
+Ready/Merge/Deployment/Migration/Auth/Permission/Database change؛التوقف
+عند Local Owner Visual Review دون الانتقال لمجموعة أخرى.
+
+**General Form Guard — Inline Field Validation Resolution — 7 November 2026 / Verified Guard Correction and Technical Review:**
+قرار Owner الحالي يعتمد Shared Admin Header Fields Layout السابق في نطاقه
+المحدود:11 Source Consumers/12 Branches، A 360/160 و B 360/180/160 و gap 16 و RTL،
+مع حفظ Premium و Create و Save. حالته الآن Owner Visual Approval=Approved
+لهذا التوزيع فقط؛ Layout FROZEN، ولا يعاد تصميمه أو تنفيذه أو تكرار 66 مشاهدة
+دون أثر مثبت. حالات Pending في إدخال المهمة السابقة تبقى تاريخًا لحالتها
+عند التسليم، ولا تُمحى أو تُنقل إلى Whole Form أو Public Select Approval.
+approved-layout-freeze.json يربط 8 ملفات Product بالاعتماد الحالي وبصماتها.
+
+**Reality → Contract → Confirmed Root Cause:**
+verify:admin-form-system يفشل عند direct_notice_debt_mismatch للمستهلك
+block-template-content-editor. المقارنة السابقة أثبتت وجود النتيجة قبل/بعد
+مهمة Layout؛ هذا وحده لا يحسم صحة Product أو Guard، لذلك روجع العقد الحالي.
+Constitution 7.5 يملك Field Error Mapping/Focus عند Form Runtime، و 7.6 يقرر
+بقاء Field Validation عند الحقل عندما يؤدي Global Feedback إلى تكرار.
+التنفيذ الحالي AdminFormRuntime.formFeedback يرد null عند error+fieldErrors؛
+العقدان يميزان invariant الحقل عن نتيجة Action، ولا يفرضان Global Feedback
+لكل رسالة خطر. AdminNotice هو Shared Presentation وليس Runtime بمجرد اسمه.
+
+SearchPlatformModuleEditor يشتق hasContentTypes من طول selectedContentTypes،
+ويعرض رسالة ثابتة غير قابلة للإغلاق عند الفراغ فقط داخل مجموعة content_types.
+fieldset aria-invalid و aria-describedby يرتبطان بالـ error id نفسه؛ Checkboxes
+والتحديد/الإلغاء يملكون قيمة الحقل الحالية. فرع AdminNotice dismissible=false
+يعرض div role=alert دون نشر قناة أو حالة Feedback. لا تعتمد الرسالة على saved
+أو Action Result أو Runtime action state؛ Search Builder نفسه يرفض selected+empty.
+verify-public-content-search القائم يشترط هذه الرسالة والربط ويمنع حذفها؛
+لم يثبت عيب Product أو ضرورة نقل invariant إلى Save/Feedback lifecycle.
+
+Root Cause المثبت:hasDirectActionNotice في الحارس العام كان يساوي أي AdminNotice
+خارج الاستثناء المعلوماتي السابق مع Action Feedback، دون إثبات مصدر الرسالة
+أو ملكيتها. بذلك يصنف Field Validation المحمية في Search كدين Feedback.
+هذا Guard classification false positive مقابل العقد القائم، لا سياسة جديدة
+ولا سبب لتغيير Search. AdminFormError الحالي مرتبط بحالة Action error؛ استبداله
+آليًا يغيّر ظهور التحقق قبل Submit. و AdminFormField.error يملك Label Wrapper؛
+لا يغير تركيب fieldset المعتمد لمجرد إسكات الحارس.
+
+**Canonical Owner / Bounded Correction:**
+المالك المتأثر scripts/verify-admin-form-system.mts ودالة التصنيف القائمة.
+التصحيح يثبت دلاليًا ورسميًا فقط الرسالة المحلية المشتقة من قيمة native group
+والمرتبطة بها؛ Action-derived condition/message ونتائج Save أو الرسائل غير
+المثبتة تبقى ضمن حماية Direct Action Notice/Debt. تبقى السلبيات التي تمنع
+إخفاء Action feedback، وتضاف حالات عكسية لمصدر الحالة/الرسالة والـ ARIA/error
+association والموضع وأفعال dismissal/lifecycle. لا Allowlist لاسم Search أو مساره،
+ولا إضافة إلى informational scopes أو تغيير Feedback Policy/Debt/Capability Set.
+التنفيذ Guard-only؛ لا Product/CSS/Layout/Runtime/Save/Dirty/Pending/Validation/
+Focus/Revision/Auth/Database/Migration change. أي تصحيح يتطلب سياسة جديدة
+أو قرار Product/Architecture خارج العقد الحالي يتوقف لقرار Owner، ولا يمنح PASS شكليًا.
+
+**Verification / Evidence / Current Gate:**
+[Current qualified QA results](../.tmp-qa/unified-product-admin-batch-01-02/form-guard-validation-resolution/qa-results.json)
+PASS على Guard SHA 79fe96f7c4a40ce06779c60bb3abeb780a701a72c6d4137f46a000c4439cd4e6:
+syntax-attempt02 PASS و eslint-attempt02 exit 0 و typecheck-attempt02.log
+exit 0. الحارس العام كاملًا general-form-guard-attempt02 exit 0:
+verify:admin-form-system passed (246 assertions)، ومنها Assertion الدين الأصلي
+الذي كان يفشل. التحقق الدلالي يشمل 55 حالة سلبية لمصدر Action/الربط/الملكية/
+Shadowing/الـ ARIA/الظهور القابل للوصول/Lifecycle، و 3 حالات موجبة للمصدر الفعلي
+وإعادة تسمية الرموز و Import aliases، وحالتي SSR من Search الفعلي:اختيار فارغ
+يعرض Alert مرتبطًا بالمجموعة فورًا دون Form Runtime أو Failed Save، واختيار صحيح
+لا يعرضه. هذه عدادات داخل الدليل وليست 246 + 55 Assertion إضافية.
+
+CoreSearch-attempt01 exit 0 بثماني رسائل PASS و 76 source negatives و 111 Actual
+Action→JSON→Read roundtrips معزولة؛ Script ومصادر Search ثابتة بعد الفحص،
+فبقي الدليل صالحًا دون إعادة غير متأثرة. لم يتغير Message أو Field/Error/
+Save/Focus أو Policy/Product. [Independent before/after classification proof](../.tmp-qa/unified-product-admin-batch-01-02/form-guard-validation-resolution/root-cause-before-after.json)
+يثبت على Search نفسه byte-identical أن Predicate القديم=true والجديد=false،
+وأن informational scopes الأصلية باقية. جميع Assertion tail القديمة مطابقة
+بايتًا؛ Prefix كله ليس مطابقًا لأن SSR أضاف Import حقيقيًا وحيدًا لـ React useState.
+
+**Preserved attempts / focused fixture correction:**
+فشل GeneralForm التاريخي محفوظ في ../header-fields-layout/form-system.log
+بمدخلاته القديمة ولا يعاد تسميته PASS؛ التصحيح الحالي عند Guard عالج سببه.
+general-form-guard-attempt01 فشل لاحقًا في SSR Fixture بعدما مرت 55 سلبية:
+تحميل UI barrel سحب AdminLinkField ثم server-only غير المتاح في Node. تصحيح
+Fixture حمّل Canonical render owners مباشرة وجمع Bindings الاختبار عند
+المستهلك الفعلي، دون تغيير Dependency أو Product أو Rendered Control؛ attempt02
+كاملًا PASS. Audit-attempt01 رفض افتراضًا وثائقيًا بأن Prefix كله ثابت؛ الإثبات
+النهائي يسجل فرق  useState Import فقط ويحافظ على Assertion tail، ولا يخفي الفشل.
+لا Rule disable أو Assertion weakening أو إضافة Allowlist أو تغيير informational
+scope/Debt/CurrentSharedCapabilitySet، ولا Runner/CLI/CI path جديدة.
+
+**Approved Layout preservation / scope:**
+Layout السابق Owner Approved/FROZEN 11 Source Consumers/12 Branches؛ لا حاجة
+لاعتماد بصري جديد له. Product 1010 والملفات 8 المعتمدة دون تغيير وفق Snapshot
+والتحقق النهائي المرتبط أدناه؛ لا تغيير Layout/Controls/Save أو CSS. دليل 66 مشاهدة
+Layout يحتفظ به ضمن حدود اعتماده، ولا ينسب إلى تشغيل Browser جديد. حارس General
+المعدل موجود ضمن بعض مدخلات Taxonomy 31 التاريخية؛ لذلك لا يُدّعى أن مجموعة بصماتها
+القديمة كلها ما زالت 0 drift. إعادة استعمال الاعتماد تستند إلى ثبات Product وعقد
+الهندسة، والتصحيح الحالي فحص تقني جديد لدلالة Guard؛ لا إعادة 66 أو Full Quality Gate.
+[Fresh Layout evidence reuse audit](../.tmp-qa/unified-product-admin-batch-01-02/form-guard-validation-resolution/layout-evidence-reuse.json)
+PASS:العائلات 241 و Search 217 بانحراف 0؛ Taxonomy 31 تغير فيها Guard الحالي فقط،
+وإعادة استعمال 66 مشاهدة مؤهلة وفق الأثر المحدد دون اعتماد بصري جديد.
+النتائج أعلاه General Form Guard leaf كاملة و CoreSearch، وليست npm composite
+بكل Publication/Postgres/Navigation dependencies أو CI/Release/GlobalClosure.
+
+[Focused guard-resolution evidence](../.tmp-qa/unified-product-admin-batch-01-02/form-guard-validation-resolution/)
+يحفظ Scope والأثر والمحاولات والبصمات؛ [Final preservation binding](../.tmp-qa/unified-product-admin-batch-01-02/form-guard-validation-resolution/final-preservation.json)
+يربط لقطة التسليم الفني قبل تسجيل الاعتماد بـ before.json و Registry prefix 1026408 bytes
+والـ 57 تعديلًا محليًا و 359 ملفًا محميًا عند الدخول. لا Commit/Push/PR/Merge/
+Deployment أو Migration/Auth/DB mutation أو تنظيف أو انتقال لمرحلة أخرى.
+مراجعة المالك **Approved** لتصحيح General Form Guard وأدلته ضمن هذا النطاق فقط.
+اعتماد توزيع الحقول السابق قائم وحالته **Approved / FROZEN**.
+No remaining focused failures؛ globalClosed=false، ولا Global/Release claim.
+
+**Topic Basic Guard — Grid field sizing compatibility — 7 November 2026:**
+اعتمد المالك صيانة التوقع الحرفي في `hasSelectFieldContainers` عند الحارس الحالي،
+بحيث يطابق موضع `fieldSizingClassName` بعد `fieldContainerClassName` في `AdminFormGrid`.
+تظل شروط تركيب الحقول والـGrid الافتراضي والحالات السلبية السابقة قائمة. يرفض الحارس
+حذف منفذ المقاسات أو نقله، ويتطلب أن تُغيّر كل حالة سلبية المصدر فعليًا. لا تغيير في
+Product أو Header Layout المعتمد والمجمّد. الصيانة ضمن نفس 31 مسارًا، مع تحقق المرشح
+المعزول قبل الحفظ المحلي وإبقاء نتائج المحاولات السابقة في نطاقها التاريخي.

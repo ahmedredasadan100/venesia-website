@@ -35,9 +35,9 @@ if (process.argv.includes('--premium-adoption-acceptance-offline') || process.ar
 }
 // Opt-in CUA entry point: the existing fixture serves real Admin consumers and
 // canonical save parsers without launching a second browser controller.
-if (process.argv.includes('--content-premium-serve-only') || process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-fixture') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--premium-completion-fixture')) {
+if (process.argv.includes('--content-premium-serve-only') || process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-fixture') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--premium-completion-fixture') || process.argv.includes('--admin-module-batch-controls-browser')) {
   await serveContentPremiumFixture();
-  if (process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-offline-only')) process.exit(0);
+  if (process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--admin-module-batch-controls-browser')) process.exit(0);
   await new Promise(() => {});
 }
 const root=process.cwd(),require=createRequire(import.meta.url),baseline=process.argv.includes('--baseline'),mediaOnly=process.argv.includes('--media-only'),textOnly=process.argv.includes('--text-only'),ctaOnly=process.argv.includes('--cta-only'),ctaFamilyOnly=process.argv.includes('--cta-family-only'),cardsFamilyOnly=process.argv.includes('--cards-family-only'),searchFamilyOnly=process.argv.includes('--search-family-only'),heroMediaActionsOnly=process.argv.includes('--hero-media-actions-only'),heroFamilyOnly=process.argv.includes('--hero-family-only')||heroMediaActionsOnly,feedFamilyOnly=process.argv.includes('--feed-family-only'),feedToggleOnly=process.argv.includes('--feed-toggle-refinement-only'),feedPremiumOnly=process.argv.includes('--feed-premium-settings-only')||feedToggleOnly,feedLayoutOnly=process.argv.includes('--feed-layout-only')||feedPremiumOnly,feedHeadBaseline=process.argv.includes('--feed-head-baseline'),pagesOnly=process.argv.includes('--pages-only'),aboutOnly=process.argv.includes('--about-only'),aboutRichOnly=process.argv.includes('--about-rich-only'),tabsOnly=process.argv.includes('--tabs-only'),gridOnly=process.argv.includes('--grid-only'),trustOnly=process.argv.includes('--trust-only'),contactOnly=process.argv.includes('--contact-only'),mediaHubOnly=process.argv.includes('--media-hub-only'),mediaSidebarOnly=process.argv.includes('--media-sidebar-only'),featuredCapacityOnly=process.argv.includes('--featured-capacity-only'),featuredOnly=process.argv.includes('--featured-only')||featuredCapacityOnly;
@@ -72,7 +72,8 @@ if(heroTargetBefore){assert.ok(heroTargetBaselineRoot);const original=await read
 if(heroFamilyOnly&&process.argv.includes('--hero-target-compatibility')){const providers=await heroResolverLoader.import('../src/lib/admin/links/providers/index.ts'),registry=await heroResolverLoader.import('../src/lib/admin/links/registry.ts');providers.ensureAdminLinkProvidersRegistered();registry.registerAdminLinkProvider({type:'pages',label:'صفحة اختبار',labelPlural:'صفحات الاختبار',search:async()=>{throw Error('Unexpected public picker search')},resolveMany:async ids=>{assert.deepEqual(ids,[901]);return new Map([[901,'/about']]);}});}
 const heroFixtureProject={slug:'fixture-project',englishName:'Fixture Project',arabicName:'مشروع الاختبار',shortDescription:'وصف المشروع من المالك الأصلي',location:{label:'القاهرة الجديدة'},heroImage:{src:'/one.svg',alt:'صورة المشروع'},heroBoxImage:{src:'/two.svg',alt:'معاينة المشروع'},brochureUrl:'/fixture.pdf'};
 
-const searchFixture={"records":[{"id":182,"name":"Search Platform — Results","slug":"search-platform","variant":"search-platform","status":"published","description":"Canonical full Search Platform results module for /search","style_preset":"premium-dark","config":{"scope":"all","title":"ابحث في محتوى فينيسيا","filters":["content-type"],"helpText":"ابحث بالعنوان أو الملخص أو الرابط.","defaultSort":"newest","description":"اكتشف المقالات والأخبار والبيانات الصحفية وتحديثات التنفيذ والمواد المرئية من مكان واحد.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["article","news","press","site_update","video","gallery"],"presentation":"full-grid"},"updated_at":"2026-08-31 23:56:46.19942+00"},{"id":183,"name":"Search — Topics","slug":"topics-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to articles","style_preset":"premium-dark","config":{"scope":"all","title":"ابحث في الموضوعات","filters":["content-type","category","series"],"helpText":"البحث في المقالات والعناوين والتصنيفات والسلاسل.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["article","news","press","site_update","video","gallery"],"presentation":"full-grid","interfaceDisplay":{"title":{"bold":true,"visible":true,"alignment":"right"},"helpText":{"bold":false,"visible":true,"alignment":"right"},"description":{"bold":false,"visible":true,"alignment":"right"},"emptyResults":{"title":"لا توجد نتائج مطابقة","description":"جرّب كلمة مختلفة أو خفّف الفلاتر الحالية."},"resultsTitle":{"bold":false,"visible":true,"alignment":"right"},"searchAction":{"visible":true}}},"updated_at":"2026-09-27 14:20:54.399753+00"},{"id":184,"name":"Search — Media News","slug":"media-news-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to news","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في الأخبار","filters":[],"helpText":"البحث داخل الأخبار المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف أخبار فينيسيا.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["news"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":185,"name":"Search — Media Press","slug":"media-press-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to press releases","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في البيانات الصحفية","filters":[],"helpText":"البحث داخل البيانات الصحفية المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف البيانات الصحفية.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["press"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":186,"name":"Search — Media Site Updates","slug":"media-site-updates-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to site updates","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في تحديثات المواقع","filters":[],"helpText":"البحث داخل تحديثات المواقع المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف تحديثات التنفيذ.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["site_update"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":187,"name":"Search — Media Videos","slug":"media-videos-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to videos","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في الفيديوهات","filters":[],"helpText":"البحث داخل الفيديوهات المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف الفيديوهات.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["video"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":188,"name":"Search — Media Gallery","slug":"media-gallery-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to galleries","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في معرض الصور","filters":[],"helpText":"البحث داخل معارض الصور المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف معارض الصور.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["gallery"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"}],"assignments":[{"id":200,"page_id":69,"template_id":182,"slot":"main","sort_order":10,"is_visible":true,"page_title":"البحث","page_slug":"search","page_path":"/search"},{"id":201,"page_id":4,"template_id":183,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"موضوعات تهمك","page_slug":"topics","page_path":"/topics"},{"id":202,"page_id":13,"template_id":184,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — الأخبار","page_slug":"media-center-news","page_path":"/media-center/news"},{"id":203,"page_id":16,"template_id":185,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — الصحافة","page_slug":"media-center-press","page_path":"/media-center/press"},{"id":204,"page_id":17,"template_id":186,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — تحديثات المواقع","page_slug":"media-center-site-updates","page_path":"/media-center/site-updates"},{"id":205,"page_id":14,"template_id":187,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — الفيديوهات","page_slug":"media-center-videos","page_path":"/media-center/videos"},{"id":206,"page_id":15,"template_id":188,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — معرض الصور","page_slug":"media-center-gallery","page_path":"/media-center/gallery"}],"pages":[{"id":13,"title":"المركز الإعلامي — الأخبار","slug":"media-center-news","path":"/media-center/news"},{"id":14,"title":"المركز الإعلامي — الفيديوهات","slug":"media-center-videos","path":"/media-center/videos"},{"id":15,"title":"المركز الإعلامي — معرض الصور","slug":"media-center-gallery","path":"/media-center/gallery"},{"id":16,"title":"المركز الإعلامي — الصحافة","slug":"media-center-press","path":"/media-center/press"},{"id":17,"title":"المركز الإعلامي — تحديثات المواقع","slug":"media-center-site-updates","path":"/media-center/site-updates"},{"id":24,"title":"تابع مشروعك","slug":"track-your-project","path":"/track-your-project"},{"id":1,"title":"الرئيسية","slug":"home","path":"/"},{"id":2,"title":"من نحن","slug":"about","path":"/about"},{"id":3,"title":"المركز الإعلامي","slug":"media-center","path":"/media-center"},{"id":4,"title":"موضوعات تهمك","slug":"topics","path":"/topics"},{"id":5,"title":"تواصل معنا","slug":"contact","path":"/contact"},{"id":36,"title":"المشروعات","slug":"projects","path":"/projects"},{"id":69,"title":"البحث","slug":"search","path":"/search"}]};
+function searchFamilyFixtureData(){return {"records":[{"id":182,"name":"Search Platform — Results","slug":"search-platform","variant":"search-platform","status":"published","description":"Canonical full Search Platform results module for /search","style_preset":"premium-dark","config":{"scope":"all","title":"ابحث في محتوى فينيسيا","filters":["content-type"],"helpText":"ابحث بالعنوان أو الملخص أو الرابط.","defaultSort":"newest","description":"اكتشف المقالات والأخبار والبيانات الصحفية وتحديثات التنفيذ والمواد المرئية من مكان واحد.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["article","news","press","site_update","video","gallery"],"presentation":"full-grid"},"updated_at":"2026-08-31 23:56:46.19942+00"},{"id":183,"name":"Search — Topics","slug":"topics-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to articles","style_preset":"premium-dark","config":{"scope":"all","title":"ابحث في الموضوعات","filters":["content-type","category","series"],"helpText":"البحث في المقالات والعناوين والتصنيفات والسلاسل.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["article","news","press","site_update","video","gallery"],"presentation":"full-grid","interfaceDisplay":{"title":{"bold":true,"visible":true,"alignment":"right"},"helpText":{"bold":false,"visible":true,"alignment":"right"},"description":{"bold":false,"visible":true,"alignment":"right"},"emptyResults":{"title":"لا توجد نتائج مطابقة","description":"جرّب كلمة مختلفة أو خفّف الفلاتر الحالية."},"resultsTitle":{"bold":false,"visible":true,"alignment":"right"},"searchAction":{"visible":true}}},"updated_at":"2026-09-27 14:20:54.399753+00"},{"id":184,"name":"Search — Media News","slug":"media-news-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to news","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في الأخبار","filters":[],"helpText":"البحث داخل الأخبار المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف أخبار فينيسيا.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["news"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":185,"name":"Search — Media Press","slug":"media-press-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to press releases","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في البيانات الصحفية","filters":[],"helpText":"البحث داخل البيانات الصحفية المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف البيانات الصحفية.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["press"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":186,"name":"Search — Media Site Updates","slug":"media-site-updates-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to site updates","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في تحديثات المواقع","filters":[],"helpText":"البحث داخل تحديثات المواقع المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف تحديثات التنفيذ.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["site_update"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":187,"name":"Search — Media Videos","slug":"media-videos-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to videos","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في الفيديوهات","filters":[],"helpText":"البحث داخل الفيديوهات المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف الفيديوهات.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["video"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"},{"id":188,"name":"Search — Media Gallery","slug":"media-gallery-search","variant":"search-platform","status":"published","description":"Compact Search Platform launcher scoped to galleries","style_preset":"premium-dark","config":{"scope":"selected","title":"ابحث في معرض الصور","filters":[],"helpText":"البحث داخل معارض الصور المنشورة.","defaultSort":"newest","description":"انتقل إلى صفحة البحث الموحدة لاستكشاف معارض الصور.","placeholder":"اكتب كلمة البحث...","resultLimit":12,"contentTypes":["gallery"],"presentation":"compact"},"updated_at":"2026-08-31 08:45:05.486493+00"}],"assignments":[{"id":200,"page_id":69,"template_id":182,"slot":"main","sort_order":10,"is_visible":true,"page_title":"البحث","page_slug":"search","page_path":"/search"},{"id":201,"page_id":4,"template_id":183,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"موضوعات تهمك","page_slug":"topics","page_path":"/topics"},{"id":202,"page_id":13,"template_id":184,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — الأخبار","page_slug":"media-center-news","page_path":"/media-center/news"},{"id":203,"page_id":16,"template_id":185,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — الصحافة","page_slug":"media-center-press","page_path":"/media-center/press"},{"id":204,"page_id":17,"template_id":186,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — تحديثات المواقع","page_slug":"media-center-site-updates","page_path":"/media-center/site-updates"},{"id":205,"page_id":14,"template_id":187,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — الفيديوهات","page_slug":"media-center-videos","page_path":"/media-center/videos"},{"id":206,"page_id":15,"template_id":188,"slot":"sidebar","sort_order":10,"is_visible":true,"page_title":"المركز الإعلامي — معرض الصور","page_slug":"media-center-gallery","page_path":"/media-center/gallery"}],"pages":[{"id":13,"title":"المركز الإعلامي — الأخبار","slug":"media-center-news","path":"/media-center/news"},{"id":14,"title":"المركز الإعلامي — الفيديوهات","slug":"media-center-videos","path":"/media-center/videos"},{"id":15,"title":"المركز الإعلامي — معرض الصور","slug":"media-center-gallery","path":"/media-center/gallery"},{"id":16,"title":"المركز الإعلامي — الصحافة","slug":"media-center-press","path":"/media-center/press"},{"id":17,"title":"المركز الإعلامي — تحديثات المواقع","slug":"media-center-site-updates","path":"/media-center/site-updates"},{"id":24,"title":"تابع مشروعك","slug":"track-your-project","path":"/track-your-project"},{"id":1,"title":"الرئيسية","slug":"home","path":"/"},{"id":2,"title":"من نحن","slug":"about","path":"/about"},{"id":3,"title":"المركز الإعلامي","slug":"media-center","path":"/media-center"},{"id":4,"title":"موضوعات تهمك","slug":"topics","path":"/topics"},{"id":5,"title":"تواصل معنا","slug":"contact","path":"/contact"},{"id":36,"title":"المشروعات","slug":"projects","path":"/projects"},{"id":69,"title":"البحث","slug":"search","path":"/search"}]};}
+const searchFixture=searchFamilyFixtureData();
 const searchContract=await jiti.import('../src/lib/page-blocks/search-platform-config.ts'),searchContentTypes=await jiti.import('../src/lib/admin/content/content-types.ts'),searchEditorRegistry=await jiti.import('../src/lib/page-blocks/module-edit-registry.ts');
 const searchBuilder=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='buildSearchPlatformConfig');assert.ok(searchBuilder);
 const saveSearchConfig=new Function('cleanText','SEARCH_PLATFORM_SCOPES','SEARCH_PLATFORM_RESULT_LIMITS','SEARCH_PLATFORM_PRESENTATIONS','SEARCH_PLATFORM_FILTERS','isContentType','buildSearchPlatformInterfaceDisplayFromFormData',ts.transpileModule(searchBuilder.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText+';return buildSearchPlatformConfig;')(cleanText,searchContract.SEARCH_PLATFORM_SCOPES,searchContract.SEARCH_PLATFORM_RESULT_LIMITS,searchContract.SEARCH_PLATFORM_PRESENTATIONS,searchContract.SEARCH_PLATFORM_FILTERS,searchContentTypes.isContentType,searchContract.buildSearchPlatformInterfaceDisplayFromFormData);
@@ -728,7 +729,169 @@ async function verifyHeroFamily(){
   console.log('Hero '+(baseline?'BEFORE':'AFTER')+': '+records+' record/viewport cases, '+saves+' canonical saves, '+publicRenders+' actual public renders; 9 non-adopter cases.');assert.deepEqual(errors,[]);
 }
 
-async function verifySearchFamily(){
+async function verifySearchFamily(fixture){
+  if (fixture) {
+    const { page, port, outputDirectory, rows, pendingSave, owners, registry, sourceHashes } = fixture;
+    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(outputDirectory, { recursive: true });
+    const contract = await createJiti(import.meta.url, { fsCache: false }).import('../src/lib/page-blocks/search-platform-config.ts');
+    const contentTypes = await createJiti(import.meta.url, { fsCache: false }).import('../src/lib/admin/content/content-types.ts');
+    const tabs = ['content', 'search', 'presentation', 'pages'], textFields = ['title', 'description', 'help_text', 'placeholder', 'empty_results_title', 'empty_results_description'];
+    const formats = ['title', 'description', 'help_text', 'results_title'];
+    const names = [...textFields, ...formats.flatMap(key => ['show_search_' + key, 'search_' + key + '_bold', 'search_' + key + '_alignment']), 'show_search_action', 'search_scope', 'result_limit', 'search_presentation', 'default_sort', 'content_types', 'search_filters'].sort();
+    assert.equal(names.length, 25);
+    const expectedIds = [182, 183, 184, 185, 186, 187, 188];
+    assert.deepEqual([...rows.keys()], expectedIds, 'Every independently enumerated Search consumer enters the verification before presentation is inspected');
+    const consumerInventory = [...rows].map(([id, row]) => ({ id, slug: row.block.slug, variant: row.block.variant, editorKey: registry.getContentModuleEditorKey(row.block.slug, row.block.variant), legacyConfig: structuredClone(row.config) }));
+    assert.ok(consumerInventory.every(row => row.editorKey === 'search-platform'));
+    const field = name => page.locator('[name="' + name + '"]'), form = () => page.locator('form[data-admin-form-runtime]');
+    const entries = () => form().evaluate(node => [...new FormData(node)].filter(([, value]) => typeof value === 'string'));
+    const stable = data => data.filter(([key]) => key !== 'module_editor_tab' && !key.startsWith('$ACTION')).sort(([a], [b]) => a.localeCompare(b));
+    const panel = async id => { const trigger = page.locator('[data-admin-tab-id="' + id + '"]'); await trigger.focus(); await page.keyboard.press('Enter'); await expect(trigger).toHaveAttribute('aria-selected', 'true'); };
+    const open = async (id, failure = false) => { await page.goto(`http://127.0.0.1:${port}/?fixture=${id}&tab=content${failure ? '&failure=1' : ''}`); await expect(form()).toHaveCount(1); await expect(page.getByRole('tab')).toHaveCount(4); };
+    const inventory = async () => {
+      for (const name of names) await expect(field(name)).toHaveCount(name === 'content_types' ? contentTypes.CONTENT_TYPES.length : name === 'search_filters' ? contract.SEARCH_PLATFORM_FILTERS.length : 1);
+      const actual = await form().locator('[name]').evaluateAll(inputs => [...new Set(inputs.map(input => input.name))].filter(name => !['id', 'slug', 'internal_description', 'variant', 'style_preset', 'config_schema', 'name', 'status', 'page_ids', 'module_editor_tab', 'return_page_id', 'return_to'].includes(name) && !name.startsWith('$ACTION')).sort());
+      assert.deepEqual(actual, names); for (const name of textFields) { await expect(field(name)).toHaveAttribute('required', ''); await expect(field(name)).toBeEnabled(); }
+      await expect(field('config_schema')).toHaveValue('search-platform'); await expect(page.locator('[contenteditable="true"]')).toHaveCount(0);
+      await expect(field('search_scope')).toHaveAttribute('type', 'hidden');
+      await expect(page.locator('select[name="search_scope"], input[type="radio"][name="search_scope"]')).toHaveCount(0);
+      await expect(page.getByText('نطاق البحث', { exact: true })).toHaveCount(0);
+      for (const name of ['content_types', 'search_filters']) for (const input of await field(name).all()) { await expect(input).toBeEnabled(); await expect(input).toHaveAttribute('data-admin-checkbox-presentation', 'premium'); }
+      const orphanDescriptions = await form().locator('[aria-describedby]').evaluateAll(nodes => nodes.flatMap(node => (node.getAttribute('aria-describedby') ?? '').split(/\s+/).filter(Boolean).filter(id => !document.getElementById(id)).map(id => ({ name: node.getAttribute('name'), id }))));
+      assert.deepEqual(orphanDescriptions, [], 'Search hint removal leaves no orphan aria-describedby targets');
+      await expect(page.locator('#search-content-types-description, #search-filters-description')).toHaveCount(0);
+    };
+    const save = async id => {
+      const data = new FormData(); for (const [name, value] of await entries()) data.append(name, value);
+      const row = rows.get(id), expected = await owners.content.buildContentConfig(data, row.block.slug, row.config), before = row.saves;
+      const navigation = page.waitForEvent('framenavigated', frame => frame === page.mainFrame());
+      await page.getByRole('button', { name: 'حفظ الموديول', exact: true }).click(); await navigation;
+      await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', String(before + 1)); await inventory();
+      assert.deepEqual(row.config, expected); assert.deepEqual(await page.evaluate(() => window.fixtureRow.config), registry.resolveContentModuleEditorConfig({ ...row.block, config: expected }));
+      await expect(form()).not.toHaveAttribute('aria-busy', 'true'); await expect(page.getByRole('button', { name: 'حفظ الموديول', exact: true })).toBeEnabled();
+      await expect(page.getByText('تعذر تأكيد الحفظ', { exact: true })).toHaveCount(0);
+      return row.saves;
+    };
+    const selected = name => page.locator('input[type="checkbox"][name="' + name + '"]:checked').evaluateAll(inputs => inputs.map(input => input.value));
+    const setSelection = async (name, values) => {
+      for (const input of await field(name).all()) {
+        const wanted = values.includes(await input.inputValue());
+        if (await input.isChecked() !== wanted) { await input.focus(); await page.keyboard.press('Space'); }
+        await expect(input).toBeChecked({ checked: wanted });
+      }
+    };
+    const panelGeometry = async () => {
+      const activePanel = page.getByRole('tabpanel').filter({ visible: true });
+      await expect(activePanel.getByRole('heading', { name: 'إعدادات البحث', exact: true })).toHaveCount(0);
+      await expect(activePanel.locator('[data-admin-tab-section-heading="search"]')).toHaveCount(0);
+      for (const [id, title] of [['search-content-types', 'أنواع المحتوى المشمولة في البحث'], ['search-filters', 'الفلاتر المتاحة للزائر']]) {
+        const heading = page.locator('[data-admin-tab-section-heading="' + id + '"]');
+        await expect(heading).toHaveCount(1); await expect(heading).toHaveAttribute('data-admin-tab-section-presentation', 'premium'); await expect(heading.getByRole('heading', { level: 2, name: title, exact: true })).toBeVisible();
+      }
+      const geometry = await page.locator('[data-search-platform-option-group]').evaluateAll(groups => groups.map(group => {
+        const card = group.closest('section'), heading = card.querySelector('[data-admin-tab-section-heading]'), grid = group.querySelector('[data-admin-form-grid]'), style = getComputedStyle(card), box = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
+        return { group: group.dataset.searchPlatformOptionGroup, card: box(card), body: box(group), heading: box(heading), padding: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft], borderBottom: parseFloat(style.borderBottomWidth), gridColumns: getComputedStyle(grid).gridTemplateColumns.split(' ').length, checkboxCount: grid.querySelectorAll('input[type="checkbox"]').length, nestedCards: card.querySelectorAll('section').length };
+      }));
+      assert.deepEqual(geometry.map(row => row.group), ['content-types', 'filters']);
+      const [types, filters] = geometry;
+      const composition = activePanel.locator(':scope > [data-admin-form-section-surface="neutral"]');
+      await expect(composition).toHaveCount(1);
+      const panelBox = await composition.boundingBox(), activePanelBox = await activePanel.boundingBox();
+      assert.ok(Math.abs(types.card.y - panelBox.y) <= 1 && Math.abs(filters.card.bottom - panelBox.y - panelBox.height) <= 1, 'The Search neutral composition starts directly with Types and ends at Filters without an unused header container or spacing');
+      assert.ok(Math.abs(types.card.width - filters.card.width) <= 1 && Math.abs(types.card.x - filters.card.x) <= 1, 'Both canonical Search panels consume the same available width');
+      assert.ok(Math.abs(filters.card.y - types.card.bottom - 20) <= 1, 'Two full-width panels stack at the canonical20px section spacing');
+      for (const row of geometry) {
+        row.composition = { top: panelBox.y, bottom: panelBox.y + panelBox.height, tabpanelTopOffset: panelBox.y - activePanelBox.y, boundary: 'Existing feedback lifecycle/context spacing outside the neutral composition is not removed-heading spacing' };
+        assert.deepEqual(row.padding, ['12px', '12px', '12px', '12px']); assert.equal(row.nestedCards, 0);
+        assert.ok(Math.abs(row.card.bottom - row.body.bottom - 12 - row.borderBottom) <= 1, 'Panel height follows its content with canonical bottom padding');
+        assert.equal(row.gridColumns, page.viewportSize().width >= 1280 ? 3 : page.viewportSize().width >= 768 ? 2 : 1);
+        assert.equal(row.checkboxCount, row.group === 'content-types' ? 6 : 3);
+      }
+      return geometry;
+    };
+    const redundant = ['العنوان الرئيسي الذي يعرّف واجهة البحث.', 'وصف موجز يظهر أسفل عنوان البحث.', 'إرشاد مختصر يساعد الزائر على استخدام البحث.', 'النص الظاهر داخل حقل البحث قبل الكتابة.', 'إظهار أيقونة تنفيذ البحث داخل الحقل.', 'عنوان يظهر عندما لا توجد نتائج مطابقة.', 'رسالة تساعد الزائر على تعديل البحث.', 'البحث في كل المحتوى العام أو في أنواع محددة.', 'عدد العناصر المعروضة في صفحة النتائج.', 'اختيار الحقل المدمج أو عرض النتائج بقائمة أو شبكة.', 'ترتيب النتائج عند بدء البحث.', 'يعرض عدد النتائج وكلمة البحث الحالية تلقائيًا.', 'تُستخدم عند اختيار نطاق «أنواع محددة» وتظل داخل المحتوى الموحّد فقط.', 'تُعرض الفلاتر المختارة داخل صفحة النتائج فقط.'];
+    assert.equal(redundant.length, 14);
+    const evidence = [], identityEvidence = [], selectionCases = [], legacyCases = [], failures = [], errors = []; page.on('pageerror', error => errors.push(error.message));
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1100 });
+      for (const [id, row] of rows) {
+        row.config = structuredClone(consumerInventory.find(consumer => consumer.id === id).legacyConfig);
+        await open(id); await inventory();
+        identityEvidence.push({ id, ...await inspectModuleIdentityFields(page, 'search-' + id, [360, 160]) });
+        if (width === 1440) identityEvidence.push({ id, ...await inspectModuleIdentityFields(page, 'search-' + id, [360, 160], true) });
+        const initial = stable(await entries());
+        const initialData = new FormData(); for (const [name, value] of initial) initialData.append(name, value);
+        const normalized = registry.resolveContentModuleEditorConfig({ ...row.block, config: row.config });
+        assert.deepEqual(await owners.content.buildContentConfig(initialData, row.block.slug, row.config), { ...normalized, scope: normalized.contentTypes.length === contentTypes.CONTENT_TYPES.length ? 'all' : 'selected' }, 'All25 native defaults reproduce the existing config with the approved equivalent all-six scope mapping');
+        for (const text of redundant) await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+        assert.deepEqual(await page.getByRole('tab').evaluateAll(nodes => nodes.map(node => node.dataset.adminTabId)), tabs);
+        for (const tab of tabs) {
+          await panel(tab); await inventory(); assert.deepEqual(stable(await entries()), initial);
+          const surface = page.getByRole('tabpanel').filter({ visible: true });
+          const geometry = await surface.evaluate(node => ({ direction: getComputedStyle(node).direction, bodyOverflow: document.documentElement.scrollWidth > innerWidth, headerDescriptions: [...node.querySelectorAll('[data-admin-tab-section-heading] [data-admin-form-control-header]')].map(header => header.children[header.children.length - 1]?.children.length ?? 0) }));
+          assert.equal(geometry.direction, 'rtl'); assert.equal(geometry.bodyOverflow, false); for (const count of geometry.headerDescriptions) assert.equal(count, 1, 'Search tab headings omit the redundant outer helper copy');
+          if (tab === 'search') geometry.optionPanels = await panelGeometry();
+          const screenshot = `search-${id}-${tab}-${width}.png`; await page.locator('#root').screenshot({ path: path.join(outputDirectory, screenshot) });
+          evidence.push({ id, slug: row.block.slug, tab, width, geometry, screenshot, fieldNames: names });
+        }
+        await save(id);
+        await panel('search');
+        const initialFilters = await selected('search_filters');
+        const allButton = page.getByRole('button', { name: 'تحديد الكل', exact: true }), clearButton = page.getByRole('button', { name: 'إلغاء تحديد الكل', exact: true });
+        if (await allButton.isEnabled()) { await allButton.click(); await expect(form()).toHaveAttribute('data-admin-form-dirty', 'true'); }
+        assert.deepEqual(await selected('content_types'), contentTypes.CONTENT_TYPES); await expect(field('search_scope')).toHaveValue('all'); await inventory();
+        assert.deepEqual(await selected('search_filters'), initialFilters, 'Selecting all types leaves visitor filter choices independent');
+        await save(id); await panel('search'); assert.equal(rows.get(id).config.scope, 'all'); assert.deepEqual(await selected('content_types'), contentTypes.CONTENT_TYPES);
+        const subset = [contentTypes.CONTENT_TYPES[(id - 182) % contentTypes.CONTENT_TYPES.length], contentTypes.CONTENT_TYPES[(id - 181) % contentTypes.CONTENT_TYPES.length]];
+        await setSelection('content_types', subset); await expect(form()).toHaveAttribute('data-admin-form-dirty', 'true');
+        await expect(field('search_scope')).toHaveValue('selected'); assert.deepEqual((await selected('content_types')).sort(), [...subset].sort());
+        await setSelection('search_filters', ['category', 'series']); await inventory(); await panelGeometry();
+        await save(id); await panel('search'); assert.equal(rows.get(id).config.scope, 'selected'); assert.deepEqual([...rows.get(id).config.contentTypes].sort(), [...subset].sort()); assert.deepEqual(rows.get(id).config.filters, ['category', 'series']);
+        assert.deepEqual((await selected('content_types')).sort(), [...subset].sort()); assert.deepEqual(await selected('search_filters'), ['category', 'series']);
+        const beforeEmpty = structuredClone(row); await clearButton.click(); await expect(field('search_scope')).toHaveValue('selected'); assert.deepEqual(await selected('content_types'), []);
+        await expect(page.locator('#search-content-types-error')).toHaveText('اختر نوع محتوى واحدًا على الأقل للنطاق المحدد.'); await inventory();
+        assert.deepEqual(await selected('search_filters'), ['category', 'series']);
+        const emptyDraft = stable(await entries()), rejection = page.waitForResponse(response => new URL(response.url()).pathname === '/fixture-save');
+        await page.getByRole('button', { name: 'حفظ الموديول', exact: true }).click(); assert.equal((await rejection).ok(), false);
+        await expect(page.getByText('تعذر إكمال الحفظ. احتُفظ ببيانات النموذج؛ راجعها وحاول مرة أخرى.', { exact: true }).first()).toBeVisible();
+        assert.deepEqual(row.config, beforeEmpty.config); assert.equal(row.saves, beforeEmpty.saves); assert.deepEqual(stable(await entries()), emptyDraft);
+        await expect(form()).not.toHaveAttribute('aria-busy', 'true'); await inventory(); await allButton.click();
+        await expect(page.locator('#search-content-types-error')).toHaveCount(0); await expect(field('search_scope')).toHaveValue('all'); await save(id);
+        selectionCases.push({ id, width, legacySelectionRestored: true, allSixMapsToAll: true, subsetMapsToSelected: true, allAndSubsetRedirectReadRemount: true, filtersIndependentAndPersisted: true, emptyRejectedAndRetained: true, recoverAllRedirectReadRemount: true });
+      }
+      const id = 183;
+      for (const legacy of [{ scope: 'selected', contentTypes: [...contentTypes.CONTENT_TYPES] }, { scope: 'all', contentTypes: ['video'] }]) {
+        rows.get(id).config = { ...rows.get(id).config, ...legacy }; await open(id); await panel('search'); await inventory();
+        assert.deepEqual(await selected('content_types'), contentTypes.CONTENT_TYPES); await expect(field('search_scope')).toHaveValue('all');
+        const normalized = registry.resolveContentModuleEditorConfig({ ...rows.get(id).block, config: rows.get(id).config }); await save(id);
+        assert.deepEqual(rows.get(id).config, { ...normalized, scope: 'all' });
+        legacyCases.push({ id, width, savedLegacyScope: legacy.scope, savedLegacyTypes: legacy.contentTypes, effectiveTypes: [...contentTypes.CONTENT_TYPES], equivalentMappingSavedAndRead: true });
+      }
+      await open(id); await field('title').fill('قيمة محفوظة معزولة ' + width);
+      const draft = stable(await entries()), before = rows.get(id).saves; pendingSave.hold = true;
+      try {
+        await page.getByRole('button', { name: 'حفظ الموديول', exact: true }).click(); await expect(form()).toHaveAttribute('aria-busy', 'true');
+        await expect.poll(() => pendingSave.release !== null).toBe(true);
+        await expect(page.getByRole('button', { name: 'جارٍ الحفظ...', exact: true })).toBeDisabled(); await expect(field('title')).toBeDisabled();
+        for (const name of ['content_types', 'search_filters']) for (const input of await field(name).all()) await expect(input).toBeDisabled(); assert.equal(rows.get(id).saves, before);
+      } finally { pendingSave.hold = false; pendingSave.release?.(); pendingSave.release = null; }
+      await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', String(before + 1)); await inventory(); assert.deepEqual(stable(await entries()), draft);
+      await open(id, true); await field('title').fill('مسودة فشل محفوظة ' + width); const failedDraft = stable(await entries()), beforeFailure = structuredClone(rows.get(id));
+      await page.getByRole('button', { name: 'حفظ الموديول', exact: true }).click();
+      await expect(page.getByText('تعذر إكمال الحفظ. احتُفظ ببيانات النموذج؛ راجعها وحاول مرة أخرى.', { exact: true }).first()).toBeVisible();
+      assert.deepEqual(rows.get(id).config, beforeFailure.config); assert.equal(rows.get(id).saves, beforeFailure.saves); assert.deepEqual(stable(await entries()), failedDraft);
+      await expect(form()).not.toHaveAttribute('aria-busy', 'true'); await expect(page.getByRole('button', { name: 'حفظ الموديول', exact: true })).toBeEnabled();
+      await page.evaluate(() => { history.replaceState(null, '', location.href.replace('&failure=1', '')); }); await save(id); assert.deepEqual(stable(await entries()), failedDraft);
+      failures.push({ id, width, pendingLocksFieldsAndActions: true, failedSaveRetainsDraftAndPersistedMemory: true, retryRedirectAndRemount: true });
+    }
+    assert.deepEqual([...new Set(evidence.map(row => row.id))], expectedIds); assert.equal(evidence.length, expectedIds.length * tabs.length * 2); assert.equal(selectionCases.length, expectedIds.length * 2);
+    assert.deepEqual(errors, []);
+    const ended = await Promise.all(sourceHashes.map(async row => ({ file: row.file, sha256: createHash('sha256').update(await readFile(row.absolute)).digest('hex') })));
+    assert.deepEqual(ended, sourceHashes.map(({ file, sha256 }) => ({ file, sha256 })), 'Compiled fixture inputs remain stable throughout actual browser proof');
+    await writeFile(path.join(outputDirectory, 'search-admin-editor-browser.json'), JSON.stringify({ status: 'PASS', consumerInventory, evidence, identityEvidence, selectionCases, legacyCases, failures, errors, sourceHashes: ended, exactConfigFieldCount: names.length, removedHintCount: redundant.length, noOrphanAriaDescriptions: true, boundary: 'Actual ContentModuleEditClient/AdminFormRuntime/canonical CSS, Next RedirectBoundary and canonical buildContentConfig; isolated in-memory infrastructure only. No CMS writes, hosted permissions/revisions, or Owner approval proof.' }, null, 2) + '\n');
+    console.log(`PASS Search Admin: ${evidence.length} panels;7records×4tabs×2RTLviewports;25native config names;${selectionCases.length} all/subset/empty/legacy cases;real successful redirect/save/read/remount;Pending/failure/retry2;zeroCMSwrites.`);
+    return;
+  }
   const labels=['النصوص','إعدادات البحث','إعدادات العرض','الظهور'],ids=['content','search','presentation','pages'];
   const textNames=['title','description','help_text','placeholder','empty_results_title','empty_results_description'];
   const formatKeys=['title','description','help_text','results_title'];
@@ -738,7 +901,7 @@ async function verifySearchFamily(){
   const assigned=row=>searchFixture.assignments.filter(a=>a.template_id===row.id),publicPath=row=>assigned(row)[0].page_path;
   const open=async(row=base,active='content')=>{const {config,...block}=row;saved={block:structuredClone(block),config:searchEditorRegistry.resolveContentModuleEditorConfig({...block,config})};savedPageIds=assigned(row).map(a=>a.page_id);savedName=row.name;await page.goto(url+'?mode=search-family&tab='+active+'&returnPageId='+(savedPageIds[0]||14));await ready();};
   const panel=async id=>{if(baseline&&!process.argv.includes('--search-choice-only')){if(id==='pages')await tab('الظهور');else await page.getByRole('tab').first().click();}else await tab(labels[ids.indexOf(id)]);};
-  const choose=async(name,value)=>{const owner=page.locator('[data-admin-form-listbox]').filter({has:field(name)}),native=field(name),label=await native.locator('option[value="'+value+'"]').textContent();await owner.getByRole('combobox').click();await page.getByRole('option',{name:label.trim(),exact:true}).click();await expect(owner.getByRole('combobox')).toBeFocused();};
+  const choose=async(name,value)=>{if(name==='search_scope'&&!baseline){if(value==='all')await checkGroup('content_types',searchContentTypes.CONTENT_TYPES);return;}const owner=page.locator('[data-admin-form-listbox]').filter({has:field(name)}),native=field(name),label=await native.locator('option[value="'+value+'"]').textContent();await owner.getByRole('combobox').click();await page.getByRole('option',{name:label.trim(),exact:true}).click();await expect(owner.getByRole('combobox')).toBeFocused();};
   const rowControl=key=>page.locator('[data-module-editor-control-row]').filter({has:field('show_search_'+key)});
   const toggle=async(control,value)=>{await control.focus();if(await control.isChecked()!==value)await page.keyboard.press('Space');await expect(control).toBeChecked({checked:value});};
   const checkGroup=async(name,values)=>{for(const input of await page.locator('input[type="checkbox"][name="'+name+'"]').all())await toggle(input,values.includes(await input.inputValue()));};
@@ -750,19 +913,41 @@ async function verifySearchFamily(){
     if(results){await expect(page.locator('[data-search-result-type]')).toHaveCount(Math.min(count,config.resultLimit));for(const [key,name]of [['content-type','type'],['category','category'],['series','series']])await expect(page.locator('select[name="'+name+'"]').filter({visible:true})).toHaveCount(config.filters.includes(key)&&(key!=='content-type'||config.contentTypes.length>1)?1:0);await expect(page.locator('select[name="sort"]')).toHaveValue(config.defaultSort);const heading=page.locator('[data-search-interface-element="results-title"]');await expect(heading).toHaveCount(count&&display.resultsTitle.visible?1:0);if(count&&display.resultsTitle.visible){assert.equal(await heading.evaluate(e=>getComputedStyle(e).textAlign),display.resultsTitle.alignment);assert.equal(await heading.evaluate(e=>getComputedStyle(e).fontWeight),display.resultsTitle.bold?'700':'400');}if(!count){await expect(page.locator('[data-search-interface-element="empty-results"] h2')).toHaveText(display.emptyResults.title);await expect(page.locator('[data-search-interface-element="empty-results"] p').last()).toHaveText(display.emptyResults.description);}if(count){const resultsGrid=page.locator('[data-search-result-type]').first().locator('..');assert.equal(await resultsGrid.evaluate(e=>getComputedStyle(e).display),config.presentation==='full-list'?'block':'grid');}}
     return requests;
   };
-  const defaults=async()=>{await open();const config=mediaHubFormatting.asTopicsListingConfig({});const block={...base,id:999,name:'مستهلك Topics افتراضي',slug:'topics-listing',variant:'topics-listing'};await page.evaluate(value=>window.mount('search-family',value),{block,config});await ready();await expect(page.getByRole('tab')).toHaveCount(2);await expect(field('config_schema')).toHaveValue('topics-listing');await expect(field('search_scope')).toHaveCount(0);await expect(page.locator('[data-module-editor-control-row]')).toHaveCount(7);const signature=await page.locator('[data-collection-module-editor]').evaluate(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(n=>typeof n==='string'?n:n.className)}));const hash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(hash,'c404445cb1cbf965c1b8b5f3e32868482d9279db4f7dfef7d7cd389326790bad','Canonical Topics default in actual ContentModuleEditClient matches frozen before source');const input=stable(await entries()),initialPresentation=await field('presentation').inputValue();await choose('presentation',initialPresentation==='list'?'grid':'list');await choose('presentation',initialPresentation);const title=page.locator('[data-module-editor-control-row]').filter({has:field('show_title_on_page')}).getByRole('switch'),checked=await title.isChecked();await toggle(title,!checked);await toggle(title,checked);assert.deepEqual(stable(await entries()),input);console.log('Search non-adopter ContentModuleEditClient/Topics '+(baseline?'BEFORE':'AFTER')+' @'+(await page.viewportSize()).width+' signature='+hash+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex'));await layout();};
+  const defaults=async()=>{
+    if(baseline){await open();const config=mediaHubFormatting.asTopicsListingConfig({});const block={...base,id:999,name:'مستهلك Topics افتراضي',slug:'topics-listing',variant:'topics-listing'};await page.evaluate(value=>window.mount('search-family',value),{block,config});await ready();await expect(page.getByRole('tab')).toHaveCount(2);await expect(field('config_schema')).toHaveValue('topics-listing');await expect(field('search_scope')).toHaveCount(0);await expect(page.locator('[data-module-editor-control-row]')).toHaveCount(7);const signature=await page.locator('[data-collection-module-editor]').evaluate(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(n=>typeof n==='string'?n:n.className)}));const hash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(hash,'c404445cb1cbf965c1b8b5f3e32868482d9279db4f7dfef7d7cd389326790bad','Canonical Topics default in actual ContentModuleEditClient matches frozen before source');const input=stable(await entries()),initialPresentation=await field('presentation').inputValue();await choose('presentation',initialPresentation==='list'?'grid':'list');await choose('presentation',initialPresentation);const title=page.locator('[data-module-editor-control-row]').filter({has:field('show_title_on_page')}).getByRole('switch'),checked=await title.isChecked();await toggle(title,!checked);await toggle(title,checked);assert.deepEqual(stable(await entries()),input);console.log('Search non-adopter ContentModuleEditClient/Topics '+(baseline?'BEFORE':'AFTER')+' @'+(await page.viewportSize()).width+' signature='+hash+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex'));await layout();return;}
+    await open();const config=mediaHubFormatting.asTopicsListingConfig({}),block={...base,id:999,name:'مستهلك Topics افتراضي',slug:'topics-listing',variant:'topics-listing'};
+    await page.evaluate(value=>window.mount('search-family',value),{block,config});await ready();
+    console.log('Search Topics actual default DOM @'+(await page.viewportSize()).width+' '+JSON.stringify(await page.evaluate(()=>{const configuration=document.querySelector('[data-collection-module-editor]'),settings=document.querySelector('[data-collection-display-settings]'),formatting=settings?.closest('section');const describe=node=>node?{tag:node.tagName,classes:node.className,headers:[...node.querySelectorAll('[data-admin-tab-section-heading]')].map(header=>({id:header.getAttribute('data-admin-tab-section-heading'),text:header.textContent})),rows:node.querySelectorAll('[data-module-editor-control-row]').length,native:[...node.querySelectorAll('[name]')].map(input=>({name:input.name,value:input.value}))}:null;return{tabIds:[...document.querySelectorAll('[role="tab"]')].map(tab=>tab.dataset.adminTabId),configuration:describe(configuration),formatting:describe(formatting)};})));
+    const topicTabs=page.getByRole('tab'),topicIds=['content','formatting','pages'];assert.deepEqual(await topicTabs.evaluateAll(nodes=>nodes.map(node=>node.dataset.adminTabId)),topicIds);await expect(topicTabs).toHaveText(['العرض','تنسيق العرض','الظهور']);
+    await expect(field('config_schema')).toHaveValue('topics-listing');await expect(field('search_scope')).toHaveCount(0);
+    const configuration=page.locator('[data-collection-module-editor]'),formatting=page.locator('[data-collection-display-settings]').locator('xpath=ancestor::section[1]');await expect(configuration).toHaveCount(1);await expect(formatting).toHaveCount(1);await expect(formatting.locator('[data-module-editor-control-row]')).toHaveCount(7);
+    const configFields={collection:'all-topics',presentation:config.presentation,items_per_row:String(config.itemsPerRow),item_limit:String(config.itemLimit)};
+    assert.deepEqual(await configuration.locator('[name]').evaluateAll(inputs=>[...new Set(inputs.map(input=>input.name))].sort()),Object.keys(configFields).sort());for(const [name,value]of Object.entries(configFields))await expect(field(name)).toHaveValue(value);
+    const textFormatting=mediaHubFormatting.resolveCollectionDisplayTextFormatting(config.display),formatFields={details_text:config.display.details.text};
+    for(const key of ['title','image','category','series','excerpt','date'])formatFields['show_'+key+'_on_page']=String(config.display[key]);formatFields.show_details=String(config.display.details.visible);
+    for(const key of ['title','category','series','excerpt','date']){formatFields[key+'_bold']=String(textFormatting[key+'Bold']);formatFields[key+'_alignment']=textFormatting[key+'Alignment'];}formatFields.details_bold=String(config.display.details.bold);formatFields.details_alignment=config.display.details.alignment;
+    assert.deepEqual(await formatting.locator('[name]').evaluateAll(inputs=>[...new Set(inputs.map(input=>input.name))].sort()),Object.keys(formatFields).sort());for(const [name,value]of Object.entries(formatFields))await expect(field(name)).toHaveValue(value);
+    const signature=()=>configuration.or(formatting).evaluateAll(nodes=>nodes.map(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(n=>typeof n==='string'?n:n.className)})));
+    const before=await signature(),input=stable(await entries());
+    for(const id of topicIds){await page.locator('[data-admin-tab-id="'+id+'"]').click();await expect(field('module_editor_tab')).toHaveValue(id);assert.deepEqual(stable(await entries()),input,'Every native default value survives the canonical Topics tabs');}
+    await page.locator('[data-admin-tab-id="content"]').click();await choose('presentation',config.presentation==='list'?'grid':'list');await choose('presentation',config.presentation);
+    await page.locator('[data-admin-tab-id="formatting"]').click();const title=formatting.locator('[data-module-editor-control-row]').filter({has:field('show_title_on_page')}).getByRole('switch'),checked=await title.isChecked();await toggle(title,!checked);await toggle(title,checked);
+    await page.locator('[data-admin-tab-id="content"]').click();assert.deepEqual(stable(await entries()),input);assert.deepEqual(await signature(),before,'Both mounted canonical Topics owners retain exact text/classes after native interactions and tab return');
+    console.log('Search non-adopter ContentModuleEditClient/Topics AFTER @'+(await page.viewportSize()).width+' canonicalIDs='+topicIds.join('/')+' configurationFields=4 formattingFields='+Object.keys(formatFields).length+' rows=7 twoOwnerSignature='+createHash('sha256').update(JSON.stringify(before)).digest('hex')+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex')+' PASS');await layout();
+  };
   if(process.argv.includes('--search-choice-only')){
     for(const width of widths){await page.setViewportSize({width,height:1100});await open(family.find(row=>row.id===182));await panel('search');await inventory();await layout();
-      const groupHeights=[];
+      const groupHeights=[],groupBoxes=[];
       for(const [name,values]of [['content-types',searchContentTypes.CONTENT_TYPES],['filters',searchContract.SEARCH_PLATFORM_FILTERS]]){
         const group=page.locator('[data-search-platform-option-group="'+name+'"]');const columns=await group.locator('[data-admin-form-grid]').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length);assert.equal(columns,width>=1280?(baseline?2:3):width>=768?2:1);
-        assert.deepEqual(await group.locator('input[type="checkbox"]').evaluateAll(inputs=>inputs.map(input=>input.value)),values);groupHeights.push((await group.locator('..').boundingBox()).height);
+        assert.deepEqual(await group.locator('input[type="checkbox"]').evaluateAll(inputs=>inputs.map(input=>input.value)),values);const groupBox=await group.locator('..').boundingBox();groupHeights.push(groupBox.height);groupBoxes.push(groupBox);
         if(!baseline)for(const input of await group.locator('input[type="checkbox"]').all()){
           const label=input.locator('xpath=ancestor::label[1]');assert.equal(await label.getAttribute('class'),ADMIN_FORM.checkboxRow);
-          const box=await label.evaluate(e=>{const c=getComputedStyle(e),r=e.getBoundingClientRect();return{border:c.borderTopWidth,style:c.borderTopStyle,radius:c.borderTopLeftRadius,px:c.paddingInlineStart,py:c.paddingTop,bg:c.backgroundColor,height:r.height,overflow:e.scrollWidth>e.clientWidth};});assert.deepEqual({border:box.border,style:box.style,radius:box.radius,px:box.px,py:box.py},{border:'1px',style:'solid',radius:'16px',px:'16px',py:'12px'});assert.notEqual(box.bg,'rgba(0, 0, 0, 0)');assert.ok(box.height>=44);assert.equal(box.overflow,false);
+          const box=await label.evaluate(e=>{const c=getComputedStyle(e),r=e.getBoundingClientRect();return{border:c.borderTopWidth,style:c.borderTopStyle,radius:c.borderTopLeftRadius,px:c.paddingInlineStart,py:c.paddingTop,bg:c.backgroundColor,height:r.height,overflow:e.scrollWidth>e.clientWidth};});assert.deepEqual({border:box.border,style:box.style,radius:box.radius,px:box.px,py:box.py},{border:'1px',style:'solid',radius:'16px',px:'16px',py:'10px'});assert.notEqual(box.bg,'rgba(0, 0, 0, 0)');assert.ok(box.height>=44);assert.equal(box.overflow,false);
         }
       }
-      if(width>=768)assert.ok(Math.abs(groupHeights[0]-groupHeights[1])<1,'Shared premium group cards stretch to equal row height');
+      if(baseline&&width>=768)assert.ok(Math.abs(groupHeights[0]-groupHeights[1])<1,'Original premium group cards stretch to equal row height');
+      if(!baseline){assert.ok(Math.abs(groupBoxes[0].width-groupBoxes[1].width)<1&&Math.abs(groupBoxes[0].x-groupBoxes[1].x)<1);assert.ok(Math.abs(groupBoxes[1].y-groupBoxes[0].y-groupBoxes[0].height-20)<=1,'Approved Search option Panels stack at the shared20px section gap');await expect(field('search_scope')).toHaveAttribute('type','hidden');await expect(page.locator('select[name="search_scope"]')).toHaveCount(0);}
       if(width!==900)await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/'+(baseline?'before':'after')+'-search-choice-'+width+'.png')});
       console.log('Search Content182 choice composition '+(baseline?'BEFORE':'AFTER')+' @'+width+' PASS');
     }
@@ -796,7 +981,7 @@ async function verifySearchFamily(){
       for(const state of [{types:[...searchContentTypes.CONTENT_TYPES],filters:[...searchContract.SEARCH_PLATFORM_FILTERS]},{types:['video'],filters:[]},{types:['article'],filters:['category','series']}]){
         await panel('search');await choose('search_scope','selected');await checkGroup('content_types',state.types);await checkGroup('search_filters',state.filters);
         const draft=stable(await entries());for(const id of ids){await panel(id);assert.deepEqual(stable(await entries()),draft);}
-        const result=await save();assert.equal(result.scope,'selected');assert.deepEqual(result.contentTypes,state.types);assert.deepEqual(result.filters,state.filters);await publicView(result);savedStates++;
+        const result=await save();assert.equal(result.scope,!baseline&&state.types.length===searchContentTypes.CONTENT_TYPES.length?'all':'selected');assert.deepEqual(result.contentTypes,state.types);assert.deepEqual(result.filters,state.filters);await publicView(result);savedStates++;
         await page.reload();await ready();
       }
       console.log('Search checkbox native label+Space both directions: actual7 ×9 controls @'+width+' PASS;3 isolated saved selection states/public renders PASS');
@@ -809,7 +994,7 @@ async function verifySearchFamily(){
   for(const width of widths){await page.setViewportSize({width,height:1100});for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveText(labels);await inventory();const initial=stable(await entries());for(const id of ids){await panel(id);await layout();assert.deepEqual(stable(await entries()),initial);await expect(field('module_editor_tab')).toHaveValue(id);}await expect(page.locator('input[name="page_ids"]:checked')).toHaveCount(1);await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveAttribute('href','/admin/pages-blocks/pages/'+assigned(row)[0].page_id);await panel('content');await save();await publicView(saved.config,publicPath(row));await open(row);
       for(const [index,name]of textNames.entries())await field(name).fill('نص '+row.id+' '+index+' *حرفي* <tag> & '+width);for(const key of formatKeys){const controls=rowControl(key);await toggle(controls.getByRole('switch'),true);const bold=controls.getByRole('button',{name:'تنسيق عريض',exact:true});if(await bold.getAttribute('aria-pressed')!=='true')await bold.click();await controls.getByRole('button',{name:width===1440?'محاذاة للوسط':width===900?'محاذاة لليسار':'محاذاة لليمين',exact:true}).click();}await toggle(rowControl('action').getByRole('switch'),true);const draft=stable(await entries());for(const id of ids){await panel(id);assert.deepEqual(stable(await entries()),draft);}const edited=await save();await publicView(edited,publicPath(row));records++;}
     await open();await panel('content');const tabs=page.getByRole('tab');await tabs.first().focus();await page.keyboard.press('End');await expect(tabs.last()).toBeFocused();await page.keyboard.press('Home');await expect(tabs.first()).toBeFocused();if(width!==900)await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-search-family-'+width+'.png')});
-    let index=0;for(const scope of searchContract.SEARCH_PLATFORM_SCOPES)for(const presentation of searchContract.SEARCH_PLATFORM_PRESENTATIONS){await open();await panel('search');await choose('search_scope','selected');const type=searchContentTypes.CONTENT_TYPES[index];await checkGroup('content_types',[type]);const selectedDraft=await page.locator('input[name="content_types"]:checked').evaluateAll(inputs=>inputs.map(i=>i.value));await choose('search_scope',scope);assert.deepEqual(await page.locator('input[name="content_types"]:checked').evaluateAll(inputs=>inputs.map(i=>i.value)),selectedDraft);const filters=[[],[...searchContract.SEARCH_PLATFORM_FILTERS],['content-type'],['category'],['series'],[]][index];await checkGroup('search_filters',filters);await panel('presentation');await choose('result_limit',String(searchContract.SEARCH_PLATFORM_RESULT_LIMITS[index%4]));await choose('search_presentation',presentation);await choose('default_sort',index%2?'oldest':'newest');const draft=stable(await entries());for(const id of ids){await panel(id);assert.deepEqual(stable(await entries()),draft);}await panel('search');for(const input of await page.locator('[data-search-platform-option-group] input').all())await expect(input).toBeVisible();await panel('presentation');const grids=await page.locator('[role="tabpanel"]:visible [data-admin-form-grid]').evaluateAll(nodes=>nodes.map(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length));assert.deepEqual(grids,[width>=1280?3:width>=768?2:1]);const result=await save();assert.equal(result.scope,scope);assert.deepEqual(result.contentTypes,scope==='all'?[...searchContentTypes.CONTENT_TYPES]:[type]);assert.equal(result.presentation,presentation);assert.deepEqual(result.filters,filters);await publicView(result);await page.locator('input[role="combobox"]').focus();await page.keyboard.press('Enter');assert.equal(new URL((await page.evaluate(()=>window.searchNavigations)).at(-1).href,url).pathname,'/search');modes++;index++;}
+    let index=0;for(const scope of searchContract.SEARCH_PLATFORM_SCOPES)for(const presentation of searchContract.SEARCH_PLATFORM_PRESENTATIONS){await open();await panel('search');await choose('search_scope','selected');const type=searchContentTypes.CONTENT_TYPES[index];await checkGroup('content_types',[type]);const selectedDraft=await page.locator('input[name="content_types"]:checked').evaluateAll(inputs=>inputs.map(i=>i.value));await choose('search_scope',scope);assert.deepEqual(await page.locator('input[name="content_types"]:checked').evaluateAll(inputs=>inputs.map(i=>i.value)),scope==='all'?[...searchContentTypes.CONTENT_TYPES]:selectedDraft,'The hidden scope derives from the editable type selection');const filters=[[],[...searchContract.SEARCH_PLATFORM_FILTERS],['content-type'],['category'],['series'],[]][index];await checkGroup('search_filters',filters);await panel('presentation');await choose('result_limit',String(searchContract.SEARCH_PLATFORM_RESULT_LIMITS[index%4]));await choose('search_presentation',presentation);await choose('default_sort',index%2?'oldest':'newest');const draft=stable(await entries());for(const id of ids){await panel(id);assert.deepEqual(stable(await entries()),draft);}await panel('search');for(const input of await page.locator('[data-search-platform-option-group] input').all())await expect(input).toBeVisible();await panel('presentation');const grids=await page.locator('[role="tabpanel"]:visible [data-admin-form-grid]').evaluateAll(nodes=>nodes.map(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length));assert.deepEqual(grids,[width>=1280?3:width>=768?2:1]);const result=await save();assert.equal(result.scope,scope);assert.deepEqual(result.contentTypes,scope==='all'?[...searchContentTypes.CONTENT_TYPES]:[type]);assert.equal(result.presentation,presentation);assert.deepEqual(result.filters,filters);await publicView(result);await page.locator('input[role="combobox"]').focus();await page.keyboard.press('Enter');assert.equal(new URL((await page.evaluate(()=>window.searchNavigations)).at(-1).href,url).pathname,'/search');modes++;index++;}
     await open();await panel('content');for(const key of [...formatKeys,'action'])await toggle(rowControl(key).getByRole('switch'),false);await panel('pages');const pageInput=id=>page.locator('input[type="checkbox"][name="page_ids"][value="'+id+'"]');await toggle(pageInput(14),false);await toggle(pageInput(69),true);await toggle(page.locator('input[type="checkbox"][name="status"]'),false);const hidden=await save();assert.deepEqual(savedPageIds,[69]);assert.equal(saved.block.status,'unpublished');await panel('pages');await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveAttribute('href','/admin/pages-blocks/pages/69');await publicView(hidden);await publicView(hidden,'/search',0);await publicView(hidden,'/media-center/videos');await open();await panel('pages');await toggle(pageInput(69),true);await save();await panel('pages');await expect(page.getByText('تنبيه: موديول مشترك بين عدة صفحات',{exact:true})).toBeVisible();await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveCount(2);await defaults();console.log('Search actual7/edit/literal/plain formatting +6 scope/presentation combos +alllimits/filteroptions/status/pages/defaults @'+width+' PASS');
   }
   assert.deepEqual(errors,[]);console.log('PASS Search family: '+records+' record/viewport; '+modes+' scope/presentation/viewport; '+saves+' isolated saves/reloads; '+publicRenders+' actual public renders; '+widths.join('/')+' RTL.');
@@ -4189,8 +4374,13 @@ async function assertPremiumCaptureRaster(bytes, capture) {
 /** Serve the existing isolated owner fixture for browser interaction through CUA. */
 async function serveContentPremiumFixture() {
   const fixtureRoot = process.cwd(), fixtureRequire = createRequire(import.meta.url);
+  const adminModuleBatch = process.argv.includes('--admin-module-batch-controls-browser');
+  const searchAdmin = adminModuleBatch && process.argv.includes('--search-family-only');
+  const searchData = searchAdmin ? searchFamilyFixtureData() : null;
+  const pendingSave = { hold: false, release: null };
   const completionMode = process.argv.includes('--premium-completion-fixture');
   const familyMode = completionMode || process.argv.includes('--premium-family-fixture') || process.argv.includes('--premium-family-offline-only');
+  const identityFamilyCoverage = adminModuleBatch && familyMode && !completionMode;
   assert.ok(!familyMode || !process.argv.includes('--content-premium-offline-only'), 'Family and Content offline modes are distinct fixture selections');
   const onlyArgument = process.argv.find(argument => argument.startsWith('--content-premium-only='));
   const onlyIds = onlyArgument ? new Set(onlyArgument.slice('--content-premium-only='.length).split(',').map(Number)) : null;
@@ -4267,6 +4457,12 @@ async function serveContentPremiumFixture() {
   const legacyCta = process.argv.includes('--content-premium-cta-legacy');
   if (legacyCta) assert.ok(onlyIds?.has(28), 'Legacy CTA fixture requires an explicit selection containing 28');
   const definitions = [
+    ...(searchAdmin ? searchData.records.map(row => [row.id, row.name, row.slug, row.config]) : []),
+    ...(adminModuleBatch && !searchAdmin ? [
+      [107, 'Projects — Hero', 'projects-hub-hero', {}],
+      [108, 'Projects — Featured', 'projects-hub-featured', {}],
+      [109, 'Projects — Listing', 'projects-hub-listing', {}],
+    ] : []),
     ...(familyMode || onlyIds?.has(25) ? [[25, 'قصة فينيسيا — المرجع', 'home-story', homeStory]] : []),
     [115, 'محتوى وصورة واحدة', 'about-intro-single-image', { ...text, images: { main: '/one.svg', mainAlt: 'صورة واحدة' }, beats, imagePosition: 'left' }],
     [174, 'قائمة الموضوعات', 'topics-listing', { collection: { type: 'all' }, presentation: 'grid', itemsPerRow: 3, itemLimit: 9, display: { title: true, image: true, category: true, series: true, excerpt: true, date: true, details: { visible: true, text: 'اقرأ المزيد', bold: false, alignment: 'right' } } }],
@@ -4284,6 +4480,10 @@ async function serveContentPremiumFixture() {
     target[3] = { ...target[3], showFooterCta: false, footerCta: structuredClone(legacyFooter) };
   }
   const rows = new Map(definitions.filter(([id]) => !familyMode || completionMode || id === 25).map(([id, name, slug, config]) => [familyMode ? `content:${id}` : id, { ...(familyMode ? { kind: 'content', fixtureKey: `content:${id}`, ...(id === 25 ? { referenceScope: 'pages' } : {}) } : {}), block: { id, name: `${name} — بيانات معزولة`, slug, description: 'Synthetic isolated fixture', variant: null, style_preset: 'premium-dark', status: 'unpublished', updated_at: '2026-10-19T00:00:00.000Z' }, config: structuredClone(config), pages: [id === 28 || familyMode ? 1 : 2], saves: 0, failures: 0 }]));
+  if (searchAdmin) {
+    assert.deepEqual([...rows.keys()], searchData.records.map(row => row.id), 'Search editor selection retains exactly the existing seven fixtures');
+    for (const [id, row] of rows) { const original = searchData.records.find(record => record.id === id), { config: originalConfig, ...block } = original; assert.ok(originalConfig); row.block = structuredClone(block); row.pages = searchData.assignments.filter(assignment => assignment.template_id === id).map(assignment => assignment.page_id); }
+  }
   const editorOptions = { categories: [{ id: 1, slug: 'reference-category', name: 'تصنيف معزول', parentId: null, depth: 0, scopeSlugs: ['reference-category', 'child-category'] }], items: [{ id: 701, contentType: 'article', title: 'موضوع متاح', categorySlug: 'child-category', publishedAt: '2026-10-20T00:00:00Z' }, ...['news', 'press', 'site_update', 'video', 'gallery'].map((contentType, index) => ({ id: 801 + index, contentType, title: contentType, categorySlug: '', publishedAt: '2026-10-20T00:00:00Z' }))] };
   if (completionMode) {
     assert.ok(!onlyIds && !legacyCta, 'Completion fixture uses explicit kind:id keys');
@@ -4304,8 +4504,23 @@ async function serveContentPremiumFixture() {
     add('featured', 3, 'موضوعات مختارة — بيانات معزولة', 'fixture-featured-categories', featuredOwner.parseFeaturedModuleConfig({ source: { kind: 'categories', categorySlug: 'reference-category' }, selection: { mode: 'manual', topicIds: [701, 999001, 503, 999002] }, itemLimit: 6, presentation: { variant: 'list', eyebrow: 'موضوعات', title: 'اختياراتنا', description: 'وصف محفوظ', ctaText: 'التفاصيل' } }));
     add('featured', 6, 'أخبار مختارة — بيانات معزولة', 'fixture-featured-media', featuredOwner.parseFeaturedModuleConfig({ source: { kind: 'media-center', contentType: 'news' }, selection: { mode: 'manual', topicIds: [801, 999001] }, itemLimit: 6, itemsPerView: 3, presentation: { variant: 'group-carousel', title: 'أحدث الأخبار' }, navigation: { showArrows: true, showDots: false, autoplay: false } }));
     add('hero', 1, 'هيرو الرئيسية — بيانات معزولة', 'fixture-home-hero', { eyebrow: 'الرئيسية', title: 'عنوان هيرو محفوظ', highlight: 'تمييز محفوظ', subtitle: 'عنوان فرعي', description: '<p>محتوى هيرو محفوظ</p>', images: ['/one.svg', '/replacement.svg'], mobileImages: ['/two.svg'], showEyebrow: true, showTitle: true, showSubtitle: false, showDescription: true, showCta: true, primaryCtaLabel: 'من نحن', primaryCtaLink: link, secondaryCtaLabel: 'تعرف علينا', secondaryCtaLink: { ...link, anchor: 'secondary-anchor', target: '_self' }, heroElementOrder: ['title', 'eyebrow', 'subtitle', 'highlight', 'description', 'cta'] }, { variant: 'home-cinematic', style_preset: 'cinematic-gold' });
+    if (identityFamilyCoverage) {
+      const feed = await fixtureJiti.import('../src/lib/feed-modules/parse-feed-config.ts');
+      const hub = await fixtureJiti.import('../src/lib/media-hub-modules/parse-config.ts');
+      const sidebar = await fixtureJiti.import('../src/lib/media-sidebar-modules/parse-config.ts');
+      const contentConfig = await fixtureJiti.import('../src/lib/page-blocks/configs.ts');
+      add('feed', 1, 'محتوى معزول', 'fixture-feed', feed.parseFeedModuleConfig({}, 'latest'), { feed_type: 'latest' });
+      add('cta', 1, 'دعوة معزولة', 'fixture-cta', contentConfig.asCtaConfig({ title: 'عنوان محفوظ', description: 'وصف محفوظ', primaryCta: { label: 'من نحن', link }, secondaryCta: { label: 'المزيد', link } }), { variant: 'default' });
+      add('cards', 1, 'بطاقات معزولة', 'fixture-cards', contentConfig.asCardsConfig({ title: 'عنوان محفوظ', items: [] }), { variant: 'glass' });
+      const hubSection = 'site-updates', hubDefaults = structuredClone(hub.MEDIA_HUB_SECTION_DEFAULTS[hubSection].config);
+      add('media-hub', 1, 'أقسام المركز', 'fixture-media-hub', hub.parseMediaHubModuleConfig(hubDefaults, hubSection), { section_key: hubSection });
+      add('media-hub', 2, 'قائمة المركز', 'fixture-media-listing', hub.parseMediaHubModuleConfig({ ...hubDefaults, placement: 'listing', listing: hub.getDefaultMediaListingPresentation() }, hubSection), { section_key: hubSection });
+      add('media-sidebar', 1, 'أحدث الوسائط', 'fixture-media-sidebar', sidebar.parseMediaSidebarModuleConfig(structuredClone(sidebar.MEDIA_SIDEBAR_WIDGET_DEFAULTS.latest.config), 'latest'), { widget_key: 'latest' });
+      const kinds = (await fixtureJiti.import('../src/lib/page-blocks/types.ts')).PAGE_MODULE_KINDS;
+      assert.deepEqual([...new Set([...rows.values()].map(row => row.kind))].sort(), [...kinds].sort(), 'Identity coverage resolves every canonical Module family before compilation');
+    }
   }
-  const pages = [{ id: 1, title: 'الرئيسية', path: '/', slug: '/' }, { id: 2, title: 'من نحن', path: '/about', slug: '/about' }, { id: 4, title: 'الموضوعات', path: '/topics', slug: '/topics' }, { id: 24, title: 'تابع مشروعك', path: '/track-your-project', slug: '/track-your-project' }];
+  const pages = searchAdmin ? searchData.pages : [{ id: 1, title: 'الرئيسية', path: '/', slug: '/' }, { id: 2, title: 'من نحن', path: '/about', slug: '/about' }, { id: 4, title: 'الموضوعات', path: '/topics', slug: '/topics' }, { id: 24, title: 'تابع مشروعك', path: '/track-your-project', slug: '/track-your-project' }];
   if (process.argv.includes('--premium-family-offline-only')) {
     await verifyPremiumFamilyNativeFields({ fixtureRoot, fixtureRequire, createRemainingContentOwnerHarness, rows, editorOptions, assignmentExports, heroPageIdsFromForm, outputDirectory });
     globalThis.fetch = previousFetch;
@@ -4323,7 +4538,9 @@ async function serveContentPremiumFixture() {
   const blindImport = hasBlindFixture ? "import Blind from '" + project + "/" + blindFile + "';" : 'const Blind=()=>null;';
   const entry = `import React from 'react';import{createRoot}from'react-dom/client';
 import Content from '${project}/src/components/admin/page-blocks/ContentModuleEditClient.tsx';
-${completionMode ? `import MediaHub from '${project}/src/components/admin/page-blocks/MediaHubModuleEditClient.tsx';` : ''}
+${adminModuleBatch ? `import ProjectsHubPage from '${project}/src/components/projects/ProjectsHubPage.tsx';import{parseProjectsHubListingPublicConfig}from'${project}/src/lib/page-blocks/projects-hub-config.ts';` : ''}
+${completionMode || identityFamilyCoverage ? `import MediaHub from '${project}/src/components/admin/page-blocks/MediaHubModuleEditClient.tsx';` : ''}
+${identityFamilyCoverage ? `import Feed from '${project}/src/components/admin/page-blocks/FeedModuleEditClient.tsx';import Cta from '${project}/src/components/admin/page-blocks/CtaModuleEditClient.tsx';import Cards from '${project}/src/components/admin/page-blocks/CardsModuleEditClient.tsx';import MediaSidebar from '${project}/src/components/admin/page-blocks/MediaSidebarModuleEditClient.tsx';` : ''}
 ${familyMode && !completionMode ? `import Breadcrumb from '${project}/src/components/admin/page-blocks/BreadcrumbModuleEditClient.tsx';import Featured from '${project}/src/components/admin/page-blocks/FeaturedModuleEditClient.tsx';import Hero from '${project}/src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx';` : ''}
 ${familyMode ? `import{withModuleEditorReturnContextFromForm}from'${project}/src/lib/page-blocks/admin-utils.ts';` : ''}
 ${blindImport}
@@ -4339,11 +4556,13 @@ const router={back(){},forward(){},prefetch:async()=>{},refresh(){location.reloa
 async function persist(data){const response=await fetch('/fixture-save?fixture='+encodeURIComponent(row.fixtureKey||row.block.id)+'&failure='+new URLSearchParams(location.search).get('failure'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify([...data].filter(([,value])=>typeof value==='string'))});const result=await response.json();if(!response.ok)throw Error(result.message);${familyMode ? "const destination=new URLSearchParams({fixture:row.fixtureKey,saved:'1'});const failure=new URLSearchParams(location.search).get('failure');if(failure!==null)destination.set('failure',failure);throw getRedirectError(withModuleEditorReturnContextFromForm('/?'+destination.toString(),data),'replace');" : "throw getRedirectError(location.href,'replace');"}}
 window.fixturePersist=persist;
 const content=<Content block={row.block} config={row.config} assignmentContext={window.assignmentContext} projectDetailHeroEditorLinks={null} topicCategoryOptions={[{id:1,slug:'proof-category',name:'تصنيف معزول',parentId:null,depth:0}]} saved={${familyMode ? 'saved' : 'undefined'}} updateAction={persist}/>;
-${completionMode ? `const editor=row.kind==='media-hub'?<MediaHub block={{...row.block,config:row.config}} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:content;` : familyMode ? `const editor=row.kind==='breadcrumb'?<Breadcrumb block={row.block} config={row.config} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='featured'?<Featured block={row.block} config={row.config} editorOptions={window.fixtureEditorOptions} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='hero'?<Hero hero={row.block} config={row.config} imagesText={(row.config.images||[]).join('\\n')} mobileImagesText={(row.config.mobileImages||[]).join('\\n')} variantOptions={window.fixtureHeroVariants} initialTabId="display" assignmentContext={window.assignmentContext} saved={saved}/>:content;` : 'const editor=content;'}
-createRoot(document.getElementById('root'),{onCaughtError(error){if(!isRedirectError(error))console.error(error)}}).render(<SearchParamsContext.Provider value={new URLSearchParams(location.search)}><AppRouterContext.Provider value={router}><PathnameContext.Provider value={'/admin/pages-blocks/blocks/'+(row.kind||'content')+'/'+row.block.id}><RedirectBoundary><Feedback>{window.fixtureBlind?<form data-blind-fixture-form="" onSubmit={event=>event.preventDefault()}><Blind initialState={window.fixtureBlindState}/></form>:editor}</Feedback></RedirectBoundary></PathnameContext.Provider></AppRouterContext.Provider></SearchParamsContext.Provider>);`;
+${completionMode ? `const editor=row.kind==='media-hub'?<MediaHub block={{...row.block,config:row.config}} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:content;` : familyMode ? `const editor=${identityFamilyCoverage ? "row.kind==='feed'?<Feed block={row.block} config={row.config} filterOptions={{categories:[],series:[],seriesByCategorySlug:{}}} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='cta'?<Cta block={row.block} config={row.config} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='cards'?<Cards block={row.block} config={row.config} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='media-hub'?<MediaHub block={{...row.block,config:row.config}} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='media-sidebar'?<MediaSidebar block={{...row.block,config:row.config}} categories={[]} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:" : ''}row.kind==='breadcrumb'?<Breadcrumb block={row.block} config={row.config} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='featured'?<Featured block={row.block} config={row.config} editorOptions={window.fixtureEditorOptions} assignmentContext={window.assignmentContext} saved={saved} updateAction={persist}/>:row.kind==='hero'?<Hero hero={row.block} config={row.config} imagesText={(row.config.images||[]).join('\\n')} mobileImagesText={(row.config.mobileImages||[]).join('\\n')} variantOptions={window.fixtureHeroVariants} initialTabId="display" assignmentContext={window.assignmentContext} saved={saved}/>:content;` : 'const editor=content;'}
+const fixtureView=createRoot(document.getElementById('root'),{onCaughtError(error){if(!isRedirectError(error))console.error(error)}});
+fixtureView.render(<SearchParamsContext.Provider value={new URLSearchParams(location.search)}><AppRouterContext.Provider value={router}><PathnameContext.Provider value={'/admin/pages-blocks/blocks/'+(row.kind||'content')+'/'+row.block.id}><RedirectBoundary><Feedback>{window.fixtureBlind?<form data-blind-fixture-form="" onSubmit={event=>event.preventDefault()}><Blind initialState={window.fixtureBlindState}/></form>:editor}</Feedback></RedirectBoundary></PathnameContext.Provider></AppRouterContext.Provider></SearchParamsContext.Provider>);
+${adminModuleBatch ? `let auditMount=0;window.fixtureMountProjectsFilterAudit=async input=>{const parsed=parseProjectsHubListingPublicConfig(input.config);if(!parsed.ok)return parsed;fixtureView.render(<ProjectsHubPage key={++auditMount} projects={input.projects} modulePlan={[{assignmentId:109,templateId:109,slug:'projects-hub-listing',position:'main',config:parsed.value}]}/>);await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));return{ok:true};};` : ''}`;
   const moduleData = sourceText => 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(sourceText, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString('base64');
   const loadedSources = new Map();
-  if (familyMode) for (const file of owners.files) loadedSources.set(file, fixtureOverrides.get(file) ?? await readFile(path.join(fixtureRoot, file), 'utf8'));
+  if (familyMode || searchAdmin) for (const file of owners.files) loadedSources.set(file, fixtureOverrides.get(file) ?? await readFile(path.join(fixtureRoot, file), 'utf8'));
   if (familyMode) loadedSources.set('src/lib/page-blocks/sync-module-page-assignments.ts', assignmentText);
   const webpack = fixtureRequire('next/dist/compiled/webpack/webpack').webpack;
   const compiler = webpack({ mode: 'development', target: 'web', context: fixtureRoot, entry: moduleData(entry), output: { path: path.join(fixtureRoot, '.tmp-qa/content-premium'), filename: 'fixture.js' }, devtool: false,
@@ -4351,7 +4570,7 @@ createRoot(document.getElementById('root'),{onCaughtError(error){if(!isRedirectE
     plugins: [new webpack.NormalModuleReplacementPlugin(/lib\/admin\/links\/actions$/, moduleData(`export async function browseAdminLinksAjax(){return {ok:true,results:[{id:'static_routes:about',resourceId:'about',resourceType:'static_routes',title:'من نحن',slug:'about',publicPath:'/about',meta:{route_key:'about'}}]};}export async function resolveAdminLinkAjax(value){return {ok:true,display:{kind:value.link_kind,kindLabel:'صفحة',title:'من نحن',publicPath:(value.href||'/about')+(value.anchor?'#'+value.anchor:''),target:value.target||'_self'}};}export const browseTopicCategoriesPickerAjax=async()=>({ok:true,results:[]}),browseMenusPickerAjax=async()=>({ok:true,results:[]}),browseMenuItemsPickerAjax=async()=>({ok:true,results:[]});`)),
       ...(familyMode ? [new webpack.NormalModuleReplacementPlugin(/^\.\.\/actions$/, resource => { if (resource.context.replaceAll('\\', '/').endsWith('/src/app/admin/pages-blocks/blocks/hero/[id]')) resource.request = moduleData('export async function updateHeroTemplateDetails(data){return window.fixturePersist(data);}'); })] : []),
       new webpack.ProvidePlugin({ process: fixtureRequire.resolve('next/dist/build/polyfills/process') }),
-      { apply(c) { c.hooks.shouldEmit.tap('MemoryFixture', () => false); c.hooks.compilation.tap('MemoryFixture', compilation => { webpack.NormalModule.getCompilationHooks(compilation).readResource.for(undefined).tapPromise('MemoryFixture', async context => { if (/\.[jt]sx?$/.test(context.resourcePath) && !context.resourcePath.includes('node_modules')) { const relative = path.relative(fixtureRoot, context.resourcePath).replaceAll('\\', '/'); const source = fixtureOverrides.get(relative) ?? await readFile(context.resourcePath, 'utf8'); if (familyMode) loadedSources.set(relative, source); return ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText; } }); }); } }],
+      { apply(c) { c.hooks.shouldEmit.tap('MemoryFixture', () => false); c.hooks.compilation.tap('MemoryFixture', compilation => { webpack.NormalModule.getCompilationHooks(compilation).readResource.for(undefined).tapPromise('MemoryFixture', async context => { if (/\.[jt]sx?$/.test(context.resourcePath) && !context.resourcePath.includes('node_modules')) { const relative = path.relative(fixtureRoot, context.resourcePath).replaceAll('\\', '/'); const source = fixtureOverrides.get(relative) ?? await readFile(context.resourcePath, 'utf8'); if (familyMode || searchAdmin) loadedSources.set(relative, source); return ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText; } }); }); } }],
   });
   let bundle;
   await new Promise((resolve, reject) => compiler.run((error, stats) => { if (!error && !stats.hasErrors()) bundle = Buffer.from(stats.compilation.assets['fixture.js'].source()); compiler.close(closeError => error || closeError || stats.hasErrors() ? reject(error || closeError || Error(stats.toString({ all: false, errors: true }))) : resolve()); }));
@@ -4381,6 +4600,8 @@ createRoot(document.getElementById('root'),{onCaughtError(error){if(!isRedirectE
       if (address.pathname === '/fixture-source') { response.setHeader('content-type', 'application/json'); response.end(json({ mode: beforeMode ? 'before' : 'after', ids: [...rows.keys()], ctaLegacy: legacyCta, ...sourceIdentity, overrides: [...fixtureOverrides].map(([file, source]) => ({ file, sha256: createHash('sha256').update(source).digest('hex') })) })); return; }
       if (address.pathname === '/fixture-save') {
         assert.equal(request.method, 'POST'); const row = rows.get(fixtureKeyFor(address)); assert.ok(row);
+        assert.ok(!identityFamilyCoverage || !['feed', 'cta', 'cards', 'media-hub', 'media-sidebar'].includes(row.kind), 'Additional identity-family rows inspect native controls only; their unchanged domain saves are not substituted by the Content builder');
+        if (searchAdmin && pendingSave.hold) { assert.equal(pendingSave.release, null); await new Promise(resolve => { pendingSave.release = resolve; }); }
         let body = ''; for await (const chunk of request) body += chunk; assert.ok(body.length < 200000);
         const entries = JSON.parse(body); assert.ok(Array.isArray(entries));
         const data = new FormData(); for (const [key, value] of entries) { assert.equal(typeof key, 'string'); assert.equal(typeof value, 'string'); data.append(key, value); }
@@ -4444,7 +4665,277 @@ createRoot(document.getElementById('root'),{onCaughtError(error){if(!isRedirectE
   }
   process.once('SIGINT', () => { globalThis.fetch = previousFetch; server.close(() => process.exit(0)); });
   console.log('CUA isolated ' + (completionMode ? 'Premium completion' : familyMode ? 'Premium family' : 'Content') + ' fixture (' + (beforeMode ? 'before' : 'after') + '): http://127.0.0.1:' + port + '/?fixture=' + (completionMode ? 'content:4&returnPageId=1' : familyMode ? 'breadcrumb:3&returnPageId=1' : definitions[0][0] + '&returnPageId=2'));
-  console.log(rows.size + ' synthetic target records; real ' + (completionMode ? 'Content/MediaHub clients, canonical Content builder and actual isolated MediaHub action' : familyMode ? 'Breadcrumb/Featured/Hero/Content clients, canonical config builders and page-id parser' : 'ContentModuleEditClient/AdminFormRuntime/buildContentConfig') + '. Media/link reads are isolated. No browser launched, DB writes, Auth claims or public-page proof.');
+  console.log(rows.size + ' synthetic target records; real ' + (completionMode ? 'Content/MediaHub clients, canonical Content builder and actual isolated MediaHub action' : familyMode ? 'Breadcrumb/Featured/Hero/Content clients, canonical config builders and page-id parser' : 'ContentModuleEditClient/AdminFormRuntime/buildContentConfig') + (adminModuleBatch ? '. Media/link reads are isolated. Bounded browser verification follows; no DB writes, Auth claims or public-page proof.' : '. Media/link reads are isolated. No browser launched, DB writes, Auth claims or public-page proof.'));
+  if (adminModuleBatch) {
+    const searchPorts = searchAdmin ? { rows, pendingSave, owners, registry, sourceHashes: await Promise.all([...new Set([...loadedSources.keys(), 'scripts/qa-home-story-presentation.mjs', 'src/app/globals.css', 'package.json', 'package-lock.json'])].sort().map(async file => ({ file, absolute: path.join(fixtureRoot, file), sha256: createHash('sha256').update(loadedSources.get(file) ?? await readFile(path.join(fixtureRoot, file))).digest('hex') }))) } : undefined;
+    try { await verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedIds: onlyIds, searchPorts, identityRows: identityFamilyCoverage ? [...rows.values()] : undefined }); }
+    finally { await new Promise(resolve => server.close(resolve)); globalThis.fetch = previousFetch; }
+  }
+}
+
+async function inspectModuleIdentityFields(page, family, expectedWidths, narrowContainer = false) {
+  const root = page.locator('#root'), nameControl = root.locator('input[name="name"]');
+  await expect(nameControl).toHaveCount(1);
+  const identity = nameControl.locator('xpath=ancestor::*[@data-admin-form-grid][1]');
+  await expect(identity).toHaveCount(1);
+  await identity.locator('input[name="name"]').waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const originalStyle = await root.getAttribute('style');
+  if (narrowContainer) await root.evaluate(node => { node.style.maxWidth = '640px'; node.style.width = '100%'; });
+  const snapshot = () => identity.evaluate(node => {
+    const box = element => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; };
+    const grid = node, fields = [...grid.children];
+    return { direction: getComputedStyle(grid).direction, grid: box(grid), columns: getComputedStyle(grid).gridTemplateColumns, columnGap: getComputedStyle(grid).columnGap, rowGap: getComputedStyle(grid).rowGap, overflow: node.scrollWidth > node.clientWidth + 1 || document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+      fields: fields.map(field => { const control = field.querySelector('input[name="name"],button[role="combobox"],[data-admin-form-switch-surface]'); const label = field.querySelector('[data-admin-form-label-text]') ?? field.querySelector('[data-admin-form-switch-surface] > span'); return { field: box(field), control: box(control), label: label ? { text: label.textContent.trim(), ...box(label), fontSize: getComputedStyle(label).fontSize, fontWeight: getComputedStyle(label).fontWeight } : null, names: [...field.querySelectorAll('[name]')].map(input => input.name), required: Boolean(field.querySelector('[required]')) }; }) };
+  });
+  const native = () => identity.evaluate(node => [...new FormData(node.closest('form'))].filter(([key, value]) => typeof value === 'string' && !key.startsWith('$ACTION')));
+  try {
+    const before = await snapshot(), original = await native();
+    assert.equal(before.direction, 'rtl', family + ' preserves logical RTL start');
+    assert.equal(before.overflow, false, family + ' has no horizontal clipping');
+    assert.equal(before.fields.length, expectedWidths.length);
+    assert.equal(before.columnGap, '16px'); assert.equal(before.rowGap, '16px');
+    const wide = before.grid.width >= 768;
+    for (const [index, field] of before.fields.entries()) {
+      const expected = Math.min(before.grid.width, expectedWidths[index]);
+      assert.ok(Math.abs(field.field.width - expected) < 1, family + ' whole field width ' + index + ': ' + JSON.stringify(field));
+      assert.ok(Math.abs(field.control.width - expected) < 1, family + ' native control consumes its field width ' + index);
+      assert.equal(field.control.height, index === expectedWidths.length - 1 ? 46 : 44, family + ' preserves native control height');
+      assert.ok(field.label && field.label.width > 0 && field.label.height > 0, family + ' keeps the complete field title');
+      assert.ok(field.label.x >= field.field.x - 1 && field.label.right <= field.field.right + 1, family + ' label remains inside the field');
+      if (wide) {
+        assert.ok(Math.abs(field.field.y - before.fields[0].field.y) < 1, family + ' Desktop row keeps native order');
+        if (index) assert.ok(Math.abs(before.fields[index - 1].field.x - field.field.right - 16) < 1, family + ' exact logical16px gap');
+      } else {
+        assert.ok(Math.abs(field.field.right - before.grid.right) < 1, family + ' narrow field remains start-aligned');
+        if (index) assert.ok(field.field.y > before.fields[index - 1].field.y, family + ' narrow stacking preserves DOM order');
+      }
+    }
+    assert.equal(before.fields[0].required, true, family + ' required administrative name is preserved');
+    assert.deepEqual(before.fields.map(field => field.names.filter(name => name === 'name' || name === 'variant' || name === 'section_key' || name === 'status').filter((value, index, names) => names.indexOf(value) === index)), expectedWidths.length === 3 ? [['name'], [family === 'hero' ? 'variant' : 'section_key'], ['status']] : [['name'], ['status']]);
+    if (wide) {
+      assert.ok(Math.abs(before.fields[0].field.right - before.grid.right) < 1, family + ' leaves free space at logical end');
+      const occupied = expectedWidths.reduce((sum, value) => sum + value, 0) + 16 * (expectedWidths.length - 1);
+      assert.ok(Math.abs(before.fields.at(-1).field.x - before.grid.x - (before.grid.width - occupied)) < 1, family + ' unused width does not stretch the controls');
+    }
+    const name = identity.locator('input[name="name"]'), toggle = identity.getByRole('switch');
+    await name.focus(); await expect(name).toBeFocused(); await name.press('Tab');
+    if (expectedWidths.length === 3) {
+      const trigger = identity.getByRole('combobox'); await expect(trigger).toBeFocused();
+      await trigger.press('Enter'); await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('Escape'); await expect(trigger).toBeFocused();
+      await trigger.press('Tab');
+    }
+    await expect(toggle).toBeFocused();
+    const checked = await toggle.isChecked(); await toggle.press('Space'); await expect(toggle).toBeChecked({ checked: !checked });
+    const changed = await native();
+    assert.notDeepEqual(changed.filter(([key]) => key === 'status'), original.filter(([key]) => key === 'status'), family + ' keyboard Switch retains native publication binding');
+    await toggle.press('Space'); await expect(toggle).toBeChecked({ checked });
+    assert.deepEqual(await native(), original, family + ' keyboard interaction preserves original native FormData');
+    const after = await snapshot();
+    assert.deepEqual(after, before, family + ' focus/Listbox/Switch do not shift fields, titles or controls');
+    return { family, viewport: page.viewportSize(), narrowContainer, expectedWidths, wide, ...before, nativeFieldCount: original.length, keyboard: 'Name→existing Listbox→existing Switch; open/ArrowDown/Escape; publication Space roundtrip', nativeValuesPreserved: true };
+  } finally {
+    if (narrowContainer) await root.evaluate((node, style) => { if (style === null) node.removeAttribute('style'); else node.setAttribute('style', style); }, originalStyle);
+  }
+}
+
+async function verifyModuleIdentityFamilies({ page, port, outputDirectory, rows }) {
+  const { writeFile } = await import('node:fs/promises'), errors = [], evidence = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const moduleKinds = (await createJiti(import.meta.url, { fsCache: false }).import('../src/lib/page-blocks/types.ts')).PAGE_MODULE_KINDS;
+  assert.deepEqual([...new Set(rows.map(row => row.kind))].sort(), [...moduleKinds].sort(), 'Actual client inventory covers every registered Module Editor family independently of successful layout');
+  const sources = await (await page.request.get(`http://127.0.0.1:${port}/fixture-source`)).json();
+  for (const width of [1440, 390]) for (const row of rows) {
+    await page.setViewportSize({ width, height: 1100 });
+    await page.goto(`http://127.0.0.1:${port}/?fixture=${encodeURIComponent(row.fixtureKey)}&returnPageId=1`);
+    const hasSelection = row.kind === 'hero' || row.kind === 'media-hub' && row.block.id === 1;
+    const expected = hasSelection ? [360, 180, 160] : [360, 160];
+    evidence.push({ fixture: row.fixtureKey, ...await inspectModuleIdentityFields(page, row.kind, expected) });
+    await page.locator('#root input[name="name"]').locator('xpath=ancestor::*[@data-admin-form-grid][1]').screenshot({ path: path.join(outputDirectory, `identity-${row.kind}-${row.block.id}-${width}.png`) });
+    if (width === 1440) evidence.push({ fixture: row.fixtureKey, ...await inspectModuleIdentityFields(page, row.kind, expected, true) });
+  }
+  assert.deepEqual(errors, []);
+  const branches = new Set(evidence.map(row => row.family === 'media-hub' ? row.wide && row.fields.length === 3 || row.expectedWidths.length === 3 ? 'media-hub:hub' : 'media-hub:listing' : row.family));
+  assert.equal(branches.size, moduleKinds.length + 1, 'Both MediaHub selection/no-selection branches are measured');
+  await writeFile(path.join(outputDirectory, 'module-identity-browser.json'), JSON.stringify({ status: 'PASS', families: [...moduleKinds], branches: [...branches], evidence, sources, errors, hostedDatabaseWrites: 0, productionMutations: 0, saves: 'No substituted save for added families; canonical Search Runtime save/failure proof remains independent', ownerApproval: 'pending' }, null, 2) + '\n');
+  console.log(`PASS Module identity fields: ${moduleKinds.length} actual families;${branches.size} branches;${evidence.length} RTL Desktop/Mobile/narrow-container observations; native keyboard/values preserved;zero hosted writes.`);
+}
+
+async function verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedIds, searchPorts, identityRows }) {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(outputDirectory, { recursive: true });
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
+  if (identityRows) {
+    try { await verifyModuleIdentityFamilies({ page, port, outputDirectory, rows: identityRows }); }
+    finally { await browser.close(); }
+    return;
+  }
+  if (searchPorts) {
+    try { await verifySearchFamily({ page, port, outputDirectory, ...searchPorts }); }
+    finally { await browser.close(); }
+    return;
+  }
+  const errors = [], evidence = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const open = async (id, tab = 'content', failure = false) => {
+    await page.goto(`http://127.0.0.1:${port}/?fixture=${id}&tab=${tab}${failure ? '&failure=1' : ''}`);
+    await expect(page.locator('#root form')).toHaveCount(1);
+    await expect(page.locator('#root [role="tab"]')).not.toHaveCount(0);
+  };
+  const values = () => page.locator('#root form').evaluate(form => [...new FormData(form)].filter(([, value]) => typeof value === 'string'));
+  const layout = () => page.locator('#root').evaluate(root => ({ direction: getComputedStyle(root.firstElementChild).direction, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 }));
+  const saveReload = async () => {
+    const count = Number(await page.locator('[data-fixture-save-count]').getAttribute('data-fixture-save-count'));
+    await page.getByRole('button', { name: /^(حفظ الموديول|حفظ التعديلات)$/u }).click();
+    await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', String(count + 1));
+  };
+  try {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1100 });
+      for (const [id, tabs] of [[107, ['content', 'buttons', 'order', 'details', 'display']], [108, ['content', 'cards', 'presentation', 'pages']], [109, ['content', 'filters', 'cards', 'presentation', 'pages']], [115, ['content', 'images', 'cards', 'pages']], [4, ['content', 'pages']]].filter(([id]) => !selectedIds || selectedIds.has(id))) {
+        await open(id);
+        const mounted = await values();
+        assert.deepEqual(await page.getByRole('tab').evaluateAll(nodes => nodes.map(node => node.dataset.adminTabId)), tabs, 'Actual top-level Tabs preserve family-specific order');
+        for (const tab of tabs) {
+          const trigger = page.locator(`[data-admin-tab-id="${tab}"]`);
+          await trigger.focus(); await page.keyboard.press('Enter');
+          await expect(trigger).toHaveAttribute('aria-selected', 'true');
+          assert.deepEqual((await values()).filter(([name]) => name !== 'module_editor_tab'), mounted.filter(([name]) => name !== 'module_editor_tab'), 'Tab navigation must retain every native field/value');
+          const geometry = await layout(); assert.equal(geometry.direction, 'rtl'); assert.equal(geometry.overflow, false, 'Actual responsive editor must fit its viewport');
+          if (id === 108) {
+            await expect(page.getByText('يتحكّم في عنوان القسم فقط، وليس في بيانات المشروعات.', { exact: true })).toHaveCount(0);
+            await expect(page.getByText('إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة الرئيسية والبطاقات الجانبية. لا يغيّر قيم المشروع.', { exact: true })).toHaveCount(0);
+            if (tab === 'content') {
+              const panel = page.locator('[role="tabpanel"]:visible');
+              await expect(panel.locator(':scope > section')).toHaveCount(1);
+              await expect(panel.locator('[data-admin-form-section-surface="neutral"]')).toHaveCount(0);
+              await expect(panel.locator('[data-admin-tab-section-presentation="premium"]')).toHaveCount(1);
+            }
+            await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            const spacing = await page.locator('#root form').evaluate(form => {
+              const tabs = form.querySelector('[data-admin-tabs-owner="AdminModuleTabs"]');
+              const actions = form.querySelector('button[type="submit"]').closest('.sticky');
+              const activePanel = form.querySelector('[role="tabpanel"]:not([hidden])');
+              const tabsBox = tabs.getBoundingClientRect(), actionsBox = actions.getBoundingClientRect(), panelBox = activePanel.getBoundingClientRect();
+              const visibleStack = tabs.parentElement, fields = form.querySelector('[data-admin-form-fields]');
+              return { tabsToActions: actionsBox.top - tabsBox.bottom, panelToActions: actionsBox.top - panelBox.bottom, stackClass: visibleStack.className, fieldsetDisplay: getComputedStyle(fields).display, tabsMarginBottom: getComputedStyle(tabs).marginBottom, actionsMarginTop: getComputedStyle(actions).marginTop };
+            });
+            assert.ok(Math.abs(spacing.tabsToActions - 20) <= 1, 'Every Featured tab retains the Topic Form canonical 20px visible-stack gap to Form Actions');
+            assert.equal(spacing.fieldsetDisplay, 'contents'); assert.ok(spacing.stackClass.includes('space-y-5')); assert.equal(spacing.tabsMarginBottom, '20px');
+            geometry.formActionsSpacing = spacing;
+          }
+          await page.locator('#root').screenshot({ path: path.join(outputDirectory, `content-${id}-${tab}-${width}.png`) });
+          evidence.push({ id, tab, viewport: { width, height: 1100 }, ...geometry, fields: mounted.length });
+        }
+        if (id === 109) {
+          for (const [tab, name] of [['filters', 'default_filter'], ['presentation', 'default_view']]) {
+            await page.locator(`[data-admin-tab-id="${tab}"]`).click();
+            const row = page.locator('[data-admin-form-listbox-layout="inline"]').filter({ has: page.locator(`select[name="${name}"]`) });
+            const boxes = await row.evaluate(node => { const label = node.querySelector('[data-admin-form-label-text]').getBoundingClientRect(), control = node.querySelector('[data-admin-form-field-control]').getBoundingClientRect(); return { label: { x: label.x, y: label.y, width: label.width, height: label.height }, control: { x: control.x, y: control.y, width: control.width, height: control.height }, display: getComputedStyle(node).display }; });
+            assert.equal(boxes.display, 'grid'); assert.ok(boxes.label.x > boxes.control.x, 'RTL Label stays to the right of Select');
+            assert.ok(boxes.label.y < boxes.control.y + boxes.control.height && boxes.label.y + boxes.label.height > boxes.control.y, 'Label and Select share one vertical row');
+            const trigger = row.getByRole('combobox'); await trigger.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('Escape');
+            await expect(trigger).toBeFocused();
+          }
+        }
+        if (id === 115) {
+          await page.locator('[data-admin-tab-id="images"]').click();
+          const placement = await page.getByRole('radiogroup', { name: 'موضع الصورة على سطح المكتب' }).evaluate(group => {
+            const identity = group.parentElement.querySelector('[data-admin-form-control-header]').getBoundingClientRect(), controls = group.getBoundingClientRect();
+            return { identity: { x: identity.x, y: identity.y, width: identity.width, height: identity.height }, controls: { x: controls.x, y: controls.y, width: controls.width, height: controls.height } };
+          });
+          if (width >= 1024) assert.ok(placement.identity.x - placement.controls.x - placement.controls.width >= 0 && placement.identity.x - placement.controls.x - placement.controls.width <= 16, 'Desktop image position controls stay beside the title/icon');
+          const right = page.getByRole('radio', { name: 'الصورة يمين', exact: true });
+          await right.focus(); await page.keyboard.press('Space');
+          await expect(right).toHaveAttribute('aria-checked', 'true'); await expect(page.locator('input[name="image_position"]')).toHaveValue('right');
+          await saveReload(); await page.locator('[data-admin-tab-id="images"]').click();
+          await expect(page.getByRole('radio', { name: 'الصورة يمين', exact: true })).toHaveAttribute('aria-checked', 'true');
+          await expect(page.locator('input[name="image_main"]')).toHaveValue('/one.svg');
+        } else if (id === 4) {
+          const publicTitle = await page.locator('[name="title"]').inputValue();
+          const renamed = `About — Approach ${width}`;
+          await page.locator('input[name="name"]').fill(renamed); await saveReload();
+          await expect(page.getByRole('heading', { level: 1, name: renamed, exact: true })).toBeVisible();
+          await expect(page.locator('[name="title"]')).toHaveValue(publicTitle);
+        } else await saveReload();
+      }
+    }
+    if (!selectedIds || selectedIds.has(109)) {
+    const filterAudit = await verifyProjectsListingFilterAudit({ page, port, outputDirectory });
+    await writeFile(path.join(outputDirectory, 'projects-filter-semantics-audit.json'), JSON.stringify(filterAudit, null, 2) + '\n');
+    await open(109, 'filters', true);
+    const beforeFailure = await values();
+    const savedBeforeFailure = await page.locator('[data-fixture-save-count]').getAttribute('data-fixture-save-count');
+    const failedResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/fixture-save');
+    await page.getByRole('button', { name: 'حفظ الموديول', exact: true }).click();
+    assert.equal((await failedResponse).status(), 503);
+    await expect(page.getByText('تعذر إكمال الحفظ. احتُفظ ببيانات النموذج؛ راجعها وحاول مرة أخرى.', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', savedBeforeFailure);
+    assert.deepEqual(await values(), beforeFailure, 'Failure keeps fields and selected values');
+    await expect(page.getByRole('button', { name: 'حفظ الموديول', exact: true })).toBeEnabled();
+    }
+    assert.deepEqual(errors, []);
+    const testedIds = [...new Set(evidence.map(row => row.id))];
+    const coverage = { testedIds, nativeFieldsAndTabs: true, rtlAndResponsiveOverflow: true, keyboard: true, saveReadRemount: true, inlineSelectGeometryAndFocus: testedIds.includes(109), imageSideAndTitleAdjacency: testedIds.includes(115), administrativeNameAndPublicTitleSeparation: testedIds.includes(4), failedSaveRetention: testedIds.includes(109) };
+    await writeFile(path.join(outputDirectory, 'admin-module-batch-browser.json'), JSON.stringify({ status: 'PASS', evidence, coverage, errors, boundary: 'Actual React clients/canonical CSS and buildContentConfig with in-memory save/read/remount; no DB, Auth, hosted Revision/Permissions or Owner approval proof' }, null, 2) + '\n');
+    console.log(`PASS Admin module batch: ${evidence.length} Desktop/Mobile RTL panels; native fields/keyboard/save/read/remount; IDs ${testedIds.join(',')}; name separation=${coverage.administrativeNameAndPublicTitleSeparation}; failure retention=${coverage.failedSaveRetention}; zero DB writes.`);
+  } finally { await browser.close(); }
+}
+
+/** Audit existing saved filter semantics through the real builder/read/parser/React path. */
+async function verifyProjectsListingFilterAudit({ page, port, outputDirectory }) {
+  const cases = [], failures = [];
+  await page.goto(`http://127.0.0.1:${port}/?fixture=109&tab=filters`);
+  await expect(page.locator('#root form')).toHaveCount(1);
+  const original = await page.locator('#root form').evaluate(form => [...new FormData(form)].filter(([, value]) => typeof value === 'string'));
+  const data = (filter, visible, bar) => [...original.filter(([name]) => !['default_filter', 'visible_filters', 'show_filter_bar'].includes(name)), ['default_filter', filter], ...visible.map(value => ['visible_filters', value]), ['show_filter_bar', String(bar)]];
+  const save = entries => page.request.post(`http://127.0.0.1:${port}/fixture-save?fixture=109`, { data: entries });
+  for (const [name, entries, message] of [
+    ['empty-visible-even-when-bar-hidden', data('all', [], false), 'اختر فلترًا واحدًا ظاهرًا على الأقل.'],
+    ['default-must-be-visible-even-when-bar-hidden', data('commercial', ['all', 'residential'], false), 'الفلتر الافتراضي يجب أن يكون ضمن الفلاتر الظاهرة.'],
+  ]) {
+    const response = await save(entries); assert.equal(response.status(), 400); const body = await response.json(); assert.equal(body.message, message); failures.push({ name, rejected: true, message });
+  }
+  const projects = ['residential', 'residential', 'commercial'].map((category, index) => ({ id: String(index + 1), slug: `audit-${index + 1}`, category, arabicName: `مشروع ${index + 1}`, englishName: `Audit Project ${index + 1}`, featured: false, code: `P${index + 1}`, showOnHomepage: true, homepageOrder: index + 1, shortDescription: 'وصف معزول', cardImage: { src: '/one.svg', alt: 'صورة محلية' }, location: { label: 'موقع معزول' } }));
+  const specs = [
+    { name: 'default-all', filter: 'all', visible: ['all', 'residential', 'commercial'], bar: true, categories: 'mixed', cards: 3, chips: ['all', 'residential', 'commercial'] },
+    { name: 'default-residential', filter: 'residential', visible: ['all', 'residential', 'commercial'], bar: true, categories: 'mixed', cards: 2, chips: ['all', 'residential', 'commercial'] },
+    { name: 'commercial-visible-subset', filter: 'commercial', visible: ['all', 'commercial'], bar: true, categories: 'mixed', cards: 1, chips: ['all', 'commercial'] },
+    { name: 'hidden-bar-preserves-default', filter: 'commercial', visible: ['all', 'commercial'], bar: false, categories: 'mixed', cards: 1, chips: [] },
+    { name: 'absent-type-visible-bar-falls-back', filter: 'commercial', visible: ['all', 'commercial'], bar: true, categories: 'residential', cards: 2, chips: ['all'] },
+    { name: 'absent-type-hidden-bar-retains-empty-default', filter: 'commercial', visible: ['all', 'commercial'], bar: false, categories: 'residential', cards: 0, chips: [] },
+    { name: 'no-available-visible-chip-falls-back-all', filter: 'commercial', visible: ['commercial'], bar: true, categories: 'residential', cards: 2, chips: [] },
+  ];
+  const labels = { all: 'كل المشروعات', residential: 'سكني', commercial: 'تجاري' };
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1100 });
+    for (const spec of specs) {
+      const response = await save(data(spec.filter, spec.visible, spec.bar)); assert.equal(response.status(), 200);
+      const rows = await (await page.request.get(`http://127.0.0.1:${port}/fixture-state`)).json();
+      const saved = rows.find(row => row.block.id === 109).config;
+      assert.equal(saved.defaultFilter, spec.filter); assert.deepEqual(saved.visibleFilters, spec.visible); assert.equal(saved.showFilterBar, spec.bar);
+      await page.goto(`http://127.0.0.1:${port}/?fixture=109&tab=filters`); await expect(page.locator('#root form')).toHaveCount(1);
+      await expect(page.locator('select[name="default_filter"]')).toHaveValue(spec.filter);
+      const readVisible = await page.locator('input[name="visible_filters"]:checked').evaluateAll(nodes => nodes.map(node => node.value)); assert.deepEqual(readVisible, spec.visible);
+      const config = { ...saved, showProjectImage: false };
+      const mounted = await page.evaluate(input => window.fixtureMountProjectsFilterAudit(input), { config, projects: spec.categories === 'mixed' ? projects : projects.filter(project => project.category === 'residential') }); assert.deepEqual(mounted, { ok: true });
+      await expect(page.locator('#root article')).toHaveCount(spec.cards);
+      for (const [id, label] of Object.entries(labels)) await expect(page.locator('#root').getByRole('button', { name: new RegExp(label, 'u') })).toHaveCount(spec.chips.includes(id) ? 1 : 0);
+      assert.equal(await page.locator('#root main').evaluate(node => getComputedStyle(node).direction), 'rtl');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1), false);
+      if (spec.name === 'default-all') {
+        await page.locator('#root').getByRole('button', { name: /سكني/u }).click(); await expect(page.locator('#root article')).toHaveCount(2);
+        await page.locator('#root').getByRole('button', { name: /تجاري/u }).click(); await expect(page.locator('#root article')).toHaveCount(1);
+        await page.locator('#root').getByRole('button', { name: /كل المشروعات/u }).click(); await expect(page.locator('#root article')).toHaveCount(3);
+      }
+      const screenshot = path.join(outputDirectory, `content-109-filter-${spec.name}-${width}.png`); await page.locator('#root').screenshot({ path: screenshot });
+      cases.push({ ...spec, width, status: 'PASS', persisted: { defaultFilter: saved.defaultFilter, visibleFilters: saved.visibleFilters, showFilterBar: saved.showFilterBar }, screenshot });
+    }
+  }
+  return { status: 'PASS', cases, failures, productChanges: false, realOwners: ['buildContentConfig', 'parseProjectsHubListingPublicConfig', 'ProjectsHubPage', 'ProjectsHubModulesRenderer', 'ProjectsListSection', 'ProjectsHubFilters', 'getHubFilterOptionsFromProjects', 'getProjectsByFilter'], boundary: 'Actual source with isolated memory save/read, real public parser and mounted React; no hosted DB write or Product-policy change; Owner approval remains pending.' };
 }
 
 /** Extend the existing native-control/real-owner proof; no browser or domain writes. */

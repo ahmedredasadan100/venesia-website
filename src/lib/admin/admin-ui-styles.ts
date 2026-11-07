@@ -1,5 +1,11 @@
 import { VENESIA_SCROLLBAR_VISUAL_CLASSES } from "../../components/venesia-scrollbar-styles";
 
+/** Administrative identity fields; unrelated form compositions retain their existing grid. */
+export const ADMIN_FORM_IDENTITY_COLUMN_WIDTHS = {
+  nameStatus: [360, 160],
+  nameSelectionStatus: [360, 180, 160],
+} as const;
+
 /** Shared Admin UI tokens — modals, forms, tables. Import from here for new screens.
  *
  * Admin Design System rule: every new Admin page MUST reuse the shared components
@@ -106,6 +112,9 @@ export const ADMIN_DATA_GRID_SELECTION = {
   bulkClear: "border-slate-500/20 bg-slate-950/25 text-slate-400 hover:border-slate-400/35 hover:bg-slate-800/45 hover:text-slate-100 motion-reduce:transition-none",
 } as const;
 
+const ADMIN_MODULE_HEADER_TITLE_CLASS_NAME = "break-words text-[26px] font-bold leading-tight text-[#F6F7FA] sm:text-[32px]";
+const ADMIN_MODULE_HEADER_DOCK_CLASS_NAME = "relative isolate flex w-fit min-w-0 max-w-full flex-wrap items-center gap-2 overflow-x-auto overscroll-x-contain rounded-[20px] border border-[#D8B068]/15 bg-black/35 p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EDC878]/70 [&>*]:max-w-full [&>a]:min-w-0 [&>button]:min-w-0";
+
 export const ADMIN_CINEMATIC_GOLD_V1 = {
   palette: {
     black: "#000810", surface: "#050A10", gold: "#EDC878", goldButton: "#D8B068",
@@ -129,9 +138,17 @@ export const ADMIN_CINEMATIC_GOLD_V1 = {
     identity: "flex min-w-0 items-center gap-4 @min-[64rem]/admin-module:flex-1",
     icon: "grid size-14 shrink-0 place-items-center rounded-2xl border border-[#D8B068]/65 bg-[linear-gradient(140deg,rgba(216,176,104,0.22),rgba(216,176,104,0.03))] text-[#EDC878] shadow-[inset_0_1px_0_rgba(255,230,172,0.15),0_0_18px_rgba(216,176,104,0.08)] [&>svg]:size-8",
     eyebrow: "font-en text-[10px] font-semibold uppercase tracking-[0.22em] text-[#EDC878] sm:text-[11px]",
-    title: "mt-2 break-words text-[26px] font-bold leading-tight text-[#F6F7FA] sm:text-[32px]",
+    title: `mt-2 ${ADMIN_MODULE_HEADER_TITLE_CLASS_NAME}`,
     description: "mt-2 max-w-2xl text-xs leading-6 text-[#BEC4CE] sm:text-sm",
-    dock: `relative isolate flex w-fit min-w-0 max-w-full flex-wrap items-center gap-2 overflow-x-auto overscroll-x-contain rounded-[20px] border border-[#D8B068]/15 bg-black/35 p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EDC878]/70 [&>*]:max-w-full [&>a]:min-w-0 [&>button]:min-w-0 @min-[64rem]/admin-module:max-w-[58%] @min-[64rem]/admin-module:shrink-0 @min-[64rem]/admin-module:[&>a]:px-3 @min-[64rem]/admin-module:[&>a]:text-xs`,
+    dock: `${ADMIN_MODULE_HEADER_DOCK_CLASS_NAME} @min-[64rem]/admin-module:max-w-[58%] @min-[64rem]/admin-module:shrink-0 @min-[64rem]/admin-module:[&>a]:px-3 @min-[64rem]/admin-module:[&>a]:text-xs`,
+    // Registered module editors share one logical identity/action distribution.
+    // Other Header consumers retain the established layout and dock defaults.
+    editorLayout: "relative z-10 grid min-w-0 grid-cols-1 items-start gap-4 @min-[48rem]/admin-module:grid-cols-[minmax(0,1fr)_minmax(0,auto)]",
+    editorIdentity: "flex min-w-0 items-center gap-4",
+    editorText: "min-w-0 text-start",
+    editorTitle: ADMIN_MODULE_HEADER_TITLE_CLASS_NAME,
+    editorActions: "min-w-0 max-w-full justify-self-end",
+    editorDock: ADMIN_MODULE_HEADER_DOCK_CLASS_NAME,
     light: "pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_0%_30%,rgba(216,176,104,0.17),transparent_38%),radial-gradient(ellipse_at_100%_100%,rgba(216,176,104,0.10),transparent_30%)]",
     ribbon: "pointer-events-none absolute inset-0 -z-10 size-full text-[#EDC878]/50 opacity-70 [mask-image:linear-gradient(90deg,transparent,#000_18%,#000_82%,transparent)]",
     watermark: "pointer-events-none absolute inset-y-0 start-[36%] -z-10 hidden w-[34%] max-w-[330px] text-[#D8B068] opacity-65 sm:block [&>svg]:size-full",

@@ -256,7 +256,6 @@ export default function ContentModuleEditClient({
     ? [
         {
           id: "content",
-          contentSurface: "neutral" as const,
           content: <ProjectsHubHeroModuleEditor config={config as ReturnType<typeof asProjectsHubHeroConfig>} />,
         },
         {
@@ -298,6 +297,28 @@ export default function ContentModuleEditClient({
             <ModuleEditorPagesTab moduleName={block.name} assignmentContext={assignmentContext} />
           ),
         },
+      ]
+    : null;
+
+  const projectsListingTabs = editorKey === "projects-hub-listing"
+    ? [
+        ...(["content", "filters", "cards", "presentation"] as const).map((section) => ({
+          id: section,
+          contentSurface: "neutral" as const,
+          content: <ProjectsHubListingModuleEditor config={config as ReturnType<typeof asProjectsHubListingConfig>} section={section} />,
+        })),
+        pagesTab,
+      ]
+    : null;
+
+  const projectsFeaturedTabs = editorKey === "projects-hub-featured"
+    ? [
+        ...(["content", "cards", "presentation"] as const).map((section) => ({
+          id: section,
+          contentSurface: section === "content" ? "panel" as const : "neutral" as const,
+          content: <ProjectsHubFeaturedModuleEditor config={config as ReturnType<typeof asProjectsHubFeaturedConfig>} section={section} />,
+        })),
+        pagesTab,
       ]
     : null;
 
@@ -412,6 +433,7 @@ export default function ContentModuleEditClient({
     ? [
         ...(["content", "search", "presentation"] as const).map((section) => ({
           id: section,
+          contentSurface: section === "search" ? "neutral" as const : undefined,
           sectionHeaderPresentation: "control" as const,
           content: (
             <SearchPlatformModuleEditor
@@ -757,6 +779,10 @@ export default function ContentModuleEditClient({
           <ModuleEditorTabs moduleKind="content" moduleSlug={presentationSlug} nowrap tabs={aboutCtaTabs} activePanelContext={activePanelContext} />
         ) : isSearchPlatform ? (
           <ModuleEditorTabs moduleKind="content" moduleSlug={presentationSlug} nowrap tabs={searchPlatformTabs} activePanelContext={activePanelContext} />
+        ) : projectsListingTabs ? (
+          <ModuleEditorTabs moduleKind="content" moduleSlug={presentationSlug} nowrap tabs={projectsListingTabs} activePanelContext={activePanelContext} />
+        ) : projectsFeaturedTabs ? (
+          <ModuleEditorTabs moduleKind="content" moduleSlug={presentationSlug} nowrap tabs={projectsFeaturedTabs} activePanelContext={activePanelContext} />
         ) : (
           <ModuleEditorTabs
             moduleKind="content"
@@ -765,7 +791,7 @@ export default function ContentModuleEditClient({
             tabs={[
               {
                 id: "content",
-                contentSurface: editorKey === "projects-hub-featured" || editorKey === "projects-hub-listing" || editorKey === "projects-hub-map" ? "neutral" : "panel",
+                contentSurface: editorKey === "projects-hub-map" ? "neutral" : "panel",
                 content:
                   editorKey === "about-principles" ? (
                     <AboutPrinciplesModuleEditor
@@ -774,14 +800,6 @@ export default function ContentModuleEditClient({
                     />
                   ) : editorKey === "about-approach" ? (
                     <AboutApproachModuleEditor config={config as ReturnType<typeof asAboutApproachConfig>} />
-                  ) : editorKey === "projects-hub-featured" ? (
-                    <ProjectsHubFeaturedModuleEditor
-                      config={config as ReturnType<typeof asProjectsHubFeaturedConfig>}
-                    />
-                  ) : editorKey === "projects-hub-listing" ? (
-                    <ProjectsHubListingModuleEditor
-                      config={config as ReturnType<typeof asProjectsHubListingConfig>}
-                    />
                   ) : editorKey === "projects-hub-map" ? (
                     <ProjectsHubMapModuleEditor config={config as ReturnType<typeof asProjectsHubMapConfig>} />
                   ) : (

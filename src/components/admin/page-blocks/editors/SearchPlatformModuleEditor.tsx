@@ -1,26 +1,32 @@
+"use client";
+
+import { useState } from "react";
 import {
   CONTENT_TYPES,
   getContentTypeLabel,
+  type ContentType,
 } from "../../../../lib/admin/content/content-types";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
-import { ADMIN_FORM } from "../../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
 import {
   SEARCH_PLATFORM_FILTERS,
   SEARCH_PLATFORM_PRESENTATIONS,
   SEARCH_PLATFORM_RESULT_LIMITS,
-  SEARCH_PLATFORM_SCOPES,
   type SearchPlatformConfig,
   type SearchPlatformFilter,
   type SearchPlatformPresentation,
 } from "../../../../lib/page-blocks/search-platform-config";
 import { ADMIN_FORM_STACK_CLASS_NAME,
   AdminCard,
+  AdminActionButton,
   AdminCheckbox,
   AdminFormControlHeader,
   AdminFormGrid,
   AdminFormListboxSelect,
 } from "../../ui";
-import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
+import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
+import { useOptionalAdminFormRuntime } from "../../ui/AdminFormRuntime";
+import AdminNotice from "../../AdminNotice";
 import {
   ModuleEditorSectionHeading,
   ModuleEditorVisibilityAlignRow,
@@ -89,6 +95,16 @@ export default function SearchPlatformModuleEditor({
   config: SearchPlatformConfig;
   section?: "all" | "text" | "search" | "presentation";
 }) {
+  const formRuntime = useOptionalAdminFormRuntime();
+  const [selectedContentTypes, setSelectedContentTypes] = useState<ContentType[]>(() => [...config.contentTypes]);
+  const allContentTypesSelected = CONTENT_TYPES.every((contentType) => selectedContentTypes.includes(contentType));
+  const hasContentTypes = selectedContentTypes.length > 0;
+
+  function updateContentTypes(contentTypes: ContentType[]) {
+    setSelectedContentTypes(contentTypes);
+    formRuntime?.notifyProjectionChange();
+  }
+
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
       {section === "all" || section === "text" ? (
@@ -101,7 +117,6 @@ export default function SearchPlatformModuleEditor({
           <AdminFormGrid columns={3}>
             <ModuleEditorVisibilityAlignRow
               label="العنوان"
-              description="العنوان الرئيسي الذي يعرّف واجهة البحث."
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_search_title"
               boldName="search_title_bold"
@@ -121,7 +136,6 @@ export default function SearchPlatformModuleEditor({
             </ModuleEditorVisibilityAlignRow>
             <ModuleEditorVisibilityAlignRow
               label="الوصف"
-              description="وصف موجز يظهر أسفل عنوان البحث."
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_search_description"
               boldName="search_description_bold"
@@ -141,7 +155,6 @@ export default function SearchPlatformModuleEditor({
             </ModuleEditorVisibilityAlignRow>
             <ModuleEditorVisibilityAlignRow
               label="النص المساعد"
-              description="إرشاد مختصر يساعد الزائر على استخدام البحث."
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_search_help_text"
               boldName="search_help_text_bold"
@@ -161,13 +174,11 @@ export default function SearchPlatformModuleEditor({
             </ModuleEditorVisibilityAlignRow>
             <TextField
               label="النص داخل حقل البحث"
-              description="النص الظاهر داخل حقل البحث قبل الكتابة."
               name="placeholder"
               defaultValue={config.placeholder}
             />
             <ModuleEditorVisibilityAlignRow
               label="أيقونة البحث"
-              description="إظهار أيقونة تنفيذ البحث داخل الحقل."
               icon={<AdminModuleTabIcon name="seo" />}
               showName="show_search_action"
               controlMode="visibility-only"
@@ -176,7 +187,6 @@ export default function SearchPlatformModuleEditor({
             />
             <ModuleEditorVisibilityAlignRow
               label="عنوان النتائج"
-              description="يعرض عدد النتائج وكلمة البحث الحالية تلقائيًا."
               icon={<AdminModuleTabIcon name="overview" />}
               showName="show_search_results_title"
               boldName="search_results_title_bold"
@@ -188,13 +198,11 @@ export default function SearchPlatformModuleEditor({
             />
             <TextField
               label="عنوان حالة عدم وجود نتائج"
-              description="عنوان يظهر عندما لا توجد نتائج مطابقة."
               name="empty_results_title"
               defaultValue={config.interfaceDisplay.emptyResults.title}
             />
             <TextField
               label="وصف حالة عدم وجود نتائج"
-              description="رسالة تساعد الزائر على تعديل البحث."
               name="empty_results_description"
               defaultValue={config.interfaceDisplay.emptyResults.description}
             />
@@ -209,64 +217,59 @@ export default function SearchPlatformModuleEditor({
               إعدادات البحث
             </ModuleEditorSectionHeading>
           ) : null}
-          <AdminFormGrid columns={1}>
-            <AdminCard presentation="premium" className="h-full p-3">
-              <AdminFormListboxSelect
-                name="search_scope"
-                label={
-                  <AdminFormControlHeader
-                    title="نطاق البحث"
-                    description="البحث في كل المحتوى العام أو في أنواع محددة."
-                    icon={<AdminModuleTabIcon name="seo" />}
-                    presentation="leading-icon"
-                  />
-                }
-                defaultValue={config.scope}
-                options={SEARCH_PLATFORM_SCOPES.map((scope) => ({
-                  value: scope,
-                  label: scope === "all" ? "كل المحتوى العام" : "أنواع محددة",
-                }))}
-                sizing="full"
-              />
-            </AdminCard>
-          </AdminFormGrid>
-          <AdminFormGrid columns={2}>
-            <fieldset className="min-w-0" aria-describedby="search-content-types-description">
-              <legend className="sr-only">أنواع المحتوى</legend>
-              <AdminCard presentation="premium" className="h-full p-3">
+          <input type="hidden" name="search_scope" value={allContentTypesSelected ? "all" : "selected"} />
+            <fieldset className="min-w-0" aria-invalid={!hasContentTypes || undefined} aria-describedby={!hasContentTypes ? "search-content-types-error" : undefined}>
+              <legend className="sr-only">أنواع المحتوى المشمولة في البحث</legend>
+              <AdminCard presentation="premium" className="min-w-0 p-3">
+                <AdminModuleSectionHeader
+                  id="search-content-types"
+                  sectionHeading="أنواع المحتوى المشمولة في البحث"
+                  icon="content"
+                  sectionHeaderPresentation="premium"
+                  sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME}
+                  sectionSummary={<>
+                    <AdminActionButton onClick={() => updateContentTypes([...CONTENT_TYPES])} disabled={allContentTypesSelected}>
+                      تحديد الكل
+                    </AdminActionButton>
+                    <AdminActionButton onClick={() => updateContentTypes([])} disabled={!hasContentTypes}>
+                      إلغاء تحديد الكل
+                    </AdminActionButton>
+                  </>}
+                />
                 <div data-search-platform-option-group="content-types" className="space-y-3">
-                  <AdminFormControlHeader
-                    title="أنواع المحتوى"
-                    description={<span id="search-content-types-description">تُستخدم عند اختيار نطاق «أنواع محددة» وتظل داخل المحتوى الموحّد فقط.</span>}
-                    icon={<AdminModuleTabIcon name="content" />}
-                    presentation="leading-icon"
-                  />
                   <AdminFormGrid columns={3}>
                     {CONTENT_TYPES.map((contentType) => (
                       <label key={contentType} className={ADMIN_FORM.checkboxRow}>
                         <AdminCheckbox
                           name="content_types"
                           value={contentType}
-                          defaultChecked={config.contentTypes.includes(contentType)}
+                          checked={selectedContentTypes.includes(contentType)}
+                          onChange={(event) => updateContentTypes(event.target.checked
+                            ? [...selectedContentTypes, contentType]
+                            : selectedContentTypes.filter((selected) => selected !== contentType))}
                           label={getContentTypeLabel(contentType)}
                         />
                         <span className="min-w-0 flex-1">{getContentTypeLabel(contentType)}</span>
                       </label>
                     ))}
                   </AdminFormGrid>
+                  {!hasContentTypes ? <div id="search-content-types-error">
+                    <AdminNotice variant="danger" dismissible={false} message="اختر نوع محتوى واحدًا على الأقل للنطاق المحدد." />
+                  </div> : null}
                 </div>
               </AdminCard>
             </fieldset>
-            <fieldset className="min-w-0" aria-describedby="search-filters-description">
-              <legend className="sr-only">الفلاتر المتاحة</legend>
-              <AdminCard presentation="premium" className="h-full p-3">
+            <fieldset className="min-w-0">
+              <legend className="sr-only">الفلاتر المتاحة للزائر</legend>
+              <AdminCard presentation="premium" className="min-w-0 p-3">
+                <AdminModuleSectionHeader
+                  id="search-filters"
+                  sectionHeading="الفلاتر المتاحة للزائر"
+                  icon="settings"
+                  sectionHeaderPresentation="premium"
+                  sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME}
+                />
                 <div data-search-platform-option-group="filters" className="space-y-3">
-                  <AdminFormControlHeader
-                    title="الفلاتر المتاحة"
-                    description={<span id="search-filters-description">تُعرض الفلاتر المختارة داخل صفحة النتائج فقط.</span>}
-                    icon={<AdminModuleTabIcon name="settings" />}
-                    presentation="leading-icon"
-                  />
                   <AdminFormGrid columns={3}>
                     {SEARCH_PLATFORM_FILTERS.map((filter) => (
                       <label key={filter} className={ADMIN_FORM.checkboxRow}>
@@ -283,7 +286,6 @@ export default function SearchPlatformModuleEditor({
                 </div>
               </AdminCard>
             </fieldset>
-          </AdminFormGrid>
         </div>
       ) : null}
 
@@ -301,7 +303,6 @@ export default function SearchPlatformModuleEditor({
                 label={
                   <AdminFormControlHeader
                     title="عدد النتائج في الصفحة"
-                    description="عدد العناصر المعروضة في صفحة النتائج."
                     icon={<AdminModuleTabIcon name="specifications" />}
                     presentation="leading-icon"
                   />
@@ -321,7 +322,6 @@ export default function SearchPlatformModuleEditor({
                 label={
                   <AdminFormControlHeader
                     title="طريقة العرض"
-                    description="اختيار الحقل المدمج أو عرض النتائج بقائمة أو شبكة."
                     icon={<AdminModuleTabIcon name="overview" />}
                     presentation="leading-icon"
                   />
@@ -341,7 +341,6 @@ export default function SearchPlatformModuleEditor({
                 label={
                   <AdminFormControlHeader
                     title="الترتيب الافتراضي"
-                    description="ترتيب النتائج عند بدء البحث."
                     icon={<AdminModuleTabIcon name="settings" />}
                     presentation="leading-icon"
                   />

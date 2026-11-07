@@ -13,7 +13,7 @@ import { useState } from "react";
 
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import AdminMediaImageField from "../../media/AdminMediaImageField";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader, AdminFormGrid } from "../../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader } from "../../ui";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
 import { ADMIN_FORM, adminChoiceButtonClassName, adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
@@ -92,26 +92,11 @@ export default function AboutIntroSingleImageModuleEditor({
       ) : null}
 
       {showImages ? (
-        <AdminFormGrid columns={2}>
+        <AdminCard presentation="premium" className="flex min-w-0 flex-col gap-3 p-3">
           <input type="hidden" name="image_position" value={imagePosition} />
-          <AdminCard presentation="premium" className="flex min-w-0 flex-col gap-3 p-3">
+          <header className="flex min-w-0 flex-wrap items-center gap-3">
           <AdminFormControlHeader title="الصورة" presentation="leading-icon" icon={<AdminModuleTabIcon name="media" />} />
-          <AdminMediaImageField
-            mediaSlot={contentModuleMediaSlot("about-intro-single-image")}
-            name="image_main"
-            label="الصورة"
-            variant="card"
-            showLabel={false}
-            defaultValue={mainSrc}
-            altName="image_main_alt"
-            defaultAlt={mainAlt}
-            altLabel="النص البديل للصورة (Alt Text)"
-            browseFolder="images/about"
-          />
-          </AdminCard>
-          <AdminCard presentation="premium" className="h-full space-y-3 p-3">
-            <AdminFormControlHeader title="موضع الصورة (سطح المكتب)" presentation="leading-icon" icon={<AdminModuleTabIcon name="settings" />} />
-            <div className={ADMIN_FORM.choiceGroup} role="radiogroup" aria-label="موضع الصورة">
+            <div className={ADMIN_FORM.choiceGroup} role="radiogroup" aria-label="موضع الصورة على سطح المكتب">
               {(
                 [
                   { value: "right" as const, label: "الصورة يمين" },
@@ -133,8 +118,20 @@ export default function AboutIntroSingleImageModuleEditor({
                 );
               })}
             </div>
-          </AdminCard>
-        </AdminFormGrid>
+          </header>
+          <AdminMediaImageField
+            mediaSlot={contentModuleMediaSlot("about-intro-single-image")}
+            name="image_main"
+            label="الصورة"
+            variant="card"
+            showLabel={false}
+            defaultValue={mainSrc}
+            altName="image_main_alt"
+            defaultAlt={mainAlt}
+            altLabel="النص البديل للصورة (Alt Text)"
+            browseFolder="images/about"
+          />
+        </AdminCard>
       ) : null}
 
       {showCards ? (

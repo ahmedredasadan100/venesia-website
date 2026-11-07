@@ -20,7 +20,6 @@ export default function ProjectsHubHeroModuleEditor({
 }) {
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-      <ModuleEditorSection presentation="panel" title="مصدر الشرائح">
         <input type="hidden" name="selection_mode" value="domain_projects" />
 
 
@@ -90,7 +89,6 @@ export default function ProjectsHubHeroModuleEditor({
             </AdminFormField>
           </ModuleEditorField>
         </ModuleEditorFieldGrid>
-      </ModuleEditorSection>
 
       <ModuleEditorSection presentation="panel" title="ظهور محتوى الهيرو">
 

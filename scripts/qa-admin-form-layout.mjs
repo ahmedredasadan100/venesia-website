@@ -475,11 +475,39 @@ async function inspectTaxonomyPanel(form, kind, mode, width) {
         const grid=card.querySelector('[data-admin-form-grid]'),style=getComputedStyle(card),headerStyle=getComputedStyle(header);
         return {dir:getComputedStyle(root).direction,overflow:root.scrollWidth>root.clientWidth+1,headers:root.querySelectorAll('[data-admin-tab-section-heading]').length,headerPresentation:header.dataset.adminTabSectionPresentation,card:rect(card),padding:[style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft],header:rect(header),headerPadding:[headerStyle.paddingTop,headerStyle.paddingInlineStart,headerStyle.paddingInlineEnd],charcoal:headerStyle.getPropertyValue('--admin-section-header-surface').trim(),title:title.textContent,titleSize:getComputedStyle(title).fontSize,titleWeight:getComputedStyle(title).fontWeight,frame:rect(frame),glyph:rect(glyph),accentCount:header.querySelectorAll('[data-admin-tab-section-accent="premium"]').length,gridPresentation:grid.dataset.adminFormGrid,columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,controlBoxes:[...grid.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]),button[role="combobox"]')].filter(e=>e.getBoundingClientRect().width>1).map(e=>({name:e.name||e.id,...rect(e)})),nativeSources:[...grid.querySelectorAll('select')].map(e=>({name:e.name,hidden:e.getAttribute('aria-hidden'),tabIndex:e.tabIndex,source:e.hasAttribute('data-admin-form-listbox-source')})),actions:root.querySelectorAll('[data-admin-form-action="save"]').length,closeActions:root.querySelectorAll('[data-admin-form-action="close"]').length,fields:[...root.querySelectorAll('[name]')].map(e=>e.name),bodyText:card.textContent};
     }, kind+'-basic-data');
+    paint.identityFields = await form.locator('[data-admin-form-grid]').first().evaluate(grid => {
+        const box = node => { const r=node.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}; };
+        return {grid:box(grid),gap:getComputedStyle(grid).columnGap,rowGap:getComputedStyle(grid).rowGap,fields:[...grid.children].map(field=>{
+            const control=field.querySelector('input:not([type="hidden"]):not([type="checkbox"]),button[role="combobox"],[data-admin-form-switch-surface]');
+            const label=field.querySelector('[data-admin-form-label-text]') ?? field.querySelector(':scope > span');
+            return {field:box(field),control:box(control),label:label?{text:label.textContent.trim(),...box(label)}:null,names:[...field.querySelectorAll('[name]')].map(input=>input.name)};
+        })};
+    });
     assert.equal(paint.dir,'rtl');assert.equal(paint.overflow,false);assert.equal(paint.headers,kind==='category'?2:1);assert.equal(paint.headerPresentation,'premium');
     assert.deepEqual(paint.padding,['12px','12px','12px','12px']);assert.deepEqual(paint.headerPadding,['12px','24px','12px']);
     assert.equal(paint.charcoal,'rgba(8,13,22,0.82)');assert.equal(paint.title,kind==='series'?'بيانات السلسلة':'بيانات التصنيف');
     assert.equal(paint.titleSize,'14px');assert.equal(paint.titleWeight,'600');assert.equal(paint.frame.w,40);assert.equal(paint.frame.h,40);assert.equal(paint.glyph.w,20);assert.equal(paint.glyph.h,20);assert.equal(paint.accentCount,1);
-    assert.equal(paint.gridPresentation,'aligned-fields');assert.equal(paint.columns,mode==='edit'?(width>=768?3:1):(width>=1280?4:width>=640?2:1));
+    assert.equal(paint.gridPresentation,'aligned-fields');assert.equal(paint.columns,mode==='edit'?(paint.identityFields.grid.w>=768?3:1):(width>=1280?4:width>=640?2:1));
+    if(mode==='edit'){
+        const widths=[360,180,160],identity=paint.identityFields,wide=identity.grid.w>=768;
+        assert.equal(identity.fields.length,3);assert.equal(identity.gap,'16px');assert.equal(identity.rowGap,'16px');
+        assert.deepEqual(identity.fields.map(field=>field.names.filter((name,index,names)=>names.indexOf(name)===index)),[['name'],[kind==='series'?'category_id':'parent_id'],['is_published']]);
+        for(const [index,field]of identity.fields.entries()){
+            const expected=Math.min(identity.grid.w,widths[index]);
+            assert(Math.abs(field.field.w-expected)<1,kind+' complete identity field width '+index+JSON.stringify(field));
+            assert(Math.abs(field.control.w-expected)<1,kind+' native control width '+index);
+            assert.equal(field.control.h,44,kind+' retains native control height');
+            assert(field.label&&field.label.w>0&&field.label.h>0,kind+' visible complete label');
+            assert(field.label.x>=field.field.x-1&&field.label.right<=field.field.right+1,kind+' label stays inside its capped field');
+            if(wide){assert(Math.abs(field.field.y-identity.fields[0].field.y)<1);if(index)assert(Math.abs(identity.fields[index-1].field.x-field.field.right-16)<1);}
+            else{assert(Math.abs(field.field.right-identity.grid.right)<1);if(index)assert(field.field.y>identity.fields[index-1].field.y);}
+        }
+        assert(Math.abs(identity.fields[0].field.right-identity.grid.right)<1,kind+' aligns at logical RTL start');
+        if(wide)assert(Math.abs(identity.fields[2].field.x-identity.grid.x-(identity.grid.w-732))<1,kind+' leaves remaining space without stretching');
+    }else{
+        assert.equal(paint.identityFields.fields.length,4,'Create keeps its legitimate four-field/default layout');
+        assert.deepEqual(paint.identityFields.fields.flatMap(field=>field.names.filter((name,index,names)=>names.indexOf(name)===index)),kind==='series'?['name','slug','category_id','is_published']:['name','parent_id','slug','is_published'],'Create native field and Tab order is unchanged');
+    }
     assert(paint.controlBoxes.every(control=>control.h>=44&&control.x>=paint.card.x&&control.x+control.w<=paint.card.x+paint.card.w+1));
     assert.equal(paint.nativeSources.length,1);assert.equal(paint.nativeSources[0].name,kind==='series'?'category_id':'parent_id');assert.equal(paint.nativeSources[0].hidden,'true');assert.equal(paint.nativeSources[0].tabIndex,-1);assert.equal(paint.nativeSources[0].source,true);
     assert.equal(paint.actions,1);assert.equal(paint.closeActions,1);assert(!paint.bodyText.includes('BASIC DATA'));
@@ -808,9 +836,26 @@ async function runConsistency(page) {
             }
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
         }
+        await page.setViewportSize({width:1440,height:1100});
+        const narrowIdentity=[];
+        for(const kind of ['series','category']){
+            const form=page.locator('[data-family="consistency-'+kind+'"] form'),style=await form.getAttribute('style');
+            await form.evaluate(node=>{node.style.maxWidth='640px';node.style.width='100%';});
+            try{
+                const before=await inspectTaxonomyPanel(form,kind,'edit',1440),native=await form.evaluate(node=>[...new FormData(node)]);
+                assert(before.identityFields.grid.w<768,'Large viewport must exercise a genuinely narrow form container');
+                const name=form.locator('input[name="name"]'),trigger=form.getByRole('combobox'),toggle=form.getByRole('switch',{name:'منشور',exact:true});
+                await name.focus();await expect(name).toBeFocused();await name.press('Tab');await expect(trigger).toBeFocused();
+                await trigger.press('Enter');await expect(trigger).toHaveAttribute('aria-expanded','true');await page.keyboard.press('ArrowDown');await page.keyboard.press('Escape');await expect(trigger).toBeFocused();
+                await trigger.press('Tab');await expect(toggle).toBeFocused();const checked=await toggle.isChecked();await toggle.press('Space');await expect(toggle).toBeChecked({checked:!checked});await toggle.press('Space');await expect(toggle).toBeChecked({checked});
+                assert.deepEqual(await form.evaluate(node=>[...new FormData(node)]),native,'Narrow keyboard path preserves the complete original payload');
+                const after=await inspectTaxonomyPanel(form,kind,'edit',1440);assert.deepEqual(after.identityFields,before.identityFields,'Focus/select/switch keep complete field and control geometry');
+                narrowIdentity.push({kind,viewport:1440,...before.identityFields,nativeValuesPreserved:true,keyboard:'Name→Select(open/ArrowDown/Escape)→Switch(Space roundtrip)'});
+            }finally{await form.evaluate((node,original)=>{if(original===null)node.removeAttribute('style');else node.setAttribute('style',original);},style);}
+        }
         const taxonomyCreate=await captureTaxonomyCreate(page),taxonomyPanelJourneys=await exerciseTaxonomyPanels(page);
         assert.deepEqual(errors,[]);assert.deepEqual(await fingerprintTaxonomySources(),taxonomySourceHashes,'Taxonomy source must remain stable throughout the existing fixture run');
-        await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,familyFilter:'taxonomy',...(selectedProfile?{executionProfile:selectedProfile.name}:{}),sourceHashes:taxonomySourceHashes,sharedDefaults,presentationReferences,spacing,measurements,taxonomyCreate,taxonomyPanelJourneys,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'Affected Category/Series Create/Edit and shared opt-in default protection only, selected within the existing consistency runner/fixture. Actual ContentEditorShell cadence, Topic Panel identity/label/Actions and canonical helper hint comparisons; Desktop/Mobile normal/sticky/final-section geometry with removed/misplaced-token negative controls; actual canonical components, current CSS, shared taxonomy schema and isolated local transports/read-back; default seven-family consistency and its retained CTA failure are not relabelled PASS. No authenticated live-route, hosted Server Action, Auth, SQL or database persistence proof.'},null,2));
+        await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,familyFilter:'taxonomy',...(selectedProfile?{executionProfile:selectedProfile.name}:{}),sourceHashes:taxonomySourceHashes,sharedDefaults,presentationReferences,spacing,measurements,narrowIdentity,taxonomyCreate,taxonomyPanelJourneys,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'Affected Category/Series Create/Edit and shared opt-in default protection only, selected within the existing consistency runner/fixture. Actual ContentEditorShell cadence, Topic Panel identity/label/Actions and canonical helper hint comparisons; Desktop/Mobile normal/sticky/final-section geometry with removed/misplaced-token negative controls; actual canonical components, current CSS, shared taxonomy schema and isolated local transports/read-back; default seven-family consistency and its retained CTA failure are not relabelled PASS. No authenticated live-route, hosted Server Action, Auth, SQL or database persistence proof.'},null,2));
         console.log('PASS consistency-after taxonomy family: 4 actual Create/Edit consumers, 5 RTL widths, 8 Desktop/Mobile lifecycle journeys; no hosted writes');
         return;
     }

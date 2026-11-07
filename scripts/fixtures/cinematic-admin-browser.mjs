@@ -22,6 +22,7 @@ export async function verifyCinematicAdminPresentation(options = {}) {
   const dataGridRefinementOnly = process.argv.includes('--cinematic-datagrid-v11-only');
   const dataGridOnly = process.argv.includes('--cinematic-datagrid-only') || dataGridRefinementOnly || finalAlignmentOnly || sidebarSelectionOnly || systemwideAdoptionOnly;
   const refinementOnly = process.argv.includes('--cinematic-v11-only');
+  const verifyEditorClearance = !refinementOnly && !dataGridOnly;
   const jiti = createJiti(import.meta.url, { fsCache: false, moduleCache: false });
   const { topicsQueryContract } = await jiti.import(path.join(root, 'src/lib/admin/content/entity-list-contracts/topics.ts'));
   const { normalizeAdminEntityListQuery } = await jiti.import(path.join(root, 'src/lib/admin/entity-list/data-engine/contracts.ts'));
@@ -46,6 +47,20 @@ export async function verifyCinematicAdminPresentation(options = {}) {
     ts.forEachChild(node, visit);
   }
   visit(ast); assert.equal(headers.length, 1, 'One actual Topics route Module Header'); assert.equal(notices.length, 1, 'One actual Topics route load failure Notice');
+  let moduleHeaderKinds = [], topicEditorHeader = '', topicTitleTruncation = '';
+  if (verifyEditorClearance) {
+    const kindsPath = 'src/lib/page-blocks/types.ts', topicPath = 'src/components/admin/content/editors/ArticleEditor.tsx';
+    moduleHeaderKinds = [...(await jiti.import(path.join(root, kindsPath))).PAGE_MODULE_KINDS];
+    assert.ok(moduleHeaderKinds.length > 0 && new Set(moduleHeaderKinds).size === moduleHeaderKinds.length, 'Module Header families derive independently from the current registered module kinds');
+    sourceFiles.set(kindsPath, await read(kindsPath));
+    const topicSource = await read(topicPath), topicAst = ts.createSourceFile(topicPath, topicSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), topicHeaders = [];
+    sourceFiles.set(topicPath, topicSource);
+    const findTopicHeader = node => { if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(topicAst) === 'AdminPageContextHeader') topicHeaders.push(node); ts.forEachChild(node, findTopicHeader); };
+    findTopicHeader(topicAst); assert.equal(topicHeaders.length, 1, 'Reference uses the actual unchanged Article edit Header JSX, not a copied approximation');
+    topicEditorHeader = topicHeaders[0].getText(topicAst);
+    const truncate = topicAst.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'truncateWords');
+    assert.ok(truncate); topicTitleTruncation = truncate.getText(topicAst);
+  }
   const familyHeaders = {};
   if (moduleTitleShimmerOnly) for (const family of ['categories', 'series']) {
     const file = `src/app/admin/content/${family}/page.tsx`, source = await read(file), tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), nodes = [];
@@ -84,6 +99,9 @@ import AdminNotice from '${project}/src/components/admin/AdminNotice.tsx';
 import{AdminModuleTabIcon}from'${project}/src/components/admin/ui/AdminModuleTabs.tsx';
 import{AdminDataGridActionIcon}from'${project}/src/components/admin/ui/AdminDataGrid.tsx';
 import{PlusIcon}from'${project}/src/components/admin/AdminRowActions.tsx';
+${verifyEditorClearance ? `import{ModuleEditorHeader}from'${project}/src/components/admin/page-blocks/ModuleEditorPresentation.tsx';
+import AdminEntityPreviewActions from '${project}/src/components/admin/ui/AdminEntityPreviewActions.tsx';
+import{buildAdminContentPreviewCapability}from'${project}/src/lib/admin/content/entity-preview-capabilities.ts';` : ''}
 import{ADMIN_CONTENT_ROUTES}from'${project}/src/lib/admin/content-routes.ts';
 import{ADMIN_COMPANY_DEFAULT}from'${project}/src/config/admin/company.ts';
 import{ADMIN_NAVIGATION_REGISTRY}from'${project}/src/config/admin/navigation.ts';
@@ -113,6 +131,10 @@ const root=createRoot(document.getElementById('root')),q=new URLSearchParams(loc
 const surfacePaths={topics:'/admin/content/topics',categories:'/admin/content/categories',series:'/admin/content/series',construction:'/admin/projects/construction-updates',projects:'/admin/projects/residential',locations:'/admin/projects/locations/cities',modules:'/admin/pages-blocks/blocks/content',composition:'/admin/pages-blocks/pages/993',footer:'/admin/pages-blocks/footer'};
 const pathname=q.get('nav-path')||surfacePaths[surface]||'/admin';
 const navigation=${sidebarSelectionOnly || systemwideAdoptionOnly ? 'resolveAdminNavigation(ADMIN_NAVIGATION_REGISTRY)' : '[]'};
+${verifyEditorClearance ? `${topicTitleTruncation}
+function TopicHeaderReference(){const topic={id:1521,title:'موضوع مرجعي محفوظ للمراجعة البصرية',slug:'fixture-topic'},returnPath='/admin/content/topics',previewCapability=buildAdminContentPreviewCapability({entityType:'topic',id:topic.id,contentType:'article',slug:topic.slug,publicationStatus:'published',allowedActions:['internal-preview','public-view']});return <div data-editor-clearance-reference="topic">${topicEditorHeader}</div>;}
+const moduleHeaderKinds=${JSON.stringify(moduleHeaderKinds)};
+function ModuleHeaderClearanceFixture(){const long=state!=='short';return <div data-editor-clearance-fixture="" className="space-y-6"><TopicHeaderReference/>{moduleHeaderKinds.map(kind=><div key={kind} data-editor-clearance-kind={kind}><ModuleEditorHeader moduleKind={kind} moduleSlug={kind==='content'?'search-platform':undefined} entityName={long?'عنوان إداري عربي طويل لاختبار احتفاظ الهيدر بمسافة متوازنة حول الأيقونة مع التفاف العنوان والوصف والإجراءات عند العرض الضيق':'اسم إداري محفوظ'} {...(state==='long'?{backHref:'/admin/pages-blocks/blocks/'+kind,backLabel:'العودة إلى الموديولات'}:{})} actions={<AdminActionButton type="button" disabled onClick={()=>{throw Error('Disabled Header action must not execute')}}>إجراء محفوظ</AdminActionButton>}/></div>)}</div>;}` : ''}
 window.fixtureEvents=[];
 window.fixtureNavigation=navigation;
 window.fixtureTitleMinimum=UNIFIED_CONTENT_COLUMNS.find(column=>column.key==='title').minWidth;
@@ -136,7 +158,7 @@ const headerFixtures=<div data-systemwide-header-probes className="space-y-6"><H
 ${moduleTitleShimmerOnly ? `const construction=surface==='construction'?await Construction():null;` : ''}
 const systemwide=surface==='categories'?<>${moduleTitleShimmerOnly ? '{categoryHeader}' : ''}<Categories initialQuery={adoption.categories.query} initialResult={adoption.categories.result}/></>:${moduleTitleShimmerOnly ? `surface==='series'?<>{seriesHeader}<Series initialQuery={adoption.series.query} initialResult={adoption.series.result}/></>:surface==='construction'?construction:` : ''}surface==='projects'?<Projects type="residential" basePath="/admin/projects/residential" initialQuery={adoption.projects.query} initialResult={adoption.projects.result} initialVisibleColumns={getProjectsDefaultColumnKeys()}/>:surface==='locations'?<Locations level="city" initialQuery={adoption.locations.query} initialResult={adoption.locations.result} initialVisibleColumns={getProjectLocationManagementDefaultColumnKeys('city')} initialPreferenceError={null}/>:surface==='modules'?<ContentBlocks rows={adoption.modules}/>:surface==='composition'?<CompositionFixture/>:surface==='footer'?<FooterFixture/>:surface==='header-probes'?headerFixtures:surface==='kpi-probes'?kpiProbes:null;` : ''}
 const gridDefaults=<div data-cinematic-grid-defaults><AdminEntityList listId="fixture-default-grid" rows={initial.rows.slice(0,2)} columns={UNIFIED_CONTENT_COLUMNS} sizingStrategy={{mode:'flexible',columnKey:'title'}} sort={{key:'title',direction:'asc'}} sortMode={{mode:'callback',onToggle:key=>window.fixtureEvents.push({kind:'default-sort',key})}} actionsColumnWidth={UNIFIED_CONTENT_ACTIONS_COLUMN_WIDTH} emptyState={{mode:'filtered',systemEmpty:'لا توجد بيانات.',filteredEmpty:'لا توجد نتائج مطابقة.'}} getRowId={row=>row.id} getRowLabel={row=>row.title} initialVisibleColumns={DEFAULT_UNIFIED_CONTENT_COLUMN_KEYS} defaultVisibleColumns={DEFAULT_UNIFIED_CONTENT_COLUMN_KEYS} enableSelection/><AdminTablePagination basePath="/admin/defaults" totalCount={24} pageSize="10" pageSizeOptions={['10','25']} currentPage={1} totalPages={3} onPageChange={value=>window.fixtureEvents.push({kind:'default-page',value})}/></div>;
-const content=${systemwideAdoptionOnly ? 'systemwide||' : ''}(surface.startsWith('title-shimmer-')?titleShimmer:surface==='draft-date'?<DraftDate/>:surface==='loading'?<Loading/>:surface==='defaults'?defaults:surface==='grid-continuous-region'?<AdminEntityListTableRegion presentation="cinematic" edgeMotion="continuous">{gridDefaults}</AdminEntityListTableRegion>:surface==='grid-default-region'?<AdminEntityListTableRegion>{gridDefaults}</AdminEntityListTableRegion>:surface==='grid-defaults'?gridDefaults:surface==='topics'?<div data-cinematic-topics>{moduleHeader}{loadError?loadNotice:null}<Topics categories={window.fixtureCategories||[]} series={window.fixtureSeries||[]} initialQuery={query} initialResult={initial} initialVisibleColumns={window.fixtureVisibleColumns||DEFAULT_UNIFIED_CONTENT_COLUMN_KEYS}/></div>:<Dashboard model={window.fixtureDashboard}/>);
+const content=${systemwideAdoptionOnly ? 'systemwide||' : ''}(surface.startsWith('title-shimmer-')?titleShimmer:${verifyEditorClearance ? "surface==='editor-clearance'?<ModuleHeaderClearanceFixture/>:" : ''}surface==='draft-date'?<DraftDate/>:surface==='loading'?<Loading/>:surface==='defaults'?defaults:surface==='grid-continuous-region'?<AdminEntityListTableRegion presentation="cinematic" edgeMotion="continuous">{gridDefaults}</AdminEntityListTableRegion>:surface==='grid-default-region'?<AdminEntityListTableRegion>{gridDefaults}</AdminEntityListTableRegion>:surface==='grid-defaults'?gridDefaults:surface==='topics'?<div data-cinematic-topics>{moduleHeader}{loadError?loadNotice:null}<Topics categories={window.fixtureCategories||[]} series={window.fixtureSeries||[]} initialQuery={query} initialResult={initial} initialVisibleColumns={window.fixtureVisibleColumns||DEFAULT_UNIFIED_CONTENT_COLUMN_KEYS}/></div>:<Dashboard model={window.fixtureDashboard}/>);
 root.render(<SearchParamsContext.Provider value={new URLSearchParams(location.search)}><AppRouterContext.Provider value={router}><RouterContext.Provider value={${sidebarSelectionOnly || systemwideAdoptionOnly ? 'router' : 'null'}}><PathnameContext.Provider value={pathname}><AuthenticatedLayout company={{...ADMIN_COMPANY_DEFAULT,source:'default'}} navigation={navigation}>{content}</AuthenticatedLayout></PathnameContext.Provider></RouterContext.Provider></AppRouterContext.Provider></SearchParamsContext.Provider>);`;
   const moduleData = source => 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString('base64');
   const fixtureActionModule = actionNames.map(name => dataGridOnly && !systemwideAdoptionOnly
@@ -324,6 +346,47 @@ root.render(<SearchParamsContext.Provider value={new URLSearchParams(location.se
     const result = await header.evaluate(node => { const title = node.querySelector('h1'), style = getComputedStyle(title), dock = node.querySelector('[data-admin-page-header-actions-dock]'), ribbon = node.querySelector(':scope > svg[data-admin-header-background-lines]'); return { title: title.textContent, animation: style.animationName, duration: style.animationDuration, timing: style.animationTimingFunction, iterations: style.animationIterationCount, rootEdge: getComputedStyle(node, '::after').animationName, dockEdge: dock ? getComputedStyle(dock, '::after').animationName : 'none', ribbonCount: node.querySelectorAll('[data-admin-header-background-lines]').length, directRibbonOpacity: ribbon ? getComputedStyle(ribbon).opacity : null, otherSvg: [...node.querySelectorAll('svg')].filter(svg => svg !== ribbon).map(svg => ({ opacity: getComputedStyle(svg).opacity, ribbonHook: svg.hasAttribute('data-admin-header-background-lines') })) }; });
     assert.equal(result.animation, 'admin-module-title-shimmer'); assert.equal(result.duration, '2.8s'); assert.equal(result.timing, 'linear'); assert.equal(result.iterations, 'infinite'); assert.equal(result.rootEdge, 'none'); assert.equal(result.dockEdge, 'none');
     assert.equal(result.ribbonCount, 1); assert.equal(result.directRibbonOpacity, '0.7'); assert.ok(result.otherSvg.length >= 2 && result.otherSvg.every(svg => svg.opacity === '1' && svg.ribbonHook === false), 'Actual consumer foreground/artwork/action SVGs remain outside the direct background ribbon hook'); return result;
+  }
+  async function verifyModuleEditorClearance() {
+    const measure = header => header.evaluate(node => {
+      const icon = node.querySelector('[data-admin-header-icon]'), glyph = icon?.querySelector(':scope > svg'), identity = node.querySelector('[data-admin-page-header-identity]'), text = node.querySelector('[data-admin-page-header-text]'), title = node.querySelector('h1'), layout = node.querySelector('[data-admin-page-header-layout]');
+      if (!icon || !glyph || !identity || !text || !title || !layout) throw Error('Every expected Header retains its actual identity, icon, glyph, title, text and layout');
+      const rect = element => { const r = element.getBoundingClientRect(); return { left:r.left, right:r.right, top:r.top, bottom:r.bottom, width:r.width, height:r.height }; };
+      const h=rect(node), i=rect(icon), g=rect(glyph), t=rect(text), d=rect(identity), l=rect(layout), style=getComputedStyle(node);
+      return { composition:node.getAttribute('data-admin-page-header-composition'), header:h, icon:i, glyph:g, text:t, identity:d, layout:l, title:rect(title), titleText:title.textContent, direction:getComputedStyle(identity).direction, alignItems:getComputedStyle(identity).alignItems, viewBox:glyph.getAttribute('viewBox'), frameRadius:getComputedStyle(icon).borderRadius, overflow:getComputedStyle(node).overflow, padding:{top:parseFloat(style.paddingTop),right:parseFloat(style.paddingRight),bottom:parseFloat(style.paddingBottom),left:parseFloat(style.paddingLeft)}, border:{top:parseFloat(style.borderTopWidth),right:parseFloat(style.borderRightWidth),bottom:parseFloat(style.borderBottomWidth),left:parseFloat(style.borderLeftWidth)}, clearance:{top:i.top-h.top,right:h.right-i.right,bottom:h.bottom-i.bottom,left:i.left-h.left}, identityCenterDelta:(i.top+i.height/2)-(t.top+t.height/2), identityInsets:{top:i.top-d.top,bottom:d.bottom-i.bottom}, internalInsets:{top:g.top-i.top,right:i.right-g.right,bottom:i.bottom-g.bottom,left:g.left-i.left}, iconTextGap:i.left-t.right };
+    });
+    const close = (actual, expected, message) => assert.ok(Math.abs(actual-expected)<1, message+': '+actual+' / '+expected);
+    const assertGeometry = (geometry, composition, label) => {
+      assert.equal(geometry.composition, composition, label+' uses its existing composition'); assert.equal(geometry.direction,'rtl'); assert.equal(geometry.alignItems,'center',label+' centers the frame against the complete text identity');
+      close(geometry.icon.width,56,label+' fixed frame width'); close(geometry.icon.height,56,label+' fixed frame height'); close(geometry.glyph.width,32,label+' native glyph width'); close(geometry.glyph.height,32,label+' native glyph height');
+      assert.equal(geometry.viewBox,'0 0 24 24',label+' retains its semantic glyph coordinate space'); for(const inset of Object.values(geometry.internalInsets)) close(inset,12,label+' internal inset remains12'); close(geometry.iconTextGap,16,label+' logical icon/text gap remains16');
+      close(geometry.identityCenterDelta,0,label+' frame/text center balance'); close(geometry.identityInsets.top,geometry.identityInsets.bottom,label+' identity top/bottom balance');
+      close(geometry.clearance.top,geometry.identity.top-geometry.header.top+(geometry.identity.height-geometry.icon.height)/2,label+' external top clearance follows the real centered identity');
+      close(geometry.clearance.right,geometry.padding.right+geometry.border.right,label+' RTL external start inset retains the existing outer padding');
+      for(const side of ['top','right','bottom','left']) assert.ok(geometry.clearance[side]>=geometry.padding[side]+geometry.border[side]-1,label+' frame remains inside the outer '+side+' padding');
+      if(geometry.text.height>geometry.icon.height+8) assert.ok(geometry.clearance.top>geometry.padding.top+geometry.border.top+3,label+' wrapped identity does not pin the icon to the outer top frame');
+    };
+    const topicByWidth = new Map(), observed = new Set();
+    for(const width of [1440,390]) for(const scenario of ['short','long','contextual']) {
+      await page.setViewportSize({width,height:1000});
+      await open('editor-clearance',scenario);
+      if(scenario==='contextual') { const destination=new URL(page.url()); destination.searchParams.set('returnPageId','1'); destination.searchParams.set('return_to','/admin/pages-blocks/pages?page=2'); await page.goto(destination.href); await expect(page.locator('[data-editor-clearance-fixture]')).toBeVisible(); await page.evaluate(()=>document.fonts.ready); }
+      const fixture=page.locator('[data-editor-clearance-fixture]'), rows=fixture.locator('[data-editor-clearance-kind]');
+      await expect(rows).toHaveCount(moduleHeaderKinds.length); assert.deepEqual(await rows.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-editor-clearance-kind')).sort()),[...moduleHeaderKinds].sort(),'Actual rendered family inventory matches the independently registered source inventory');
+      const reference=fixture.locator('[data-editor-clearance-reference="topic"] [data-admin-page-header]'); await expect(reference).toHaveCount(1); const topicGeometry=await measure(reference); assertGeometry(topicGeometry,'default','Topic reference');
+      const referenceShape={icon:topicGeometry.icon,glyph:topicGeometry.glyph,title:topicGeometry.title,text:topicGeometry.text,clearance:topicGeometry.clearance,padding:topicGeometry.padding,border:topicGeometry.border};
+      if(topicByWidth.has(width)) assert.deepEqual(referenceShape,topicByWidth.get(width),'Unchanged default Article Header geometry is independent of the editor title/action scenario'); else topicByWidth.set(width,referenceShape);
+      cases.push({surface:'module-editor-clearance-topic-default',width,scenario,geometry:topicGeometry,source:'Actual unchanged ArticleEditor Header JSX/truncate helper; synthetic read-only topic/preview props.'});
+      for(const kind of moduleHeaderKinds) {
+        const row=fixture.locator('[data-editor-clearance-kind="'+kind+'"]'), header=row.locator('[data-admin-page-header]'); await expect(header).toHaveCount(1); const geometry=await measure(header); assertGeometry(geometry,'editor',kind+'/'+scenario);
+        const preserved=header.getByRole('button',{name:'إجراء محفوظ',exact:true}); await expect(preserved).toHaveCount(1); await expect(preserved).toBeDisabled();
+        const links=await header.getByRole('link').evaluateAll(nodes=>nodes.map(node=>({text:node.textContent,href:node.getAttribute('href')})));
+        if(scenario==='short') assert.deepEqual(links,[]); else { assert.equal(links.length,1,'Back/contextual wrapper preserves one native return link'); if(scenario==='long') assert.equal(links[0].href,'/admin/pages-blocks/blocks/'+kind); else { const target=new URL(links[0].href,origin); assert.equal(target.pathname,'/admin/pages-blocks/pages/1'); assert.equal(target.searchParams.get('tab'),'modules'); assert.equal(target.searchParams.get('return_to'),'/admin/pages-blocks/pages?page=2'); } }
+        observed.add(kind); cases.push({surface:'module-editor-external-clearance',kind,width,scenario,geometry,disabledActionPreserved:true,links});
+      }
+      await noOverflow(); await screenshot('module-editor-clearance-'+scenario+'-'+width+'-rtl',fixture);
+    }
+    assert.deepEqual([...observed].sort(),[...moduleHeaderKinds].sort(),'No registered Header family is omitted from external-clearance verification');
   }
   async function verifyModuleTitleShimmer() {
     const assertRgbaPaint = (actual, expected, message) => { const color = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/gu, alphas = value => [...value.matchAll(color)].map(match => Number(match[4])), alphaMask = value => value.replace(color, 'rgba($1, $2, $3, alpha)'); assert.equal(alphaMask(actual), alphaMask(expected), message); const observed = alphas(actual), declared = alphas(expected); assert.equal(observed.length, declared.length); observed.forEach((alpha, index) => { if (declared[index] === 0) assert.equal(alpha, 0, message + ': Tailwind neutral slots remain fully transparent'); else assert.ok(Math.abs(alpha - declared[index]) <= 1 / 255, message + ': Chromium alpha serialization remains within one 8-bit step'); }); };
@@ -1103,6 +1166,7 @@ root.render(<SearchParamsContext.Provider value={new URLSearchParams(location.se
     await page.setViewportSize({ width: 1440, height: 1000 }); await open('defaults'); await Promise.all([page.waitForURL(logoutDestination(), { waitUntil: 'load' }), page.locator('[data-admin-shell-header]').getByRole('button', { name: /خروج/u }).click()]); await expect.poll(() => requests.filter(row => row.path === '/api/admin/auth/logout').length).toBe(1); cases.push({ surface: 'v11-system-header-logout', localFakeEndpointOnly: true });
   }
   if (moduleTitleShimmerOnly) await verifyModuleTitleShimmer(); else if (kpiAdoptionOnly) await verifyKpiAdoption(); else if (systemwideAdoptionOnly) await verifySystemwideAdoption(); else if (sidebarSelectionOnly) await verifySidebarSelection(); else if (finalAlignmentOnly) await verifyFinalAlignment(); else if (dataGridRefinementOnly) await verifyDataGridRefinement(); else if (dataGridOnly) await verifyDataGrid(); else await verifyRefinements();
+  if (verifyEditorClearance) await verifyModuleEditorClearance();
   if (!refinementOnly && !dataGridOnly) {
   for (const width of failureOnly ? [] : [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });

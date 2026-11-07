@@ -22,6 +22,7 @@ export type BlockEditorContextHeaderProps = {
   icon?: AdminPageContextHeaderProps["icon"];
   artwork?: AdminPageContextHeaderProps["artwork"];
   visualPreset?: AdminPageContextHeaderProps["visualPreset"];
+  composition?: AdminPageContextHeaderProps["composition"];
 };
 
 export default function BlockEditorContextHeader({
@@ -36,6 +37,7 @@ export default function BlockEditorContextHeader({
   icon,
   artwork,
   visualPreset,
+  composition,
 }: BlockEditorContextHeaderProps) {
   const statusInfo = status ? statusMeta(status) : null;
   return (
@@ -46,6 +48,7 @@ export default function BlockEditorContextHeader({
       icon={icon}
       artwork={artwork}
       visualPreset={visualPreset}
+      composition={composition}
       meta={
         meta ?? statusInfo?.label
       }

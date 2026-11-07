@@ -14,6 +14,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type Ref,
   type MutableRefObject,
@@ -861,6 +862,7 @@ export function AdminFormGrid({
   children,
   columns = 2,
   columnRatio,
+  columnWidths,
   presentation = "plain",
   fieldContainers = false,
   density = "default",
@@ -870,6 +872,8 @@ export function AdminFormGrid({
   columns?: 1 | 2 | 3 | 4 | 5 | 6 | 12;
   /** Two-column layouts may opt into a 60/40 split from md; DOM order stays mobile-first. */
   columnRatio?: "3:2";
+  /** Bounded identity rows use fixed field widths; narrow containers keep the existing stack. */
+  columnWidths?: readonly [number, number] | readonly [number, number, number];
   /** Equal-height columns stretch only the outer grid items; their content keeps normal flow. */
   presentation?: "plain" | "control-cards" | "aligned-fields" | "equal-height-columns";
   /** Reuse the existing control-card surface without replacing the selected grid layout. */
@@ -879,7 +883,9 @@ export function AdminFormGrid({
   className?: string;
 }) {
   const columnsClassName =
-    columns === 2 && columnRatio === "3:2"
+    columnWidths
+      ? "grid-cols-1 @min-[48rem]/admin-form-grid:grid-cols-[var(--admin-form-grid-columns)]"
+      : columns === 2 && columnRatio === "3:2"
       ? presentation === "equal-height-columns"
         ? "grid-cols-1 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
         : "grid-cols-1 items-start md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]"
@@ -907,17 +913,25 @@ export function AdminFormGrid({
     : presentation === "aligned-fields"
       ? fieldContainers
         ? "items-stretch"
-        : "items-start [&>*]:row-span-3 [&>*]:grid [&>*]:grid-rows-subgrid [&>*]:items-start [&>*]:gap-2 [&>*]:space-y-0 [&>*>*]:mt-0 [&>[data-admin-form-grid-item]_[data-admin-form-field]]:contents [&>[data-admin-form-grid-item]_[data-admin-form-field]>[data-admin-form-field-control]]:min-w-0 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents [&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1"
+        : "items-start [&>*]:row-span-3 [&>*]:grid [&>*]:grid-rows-subgrid [&>*]:items-start [&>*]:gap-2 [&>*]:space-y-0 [&>*>*]:mt-0 [&>[data-admin-form-grid-item]_[data-admin-form-field]:not([data-admin-form-listbox-layout=inline])]:contents [&>[data-admin-form-grid-item]_[data-admin-form-field]>[data-admin-form-field-control]]:min-w-0 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents [&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1"
       : presentation === "equal-height-columns"
         ? "items-stretch [&>*]:self-stretch"
         : "";
   const spacingClassName = density === "compact" ? "gap-x-3 gap-y-2" : density === "sections" ? "gap-5" : "gap-4";
   const fieldContainerClassName = fieldContainers && presentation !== "control-cards" ? ` ${controlCardFrameClassName} ${controlCardPaddingClassName}` : "";
-  return (
-    <div data-admin-form-grid={presentation} className={`grid min-w-0 ${spacingClassName} [&>*]:min-w-0 ${columnsClassName} ${presentationClassName}${fieldContainerClassName} ${className}`.trim()}>
+  const columnWidthStyle = columnWidths ? Object.fromEntries([
+    ["--admin-form-grid-columns", columnWidths.map((width) => `minmax(0,${width}px)`).join(" ")],
+    ...columnWidths.map((width, index) => [`--admin-form-grid-column-${index + 1}`, `${width}px`]),
+  ]) as CSSProperties : undefined;
+  const fieldSizingClassName = columnWidths
+    ? " [&>[data-admin-form-grid-item]]:col-span-1 [&>:nth-child(1)]:w-full [&>:nth-child(1)]:max-w-[min(100%,var(--admin-form-grid-column-1))] [&>:nth-child(2)]:w-full [&>:nth-child(2)]:max-w-[min(100%,var(--admin-form-grid-column-2))] [&>:nth-child(3)]:w-full [&>:nth-child(3)]:max-w-[min(100%,var(--admin-form-grid-column-3))]"
+    : "";
+  const grid = (
+    <div data-admin-form-grid={presentation} style={columnWidthStyle} className={`grid min-w-0 ${spacingClassName} [&>*]:min-w-0 ${columnsClassName} ${presentationClassName}${fieldContainerClassName}${fieldSizingClassName} ${className}`.trim()}>
       {children}
     </div>
   );
+  return columnWidths ? <div className="@container/admin-form-grid min-w-0">{grid}</div> : grid;
 }
 
 export type AdminFormGridSpan = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 12;

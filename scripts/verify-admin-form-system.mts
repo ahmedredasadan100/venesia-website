@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 import * as ts from "typescript";
-import { Children, Fragment, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Children, Fragment, createElement, isValidElement, useState, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { verifyAdminFormSectionContract, type AdminFormSectionObservation } from "./fixtures/admin-form-section-contract.mts";
 
@@ -1274,10 +1274,150 @@ const blockEditorFeedbackDebtByKind = new Map<
 const feedbackOwnerBoundarySourceFiles =
   ADMIN_CURRENT_SHARED_CAPABILITY_SET.feedback.sourceFiles;
 const adminNoticeSourceFile = "src/components/admin/AdminNotice.tsx";
-function hasDirectActionNotice(sourceFile: string) {
-  const source = read(sourceFile);
+function hasDirectActionNotice(sourceFile: string, source = read(sourceFile)) {
   const tree = ts.createSourceFile(sourceFile, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const informational = ADMIN_BLOCK_EDITOR_INFORMATIONAL_NOTICE_SCOPES.filter(scope => scope.sourceFile === sourceFile);
+  const noticeNames = new Set(["AdminNotice"]), canonicalNotices = new Set<string>(), checkboxes = new Set<string>(), stateHooks = new Set<string>();
+  const noticeOwner = resolve(ROOT, "src/components/admin/AdminNotice"), checkboxOwner = resolve(ROOT, "src/components/admin/ui/AdminCheckbox"), uiOwner = resolve(ROOT, "src/components/admin/ui");
+  const barrel = ts.createSourceFile("index.ts", read("src/components/admin/ui/index.ts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const canonicalCheckboxExport = barrel.statements.some(node => ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "./AdminCheckbox" && node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.some(binding => binding.name.text === "AdminCheckbox" && binding.propertyName?.text === "default" && !binding.isTypeOnly));
+  for (const declaration of tree.statements.filter(ts.isImportDeclaration)) {
+    if (!ts.isStringLiteral(declaration.moduleSpecifier) || declaration.importClause?.isTypeOnly) continue;
+    const modulePath = resolve(ROOT, dirname(sourceFile), declaration.moduleSpecifier.text).replace(/\.[cm]?[jt]sx?$/u, ""), clause = declaration.importClause;
+    if (clause?.name && (modulePath === noticeOwner || clause.name.text === "AdminNotice")) noticeNames.add(clause.name.text);
+    if (modulePath === noticeOwner && clause?.name) canonicalNotices.add(clause.name.text);
+    if (modulePath === checkboxOwner && clause?.name) checkboxes.add(clause.name.text);
+    if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) for (const binding of clause.namedBindings.elements) {
+      if (binding.isTypeOnly) continue;
+      const imported = (binding.propertyName ?? binding.name).text;
+      if (imported === "AdminNotice" || modulePath === noticeOwner) noticeNames.add(binding.name.text);
+      if (modulePath === noticeOwner && imported === "default") canonicalNotices.add(binding.name.text);
+      if ((modulePath === checkboxOwner && imported === "default") || (modulePath === uiOwner && canonicalCheckboxExport && imported === "AdminCheckbox")) checkboxes.add(binding.name.text);
+      if (declaration.moduleSpecifier.text === "react" && imported === "useState") stateHooks.add(binding.name.text);
+    }
+    if (modulePath === noticeOwner && clause?.namedBindings && ts.isNamespaceImport(clause.namedBindings)) noticeNames.add(`${clause.namedBindings.name.text}.default`);
+  }
+  const initializer = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((attribute): attribute is ts.JsxAttribute => ts.isJsxAttribute(attribute) && attribute.name.getText(tree) === name)?.initializer;
+  const expression = (node: ts.JsxAttributeValue | undefined) => node && ts.isJsxExpression(node) ? node.expression : undefined;
+  const literal = (node: ts.JsxAttributeValue | undefined) => node && ts.isStringLiteral(node) ? node.text : undefined;
+  const isMissing = (node: ts.Expression | undefined) => Boolean(node && ts.isIdentifier(node) && node.text === "undefined");
+  const invalidFlag = (node: ts.Expression | undefined) => node && ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && ts.isIdentifier(node.operand) ? node.operand.text : undefined;
+  const fixedAttributes = (node: ts.JsxOpeningLikeElement, expected: readonly string[]) => {
+    const names = node.attributes.properties.flatMap(attribute => ts.isJsxAttribute(attribute) ? [attribute.name.getText(tree)] : []);
+    return names.length === node.attributes.properties.length && new Set(names).size === names.length && names.slice().sort().join("|") === [...expected].sort().join("|");
+  };
+  const bindingIdentifiers = (name: ts.BindingName): ts.Identifier[] => ts.isIdentifier(name) ? [name] : name.elements.flatMap(element => ts.isBindingElement(element) ? bindingIdentifiers(element.name) : []);
+  const runtimeBindings = (scope: ts.Node) => {
+    const bindings: ts.Identifier[] = [];
+    const collect = (node: ts.Node) => { if (ts.isVariableDeclaration(node) || ts.isParameter(node)) bindings.push(...bindingIdentifiers(node.name)); else if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassDeclaration(node) || ts.isClassExpression(node)) && node.name) bindings.push(node.name); ts.forEachChild(node, collect); }; collect(scope);
+    return bindings;
+  };
+  const undefinedShadowed = runtimeBindings(tree).some(binding => binding.text === "undefined");
+  // This is a positive field-binding proof, not an exception by file, function, message or id.
+  const isFieldValidation = (notice: ts.JsxOpeningLikeElement): boolean => {
+    if (undefinedShadowed || !ts.isJsxSelfClosingElement(notice) || !canonicalNotices.has(notice.tagName.getText(tree)) || !fixedAttributes(notice, ["variant", "message", "dismissible"]) || literal(initializer(notice, "variant")) !== "danger" || !literal(initializer(notice, "message"))?.trim() || expression(initializer(notice, "dismissible"))?.kind !== ts.SyntaxKind.FalseKeyword) return false;
+    const error = notice.parent;
+    if (!ts.isJsxElement(error) || error.openingElement.tagName.getText(tree) !== "div" || !fixedAttributes(error.openingElement, ["id"])) return false;
+    const errorId = literal(initializer(error.openingElement, "id"));
+    const conditional = error.parent;
+    if (!errorId || !ts.isConditionalExpression(conditional) || conditional.whenTrue !== error || conditional.whenFalse.kind !== ts.SyntaxKind.NullKeyword) return false;
+    const validityName = invalidFlag(conditional.condition); if (!validityName) return false;
+    let fieldset: ts.JsxElement | undefined, owner: ts.FunctionDeclaration | undefined;
+    for (let parent: ts.Node | undefined = notice.parent; parent; parent = parent.parent) {
+      if (!fieldset && ts.isJsxElement(parent) && parent.openingElement.tagName.getText(tree) === "fieldset") fieldset = parent;
+      if (ts.isFunctionDeclaration(parent)) { owner = parent; break; }
+    }
+    if (!fieldset || !owner?.body || !fixedAttributes(fieldset.openingElement, ["className", "aria-invalid", "aria-describedby"])) return false;
+    const ownerReturns = owner.body.statements.filter(ts.isReturnStatement);
+    if (ownerReturns.length !== 1 || !ownerReturns[0].expression || fieldset.pos < ownerReturns[0].expression.pos || fieldset.end > ownerReturns[0].expression.end || owner.body.statements.at(-1) !== ownerReturns[0] || owner.body.statements.slice(0, -1).some(statement => !ts.isVariableStatement(statement) && !ts.isFunctionDeclaration(statement))) return false;
+    for (let parent: ts.Node | undefined = conditional.parent; parent && parent !== fieldset; parent = parent.parent) if (ts.isConditionalExpression(parent) || ts.isBinaryExpression(parent) || ts.isArrowFunction(parent) || ts.isFunctionExpression(parent)) return false;
+    const selectorBindings = new Map<string, ts.Identifier>();
+    const sectionSelector = (condition: ts.Expression): boolean => {
+      if (ts.isBinaryExpression(condition) && condition.operatorToken.kind === ts.SyntaxKind.BarBarToken) return sectionSelector(condition.left) && sectionSelector(condition.right);
+      if (!ts.isBinaryExpression(condition) || condition.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken || !ts.isIdentifier(condition.left) || !ts.isStringLiteral(condition.right)) return false;
+      const selectorName = condition.left.text;
+      for (const parameter of owner!.parameters) {
+        if (!ts.isObjectBindingPattern(parameter.name) || !parameter.type || !ts.isTypeLiteralNode(parameter.type)) continue;
+        const binding = parameter.name.elements.find(element => ts.isIdentifier(element.name) && element.name.text === selectorName);
+        if (!binding || !ts.isIdentifier(binding.name) || !binding.initializer || !ts.isStringLiteral(binding.initializer)) continue;
+        const key = binding.propertyName ?? binding.name;
+        const member = parameter.type.members.find((node): node is ts.PropertySignature => ts.isPropertySignature(node) && node.name.getText(tree) === key.getText(tree));
+        if (!member?.type || !ts.isUnionTypeNode(member.type) || !member.type.types.every(type => ts.isLiteralTypeNode(type) && ts.isStringLiteral(type.literal))) continue;
+        const values = member.type.types.flatMap(type => ts.isLiteralTypeNode(type) && ts.isStringLiteral(type.literal) ? [type.literal.text] : []);
+        if (!values.includes(binding.initializer.text) || !values.includes(condition.right.text)) continue;
+        selectorBindings.set(selectorName, binding.name); return true;
+      }
+      return false;
+    };
+    for (let parent: ts.Node | undefined = fieldset.parent; parent && parent !== owner; parent = parent.parent) {
+      if (ts.isConditionalExpression(parent) && (parent.whenFalse.kind !== ts.SyntaxKind.NullKeyword || fieldset.pos < parent.whenTrue.pos || fieldset.end > parent.whenTrue.end || !sectionSelector(parent.condition))) return false;
+      if (ts.isBinaryExpression(parent) || ts.isArrowFunction(parent) || ts.isFunctionExpression(parent) || ts.isIfStatement(parent) || ts.isSwitchStatement(parent) || ts.isForStatement(parent) || ts.isForOfStatement(parent) || ts.isWhileStatement(parent)) return false;
+    }
+    const invalid = expression(initializer(fieldset.openingElement, "aria-invalid")), described = expression(initializer(fieldset.openingElement, "aria-describedby"));
+    if (!invalid || !ts.isBinaryExpression(invalid) || invalid.operatorToken.kind !== ts.SyntaxKind.BarBarToken || invalidFlag(invalid.left) !== validityName || !isMissing(invalid.right) ||
+      !described || !ts.isConditionalExpression(described) || invalidFlag(described.condition) !== validityName || !ts.isStringLiteral(described.whenTrue) || described.whenTrue.text !== errorId || !isMissing(described.whenFalse)) return false;
+    const declarations = owner.body.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]);
+    const bindingNames = (name: ts.BindingName) => bindingIdentifiers(name).map(binding => binding.text);
+    const localNames = new Set([...owner.parameters.flatMap(parameter => bindingNames(parameter.name)), ...declarations.flatMap(declaration => bindingNames(declaration.name)), ...owner.body.statements.filter(ts.isFunctionDeclaration).flatMap(declaration => declaration.name ? [declaration.name.text] : [])]);
+    if (localNames.has(notice.tagName.getText(tree))) return false;
+    const validity = declarations.find(declaration => ts.isIdentifier(declaration.name) && declaration.name.text === validityName)?.initializer;
+    if (!validity || !ts.isBinaryExpression(validity) || validity.operatorToken.kind !== ts.SyntaxKind.GreaterThanToken || !ts.isNumericLiteral(validity.right) || validity.right.text !== "0" || !ts.isPropertyAccessExpression(validity.left) || validity.left.name.text !== "length" || !ts.isIdentifier(validity.left.expression)) return false;
+    const selectedName = validity.left.expression.text;
+    const state = declarations.find(declaration => ts.isArrayBindingPattern(declaration.name) && declaration.name.elements.length === 2 && ts.isBindingElement(declaration.name.elements[0]) && ts.isIdentifier(declaration.name.elements[0].name) && declaration.name.elements[0].name.text === selectedName);
+    if (!state || !ts.isArrayBindingPattern(state.name) || state.name.elements.length !== 2 || !ts.isBindingElement(state.name.elements[1]) || !ts.isIdentifier(state.name.elements[1].name) || !state.initializer || !ts.isCallExpression(state.initializer) || !ts.isIdentifier(state.initializer.expression) || !stateHooks.has(state.initializer.expression.text) || localNames.has(state.initializer.expression.text) || state.initializer.arguments.length !== 1) return false;
+    const seed = state.initializer.arguments[0], setterName = state.name.elements[1].name.text;
+    if (!ts.isArrowFunction(seed) || seed.parameters.length !== 0 || !ts.isArrayLiteralExpression(seed.body) || seed.body.elements.length !== 1 || !ts.isSpreadElement(seed.body.elements[0]) || !ts.isPropertyAccessExpression(seed.body.elements[0].expression) || !ts.isIdentifier(seed.body.elements[0].expression.expression)) return false;
+    const sourceName = seed.body.elements[0].expression.expression.text;
+    if (!owner.parameters.some(parameter => ts.isObjectBindingPattern(parameter.name) && parameter.name.elements.some(binding => ts.isIdentifier(binding.name) && binding.name.text === sourceName))) return false;
+    const controls: ts.JsxOpeningLikeElement[] = [];
+    let matchingIds = 0;
+    const collect = (node: ts.Node) => { if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) { if (literal(initializer(node, "id")) === errorId) matchingIds++; if (checkboxes.has(node.tagName.getText(tree))) controls.push(node); } ts.forEachChild(node, collect); }; collect(fieldset);
+    if (matchingIds !== 1 || controls.length !== 1) return false;
+    const control = controls[0], value = expression(initializer(control, "value")), checked = expression(initializer(control, "checked")), change = expression(initializer(control, "onChange"));
+    if (localNames.has(control.tagName.getText(tree)) || !fixedAttributes(control, ["name", "value", "checked", "onChange", "label"])) return false;
+    if (!literal(initializer(control, "name"))?.trim() || !value || !ts.isIdentifier(value) || !checked || !ts.isCallExpression(checked) || !ts.isPropertyAccessExpression(checked.expression) || checked.expression.expression.getText(tree) !== selectedName || checked.expression.name.text !== "includes" || checked.arguments.length !== 1 || checked.arguments[0].getText(tree) !== value.text || !change || !ts.isArrowFunction(change) || change.parameters.length !== 1 || !ts.isIdentifier(change.parameters[0].name) || !ts.isCallExpression(change.body) || !ts.isIdentifier(change.body.expression) || change.body.arguments.length !== 1) return false;
+    const updateName = change.body.expression.text;
+    const update = owner.body.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === updateName);
+    if (!update?.body || !update.name || update.parameters.length !== 1 || !ts.isIdentifier(update.parameters[0].name)) return false;
+    const first = update.body.statements[0];
+    if (!first || !ts.isExpressionStatement(first) || !ts.isCallExpression(first.expression) || first.expression.expression.getText(tree) !== setterName || first.expression.arguments.length !== 1 || first.expression.arguments[0].getText(tree) !== update.parameters[0].name.text) return false;
+    const next = change.body.arguments[0], eventName = change.parameters[0].name.text;
+    if (!ts.isConditionalExpression(next) || next.condition.getText(tree) !== `${eventName}.target.checked` || !ts.isArrayLiteralExpression(next.whenTrue) || next.whenTrue.elements.length !== 2 || !ts.isSpreadElement(next.whenTrue.elements[0]) || next.whenTrue.elements[0].expression.getText(tree) !== selectedName || next.whenTrue.elements[1].getText(tree) !== value.text || !ts.isCallExpression(next.whenFalse) || !ts.isPropertyAccessExpression(next.whenFalse.expression) || next.whenFalse.expression.expression.getText(tree) !== selectedName || next.whenFalse.expression.name.text !== "filter" || next.whenFalse.arguments.length !== 1) return false;
+    const filter = next.whenFalse.arguments[0];
+    if (!ts.isArrowFunction(filter) || filter.parameters.length !== 1 || !ts.isIdentifier(filter.parameters[0].name) || !ts.isBinaryExpression(filter.body) || filter.body.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken || filter.body.left.getText(tree) !== filter.parameters[0].name.text || filter.body.right.getText(tree) !== value.text) return false;
+    let mapped: ts.ArrowFunction | undefined;
+    for (let parent: ts.Node | undefined = control.parent; parent && parent !== fieldset; parent = parent.parent) if (ts.isArrowFunction(parent)) { mapped = parent; break; }
+    if (!mapped || mapped.parameters.length !== 1 || !ts.isIdentifier(mapped.parameters[0].name) || mapped.parameters[0].name.text !== value.text || !ts.isCallExpression(mapped.parent) || !ts.isPropertyAccessExpression(mapped.parent.expression) || mapped.parent.expression.name.text !== "map") return false;
+    let mappedResult: ts.Node = mapped.body;
+    while (ts.isParenthesizedExpression(mappedResult)) mappedResult = mappedResult.expression;
+    if (!ts.isJsxElement(mappedResult) || control.pos < mappedResult.pos || control.end > mappedResult.end) return false;
+    const stateValue = state.name.elements[0];
+    if (!ts.isBindingElement(stateValue) || !ts.isIdentifier(stateValue.name)) return false;
+    const validityDeclaration = declarations.find(declaration => ts.isIdentifier(declaration.name) && declaration.name.text === validityName); if (!validityDeclaration || !ts.isIdentifier(validityDeclaration.name)) return false;
+    const allowedBindings = new Map<string, ts.Identifier>();
+    for (const identifier of [stateValue.name, state.name.elements[1].name, validityDeclaration.name, update.name, update.parameters[0].name, mapped.parameters[0].name, change.parameters[0].name, filter.parameters[0].name, ...selectorBindings.values()]) {
+      if (allowedBindings.has(identifier.text)) return false;
+      allowedBindings.set(identifier.text, identifier);
+    }
+    const critical = new Set([...allowedBindings.keys(), notice.tagName.getText(tree), control.tagName.getText(tree), state.initializer.expression.text, "undefined"]);
+    const protectedNodes: readonly ts.Node[] = [notice, fieldset.openingElement, validityDeclaration, state.initializer, first.expression, control, change, filter];
+    const bindingScope = (identifier: ts.Identifier): ts.Node | undefined => {
+      for (let declaration: ts.Node | undefined = identifier.parent; declaration && declaration !== owner; declaration = declaration.parent) {
+        if (ts.isParameter(declaration)) return declaration.parent;
+        if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return declaration;
+        if (ts.isVariableDeclaration(declaration) || ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration)) {
+          const functionScoped = ts.isVariableDeclaration(declaration) && ts.isVariableDeclarationList(declaration.parent) && !(declaration.parent.flags & ts.NodeFlags.BlockScoped);
+          for (let scope: ts.Node | undefined = declaration.parent; scope; scope = scope.parent) if ((!functionScoped && ts.isBlock(scope)) || ts.isSourceFile(scope) || ts.isFunctionDeclaration(scope) || ts.isFunctionExpression(scope) || ts.isArrowFunction(scope)) return scope;
+        }
+      }
+      return undefined;
+    };
+    return runtimeBindings(owner).every(identifier => {
+      if (!critical.has(identifier.text) || allowedBindings.get(identifier.text) === identifier) return true;
+      const scope = bindingScope(identifier);
+      return !scope || !protectedNodes.some(node => node.pos >= scope.pos && node.end <= scope.end);
+    });
+  };
   let found = false;
   function visit(node: ts.Node) {
     if (ts.isFunctionDeclaration(node) && informational.some(scope => scope.functionName === node.name?.text)) {
@@ -1286,12 +1426,123 @@ function hasDirectActionNotice(sourceFile: string) {
       assert.doesNotMatch(node.getText(tree), /\b(saved|mediaSynchronizationWarning|useActionState|useState|useAdminFeedback)\b/);
       return;
     }
-    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && node.tagName.getText(tree) === "AdminNotice") found = true;
+    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && noticeNames.has(node.tagName.getText(tree)) && !isFieldValidation(node)) found = true;
     ts.forEachChild(node, visit);
   }
   visit(tree);
   return found;
 }
+async function verifyBlockEditorFieldNoticeClassification() {
+  const file = "src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx", source = read(file);
+  const parse = (value: string) => ts.createSourceFile(file, value, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const nodes: ts.Node[] = []; const tree = parse(source);
+  const visit = (node: ts.Node) => { nodes.push(node); ts.forEachChild(node, visit); }; visit(tree);
+  const notice = nodes.find((node): node is ts.JsxSelfClosingElement => ts.isJsxSelfClosingElement(node) && node.tagName.getText(tree) === "AdminNotice");
+  assert.ok(notice && ts.isJsxElement(notice.parent) && ts.isConditionalExpression(notice.parent.parent));
+  const conditional = notice.parent.parent, noticeSource = notice.getText(tree);
+  const checkbox = nodes.find((node): node is ts.JsxSelfClosingElement => ts.isJsxSelfClosingElement(node) && node.tagName.getText(tree) === "AdminCheckbox" && node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(tree) === "checked")); assert.ok(checkbox);
+  const change = checkbox.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === "onChange"); assert.ok(change);
+  let mapped: ts.ArrowFunction | undefined;
+  for (let parent: ts.Node | undefined = checkbox.parent; parent; parent = parent.parent) if (ts.isArrowFunction(parent)) { mapped = parent; break; }
+  assert.ok(mapped && mapped.parameters.length === 1 && ts.isIdentifier(mapped.parameters[0].name));
+  const mappedSource = mapped.getText(tree), mappedBody = mapped.body.getText(tree), mappedParameter = mapped.parameters[0].name.text;
+  let renderingOwner: ts.FunctionDeclaration | undefined;
+  for (let parent: ts.Node | undefined = notice.parent; parent; parent = parent.parent) if (ts.isFunctionDeclaration(parent)) { renderingOwner = parent; break; }
+  const ownerReturn = renderingOwner?.body?.statements.find(ts.isReturnStatement); assert.ok(ownerReturn);
+  assert.equal(hasDirectActionNotice(file, source), false, "The actual bound field validation is not action-result feedback");
+  const renamed = source.replace(/\bselectedContentTypes\b/gu, "chosenValues").replace(/\bsetSelectedContentTypes\b/gu, "setChosenValues").replace(/\bhasContentTypes\b/gu, "hasChoices").replace(/\bcontentType\b/gu, "choiceValue").replaceAll("search-content-types-error", "renamed-field-error").replace('name="content_types"', 'name="choice_values"');
+  assert.notEqual(renamed, source); assert.equal(hasDirectActionNotice(file, renamed), false, "Classification follows actual bindings rather than Search variable, control or error-id names");
+  const canonicalAlias = source.replace("import AdminNotice from", "import SelectionError from").replaceAll("<AdminNotice ", "<SelectionError ");
+  assert.equal(hasDirectActionNotice(file, canonicalAlias), false, "A coherently renamed canonical default import retains its actual owner");
+  const moved = source.replace(conditional.getText(tree), "null").replace('<div className={ADMIN_FORM_STACK_CLASS_NAME}>', `<div className={ADMIN_FORM_STACK_CLASS_NAME}>{${conditional.getText(tree)}}`);
+  const mutations = [
+    ["action-derived validity", source.replace("selectedContentTypes.length > 0", 'actionResult.status === "success"')],
+    ["action-derived message", source.replace('message="اختر نوع محتوى واحدًا على الأقل للنطاق المحدد."', "message={actionResult.message}")],
+    ["static validity", source.replace("selectedContentTypes.length > 0", "true")],
+    ["disconnected initial field state", source.replace("() => [...config.contentTypes]", "() => []")],
+    ["missing invalid association", source.replace("aria-invalid={!hasContentTypes || undefined}", 'data-detached-invalid="true"')],
+    ["wrong described id", source.replace('aria-describedby={!hasContentTypes ? "search-content-types-error" : undefined}', 'aria-describedby={!hasContentTypes ? "foreign-error" : undefined}')],
+    ["missing described association", source.replace('aria-describedby={!hasContentTypes ? "search-content-types-error" : undefined}', "")],
+    ["wrong owned error id", source.replace('id="search-content-types-error"', 'id="foreign-error"')],
+    ["duplicate owned error id", source.replace(noticeSource, `<span id="search-content-types-error" />${noticeSource}`)],
+    ["notice moved outside fieldset", moved],
+    ["detached checked state", source.replace("checked={selectedContentTypes.includes(contentType)}", "checked={true}")],
+    ["disconnected change callback", source.replace(change.getText(tree), "onChange={() => undefined}")],
+    ["disconnected actual setter", source.replace("setSelectedContentTypes(contentTypes);", "void contentTypes;")],
+    ["unreachable setter after return", source.replace("setSelectedContentTypes(contentTypes);", "return; setSelectedContentTypes(contentTypes);")],
+    ["conditionally unreachable setter", source.replace("setSelectedContentTypes(contentTypes);", "if (actionResult) return; setSelectedContentTypes(contentTypes);")],
+    ["owner returns before field JSX", source.replace(ownerReturn.getText(tree), `return null; ${ownerReturn.getText(tree)}`)],
+    ["map returns before checkbox JSX", source.replace(mappedSource, `(${mappedParameter}) => { return null; return ${mappedBody}; }`)],
+    ["fieldset spread overrides validation", source.replace('<fieldset className="min-w-0" aria-invalid=', '<fieldset {...actionResult} className="min-w-0" aria-invalid=')],
+    ["duplicate invalid association", source.replace("aria-invalid={!hasContentTypes || undefined}", "aria-invalid={!hasContentTypes || undefined} aria-invalid={false}")],
+    ["duplicate described association", source.replace('aria-describedby={!hasContentTypes ? "search-content-types-error" : undefined}', 'aria-describedby={!hasContentTypes ? "search-content-types-error" : undefined} aria-describedby="other-error"')],
+    ["error wrapper spread overrides id", source.replace('<div id="search-content-types-error">', '<div {...actionResult} id="search-content-types-error">')],
+    ["duplicate error wrapper id", source.replace('<div id="search-content-types-error">', '<div id="search-content-types-error" id="other-error">')],
+    ["checkbox spread overrides actual state", source.replace("<AdminCheckbox", "<AdminCheckbox {...actionResult}")],
+    ["duplicate checked binding", source.replace("<AdminCheckbox", "<AdminCheckbox checked={false}")],
+    ["duplicate change binding", source.replace("<AdminCheckbox", "<AdminCheckbox onChange={() => undefined}")],
+    ["duplicate value binding", source.replace("<AdminCheckbox", '<AdminCheckbox value="foreign-value"')],
+    ["action-derived ancestor selection", source.replace('section === "all" || section === "search" ? (', 'actionResult.status === "error" ? (')],
+    ["action mask outside fieldset", source.replace('<fieldset className="min-w-0" aria-invalid=', '{actionResult && (<fieldset className="min-w-0" aria-invalid=').replace("</fieldset>", "</fieldset>)}")],
+    ["action mask inside fieldset", source.replace(conditional.getText(tree), `actionResult ? (${conditional.getText(tree)}) : null`)],
+    ["event parameter shadows mapped value", source.replace(change.getText(tree), change.getText(tree).replace(/\bevent\b/gu, mappedParameter))],
+    ["filter parameter shadows mapped value", source.replace(".filter((selected) => selected !== contentType)", ".filter((contentType) => contentType !== contentType)")],
+    ...["selectedContentTypes", "setSelectedContentTypes", "hasContentTypes", "AdminNotice", "AdminCheckbox", "useState", "updateContentTypes", "section", "undefined"].map(name => ["nested map binding shadows " + name, source.replace(mappedSource, `(${mappedParameter}) => { const ${name} = null; return ${mappedBody}; }`)] as const),
+    ["owner shadows undefined sentinel", source.replace("  const formRuntime =", "  const undefined = true;\n  const formRuntime =")],
+    ["foreign notice import", source.replace('from "../../AdminNotice"', 'from "../../ParallelNotice"')],
+    ["mismatched notice alias", source.replace("import AdminNotice from", "import DetachedNotice from")],
+    ["namespace notice cannot bypass classification", source.replace("import AdminNotice from", "import * as NoticeModule from").replaceAll("<AdminNotice ", "<NoticeModule.default ")],
+    ["foreign checkbox owner", source.replace('from "../../ui"', 'from "../../ParallelUi"')],
+    ["mismatched checkbox alias", source.replace("  AdminCheckbox,", "  AdminCheckbox as DetachedCheckbox,")],
+    ["shadowed notice owner", source.replace("  const formRuntime =", "  function AdminNotice() { return null; }\n  const formRuntime =")],
+    ["shadowed checkbox owner", source.replace("  const formRuntime =", "  function AdminCheckbox() { return null; }\n  const formRuntime =")],
+    ["shadowed state hook", source.replace("  const formRuntime =", "  function useState() { return []; }\n  const formRuntime =")],
+    ...['action={{ href: "/repair", label: "إصلاح" }}', 'lifecycle="manual"', "onDismiss={() => undefined}", "{...actionResult}"].map(attribute => ["extra notice contract: " + attribute, source.replace("<AdminNotice ", `<AdminNotice ${attribute} `)] as const),
+    ["dismissible field notice", source.replace("dismissible={false}", "dismissible={true}")],
+    ["second action notice cannot hide behind valid field validation", source.replace('<div className={ADMIN_FORM_STACK_CLASS_NAME}>', '<div className={ADMIN_FORM_STACK_CLASS_NAME}><AdminNotice variant="success" message={actionResult.message} />')],
+  ] as const;
+  for (const [label, mutant] of mutations) {
+    assert.notEqual(mutant, source, label + " must change its source");
+    assert.equal((parse(mutant) as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length, 0, label + " retains analyzable TSX for the actual classifier");
+    assert.equal(hasDirectActionNotice(file, mutant), true, label + " remains a direct-action/debt candidate rather than receiving field-validation credit");
+  }
+  const [owners, runtimeOwner, formOwner, actionOwner, checkboxOwner, noticeOwner, contentTypes, searchConfig, utilities, listboxOwner] = await Promise.all([
+    unifiedPresentationDependencies(),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")>("../src/components/admin/ui/AdminFormRuntime.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminForm.tsx")>("../src/components/admin/ui/AdminForm.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminActionButton.tsx")>("../src/components/admin/ui/AdminActionButton.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminCheckbox.tsx")>("../src/components/admin/ui/AdminCheckbox.tsx"),
+    jiti.import<typeof import("../src/components/admin/AdminNotice.tsx")>("../src/components/admin/AdminNotice.tsx"),
+    jiti.import<typeof import("../src/lib/admin/content/content-types.ts")>("../src/lib/admin/content/content-types.ts"),
+    jiti.import<typeof import("../src/lib/page-blocks/search-platform-config.ts")>("../src/lib/page-blocks/search-platform-config.ts"),
+    jiti.import<typeof import("../src/lib/page-blocks/admin-utils.ts")>("../src/lib/page-blocks/admin-utils.ts"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormListboxSelect.tsx")>("../src/components/admin/ui/AdminFormListboxSelect.tsx"),
+  ]);
+  // As in the existing focused Form owner fixtures, compile the unchanged consumer
+  // with its rendered canonical owners directly; the broad UI barrel also exposes
+  // unrelated Link/Action/DB modules. No validation or rendered control is replaced.
+  const outsideSection = () => { throw new Error("A non-Search section is outside this validation SSR fixture."); };
+  const bindings = { useState, ...contentTypes, ...searchConfig, ...utilities, ...owners.styles,
+    ADMIN_FORM_STACK_CLASS_NAME: formOwner.ADMIN_FORM_STACK_CLASS_NAME,
+    AdminCard: owners.card.default, AdminActionButton: actionOwner.default, AdminCheckbox: checkboxOwner.default,
+    AdminFormControlHeader: owners.headers.AdminFormControlHeader, AdminFormGrid: runtimeOwner.AdminFormGrid,
+    AdminFormListboxSelect: listboxOwner.default, AdminModuleSectionHeader: owners.headers.AdminModuleSectionHeader,
+    AdminModuleTabIcon: owners.headers.AdminModuleTabIcon, useOptionalAdminFormRuntime: runtimeOwner.useOptionalAdminFormRuntime,
+    AdminNotice: noticeOwner.default, ModuleEditorSectionHeading: outsideSection, ModuleEditorVisibilityAlignRow: outsideSection };
+  let executable = source;
+  for (const declaration of tree.statements.filter(ts.isImportDeclaration).reverse()) executable = executable.slice(0, declaration.getStart(tree)) + executable.slice(declaration.end);
+  const editorExports: Partial<typeof import("../src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx")> = {};
+  new Function("React", "exports", ...Object.keys(bindings), ts.transpileModule(executable, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)({ createElement, Fragment }, editorExports, ...Object.values(bindings));
+  assert.ok(editorExports.default); const Editor = editorExports.default;
+  const config = searchConfig.asSearchPlatformConfig({ scope: "all" });
+  const empty = renderToStaticMarkup(createElement(Editor, { config: { ...config, contentTypes: [] }, section: "search" }));
+  const valid = renderToStaticMarkup(createElement(Editor, { config, section: "search" }));
+  const message = "اختر نوع محتوى واحدًا على الأقل للنطاق المحدد.";
+  assert.ok(empty.includes('role="alert"') && empty.includes(message) && empty.includes('aria-invalid="true"') && empty.includes('aria-describedby="search-content-types-error"') && empty.includes('id="search-content-types-error"'), "The actual local field alert renders immediately without a Form Runtime or failed save");
+  assert.ok(!valid.includes(message) && !valid.includes('id="search-content-types-error"'), "A valid controlled selection has no validation alert");
+  check(`Actual field-only validation and identifier/import renames retain canonical ownership; ${mutations.length} action, binding, ARIA, owner and lifecycle counterexamples remain rejected`, true);
+}
+await verifyBlockEditorFieldNoticeClassification();
 const blockEditorFeedbackTruthFailures = blockEditorEntries.flatMap(
   (entry) => {
     const ownershipGraph = collectExecutableSourceGraph({
@@ -2320,7 +2571,8 @@ function hasInlineListboxPresentationContract(source: string, formSource: string
     formSource.includes('const titleClassName = labelClassName ?? adminFormLabelClassName({ textInset: true });') &&
     formSource.includes('<span id={labelId} className={titleClassName}>') &&
     formSource.includes('<span data-admin-form-label-text>{label}{required ?') &&
-    formSource.includes('<p id={statusId} className={adminFormHintClassName({ textInset: true })}>'));
+    formSource.includes('${adminFormHintClassName({ textInset: true })}') &&
+    formSource.includes('layout = "stack"') && formSource.includes('data-admin-form-listbox-layout={layout}'));
 }
 async function verifyUnifiedFormListbox() {
 const adminListboxSelect = read("src/components/admin/ui/AdminListboxSelect.tsx"), adminFormListboxSelect = read("src/components/admin/ui/AdminFormListboxSelect.tsx");
@@ -2344,8 +2596,10 @@ check(
     [adminListboxSelect, adminFormListboxSelect.replace('<span data-admin-form-label-text>', '<span>')],
     [adminListboxSelect, adminFormListboxSelect.replace('presentation?: "default" | "panel"', 'presentation: "default" | "panel"')],
     [adminListboxSelect, adminFormListboxSelect.replace('  labelClassName,', '  labelClassName, presentation = "default",')],
+    [adminListboxSelect, adminFormListboxSelect.replace('layout = "stack"', 'layout = "inline"')],
+    [adminListboxSelect, adminFormListboxSelect.replace('data-admin-form-listbox-layout={layout}', '')],
     [adminListboxSelect, adminFormListboxSelect.replace('labelClassName ?? adminFormLabelClassName', 'undefined ?? adminFormLabelClassName')],
-    [adminListboxSelect, adminFormListboxSelect.replace('className={adminFormHintClassName({ textInset: true })}', 'className={adminFormHintClassName({ textInset: false })}')],
+    [adminListboxSelect, adminFormListboxSelect.replace('adminFormHintClassName({ textInset: true })', 'adminFormHintClassName({ textInset: false })')],
     [adminListboxSelect, adminFormListboxSelect.replace('../../../lib/admin/admin-ui-styles', '../../../lib/admin/parallel-ui-styles')],
   ].every(([source, formSource]) => {
     assert.ok(source !== adminListboxSelect || formSource !== adminFormListboxSelect, "Each inline presentation negative must mutate actual current source");
@@ -2367,13 +2621,17 @@ async function verifyUnifiedFormListboxStates(source: string) {
       compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
     }).outputText)({ createElement, Fragment }, exports, () => undefined, () => "-controlled-", () => ({ current: null }), (value: unknown) => [value, () => undefined], Stub, styles.adminFormHintClassName, styles.adminFormLabelClassName);
     assert.ok(exports.default); const Wrapper = exports.default;
-    for (const loading of [false, true]) for (const error of [undefined, "Original error"]) for (const empty of [false, true]) for (const hint of [undefined, "Original hint"]) for (const external of [undefined, "source-note"]) for (const labelClassName of [undefined, "custom-label"]) {
-      const calls: string[] = [], props = { name: "original-choice", id: "original-choice", focusTargetId: "original-focus", label: "Original label", value: "one", options: empty ? [] : [{ value: "one", label: "One" }], required: true, disabled: true, loading, error, hint, ariaDescribedBy: external, labelClassName, onChange: (value: string) => calls.push(value) };
+    for (const layout of [undefined, "stack", "inline"]) for (const loading of [false, true]) for (const error of [undefined, "Original error"]) for (const empty of [false, true]) for (const hint of [undefined, "Original hint"]) for (const external of [undefined, "source-note"]) for (const labelClassName of [undefined, "custom-label"]) {
+      const calls: string[] = [], props = { name: "original-choice", id: "original-choice", focusTargetId: "original-focus", label: "Original label", value: "one", options: empty ? [] : [{ value: "one", label: "One" }], required: true, disabled: true, loading, error, hint, ariaDescribedBy: external, labelClassName, layout, onChange: (value: string) => calls.push(value) };
       const normal = Wrapper(props), markup = renderToStaticMarkup(normal), children = Children.toArray(normal.props.children as ReactNode);
       const elements = children.filter((node): node is ReactElement<Record<string, unknown>> => isValidElement(node));
       const native = elements.find(node => node.type === "select"), label = elements.find(node => node.type === "span"), control = elements.find(node => node.props["data-admin-form-field-control"] !== undefined);
       assert.ok(native && label && control && isValidElement(control.props.children));
       const choice = control.props.children as ReactElement<Record<string, unknown>>, status = elements.find(node => node.type === "p");
+      assert.equal(normal.props["data-admin-form-listbox-layout"], layout ?? "stack");
+      assert.equal(String(normal.props.className).includes("grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"), layout === "inline");
+      assert.equal(String(normal.props.className).includes("space-y-2"), layout !== "inline");
+      if (layout === undefined) assert.equal(markup, renderToStaticMarkup(Wrapper({ ...props, layout: "stack" })));
       assert.equal(choice.type, Stub); assert.equal(native.props.name, props.name); assert.equal(native.props.id, "original-choice-source");
       assert.equal(native.props.value, "one"); assert.equal(native.props.required, true); assert.equal(native.props.disabled, true); assert.equal(native.props.tabIndex, -1); assert.equal(native.props["aria-hidden"], "true");
       assert.equal(label.props.id, "original-choice-label"); assert.equal(label.props.className, labelClassName ?? styles.adminFormLabelClassName({ textInset: true }));
@@ -2384,7 +2642,8 @@ async function verifyUnifiedFormListboxStates(source: string) {
       const expected = loading ? "جارٍ تحميل الخيارات…" : error ?? (empty ? "لا توجد خيارات متاحة." : hint);
       assert.equal(status?.props.children, expected); if (expected) assert.equal(status?.props.id, "original-choice-status");
       assert.equal(status?.props.role, loading || empty && !error ? "status" : error ? "alert" : undefined);
-      if (!loading && !error && !empty && hint) assert.equal(status?.props.className, styles.adminFormHintClassName({ textInset: true }));
+      if (expected) assert.equal(String(status?.props.className).includes("col-span-2"), layout === "inline");
+      if (!loading && !error && !empty && hint) assert.equal(status?.props.className, `${styles.adminFormHintClassName({ textInset: true })} ${layout === "inline" ? "col-span-2" : ""}`.trim());
       (native.props.onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "one" } }); assert.deepEqual(calls, []);
       (native.props.onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "other" } }); assert.deepEqual(calls, ["other"]);
       for (const presentation of ["default", "panel"]) assert.equal(renderToStaticMarkup(Wrapper({ ...props, presentation })), markup);
@@ -2397,7 +2656,9 @@ async function verifyUnifiedFormListboxStates(source: string) {
     ["loading || error || unavailable || hint ? statusId : undefined", "undefined"], ["ariaDescribedBy={describedBy}", "ariaDescribedBy={undefined}"],
     ["ariaLabelledBy={label ? labelId : undefined}", "ariaLabelledBy={undefined}"], ["triggerId={focusTargetId}", "triggerId={undefined}"], ["onChange?.(next)", "onChange?.('wrong')"],
   ]) { const mutant = source.replaceAll(from, to); assert.notEqual(mutant, source); assert.throws(() => inspect(mutant)); }
-  check("Unified Listbox aliases preserve 64 native label, status, description, hint and error states with actual change bindings and 12 mutation negatives", true);
+  const runtime = read("src/components/admin/ui/AdminFormRuntime.tsx");
+  assert.ok(runtime.includes('[data-admin-form-field]:not([data-admin-form-listbox-layout=inline])]:contents'), "Aligned Fields must retain an explicit inline Listbox row while flattening default fields");
+  check("Unified Listbox aliases and inline rows preserve native label, status, description, hint/error states, default equivalence and actual change bindings with mutation negatives", true);
 }
 function hasInlineListboxDisabledContract(source: string) {
   const handlerStart = source.indexOf("function handleInlineKeyDown");

@@ -20,6 +20,7 @@ import {
 } from "../../../../components/admin/ui/AdminModuleTabs";
 import AdminFormSwitch from "../../../../components/admin/ui/AdminFormSwitch";
 import {
+  ADMIN_FORM_IDENTITY_COLUMN_WIDTHS,
   ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
   adminFormHintClassName,
   adminFormLabelClassName,
@@ -86,7 +87,7 @@ export default function CategoryForm({
                 sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME}
               />}
             >
-              <AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields">
+              <AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields" columnWidths={isEdit ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : undefined}>
                 <AdminFormField label="اسم التصنيف" required presentation="panel">
                   <input
                     name="name"

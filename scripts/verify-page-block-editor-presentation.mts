@@ -23,6 +23,164 @@ function check(label: string, condition: unknown) {
   passed += 1;
   console.log(`PASS ${label}`);
 }
+
+async function verifyAdminModuleBatchControls() {
+  const [form, runtime, card, headers, styles, switches, listbox, config, textConfig, utils, contract, textControls] = await Promise.all([
+    jiti.import<typeof import("../src/components/admin/ui/AdminForm.tsx")>("../src/components/admin/ui/AdminForm.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")>("../src/components/admin/ui/AdminFormRuntime.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminCard.tsx")>("../src/components/admin/ui/AdminCard.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminModuleTabs.tsx")>("../src/components/admin/ui/AdminModuleTabs.tsx"),
+    jiti.import<typeof import("../src/lib/admin/admin-ui-styles.ts")>("../src/lib/admin/admin-ui-styles.ts"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormSwitch.tsx")>("../src/components/admin/ui/AdminFormSwitch.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormListboxSelect.tsx")>("../src/components/admin/ui/AdminFormListboxSelect.tsx"),
+    jiti.import<typeof import("../src/lib/page-blocks/projects-hub-config.ts")>("../src/lib/page-blocks/projects-hub-config.ts"),
+    jiti.import<typeof import("../src/lib/page-blocks/configs.ts")>("../src/lib/page-blocks/configs.ts"),
+    jiti.import<typeof import("../src/lib/page-blocks/admin-utils.ts")>("../src/lib/page-blocks/admin-utils.ts"),
+    jiti.import<typeof import("../src/lib/page-blocks/module-editor-presentation-contract.ts")>("../src/lib/page-blocks/module-editor-presentation-contract.ts"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminTextFormatControls.tsx")>("../src/components/admin/ui/AdminTextFormatControls.tsx"),
+  ]);
+  const compile = (source: string, dependencies: Record<string, unknown>) => {
+    const tree = ts.createSourceFile("batch-editor.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    assert.equal(ts.transpileModule(source, { reportDiagnostics: true, compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).diagnostics?.length ?? 0, 0);
+    let executable = source;
+    for (const node of tree.statements.filter(ts.isImportDeclaration).reverse()) executable = executable.slice(0, node.getStart(tree)) + executable.slice(node.end);
+    const exported: Record<string, unknown> = {};
+    const bindings = Object.entries(dependencies).filter(([name]) => name !== "default");
+    new Function("exports", ...bindings.map(([name]) => name), ts.transpileModule(executable, { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(exported, ...bindings.map(([, value]) => value));
+    return exported;
+  };
+  const owners: Record<string, unknown> = {
+    React: { createElement, Fragment }, Children, useState, useCallback,
+    ...form, ...runtime, ...styles, ...config, ...textConfig, ...utils, ...contract,
+    AdminCard: card.default, AdminFormSwitch: switches.default, AdminFormListboxSelect: listbox.default,
+    AdminModuleTabIcon: headers.AdminModuleTabIcon, AdminFormControlHeader: headers.AdminFormControlHeader,
+    AdminTextFormatControls: textControls.default,
+  };
+  const presentation = compile(read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx"), owners);
+  const paths = {
+    listing: "src/components/admin/page-blocks/editors/ProjectsHubListingModuleEditor.tsx",
+    featured: "src/components/admin/page-blocks/editors/ProjectsHubFeaturedModuleEditor.tsx",
+  };
+  const nativeValues = (html: string) => {
+    const ast = pageCompositionAst("<main>" + html + "</main>");
+    return ["input", "select", "textarea"].flatMap(name => ast.owned(name)).map(node => ({
+      name: ast.attr(node, "name"), value: ast.attr(node, "value"), checked: ast.attr(node, "checked"),
+      required: ast.attr(node, "required"), min: ast.attr(node, "min"), max: ast.attr(node, "max"), step: ast.attr(node, "step"),
+      type: ast.attr(node, "type"), options: node.tagName.getText(ast.tree) === "select" ? node.parent.getText(ast.tree).match(/<option[^>]*>[\s\S]*?<\/option>/gu) : undefined,
+    })).filter(node => node.name && node.name !== '"config_schema"').sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  };
+  const client = read("src/components/admin/page-blocks/ContentModuleEditClient.tsx");
+  for (const [family, sourceFile] of Object.entries(paths)) {
+    const source = read(sourceFile);
+    const editor = compile(source, { ...owners, ...presentation }).default as React.ComponentType<{ config: unknown; section?: string }>;
+    const sections = family === "listing" ? ["content", "filters", "cards", "presentation"] : ["content", "cards", "presentation"];
+    const cases = family === "listing"
+      ? [config.asProjectsHubListingConfig({}), config.asProjectsHubListingConfig({ defaultView: "cards", defaultFilter: "residential", visibleFilters: ["residential"], pageSize: 48, showProjectImage: false, showPagination: false })]
+      : [config.asProjectsHubFeaturedConfig({}), config.asProjectsHubFeaturedConfig({ title: "اسم عام مستقل", limit: 48, showProjectImage: false, showSliderDots: false, autoplayMs: 1000 })];
+    for (const value of cases) {
+      const all = renderToStaticMarkup(createElement(editor, { config: value }));
+      const split = sections.map(section => renderToStaticMarkup(createElement(editor, { config: value, section }))).join("");
+      assert.deepEqual(nativeValues(split), nativeValues(all), family + " split tabs retain every native value/options/boundary exactly once");
+      assert.ok(!split.includes('name="config_schema"'), "The existing parent remains the sole schema input owner");
+      if (family === "listing") assert.equal((split.match(/data-admin-form-listbox-layout="inline"/gu) ?? []).length, 2);
+    }
+    for (const section of sections) assert.ok(getModuleEditorSectionMetadata("content", section, `projects-hub-${family}`), family + ":" + section);
+    assert.ok(client.includes(family === "listing" ? 'tabs={projectsListingTabs}' : 'tabs={projectsFeaturedTabs}'));
+    assert.ok(client.includes(family === "listing" ? '["content", "filters", "cards", "presentation"] as const' : '["content", "cards", "presentation"] as const'));
+    assert.equal((client.match(new RegExp(`<ProjectsHub${family === "listing" ? "Listing" : "Featured"}ModuleEditor`, "gu")) ?? []).length, 1, "One sectioned editor mount, without a parallel legacy branch");
+  }
+  check("Projects Listing and Featured use their distinct existing top-level Tabs; actual editor SSR preserves every native field, value, option and bound across default/persisted states", true);
+  const single = read("src/components/admin/page-blocks/editors/AboutIntroSingleImageModuleEditor.tsx"), ast = pageCompositionAst(single);
+  const image = ast.owned("AdminMediaImageField")[0], group = ast.owned("div").find(node => ast.attr(node, "role") === '"radiogroup"');
+  assert.ok(image && group);
+  const imagesCard = ast.owned("AdminCard").filter(node => ast.inside(image, node.parent) && ast.inside(group, node.parent));
+  assert.equal(imagesCard.length, 1, "Image media and position controls belong to one actual Card");
+  assert.ok(ast.owned("header").some(node => ast.inside(group, node.parent)), "Position controls remain in the image header");
+  assert.ok(ast.owned("header").some(node => ast.inside(group, node.parent) && ast.attr(node, "className") === '"flex min-w-0 flex-wrap items-center gap-3"'), "Position controls stay beside image identity instead of the opposite Card edge");
+  assert.ok(!single.includes("موضع الصورة (سطح المكتب)"));
+  assert.ok(single.includes('name="image_position" value={imagePosition}') && single.includes('onClick={() => setImagePosition(option.value)}'));
+  assert.ok(single.includes('name="image_main"') && single.includes('altName="image_main_alt"') && single.includes('browseFolder="images/about"'));
+  check("The Single Image Card owns the original position radios and media fields together while preserving the native side, Alt and media bindings", true);
+  const heroSource = read("src/components/admin/page-blocks/editors/ProjectsHubHeroModuleEditor.tsx");
+  assert.ok(!heroSource.includes('title="مصدر الشرائح"'));
+  assert.equal(getModuleEditorSectionMetadata("hero", "content", "projects-hub-hero")?.sectionHeadingAr, "مصدر شرائح المشروعات");
+  assert.equal(getModuleEditorSectionMetadata("hero", "content", "projects-hub-hero")?.sectionDescriptionAr, "التحكم في مصدر شرائح المشروعات والبيانات الظاهرة داخل كل شريحة.");
+  for (const name of ["project_type", "limit", "autoplay_ms", "empty_state"]) assert.ok(heroSource.includes(`name="${name}"`));
+  const hero = client.slice(client.indexOf("const heroPlatformTabs"), client.indexOf("const projectsListingTabs"));
+  assert.ok(!hero.includes('contentSurface: "neutral"'));
+  check("Projects Hero source keeps one canonical tab Section Header and its existing selection, limit, autoplay, empty-state and visibility fields", true);
+  for (const [slug, metadata] of Object.entries(SLOT_MODULE_SLUG_METADATA)) {
+    for (const name of ["  Saved Admin Name  ", "Updated Admin Name"]) assert.equal(getModuleEditorHeaderMetadata("content", slug, name)?.titleAr, name.trim());
+    for (const name of ["", "  ", undefined, null]) assert.equal(getModuleEditorHeaderMetadata("content", slug, name)?.titleAr, metadata.labelAr);
+    assert.equal(getModuleEditorHeaderMetadata("content", slug, "Saved")?.descriptionAr, metadata.descriptionAr);
+  }
+  for (const kind of Object.keys(MODULE_KIND_METADATA)) assert.equal(getModuleEditorHeaderMetadata(kind, undefined, "  Saved Name  ")?.titleAr, "Saved Name");
+  assert.equal(getModuleEditorHeaderMetadata("unknown", undefined, "Name"), null);
+  assert.ok(client.includes('entityName={block.name}') && client.includes('name={block.name}'));
+  check("Every registered Module Header resolves saved and renamed administrative identity through the shared owner, retaining metadata fallback, descriptions and the public title contract", true);
+  assert.deepEqual(styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS, { nameStatus: [360, 160], nameSelectionStatus: [360, 180, 160] });
+  // React's variadic child replaces this typed placeholder; the Product's required child contract stays intact.
+  const wideItemProps = { span: 6, children: null } satisfies Parameters<typeof runtime.AdminFormGridItem>[0];
+  const selectionItemProps = { span: 4, children: null } satisfies Parameters<typeof runtime.AdminFormGridItem>[0];
+  const widthChildren = [
+    createElement(runtime.AdminFormGridItem, { ...wideItemProps, key: "name" }, createElement("input", { name: "identity_name", defaultValue: "اسم محفوظ", required: true })),
+    createElement(runtime.AdminFormGridItem, { ...selectionItemProps, key: "choice" }, createElement("select", { name: "identity_choice", defaultValue: "saved" }, createElement("option", { value: "saved" }, "محفوظ"))),
+    createElement(runtime.AdminFormGridItem, { ...wideItemProps, key: "status" }, createElement("input", { name: "identity_status", type: "checkbox", defaultChecked: true, value: "published" })),
+  ];
+  type IdentityGrid = typeof runtime.AdminFormGrid;
+  const assertWidthPort = (Grid: IdentityGrid) => {
+    for (const widths of [styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus, styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus]) {
+      const children = widths.length === 2 ? [widthChildren[0], widthChildren[2]] : widthChildren;
+      const plain = renderToStaticMarkup(createElement(Grid, { columns: 12, presentation: "aligned-fields" } as Parameters<IdentityGrid>[0], children));
+      const html = renderToStaticMarkup(createElement(Grid, { columns: 12, columnWidths: widths, presentation: "aligned-fields" } as Parameters<IdentityGrid>[0], children));
+      const ast = pageCompositionAst("<main>" + html + "</main>"), grids = ast.owned("div").filter(node => ast.attr(node, "data-admin-form-grid") !== undefined);
+      assert.equal(grids.length, 1);
+      const grid = grids[0], classes = (ast.attr(grid, "class") ?? "").replaceAll("&amp;", "&").replaceAll("&gt;", ">").replaceAll("&lt;", "<");
+      const classTokens = new Set(classes.replace(/^"|"$/gu, "").split(/\s+/u));
+      assert.ok(html.startsWith('<div class="@container/admin-form-grid min-w-0">'), "Only the opt-in width path adds its actual query container");
+      assert.equal(ast.attr(grid, "style"), JSON.stringify(["--admin-form-grid-columns:" + widths.map(width => `minmax(0,${width}px)`).join(" "), ...widths.map((width, index) => `--admin-form-grid-column-${index + 1}:${width}px`)].join(";")));
+      assert.ok(classTokens.has("@min-[48rem]/admin-form-grid:grid-cols-[var(--admin-form-grid-columns)]") && classTokens.has("grid-cols-1") && classTokens.has("gap-4"));
+      assert.ok(!classTokens.has("xl:grid-cols-12") && !classes.includes("1fr") && classTokens.has("[&>[data-admin-form-grid-item]]:col-span-1"), "Fixed rows cannot retain a competing equal-fill grid or multi-column item span");
+      for (let index = 1; index <= widths.length; index++) assert.ok(classTokens.has(`[&>:nth-child(${index})]:w-full`) && classTokens.has(`[&>:nth-child(${index})]:max-w-[min(100%,var(--admin-form-grid-column-${index}))]`), "Each control is capped at the lesser of its approved width and actual container");
+      assert.deepEqual(nativeValues(html), nativeValues(plain), "Width composition preserves every native name/value/required/selected/checked binding");
+    }
+    for (const [columns, expected] of [[2, "md:grid-cols-2"], [3, "md:grid-cols-3"], [4, "xl:grid-cols-4"], [12, "xl:grid-cols-12"]] as const) {
+      const html = renderToStaticMarkup(createElement(Grid, { columns, presentation: "aligned-fields" } as Parameters<IdentityGrid>[0], widthChildren));
+      assert.ok(html.startsWith('<div data-admin-form-grid="aligned-fields"') && html.includes(expected));
+      assert.ok(!html.includes("@container/admin-form-grid") && !html.includes("--admin-form-grid-column") && !html.includes("[&amp;&gt;[data-admin-form-grid-item]]:col-span-1"), "Omitted width callers preserve their original root, responsive columns and item spans");
+    }
+    const ratio = renderToStaticMarkup(createElement(Grid, { columns: 2, columnRatio: "3:2", presentation: "equal-height-columns" } as Parameters<IdentityGrid>[0], widthChildren));
+    assert.ok(ratio.includes("md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]") && !ratio.includes("@container/admin-form-grid"));
+  };
+  assertWidthPort(runtime.AdminFormGrid);
+  const gridSource = read("src/components/admin/ui/AdminFormRuntime.tsx"), gridTree = ts.createSourceFile("AdminFormRuntime.tsx", gridSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const gridDeclaration = gridTree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormGrid"); assert.ok(gridDeclaration);
+  const gridFunction = gridDeclaration.getText(gridTree).replace(/^export\s+/u, "");
+  const compileGrid = (source: string) => new Function("React", ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText + "\nreturn AdminFormGrid;")({ createElement, Fragment }) as IdentityGrid;
+  assertWidthPort(compileGrid(gridFunction));
+  for (const [from, to] of [
+    ['columnWidths.map((width) => `minmax(0,${width}px)`)', 'columnWidths.map(() => "minmax(0,1fr)")'],
+    ["@min-[48rem]/admin-form-grid", "@min-[80rem]/admin-form-grid"],
+    ["@container/admin-form-grid min-w-0", "min-w-0"],
+    ["[&>[data-admin-form-grid-item]]:col-span-1", "[&>[data-admin-form-grid-item]]:col-span-12"],
+    ["max-w-[min(100%,var(--admin-form-grid-column-1))]", "max-w-[var(--admin-form-grid-column-1)]"],
+    ["style={columnWidthStyle}", "style={undefined}"],
+  ]) {
+    const mutant = gridFunction.replace(from, to); assert.notEqual(mutant, gridFunction);
+    assert.throws(() => assertWidthPort(compileGrid(mutant)), `Effective width regression must be rejected: ${from} -> ${to}`);
+  }
+  const Identity = presentation.ModuleEditorIdentitySection as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorIdentitySection;
+  for (const withSelection of [false, true]) {
+    const html = renderToStaticMarkup(createElement(Identity, { name: "اسم الهوية المحفوظ", status: "published", inputClassName: "native-identity" }, withSelection ? createElement("select", { name: "identity_variant", defaultValue: "retained" }, createElement("option", { value: "retained" }, "نمط محفوظ")) : undefined));
+    const ast = pageCompositionAst("<main>" + html + "</main>"), grid = ast.owned("div").find(node => ast.attr(node, "data-admin-form-grid") === '"aligned-fields"'); assert.ok(grid);
+    const widths = withSelection ? styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus;
+    assert.ok(ast.attr(grid, "style")?.includes(widths.map(width => `minmax(0,${width}px)`).join(" ")));
+    const native = nativeValues(html); assert.ok(native.some(value => value.name === '"name"' && value.value === '"اسم الهوية المحفوظ"' && value.required !== undefined));
+    assert.equal(native.filter(value => value.name === '"identity_variant"').length, withSelection ? 1 : 0);
+    assert.ok(native.some(value => value.name === '"status"'), "Publication retains the original native switch owner");
+  }
+  check("Actual shared identity A/B SSR selects360/160 and360/180/160 through the bounded48rem Grid port, preserving generic defaults/native payloads and rejecting six effective layout regressions", true);
+}
 if (process.argv.includes("--premium-output-contract")) {
   check("Premium acceptance fresh output retains default behavior and rejects malformed, linked or existing boundaries without historical writes", verifyPremiumAcceptanceOutputContract());
   console.log(`Premium output contract passed (${passed} affected check; controlled filesystem only).`);
@@ -31,6 +189,11 @@ if (process.argv.includes("--premium-output-contract")) {
 if (process.argv.includes("--page-visual-map")) {
   await verifyPageVisualMap();
   console.log(`Page Visual Map verification passed (${passed} affected checks; actual component SSR and callback ports only).`);
+  process.exit(0);
+}
+if (process.argv.includes("--admin-module-batch-controls")) {
+  await verifyAdminModuleBatchControls();
+  console.log(`Admin Module batch controls passed (${passed} affected source/SSR checks; Browser, persistence and Owner approval remain separate).`);
   process.exit(0);
 }
 if (process.argv.includes("--page-composition")) {
@@ -82,6 +245,7 @@ if (process.argv.includes("--featured-switch-composition")) {
   process.exit(0);
 }
 check("Premium acceptance fresh output retains default behavior and rejects malformed, linked or existing boundaries without historical writes", verifyPremiumAcceptanceOutputContract());
+await verifyAdminModuleBatchControls();
 await verifyFeaturedSwitchComposition();
 await verifyBlockPanelComposition();
 const {
@@ -637,13 +801,27 @@ async function verifyBlockPanelComposition() {
     const root = pageCompositionAst(sources.content);
     assert.ok(root.canonical("ModuleEditorTabs", "/ModuleEditorPresentation"));
     const hero = root.tree.statements.flatMap(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "ContentModuleEditClient" ? statement.body?.statements ?? [] : []).flatMap(statement => ts.isVariableStatement(statement) ? statement.declarationList.declarations : []).find(node => node.name.getText(root.tree) === "heroPlatformTabs");
-    assert.ok(hero && /id: "content",\s*contentSurface: "neutral" as const,\s*content: <ProjectsHubHeroModuleEditor/u.test(hero.getText(root.tree)), "Known107 delegates Tab visual ownership to its existing semantic sections");
+    assert.ok(hero && /id: "content",\s*content: <ProjectsHubHeroModuleEditor/u.test(hero.getText(root.tree)), "Known107 keeps its consolidated source at the canonical Tab Section");
+    for (const name of ["projectsListingTabs", "projectsFeaturedTabs"]) {
+      const declaration = root.tree.statements.flatMap(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "ContentModuleEditClient" ? statement.body?.statements ?? [] : []).flatMap(statement => ts.isVariableStatement(statement) ? statement.declarationList.declarations : []).find(node => node.name.getText(root.tree) === name);
+      assert.ok(declaration, name + " retains its actual composition declaration");
+      const surfaces: ts.PropertyAssignment[] = [];
+      const visitSurface = (node: ts.Node) => {
+        if (ts.isPropertyAssignment(node) && node.name.getText(root.tree) === "contentSurface") surfaces.push(node);
+        ts.forEachChild(node, visitSurface);
+      };
+      visitSurface(declaration!); assert.equal(surfaces.length, 1, name + " has one composition owner");
+      const expression = surfaces[0]!.initializer.getText(root.tree).replace(/\s+as const\b/gu, "");
+      const surfaceFor = new Function("section", `return (${expression});`);
+      const sections = name === "projectsFeaturedTabs" ? ["content", "cards", "presentation"] : ["content", "filters", "cards", "presentation"];
+      for (const section of sections) assert.equal(surfaceFor(section), name === "projectsFeaturedTabs" && section === "content" ? "panel" : "neutral", name + ":" + section + " retains the functional section owner without missing or repeated panels");
+    }
     const wrappers = root.owned("ModuleEditorSection").filter(node => !root.attr(node, "title") && !root.attr(node, "header"));
     assert.equal(wrappers.length, 2); assert.ok(wrappers.every(node => root.attr(node, "surface") === '"neutral"'));
     for (const child of ["HeroCtaFields", "HeroElementOrderEditor"]) assert.ok(wrappers.some(node => node.parent.getText(root.tree).includes(`<${child}`)));
     const fallback = root.normal.match(/contentSurface:([^,]+),content:editorKey===/u)?.[1];
     assert.ok(fallback); const resolveSurface = new Function("editorKey", `return (${fallback});`);
-    for (const key of ["projects-hub-featured", "projects-hub-listing", "projects-hub-map"]) assert.equal(resolveSurface(key), "neutral");
+    assert.equal(resolveSurface("projects-hub-map"), "neutral");
     for (const key of ["generic", "about-approach", "about-principles"]) assert.equal(resolveSurface(key), "panel");
     const about = pageCompositionAst(sources.intro), splitWrappers = about.owned("ModuleEditorSection").filter(node => !about.attr(node, "header"));
     assert.equal(splitWrappers.length, 3); splitWrappers.forEach(node => conditionalSurface(about.attr(node, "surface")));
@@ -664,6 +842,10 @@ async function verifyBlockPanelComposition() {
   for (const key of Object.keys(sources) as Array<keyof typeof sources>) {
     const original = sources[key], mutant = key === "content" ? original.replace('contentSurface: "neutral" as const', 'contentSurface: "panel" as const') : original.replace(/surface=(?:"neutral"|\{section === "all" \? "panel" : "neutral"\})/u, 'surface="panel"');
     assert.notEqual(mutant, original); assert.ok(rejects(() => verifyConsumers({ ...sources, [key]: mutant })), `${key} rejects the proven repeated visual container pattern`);
+  }
+  for (const surface of ['"neutral" as const', '"panel" as const', 'section === "content" ? "neutral" as const : "panel" as const']) {
+    const mutant = content.replace('section === "content" ? "panel" as const : "neutral" as const', surface);
+    assert.notEqual(mutant, content); assert.ok(rejects(() => verifyConsumers({ ...sources, content: mutant })), "Featured rejects missing text panel and redundant settings-tab panels");
   }
   check("Registered same-owner consumers remove redundant Tab/inner surfaces while standalone, domain section, repeater, media, CTA, native bindings and reorder contracts remain intact", true);
   const gridSource = read("src/components/admin/ui/AdminFormRuntime.tsx");
@@ -1064,7 +1246,8 @@ async function verifyBlockFamilyPresentation() {
     AdminCard: card.default, AdminActionButton: action.default, AdminFormSwitch: switches.default,
     AdminModuleTabs: headers.default, AdminModuleSectionHeader: headers.AdminModuleSectionHeader, AdminModuleTabIcon: headers.AdminModuleTabIcon,
     ...metadata, ...utils, ...contract, resolveAdminFormReturnPath: formContract.resolveAdminFormReturnPath,
-    ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME: styles.ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME };
+    ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME: styles.ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
+    ADMIN_FORM_IDENTITY_COLUMN_WIDTHS: styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS };
   const exported = {} as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx");
   const compile = ts.transpileModule(executable, { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   new Function("exports", ...Object.keys(dependencies), compile)(exported, ...Object.values(dependencies));
@@ -1631,6 +1814,13 @@ async function verifyPageVisualMap() {
   assert.ok(legacy.indexOf("مقياس 99") < legacy.indexOf("مقياس 30"), "The fixed Hero remains before its ordered peers");
   assert.ok(legacy.indexOf("مقياس 10") < legacy.indexOf("مقياس 11") && legacy.indexOf("مقياس 11") < legacy.indexOf("مقياس 12"));
   check("Legacy topology draws Hero, the real main/sidebar body relation, Bottom and pre-footer with canonical module order", true);
+  for (const assignments of [rows.filter(current => current.slot !== "sidebar"), rows.map(current => current.slot === "sidebar" ? { ...current, is_visible: false, is_publicly_visible: false } : current)]) {
+    const emptySidebar = render(propsFor(assignments, legacyRegions, "venisia-legacy"));
+    assert.ok(emptySidebar.includes('data-page-map-topology="main-sidebar"'), "Configured legacy sidebar retains its Desktop column when empty or hidden");
+    assert.ok(emptySidebar.includes("page-map-sidebar"), "Configured sidebar remains present in the map");
+    if (!assignments.some(current => current.slot === "sidebar")) assert.ok(emptySidebar.includes("فتحة فارغة"), "Empty sidebar has an explicit empty state");
+  }
+  check("Configured legacy sidebar keeps its column and explicit empty/hidden state without changing custom Region stacks", true);
   for (const id of [11, 20]) {
     const item = dom.owned("li").find(node => node.parent.getText(dom.tree).includes("مقياس " + id));
     assert.ok(item);
@@ -2244,7 +2434,7 @@ check(
     const header = ctaEditor.slice(ctaEditor.indexOf("<ModuleEditorHeader"), ctaEditor.indexOf("<form"));
     assert.ok(header.includes("entityName={block.name}") && !header.includes("moduleSlug="));
     for (const name of ["دعوة محفوظة", "اسم محدث"]) assert.equal(getModuleEditorHeaderMetadata("cta", undefined, name)?.titleAr, name);
-    assert.equal(getModuleEditorHeaderMetadata("cta", "topics-insight-cta", "اسم محفوظ")?.titleAr, SLOT_MODULE_SLUG_METADATA["topics-insight-cta"].labelAr);
+    assert.equal(getModuleEditorHeaderMetadata("cta", "topics-insight-cta", "اسم محفوظ")?.titleAr, "اسم محفوظ");
     assert.ok(!/navigationLabelAr=|sectionHeadingAr=|sectionDescriptionAr=/.test(ctaEditor));
     return true;
   })(),
@@ -2401,13 +2591,17 @@ check(
 );
 
 check(
-  "Hero identity keeps name, display mode, and publication adjacent without stretching selection controls",
+  "Hero identity keeps the approved name360, display180 and publication160 shared tracks with a full-width variant control",
   heroEditor.includes("<ModuleEditorIdentitySection") &&
     heroEditor.includes('nameLabel="اسم الهيرو"') &&
     heroEditor.includes("status={hero.status}") &&
     heroEditor.includes(
       '<AdminFormListboxSelect\n          name="variant"',
     ) &&
+    pageCompositionAst(heroEditor).owned("AdminFormListboxSelect").some(node => {
+      const ast = pageCompositionAst(heroEditor);
+      return ast.attr(node, "name") === '"variant"' && ast.attr(node, "sizing") === '"full"';
+    }) &&
     !heroEditor.includes(
       "xl:grid-cols-[minmax(16rem,20rem)_max-content_max-content]",
     ) &&
@@ -2796,11 +2990,13 @@ check(
 );
 
 check(
-  "shared identity composition aligns module name, selection and publication through the canonical Field Grid without private sizing",
+  "shared identity composition selects the approved shared A/B widths through the canonical Field Grid while preserving native field spans",
   presentation.includes("data-module-editor-identity") &&
     presentation.includes('data-module-editor-name-field=""') &&
     presentation.includes('data-module-editor-identity-control=""') &&
     presentation.includes('<AdminFormGrid columns={12} presentation="aligned-fields"') &&
+    presentation.includes('columnWidths={columnWidths}') &&
+    presentation.includes('columnWidths={children ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}') &&
     presentation.includes('span={children ? 4 : 6}') &&
     !presentation.includes('grid-cols-[max-content_minmax(0,1fr)]') &&
     !presentation.includes('minmax(20rem,26rem)') &&
@@ -3195,6 +3391,22 @@ const homeProjectsRenderer = read(
 );
 const contentActions = read(
   "src/app/admin/pages-blocks/blocks/content/actions.ts",
+);
+
+check(
+  "Projects Featured text tab retains the canonical panel while independently titled settings retain neutral composition",
+  (() => {
+    const client = read("src/components/admin/page-blocks/ContentModuleEditClient.tsx");
+    const featuredTabs = client.slice(client.indexOf("const projectsFeaturedTabs ="), client.indexOf("const homeStoryTabs ="));
+    return featuredTabs.includes('contentSurface: section === "content" ? "panel" as const : "neutral" as const') &&
+      SLOT_MODULE_SLUG_METADATA["projects-hub-featured"].editorSections?.content.sectionHeadingAr === MODULE_EDITOR_TAB_LABELS.text &&
+      !projectsHubFeaturedEditor.includes("يتحكّم في عنوان القسم فقط، وليس في بيانات المشروعات.") &&
+      !projectsHubFeaturedEditor.includes("إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة الرئيسية والبطاقات") &&
+      projectsHubFeaturedEditor.includes('title="البيانات الظاهرة داخل المشروع المميز"') &&
+      projectsHubFeaturedEditor.includes('title="إعدادات عرض المشروعات المميزة"') &&
+      projectsHubFeaturedEditor.includes('name="selection_mode"') &&
+      projectsHubFeaturedEditor.includes('hint="الاختيار يعتمد على حقل featured');
+  })(),
 );
 
 check(
@@ -4410,7 +4622,7 @@ check(
     const single = read("src/components/admin/page-blocks/editors/AboutIntroSingleImageModuleEditor.tsx");
     const intro = read("src/components/admin/page-blocks/editors/AboutIntroModuleEditor.tsx");
     const gallery = read("src/components/admin/media/AdminMediaGalleryField.tsx");
-    return single.includes('<AdminFormGrid columns={2}>') &&
+    return !single.includes('<AdminFormGrid columns={2}>') &&
       single.includes('<AdminCard presentation="premium"') &&
       single.includes('variant="card"') &&
       single.includes('adminChoiceButtonClassName(active, "", "compact")') &&
@@ -4443,7 +4655,7 @@ check(
 
 
 check(
-  "Story header opts into the canonical saved entity name while other registry headers remain unchanged",
+  "Every Module Header uses its saved administrative name with the existing metadata fallback and public title bindings preserved",
   (() => {
     const registry = SLOT_MODULE_SLUG_METADATA["home-story"];
     for (const name of ["من نحن", "اسم جديد", "  اسم محفوظ  "]) {
@@ -4454,9 +4666,8 @@ check(
     }
     assert.equal(getModuleEditorHeaderMetadata("content", "home-story", "من نحن")?.descriptionAr, registry.descriptionAr);
     for (const [slug, metadata] of Object.entries(SLOT_MODULE_SLUG_METADATA)) {
-      if (slug === "home-story") continue;
-      assert.equal(metadata.editorTitleSource, undefined, slug + " has no new adoption");
-      assert.equal(getModuleEditorHeaderMetadata("content", slug, "اسم خاص")?.titleAr, metadata.labelAr, slug);
+      for (const name of ["اسم خاص", "  اسم محفوظ  ", "اسم محدث"]) assert.equal(getModuleEditorHeaderMetadata("content", slug, name)?.titleAr, name.trim(), slug);
+      for (const name of ["", "  ", null, undefined]) assert.equal(getModuleEditorHeaderMetadata("content", slug, name)?.titleAr, metadata.labelAr, slug);
     }
     const client = read("src/components/admin/page-blocks/ContentModuleEditClient.tsx");
     const page = read("src/app/admin/pages-blocks/blocks/content/[id]/page.tsx");
@@ -5023,7 +5234,10 @@ check(
       for (const [id, section] of Object.entries(owner.editorSections ?? {})) {
         if (section.operationalRole === "visibility") assert.equal(section.navigationLabelAr, MODULE_EDITOR_TAB_LABELS.visibility);
         const functional = functions[id];
-        if (functional) assert.equal(section.navigationLabelAr, MODULE_EDITOR_TAB_LABELS[functional]);
+        const projectCards = id === "cards" && "slug" in owner
+          ? owner.slug === "projects-hub-featured" ? "بيانات المشروعات" : owner.slug === "projects-hub-listing" ? "بيانات البطاقات" : undefined
+          : undefined;
+        if (functional) assert.equal(section.navigationLabelAr, projectCards ?? MODULE_EDITOR_TAB_LABELS[functional]);
       }
     }
     assert.equal(getModuleEditorSectionMetadata("hero", "buttons")?.navigationLabelAr, MODULE_EDITOR_TAB_LABELS.cta);

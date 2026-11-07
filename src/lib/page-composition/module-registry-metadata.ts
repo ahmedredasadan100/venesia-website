@@ -52,7 +52,7 @@ export type SlotModuleSlugMetadata = {
   labelAr: string;
   descriptionAr: string;
   editorSections?: ModuleEditorSections;
-  /** Opt in to the saved entity name without changing registry identity or other headers. */
+  /** Historical explicit adoption; every Module Header now prefers its saved entity name. */
   editorTitleSource?: "entity-name";
 };
 
@@ -485,9 +485,9 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     editorSections: {
       content: {
         navigationLabelAr: "شرائح الهيرو",
-        sectionHeadingAr: "Hero صفحة المشروعات",
+        sectionHeadingAr: "مصدر شرائح المشروعات",
         sectionDescriptionAr:
-          "تحكم في مصدر شرائح المشروعات والبيانات الظاهرة داخل كل شريحة.",
+          "التحكم في مصدر شرائح المشروعات والبيانات الظاهرة داخل كل شريحة.",
         icon: "content",
       },
       buttons: {
@@ -524,11 +524,24 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     slug: "projects-hub-featured",
     labelAr: "المشروعات المميزة",
     descriptionAr: "سكشن المشروعات المميزة على /projects.",
+    editorSections: {
+      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text, sectionDescriptionAr: null, icon: "content" },
+      cards: { navigationLabelAr: "بيانات المشروعات", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "section", sectionChrome: "implicit" },
+      presentation: { navigationLabelAr: "العرض والاختيار", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      pages: PAGES_SECTION,
+    },
   },
   "projects-hub-listing": {
     slug: "projects-hub-listing",
     labelAr: "قائمة المشروعات",
     descriptionAr: "فهرس المشروعات مع الفلاتر على /projects.",
+    editorSections: {
+      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "content", sectionChrome: "implicit" },
+      filters: { navigationLabelAr: "الفلاتر", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "section", sectionChrome: "implicit" },
+      cards: { navigationLabelAr: "بيانات البطاقات", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "section", sectionChrome: "implicit" },
+      presentation: { navigationLabelAr: "عرض القائمة", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      pages: PAGES_SECTION,
+    },
   },
   "projects-hub-map": {
     slug: "projects-hub-map",
@@ -667,20 +680,20 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
         sectionHeadingAr: "نصوص واجهة البحث",
-        sectionDescriptionAr: "أدر نصوص واجهة البحث وتنسيقها وحالات النتائج.",
+        sectionDescriptionAr: null,
         icon: "content",
       },
       search: {
         navigationLabelAr: "إعدادات البحث",
-        sectionHeadingAr: "إعدادات البحث",
-        sectionDescriptionAr: "حدّد نطاق البحث وأنواع المحتوى والفلاتر المتاحة.",
+        sectionHeadingAr: null,
+        sectionDescriptionAr: null,
         icon: "seo",
         operationalRole: "settings",
       },
       presentation: {
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اضبط عدد النتائج وطريقة عرضها وترتيبها.",
+        sectionDescriptionAr: null,
         icon: "settings",
         operationalRole: "settings",
       },
@@ -768,9 +781,7 @@ export function getModuleEditorHeaderMetadata(
 
   return {
     eyebrowAr: null,
-    titleAr: slugMetadata?.editorTitleSource === "entity-name"
-      ? entityName?.trim() || owner.labelAr
-      : slugMetadata?.labelAr ?? entityName ?? owner.labelAr,
+    titleAr: entityName?.trim() || owner.labelAr,
     descriptionAr: owner.descriptionAr,
   };
 }

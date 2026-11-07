@@ -30,7 +30,7 @@ import {
 } from "../ui";
 import type { AdminTextAlignment } from "../ui/AdminTextFormatControls";
 import AdminModuleTabs, { AdminModuleSectionHeader, AdminModuleTabIcon } from "../ui/AdminModuleTabs";
-import { ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_IDENTITY_COLUMN_WIDTHS, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../lib/admin/admin-ui-styles";
 import BlockEditorContextHeader, {
   BlockEditorSaveFeedback,
   type BlockEditorContextHeaderProps,
@@ -86,12 +86,13 @@ export function ModuleEditorHeader({
     eyebrow: metadata.eyebrowAr,
     title: metadata.titleAr,
     description: metadata.descriptionAr,
+    composition: "editor",
     visualPreset: props.visualPreset ?? (
       moduleKind === "media-hub" || moduleKind === "media-sidebar" ? "media" :
       moduleKind === "breadcrumb" || moduleKind === "cta" ? "navigation" :
       moduleKind === "content" ? "content" : "blocks"
     ),
-  } satisfies Pick<AdminPageContextHeaderProps, "eyebrow" | "title" | "description" | "visualPreset">;
+  } satisfies Pick<AdminPageContextHeaderProps, "eyebrow" | "title" | "description" | "visualPreset" | "composition">;
 
   const returnNavigation = resolveModuleEditorReturnNavigation(
     searchParams.get(MODULE_EDITOR_RETURN_PAGE_QUERY_PARAM),
@@ -276,12 +277,14 @@ export function ModuleEditorSectionHeading({
 export function ModuleEditorFieldGrid({
   children,
   className = "",
+  columnWidths,
 }: {
   children: ReactNode;
   className?: string;
+  columnWidths?: React.ComponentProps<typeof AdminFormGrid>["columnWidths"];
 }) {
   return (
-    <AdminFormGrid columns={12} presentation="aligned-fields" className={className}>
+    <AdminFormGrid columns={12} presentation="aligned-fields" columnWidths={columnWidths} className={className}>
       {children}
     </AdminFormGrid>
   );
@@ -614,7 +617,7 @@ export function ModuleEditorIdentitySection({
       data-module-editor-identity=""
       className={className}
     >
-      <ModuleEditorFieldGrid>
+      <ModuleEditorFieldGrid columnWidths={children ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}>
         <ModuleEditorField
           nature="standard"
           span={children ? 4 : 6}

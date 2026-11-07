@@ -26,6 +26,7 @@ import {
 
 type ProjectsHubListingModuleEditorProps = {
   config: ProjectsHubListingModuleConfig;
+  section?: "all" | "content" | "filters" | "cards" | "presentation";
 };
 
 function VisibilityToggle({
@@ -53,6 +54,7 @@ function VisibilityToggle({
 
 export default function ProjectsHubListingModuleEditor({
   config,
+  section = "all",
 }: ProjectsHubListingModuleEditorProps) {
   const eyebrowFormat = resolvePageBlockTextFormat(config, "eyebrow");
   const titleFormat = resolvePageBlockTextFormat(config, "title", {
@@ -60,14 +62,16 @@ export default function ProjectsHubListingModuleEditor({
   });
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-      <input type="hidden" name="config_schema" value="projects-hub-listing" />
+      {section === "all" ? <input type="hidden" name="config_schema" value="projects-hub-listing" /> : null}
+      {section === "all" || section === "presentation" ? (
       <input
         type="hidden"
         name="sort"
         value={config.sort || "homepage_order"}
       />
+      ) : null}
 
-      <>
+      {section === "all" || section === "content" ? <>
         <p className={adminFormHintClassName({ textInset: true })}>
           يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات.
         </p>
@@ -115,8 +119,9 @@ export default function ProjectsHubListingModuleEditor({
             </ModuleEditorVisibilityAlignRow>
           </ModuleEditorField>
         </ModuleEditorFieldGrid>
-      </>
+      </> : null}
 
+      {section === "all" || section === "filters" ? (
       <ModuleEditorSection presentation="panel" title="فلاتر المشروعات" actions={
             <VisibilityToggle
               name="show_filter_bar"
@@ -131,6 +136,7 @@ export default function ProjectsHubListingModuleEditor({
             <AdminCard presentation="premium" className="self-start p-3">
             <AdminFormListboxSelect
               name="default_filter"
+              layout="inline"
               label={<AdminFormControlHeader title="الفلتر الافتراضي" presentation="compact-inline" icon={<AdminModuleTabIcon name="section" />} />}
               defaultValue={config.defaultFilter}
               options={PROJECTS_HUB_FILTER_IDS.map((filter) => ({
@@ -170,7 +176,9 @@ export default function ProjectsHubListingModuleEditor({
           </ModuleEditorField>
         </ModuleEditorFieldGrid>
       </ModuleEditorSection>
+      ) : null}
 
+      {section === "all" || section === "cards" ? (
       <ModuleEditorSection presentation="panel" title="البيانات الظاهرة داخل بطاقة المشروع">
 
         <p className={adminFormHintClassName({ textInset: true })}>
@@ -216,7 +224,9 @@ export default function ProjectsHubListingModuleEditor({
           />
         </AdminFormGrid>
       </ModuleEditorSection>
+      ) : null}
 
+      {section === "all" || section === "presentation" ? (
       <ModuleEditorSection presentation="panel" title="إعدادات عرض القائمة">
 
 
@@ -239,6 +249,7 @@ export default function ProjectsHubListingModuleEditor({
           <AdminCard presentation="premium" className="self-start p-3">
           <AdminFormListboxSelect
             name="default_view"
+            layout="inline"
             label={<AdminFormControlHeader title="وضع العرض الافتراضي" presentation="compact-inline" icon={<AdminModuleTabIcon name="settings" />} />}
             defaultValue={config.defaultView}
             options={PROJECTS_HUB_VIEW_MODES.map((mode) => ({
@@ -264,6 +275,7 @@ export default function ProjectsHubListingModuleEditor({
           />
         </AdminFormGrid>
       </ModuleEditorSection>
+      ) : null}
     </div>
   );
 }
