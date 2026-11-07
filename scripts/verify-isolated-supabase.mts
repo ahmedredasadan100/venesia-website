@@ -3737,7 +3737,7 @@ function verifyLocalRiskVerificationPlan() {
     assert.ok(found, `Missing canonical local verification declaration: ${name}`);
     return found.getText(file).replace(/^export /u, "");
   };
-  const declarations = ["GATES", "localVerificationAssertionRelocationRequired", "validateLocalVerificationAssertionRelocations", "finalQualityScriptNames", "localVerificationSemanticSource", "localVerificationPresentationSource", "deriveLocalVerificationSourceImpact", "deriveLocalVerificationSourceCoherence", "resolveLocalVerificationCiBaseline", "localVerificationCiDiagnostic", "assertLocalVerificationProtectionMaintenance", "localVerificationCommandSteps", "planLocalVerification", "assertLocalVerificationRequest", "registeredVerificationNodeEntries", "localVerificationCoverage"];
+  const declarations = ["GATES", "localVerificationAssertionRelocationRequired", "validateLocalVerificationAssertionRelocations", "finalQualityScriptNames", "localVerificationSemanticSource", "localVerificationPresentationSource", "deriveLocalVerificationSourceImpact", "deriveLocalVerificationSourceCoherence", "resolveLocalVerificationCiBaseline", "localVerificationCiDiagnostic", "assertLocalVerificationProtectionMaintenance", "localVerificationCommandSteps", "planSearchApplyClearCoverage", "planLocalVerification", "assertLocalVerificationRequest", "registeredVerificationNodeEntries", "localVerificationCoverage"];
   const code = ts.transpileModule(adminAdoptionControlSource(file) + "\n" + declarations.map(statement).join("\n"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -4116,6 +4116,24 @@ function verifyLocalRiskVerificationPlan() {
     const plan = run(value); assert.equal(plan.mode, "full"); assert.deepEqual(plan.prefix, fullPrefix);
     assert.ok(!plan.prefix.includes("verify:admin-core-residual-search"), "Coverage discovery cannot add a duplicate child command to execution.");
     api.assertLocalVerificationRequest({ localVerification: value.impact, finalQualityGate: true, selection: "admin-adoption", adoptionScope: "core-closure" }, plan);
+  });
+  check("Search Apply/Clear planning distinguishes the shared Browser entry from the exact optional scenario", () => {
+    const value = fixture(), entry = "scripts/qa-home-story-presentation.mjs", check = "qa:search-default-control";
+    const commands = { ...scripts, [check]: "node " + entry + " --search-family-only --search-default-only" };
+    value.impact.changes[0].file = entry; value.actual.changes[0].file = entry;
+    value.impact.changes[0].checks = [check];
+    value.impact.verificationEntries = [{ check, entry }];
+    value.actual.verificationCoverage = api.localVerificationCoverage(commands, value.impact,
+      [{ file: entry, sha256: sha256(readFileSync(path.join(root, entry))) }]);
+    assert.deepEqual(value.actual.verificationCoverage, [{ file: entry, checks: [check] }]);
+    const plan = api.planLocalVerification(commands, value.impact, value.actual);
+    assert.ok(plan.searchApplyClear);
+    assert.deepEqual(plan.searchApplyClear.registeredChecks, []);
+    assert.equal(plan.searchApplyClear.status, "NOT_RUN");
+    const exact = api.planLocalVerification({ ...commands, [check]: plan.searchApplyClear.command }, value.impact, value.actual);
+    assert.deepEqual(exact.searchApplyClear?.registeredChecks, [check]);
+    assert.equal(exact.searchApplyClear?.status, "NOT_RUN");
+    assert.deepEqual(exact.prefix, plan.prefix, "Source planning must not impose an additional gate.");
   });
   const coverageEntry = "scripts/verify-admin-core-residual-search.mjs";
   const unsafeChains: Array<{ name: string; command: string; child?: string }> = [
@@ -10557,10 +10575,69 @@ async function retainedFinalQualityOnly() {
   console.log(JSON.stringify({ status: "PASS", checks: cases.length, cases, memoryOnlyArtifacts: false, tempFixtureCleanupVerified: true, realWorkers: true, trackedArtifactsWritten: false, browserExecuted: false, databaseCalls: 0, networkRequests: 0 }, null, 2));
 }
 
+async function verifySearchApplyClearBrowser() {
+  assert.deepEqual(process.argv.slice(2), ["--search-apply-clear-only"], "Use the exact Search Browser verification invocation.");
+  const { planSearchApplyClearCoverage, runOwnedVerificationChild, validateSearchApplyClearExecution, localVerificationFamilyReceipt } =
+    await import("./lib/isolated-public-verification.mts");
+  const { scripts } = JSON.parse(readFileSync(path.resolve(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const plan = planSearchApplyClearCoverage(scripts);
+  const args = plan.fixtureArgs;
+  const nonce = randomUUID();
+  const physicalRoot = realpathSync(root);
+  assert.equal(realpathSync(process.cwd()), physicalRoot, "Search Browser verification must run from its own worktree.");
+  const evidenceRoot = path.resolve(physicalRoot, ".tmp-qa");
+  mkdirSync(evidenceRoot, { recursive: true });
+  assert.equal(realpathSync(evidenceRoot), evidenceRoot);
+  const runDirectory = mkdtempSync(path.resolve(evidenceRoot, "search-apply-clear-"));
+  const sourceHash = (file: string) => sha256(readFileSync(path.resolve(physicalRoot, file)));
+  const inputs = [args[0], "package.json", "package-lock.json", "src/app/globals.css"];
+  const sources = inputs.map(file => ({ file, sha256: sourceHash(file) }));
+  const verifierFiles = ["scripts/verify-isolated-supabase.mts", "scripts/lib/isolated-public-verification.mts"];
+  const verifierSources = verifierFiles.map(file => ({ file, sha256: sourceHash(file) }));
+  const env: NodeJS.ProcessEnv = { CI: "1", NODE_ENV: "test", VENESIA_SEARCH_APPLY_CLEAR_NONCE: nonce };
+  for (const key of ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT",
+    "HOME", "USERPROFILE", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH"]) if (process.env[key] !== undefined) env[key] = process.env[key];
+  const context = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...env }) };
+  console.log("Search Apply/Clear evidence " + runDirectory);
+  const child = await runOwnedVerificationChild({ sourceDirectory: physicalRoot, context, children: new Set(),
+    signal: new AbortController().signal }, args, env, "search-apply-clear", 180_000);
+  assert.equal(child.cleanup.status, "PASS");
+  assert.equal(child.cleanup.liveProcesses, 0);
+  const observation = { args, nonce, sources, code: child.code, stdout: child.stdout };
+  const result = validateSearchApplyClearExecution(observation);
+  for (const source of verifierSources) assert.equal(sourceHash(source.file), source.sha256, "Search verifier changed during execution.");
+
+  const receipt = localVerificationFamilyReceipt(child.stdout, "search-apply-clear");
+  const cases = receipt.cases as Array<{ width: number; stages: string[] }>;
+  const rejects = [
+    ["same entry with default-only arguments", { ...observation, args: [args[0], "--search-family-only", "--search-default-only"] }, /exact fixture command/u],
+    ["successful exit without a receipt", { ...observation, stdout: "" }, /exactly one/u],
+    ["duplicate terminal receipts", { ...observation, stdout: JSON.stringify(receipt) + "\n" + child.stdout }, /exactly one/u],
+    ["prior invocation receipt", { ...observation, nonce: randomUUID() }, /different invocation/u],
+    ["receipt arguments mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, args: ["--search-default-only"] }) }, /different arguments/u],
+    ["missing desktop width", { ...observation, stdout: JSON.stringify({ ...receipt, cases: cases.slice(1) }) }, /all checkpoints/u],
+    ["missing mobile width", { ...observation, stdout: JSON.stringify({ ...receipt, cases: cases.slice(0, 1) }) }, /all checkpoints/u],
+    ["duplicate viewport", { ...observation, stdout: JSON.stringify({ ...receipt, cases: [cases[0], cases[0]] }) }, /all checkpoints/u],
+    ["terminated before initialization", { ...observation, stdout: JSON.stringify({ ...receipt, cases: [{ ...cases[0], stages: [] }, cases[1]] }) }, /all checkpoints/u],
+    ["terminated before Clear", { ...observation, stdout: JSON.stringify({ ...receipt, cases: [{ ...cases[0], stages: cases[0].stages.slice(0, 2) }, cases[1]] }) }, /all checkpoints/u],
+    ["receipt source mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, sources: [{ ...sources[0], sha256: "0".repeat(64) }, ...sources.slice(1)] }) }, /different input bytes/u],
+    ["bundle manifest mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, bundleManifest: { ...result.bundleManifest, sha256: "0".repeat(64) } }) }, /manifest fingerprint differs/u],
+  ] as const;
+  for (const [, mutated, expected] of rejects) assert.throws(() => validateSearchApplyClearExecution(mutated), expected);
+  assert.deepEqual(planSearchApplyClearCoverage({ ...scripts, "qa:wrong-search": "node " + args[0] + " --search-default-only" }).registeredChecks,
+    plan.registeredChecks);
+  assert.deepEqual(planSearchApplyClearCoverage({ "qa:matching-search": plan.command, "qa:duplicate-search": plan.command + " && " + plan.command }).registeredChecks,
+    ["qa:matching-search"]);
+  const report = { ...result, command: plan.command, args, nonce, sources, verifierSources,
+    negativeProof: rejects.map(([label]) => label), durationMs: child.durationMs, cleanup: child.cleanup, releaseEvidence: false };
+  writeFileSync(path.resolve(runDirectory, "result.json"), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
+  console.log(JSON.stringify(report));
+}
 const verification = process.argv.includes("--ci-change-impact") || process.argv.includes("--change-impact-only") ? changeImpactOnly : process.argv.includes("--local-risk-verification-only") ? localRiskVerificationOnly : process.argv.includes("--retained-final-quality-only") ? retainedFinalQualityOnly : process.argv.includes("--public-image-config-only") ? async () => console.log(JSON.stringify(await verifyOwnedPublicImageConfig(true), null, 2)) : process.argv.includes("--cli-control-pulse-only") ? async () => console.log(JSON.stringify(await verifyIsolatedApplicationCliPulse(), null, 2)) : process.argv.includes("--closure-checkpoints-only") ? closureCheckpointsOnly : process.argv.includes("--restore-acl-only") ? restoreAclOnly : process.argv.includes("--admin-control-lease-only") ? adminControlLeaseOnly : process.argv.includes("--cli-diagnostics-only") ? cliDiagnosticsOnly : process.argv.includes("--network-boundary-only") ? networkBoundaryOnly : process.argv.includes("--current-infrastructure-only") ? currentInfrastructureOnly : process.argv.includes("--image-identity-only") ? imageIdentityOnly : main;
-const selectedVerification = process.argv.includes("--admission-qualification-only") ? admissionQualificationOnly
+const selectedVerification = process.argv.includes("--search-apply-clear-only") ? verifySearchApplyClearBrowser
+  : process.argv.includes("--admission-qualification-only") ? admissionQualificationOnly
   : process.argv.includes("--owned-child-controls-only") ? ownedChildControlsOnly : verification;
-(process.argv.includes("--execute-qualified-impact") ? changeImpactOnly : selectedVerification)().catch((error: unknown) => {
+(selectedVerification !== verifySearchApplyClearBrowser && process.argv.includes("--execute-qualified-impact") ? changeImpactOnly : selectedVerification)().catch((error: unknown) => {
   if (process.argv.includes("--current-infrastructure-only") || selectedVerification === main && !process.argv.includes("--execute-qualified-impact")) {
     const currentInfrastructure = process.argv.includes("--current-infrastructure-only");
     const scope = currentInfrastructure ? "current-infrastructure-only" : "source/offline";

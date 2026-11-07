@@ -9,6 +9,12 @@ import ts from 'typescript';
 import { createJiti } from 'jiti';
 import { chromium } from 'playwright';
 import { expect } from 'playwright/test';
+const searchApplyClearOnly = process.argv.includes('--search-apply-clear-only');
+const searchApplyClearCases = [];
+if (searchApplyClearOnly) {
+  assert.deepEqual(process.argv.slice(2), ['--search-apply-clear-only'], 'Use the exact Search Apply/Clear invocation');
+  assert.match(process.env.VENESIA_SEARCH_APPLY_CLEAR_NONCE ?? '', /^[a-f0-9-]{36}$/u, 'Search Apply/Clear requires its verifier invocation');
+}
 let isolatedSearchRoot = null;
 if (process.argv.includes('--cinematic-admin-only') || process.argv.includes('--cinematic-datagrid-only') || process.argv.includes('--cinematic-datagrid-v11-only') || process.argv.includes('--cinematic-final-alignment-only') || process.argv.includes('--cinematic-sidebar-selection-only') || process.argv.includes('--cinematic-systemwide-adoption-only') || process.argv.includes('--cinematic-kpi-adoption-only') || process.argv.includes('--cinematic-module-title-shimmer-only') || process.argv.includes('--cinematic-module-title-shimmer-before')) {
   const { verifyCinematicAdminPresentation } = await import('./fixtures/cinematic-admin-browser.mjs');
@@ -42,7 +48,7 @@ if (process.argv.includes('--content-premium-serve-only') || process.argv.includ
   if (process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--admin-module-batch-controls-browser')) process.exit(0);
   await new Promise(() => {});
 }
-const cwd=process.cwd(),require=createRequire(import.meta.url),baseline=process.argv.includes('--baseline'),mediaOnly=process.argv.includes('--media-only'),textOnly=process.argv.includes('--text-only'),ctaOnly=process.argv.includes('--cta-only'),ctaFamilyOnly=process.argv.includes('--cta-family-only'),cardsFamilyOnly=process.argv.includes('--cards-family-only'),searchFamilyOnly=process.argv.includes('--search-family-only'),heroMediaActionsOnly=process.argv.includes('--hero-media-actions-only'),heroFamilyOnly=process.argv.includes('--hero-family-only')||heroMediaActionsOnly,feedFamilyOnly=process.argv.includes('--feed-family-only'),feedToggleOnly=process.argv.includes('--feed-toggle-refinement-only'),feedPremiumOnly=process.argv.includes('--feed-premium-settings-only')||feedToggleOnly,feedLayoutOnly=process.argv.includes('--feed-layout-only')||feedPremiumOnly,feedHeadBaseline=process.argv.includes('--feed-head-baseline'),pagesOnly=process.argv.includes('--pages-only'),aboutOnly=process.argv.includes('--about-only'),aboutRichOnly=process.argv.includes('--about-rich-only'),tabsOnly=process.argv.includes('--tabs-only'),gridOnly=process.argv.includes('--grid-only'),trustOnly=process.argv.includes('--trust-only'),contactOnly=process.argv.includes('--contact-only'),mediaHubOnly=process.argv.includes('--media-hub-only'),mediaSidebarOnly=process.argv.includes('--media-sidebar-only'),featuredCapacityOnly=process.argv.includes('--featured-capacity-only'),featuredOnly=process.argv.includes('--featured-only')||featuredCapacityOnly;
+const cwd=process.cwd(),require=createRequire(import.meta.url),baseline=process.argv.includes('--baseline'),mediaOnly=process.argv.includes('--media-only'),textOnly=process.argv.includes('--text-only'),ctaOnly=process.argv.includes('--cta-only'),ctaFamilyOnly=process.argv.includes('--cta-family-only'),cardsFamilyOnly=process.argv.includes('--cards-family-only'),searchFamilyOnly=searchApplyClearOnly||process.argv.includes('--search-family-only'),heroMediaActionsOnly=process.argv.includes('--hero-media-actions-only'),heroFamilyOnly=process.argv.includes('--hero-family-only')||heroMediaActionsOnly,feedFamilyOnly=process.argv.includes('--feed-family-only'),feedToggleOnly=process.argv.includes('--feed-toggle-refinement-only'),feedPremiumOnly=process.argv.includes('--feed-premium-settings-only')||feedToggleOnly,feedLayoutOnly=process.argv.includes('--feed-layout-only')||feedPremiumOnly,feedHeadBaseline=process.argv.includes('--feed-head-baseline'),pagesOnly=process.argv.includes('--pages-only'),aboutOnly=process.argv.includes('--about-only'),aboutRichOnly=process.argv.includes('--about-rich-only'),tabsOnly=process.argv.includes('--tabs-only'),gridOnly=process.argv.includes('--grid-only'),trustOnly=process.argv.includes('--trust-only'),contactOnly=process.argv.includes('--contact-only'),mediaHubOnly=process.argv.includes('--media-hub-only'),mediaSidebarOnly=process.argv.includes('--media-sidebar-only'),featuredCapacityOnly=process.argv.includes('--featured-capacity-only'),featuredOnly=process.argv.includes('--featured-only')||featuredCapacityOnly;
 assert.ok([mediaOnly,textOnly,ctaOnly,ctaFamilyOnly,cardsFamilyOnly,feedFamilyOnly,searchFamilyOnly,heroFamilyOnly,pagesOnly,aboutOnly,aboutRichOnly,tabsOnly,gridOnly,trustOnly,contactOnly,mediaHubOnly,mediaSidebarOnly,featuredOnly].filter(Boolean).length<=1,'Choose one affected surface');
 isolatedSearchRoot = searchFamilyOnly && !baseline
   ? await realpath(fileURLToPath(new URL('..', import.meta.url)))
@@ -51,6 +57,11 @@ if (isolatedSearchRoot) {
   assert.equal(await realpath(cwd), isolatedSearchRoot, 'Search Browser fixture must run from its own worktree');
 }
 const root = isolatedSearchRoot ?? cwd;
+const searchInvocationSources = searchApplyClearOnly ? await Promise.all(
+  ['scripts/qa-home-story-presentation.mjs', 'package.json', 'package-lock.json', 'src/app/globals.css'].map(async file => ({
+    file, sha256: createHash('sha256').update(await readFile(file)).digest('hex'),
+  })),
+) : [];
 async function resolveSearchFixtureInput(file) {
   const actual = await realpath(path.resolve(root, file));
   const relative = path.relative(isolatedSearchRoot, actual);
@@ -303,7 +314,9 @@ if (isolatedSearchRoot) {
   searchEvidenceDirectory = await mkdtemp(path.join(evidenceRoot, 'search-browser-'));
   const manifest = path.join(searchEvidenceDirectory, 'bundle-source.json');
   const sources = [...searchBundleFiles.values()].sort((left, right) => left.file.localeCompare(right.file));
-  await writeFile(manifest, JSON.stringify({ root: isolatedSearchRoot, sources }, null, 2) + '\n', { flag: 'wx' });
+  await writeFile(manifest, JSON.stringify({ root: isolatedSearchRoot, sources,
+    ...(searchApplyClearOnly ? { nonce: process.env.VENESIA_SEARCH_APPLY_CLEAR_NONCE } : {}),
+  }, null, 2) + '\n', { flag: 'wx' });
   console.log("PASS Search Browser bundle isolation " + JSON.stringify({ root: isolatedSearchRoot, files: sources.length, outsideWorktree: 0, serverReadOwnerBundled: false, manifest }));
 }
 const css = (await require('postcss')([require('@tailwindcss/postcss')({base:root})]).process(await readFile('src/app/globals.css','utf8'),{from:path.join(root,'src/app/globals.css')})).css;
@@ -971,11 +984,18 @@ async function verifySearchFamily(fixture){
     return requests;
   };
   const publicFilterProjection=async width=>{
+    const stages = [];
+    const passed = stage => {
+      stages.push(stage);
+      if (searchApplyClearOnly) console.log('Search Apply/Clear @' + width + ' ' + stage);
+    };
     await open();
     assert.equal(await page.evaluate(() => window.ready === true
       && typeof window.showSearchPublic === 'function'
       && Boolean(document.querySelector('#root')?.firstElementChild)), true,
     'Search Browser projection fixture must be initialized before behavior');
+    if (searchApplyClearOnly) assert.equal(await page.evaluate(() => window.innerWidth), width);
+    passed('initialized');
     const config=searchContract.asSearchPlatformConfig({...base.config,scope:'all',contentTypes:[...searchContentTypes.CONTENT_TYPES],filters:[...searchContract.SEARCH_PLATFORM_FILTERS],defaultSort:'newest',presentation:'full-list'});
     const filters=()=>page.locator('form[action="/search"][method="get"]'),select=name=>filters().locator('select[name="'+name+'"]');
     const initial={q:'عقار',types:'article,news,video',type:'article',category:'',series:'fixture-series',sort:'oldest'};
@@ -996,10 +1016,13 @@ async function verifySearchFamily(fixture){
     await accept(initial,'initial URL-owned selection',false);await assertValues(initial);await edit(applied);
     await filters().evaluate(form=>form.addEventListener('submit',event=>{event.preventDefault();window.searchFilterSubmission=Object.fromEntries(new FormData(form));},{once:true}));
     await filters().getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.searchFilterSubmission),applied,'Native Apply emits the complete current GET form payload');
-    await accept(applied,'accepted Apply');await assertValues(applied);await edit(draft);await page.evaluate(()=>{window.searchProjectionDraftForm=document.querySelector('form[action="/search"][method="get"]');});
+    await accept(applied,'accepted Apply');await assertValues(applied);passed('same-root-apply');await edit(draft);await page.evaluate(()=>{window.searchProjectionDraftForm=document.querySelector('form[action="/search"][method="get"]');});
     await accept(applied,'identical accepted projection');await assertValues(draft);assert.equal(await page.evaluate(()=>window.searchProjectionDraftForm===document.querySelector('form[action="/search"][method="get"]')),true,'Identical accepted props preserve the native unsaved draft and form identity');
     const clearHref=await filters().getByRole('link',{name:'مسح الفلاتر',exact:true}).getAttribute('href'),clearUrl=new URL(clearHref,url);assert.equal(clearUrl.pathname,'/search');assert.deepEqual(Object.fromEntries(clearUrl.searchParams),cleared);
-    await accept(Object.fromEntries(clearUrl.searchParams),'accepted Clear');await assertValues(cleared);
+    await accept(Object.fromEntries(clearUrl.searchParams),'accepted Clear');
+    passed('same-root-clear-url-and-read');
+    await assertValues(cleared);
+    passed('same-root-clear');
     await accept(applied,'accepted Back-style filtered projection');await assertValues(applied);await edit(draft);
     const next={q:'مشروع',types:'article,news'};await accept(next,'accepted new query and scope');await assertValues(next);
 
@@ -1029,21 +1052,26 @@ async function verifySearchFamily(fixture){
     try {
       await page.goto(route(initial));
       await assertHttpProjection(initial);
+      passed('loopback-initial');
       await edit(applied);
       const apply = filters().getByRole("button", { name: "تطبيق الفلاتر", exact: true });
       await navigate(applied, () => apply.click());
       await assertHttpProjection(applied);
+      passed('loopback-apply');
       const clear = filters().getByRole("link", { name: "مسح الفلاتر", exact: true });
       await navigate(cleared, () => clear.click());
       await assertHttpProjection(cleared);
+      passed('loopback-clear');
       await page.goto(route(next));
       await assertHttpProjection(next);
       assert.deepEqual(searchNavigationRequests, [initial, applied, cleared, next]);
+      passed('loopback-next');
       console.log("PASS Search Public native loopback navigation @" + width + " " + JSON.stringify({ width, requests: searchNavigationRequests }));
     } finally {
       searchNavigationConfig = null;
     }
     console.log('PASS Search Public same-root accepted projections @'+width+' '+JSON.stringify({width,controls:4,states,nativeApplyPayload:true,identicalProjectionRetainsDraft:true,clearAndBackAndNewQueryReset:true,boundary:'Existing actual SearchPlatformModule and native GET payload; accepted props rerender through the same fixture React root/parent section. HTTP navigation and hosted persistence are outside this isolated transport.'}));
+    return { width, stages };
   };
   const defaults=async()=>{
     if(baseline){await open();const config=mediaHubFormatting.asTopicsListingConfig({});const block={...base,id:999,name:'مستهلك Topics افتراضي',slug:'topics-listing',variant:'topics-listing'};await page.evaluate(value=>window.mount('search-family',value),{block,config});await ready();await expect(page.getByRole('tab')).toHaveCount(2);await expect(field('config_schema')).toHaveValue('topics-listing');await expect(field('search_scope')).toHaveCount(0);await expect(page.locator('[data-module-editor-control-row]')).toHaveCount(7);const signature=await page.locator('[data-collection-module-editor]').evaluate(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(n=>typeof n==='string'?n:n.className)}));const hash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(hash,'c404445cb1cbf965c1b8b5f3e32868482d9279db4f7dfef7d7cd389326790bad','Canonical Topics default in actual ContentModuleEditClient matches frozen before source');const input=stable(await entries()),initialPresentation=await field('presentation').inputValue();await choose('presentation',initialPresentation==='list'?'grid':'list');await choose('presentation',initialPresentation);const title=page.locator('[data-module-editor-control-row]').filter({has:field('show_title_on_page')}).getByRole('switch'),checked=await title.isChecked();await toggle(title,!checked);await toggle(title,checked);assert.deepEqual(stable(await entries()),input);console.log('Search non-adopter ContentModuleEditClient/Topics '+(baseline?'BEFORE':'AFTER')+' @'+(await page.viewportSize()).width+' signature='+hash+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex'));await layout();return;}
@@ -1119,6 +1147,14 @@ async function verifySearchFamily(fixture){
       console.log('Search checkbox native label+Space both directions: actual7 ×9 controls @'+width+' PASS;3 isolated saved selection states/public renders PASS');
     }
     assert.deepEqual(errors,[]);console.log('PASS Search checkbox refinement: '+checkedRecords+' record/viewport; '+transitions+' actual label/Space transitions; '+saves+' isolated saves/reloads; '+savedStates+' selection states; '+publicRenders+' actual public renders; '+widths.join('/')+' RTL.');return;
+  }
+  if (searchApplyClearOnly) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1100 });
+      searchApplyClearCases.push(await publicFilterProjection(width));
+    }
+    assert.deepEqual(errors, []);
+    return;
   }
   if(process.argv.includes('--search-visual-only')){for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open();for(const id of ['search','presentation']){await panel(id);await layout();await page.locator('#root').screenshot({path:path.join(searchEvidenceDirectory,'review-search-'+id+'-'+width+'.png')});}}assert.deepEqual(errors,[]);console.log('PASS Search settings visual-only review at1440/390');return;}
   if(process.argv.includes('--search-default-only')){for(const width of widths){await page.setViewportSize({width,height:1100});await defaults();}assert.deepEqual(errors,[]);console.log('PASS actual non-Search ContentModuleEditClient defaults');return;}
@@ -2599,6 +2635,16 @@ try{
   assert.deepEqual(errors,[]);console.log('PASS Story '+(ctaOnly?'CTA':textOnly?'text headers':'presentation')+': '+saves+' isolated saves; '+(ctaOnly?'default Link Field and Choice':textOnly?'default CTA/image headers and About':'default Media/About')+' consumers preserved; no DB or Storage writes.');
 }
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+if (searchApplyClearOnly) {
+  const manifest = path.join(searchEvidenceDirectory, 'bundle-source.json');
+  console.log(JSON.stringify({
+    family: 'search-apply-clear', status: 'PASS',
+    nonce: process.env.VENESIA_SEARCH_APPLY_CLEAR_NONCE, args: process.argv.slice(2),
+    cases: searchApplyClearCases, browser: browser.version(),
+    sources: searchInvocationSources, bundleManifest: { path: path.relative(root, manifest).replaceAll(path.sep, '/'),
+      sha256: createHash('sha256').update(await readFile(manifest)).digest('hex') },
+  }));
+}
 
 async function verifyContentPanelGalleryAdoption(context) {
   const { fixtureRoot, page, browser, open, errors, forbidden, seoReads, iframeReads, panelGalleryEvidenceRoot: output, panelGallerySourceHashesAtStart: sourceHashesAtStart, readPanelGallerySourceHashes, recordPanelGallerySourceIdentity, getHarness, setHarness, setMode, savedSlugRows, slugSaveResults } = context;

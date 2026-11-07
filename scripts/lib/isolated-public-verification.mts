@@ -2407,6 +2407,15 @@ export function assertLocalVerificationProtectionMaintenance(impact: LocalVerifi
     `Unexpected protection maintenance: file=${review.file}; contract=${review.contract}`);
 }
 
+/** A source plan never counts the shared Browser file as a completed Search scenario. */
+export function planSearchApplyClearCoverage(scripts: Readonly<Record<string, string>>) {
+  const command = "node --experimental-strip-types scripts/verify-isolated-supabase.mts --search-apply-clear-only";
+  const fixtureArgs = ["scripts/qa-home-story-presentation.mjs", "--search-apply-clear-only"];
+  const registeredChecks = Object.keys(scripts).filter(check =>
+    /^(?:verify|qa):/u.test(check) && localVerificationCommandSteps(scripts, check)?.filter(step => step === command).length === 1).sort();
+  return { command, fixtureArgs, registeredChecks, status: "NOT_RUN" as const };
+}
+
 /** Exact literal command/argv identity only; unsupported command shapes are never pruned. */
 export function localVerificationCommandSteps(scripts: Readonly<Record<string, string>>, check: string, active = new Set<string>()): string[] | undefined {
   // Validate every recursive wrapper before reading its command; a prototype
@@ -2511,8 +2520,10 @@ export function planLocalVerification(scripts: Readonly<Record<string, string>>,
   });
   const additionalChecks = [...selected].filter(check => !redundantAdditionalChecks.includes(check));
   const prefix = mode === "bounded" ? additionalChecks : [...new Set([...fullPrefix, ...additionalChecks])];
+  const searchApplyClearAffected = impact.changes.some(({ file }) => /^(?:scripts\/(?:qa-home-story-presentation\.mjs|verify-public-content-search\.mts)$|src\/components\/(?:search-platform\/|public\/PublicContentSearchInput\.tsx$))/u.test(file));
   return { risk: risks[rank], mode, prefix, tail: GATES.map(gate => gate.name), unresolvedVerificationInputs,
     redundantAdditionalChecks,
+    ...(searchApplyClearAffected ? { searchApplyClear: planSearchApplyClearCoverage(scripts) } : {}),
     ...(actual.changeImpact ? { changeImpact: actual.changeImpact } : {}),
     fast: { profile: "fast" as const, prefix: [...selected], tail: [], releaseEvidence: false as const },
     ...(nativeGate ? { nativeGate } : {}) };
@@ -2932,6 +2943,57 @@ export function localVerificationFamilyReceipt(stdout: string, family: string) {
   }
   assert.equal(matching.length, 1, "The canonical leaf must emit exactly one matching terminal family receipt.");
   return matching[0]!;
+}
+
+/** Qualify only a fresh, completed Search leaf with actual checkout and bundle bytes. */
+export function validateSearchApplyClearExecution(input: {
+  args: readonly string[]; code: number; stdout: string; nonce: string;
+  sources: readonly { file: string; sha256: string }[];
+}) {
+  assert.deepEqual(input.args, planSearchApplyClearCoverage({}).fixtureArgs, "Search Apply/Clear requires the exact fixture command and arguments.");
+  assert.equal(input.code, 0, "Search Apply/Clear Browser leaf failed.");
+  const result = localVerificationFamilyReceipt(input.stdout, "search-apply-clear");
+  assert.equal(result.status, "PASS");
+  assert.equal(result.nonce, input.nonce, "Search Apply/Clear receipt belongs to a different invocation.");
+  assert.deepEqual(result.args, input.args.slice(1), "Search Apply/Clear receipt has different arguments.");
+  const stages = ["initialized", "same-root-apply", "same-root-clear-url-and-read", "same-root-clear",
+    "loopback-initial", "loopback-apply", "loopback-clear", "loopback-next"];
+  assert.deepEqual(result.cases, [1440, 390].map(width => ({ width, stages })),
+    "Search Apply/Clear must complete all checkpoints once at 1440 and 390.");
+  assert.equal(typeof result.browser, "string");
+  assert.ok(result.browser);
+  assert.deepEqual(result.sources, input.sources, "Search Apply/Clear receipt has different input bytes.");
+  const sourceRoot = realpathSync(ROOT);
+  const boundPath = (file: string) => {
+    assert.ok(file.split("/").every(part => part && part !== "." && part !== "..") && !/[\\:\0]/u.test(file));
+    const path = join(sourceRoot, file);
+    assert.equal(realpathSync(path), path, "Search Apply/Clear proof escaped its physical checkout.");
+    assert.ok(lstatSync(path).isFile());
+    return path;
+  };
+  for (const { file, sha256 } of input.sources) assert.equal(digest(readFileSync(boundPath(file))), sha256, "Search input drift: " + file);
+  const bundle = result.bundleManifest as { path?: string; sha256?: string } | undefined;
+  assert.ok(bundle && typeof bundle.path === "string" && /^\.tmp-qa\/search-browser-[a-z0-9]+\/bundle-source\.json$/iu.test(bundle.path));
+  const bytes = readFileSync(boundPath(bundle.path));
+  assert.equal(digest(bytes), bundle.sha256, "Search Browser bundle manifest fingerprint differs.");
+  const manifest = JSON.parse(bytes.toString("utf8")) as {
+    root: string; nonce?: string; sources: Array<{ file: string; actual: string; sha256: string }>;
+  };
+  assert.equal(manifest.root, sourceRoot);
+  assert.equal(manifest.nonce, input.nonce, "Search Browser bundle belongs to a different invocation.");
+  assert.ok(Array.isArray(manifest.sources) && new Set(manifest.sources.map(row => row.file)).size === manifest.sources.length);
+  for (const { file, actual, sha256 } of manifest.sources) {
+    const path = boundPath(file);
+    assert.equal(actual, path, "Search Browser bundle refers to a different source path.");
+    assert.equal(digest(readFileSync(path)), sha256, "Search Browser bundle source drift: " + file);
+  }
+  for (const owner of ["src/components/search-platform/SearchPlatformModule.tsx", "src/components/sidebar-feeds/SidebarFeedPanel.tsx",
+    "src/components/public/PublicContentSearchInput.tsx"]) {
+    assert.ok(manifest.sources.some(row => row.file === owner), "Search Browser bundle is missing " + owner);
+  }
+  assert.ok(!manifest.sources.some(row => row.file === "src/lib/content/public-content-read/owner.ts"));
+  return { family: "search-apply-clear", status: "PASS", cases: result.cases, browser: result.browser,
+    sourceFiles: manifest.sources.length, bundleManifest: bundle };
 }
 
 /** Classify only owner-observed causal facts. Assertion text and a retry can never establish a Product cause. */

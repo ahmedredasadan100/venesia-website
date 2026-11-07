@@ -5455,3 +5455,26 @@ Admission المتأثر على Windows بـ70 تحققًا.
 تغيّر ملف الجرد وحده في الـclosure المؤهّل لـInfrastructure. جُدّدت بصمتا Infrastructure بعد تشغيل الحارسين
 القائمين في سياقي Windows وGNU، مع ثبات Governance ورفض السياق المختلط. بقي عقد Release Lock ومدخلاته الخام كما هي.
 [إيصال التأهيل](../.tmp-qa/p2-1-gitattributes/admission/qualified-effects.json)
+
+### 27.75 Search Apply/Clear Execution Reachability
+
+يصل `ci:check` إلى حارس Search وفحص PostgreSQL واعتمادات النشر. تصل أوامر Admin أخرى إلى ملف
+[Browser Fixture](../scripts/qa-home-story-presentation.mjs) نفسه بأوضاع تخرج قبل سيناريو Public Search.
+كان [Planner](../scripts/lib/isolated-public-verification.mts) يسجل علاقة الملف بالأمر لأغراض أثر المصدر.
+يفصل الآن بين تلك العلاقة واكتمال السيناريو، ويعرض الأمر الاختياري الدقيق بحالة `NOT_RUN` في خطة المصدر.
+
+يستضيف [أمر التحقق المملوك الحالي](../scripts/verify-isolated-supabase.mts) التشغيل الاختياري
+`node --experimental-strip-types scripts/verify-isolated-supabase.mts --search-apply-clear-only`.
+يفوّض التنفيذ إلى الـFixture الحالي بالوسيط `--search-apply-clear-only`. يتطلب إيصالًا واحدًا بعد التهيئة
+وApply وClear على نفس React root، ثم GET فعلي ومطابقة URL ومدخل القراءة والفلاتر عند `1440` و`390`.
+يربط القبول الوسائط والـnonce وبصمات ملفات التشغيل وبيان حزمة Webpack بالنسخة الفيزيائية نفسها، ويشترط إغلاق
+المتصفح وخادم loopback. تُرفض الأوضاع الأخرى والمقاسات المفقودة والإيصالات الناقصة والمكررة وغير المطابقة.
+
+ظل [حارس Search النصي](../scripts/verify-public-content-search.mts) على بصمته الأصلية كي يظل عقد Infrastructure القائم مؤهّلًا.
+يملك Quality Gate الحالي اعتمادات Node وChromium اللازمة لهذا التشغيل المعزول. إضافة الأمر إلى CI تبقى قرارًا
+مستقلًا. تظل أوامر npm وسير العمل وسلوك Product كما هي. لا يمتد الإثبات إلى تشغيل قاعدة بيانات مستضافة أو بوابة الإصدار.
+
+يمكن تشغيل السيناريو صراحةً عبر `npm run --silent verify:isolated-supabase -- --search-apply-clear-only`.
+يسجل [إثبات المسار](../.tmp-qa/p2-2-search/execution-graph.json) الوسائط الحالية وحالة `NOT_RUN` في الخطة.
+يوثق [إثبات Chromium والحفظ](../.tmp-qa/p2-2-search/review-result.json) نجاح المقاسين ورفض طفرات الإنهاء المبكر.
+وصلت طفرة مفتاح الـprojection إلى Clear بعد قبول الرابط ومدخل القراءة، ثم رُفضت لأن حقل النوع بقي `video` بدل القيمة الفارغة.
