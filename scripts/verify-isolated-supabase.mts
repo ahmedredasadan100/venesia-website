@@ -3429,7 +3429,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     const rejectSerialized = new Function("assert", "digest", ts.transpileModule(seals.getText(tree) + "\n" + guard.getText(tree),
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + ";return assertLocalVerificationAdmissionQualification;")(assert, sha256);
     const readerApi = new Function("assert", "execFileSync", "ROOT", "digest", "safeSourcePath", "existsSync", "lstatSync", "realpathSync", "readFileSync", "localVerificationNativeGate", "localVerificationCoverage", "deriveLocalVerificationSourceImpact", "selectSourceInventory", "planLocalVerification", "process", "assertLocalVerificationAdmissionQualification", code + ";return {readLocalVerificationInputs,inspectLocalVerificationChangeImpact};")(
-      assert, git, root, sha256, (file: string) => file, (file: string) => value.current.has(file), () => ({ isFile: () => true }), (file: string) => file, read,
+      assert, git, root, sha256, (file: string) => { assert.ok(sourceIncluded(file)); return file; }, (file: string) => value.current.has(file), () => ({ isFile: () => true }), (file: string) => file, read,
       () => undefined, () => [], (...args: Parameters<typeof api.deriveLocalVerificationSourceImpact>) => { discoveries += 1; return api.deriveLocalVerificationSourceImpact(...args); },
       selectSourceInventory, api.planLocalVerification, controlledProcess, rejectSerialized) as {
         readLocalVerificationInputs(context: { cleanEnvironment(): object }, impact: Impact, manifest: Array<{ file: string; sha256: string }>, additional: string[], request: object, previous?: Actual): Actual;
@@ -3467,6 +3467,56 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     inspectActualOwner(readerApi);
     value.current.set(owner, 'export function Phase03Owner() { return "unreviewed"; }');
     assert.throws(() => reader(context, value.impact, manifest, [], {}, first), /omits or differs/u);
+
+    const attributes = ".gitattributes", checkoutFile = "scripts/fixtures/isolated-supabase/compose.test.yml";
+    const required = ["package.json", "package-lock.json", "tsconfig.json"];
+    assert.deepEqual(selectSourceInventory([...required, attributes]), [...required, attributes].sort());
+    assert.deepEqual(selectSourceInventory(required), required.slice().sort());
+    assert.throws(() => selectSourceInventory(required, [attributes]), /must be Git tracked/u);
+    assert.throws(() => selectSourceInventory([...required, attributes], [attributes]), /must be Git tracked/u);
+    for (const hidden of [".GITATTRIBUTES", ".gitattributes.local", "./.gitattributes", ".env.local"]) {
+      assert.equal(selectSourceInventory([...required, hidden]).includes(hidden), false);
+      assert.throws(() => selectSourceInventory(required, [hidden]), /Unsafe additional source/u);
+    }
+    const checks = ["verify:isolated-supabase", "verify:migrations", "verify:verification-infrastructure"];
+    const checkoutScripts = { ...scripts, ...Object.fromEntries(checks.map(check => [check, repositoryScripts[check]])) };
+    const beforeAttributes = "/sql/migrations/*.sql text eol=lf\n";
+    const afterAttributes = beforeAttributes + "/" + checkoutFile + " text eol=lf\n";
+    const checkoutLf = "services: {}\n";
+    value.current.set("package.json", JSON.stringify({ scripts: checkoutScripts }));
+    value.baseline.set("package.json", value.current.get("package.json")!);
+    value.current.set(attributes, afterAttributes);
+    value.baseline.set(attributes, beforeAttributes);
+    value.current.set(checkoutFile, checkoutLf);
+    value.baseline.set(checkoutFile, checkoutLf);
+    const attributeDelta = { file: attributes, beforeSha256: sha256(beforeAttributes), afterSha256: sha256(afterAttributes) };
+    value.actual.changes = [attributeDelta];
+    const currentManifest = selectSourceInventory([...value.current.keys()]).map(file => ({ file, sha256: sha256(value.current.get(file)!) }));
+    const discovered = readerApi.inspectLocalVerificationChangeImpact({ baselineHead: value.impact.baselineHead });
+    assert.ok("actualDelta" in discovered && discovered.changeImpact);
+    assert.deepEqual(discovered.actualDelta, [attributeDelta]);
+    assert.deepEqual(discovered.changeImpact.changes[0].candidateChecks, checks);
+    assert.ok(discovered.changeImpact.changes[0].unresolved.includes("checkout_attributes_require_non_import_review"));
+    assert.equal(discovered.sourceSha256, sha256(JSON.stringify(currentManifest)));
+    assert.throws(() => reader(context, value.impact, currentManifest.filter(row => row.file !== attributes), [], {}),
+      /snapshot omits or differs from changed source/u);
+    const sealed = reader(context, value.impact, currentManifest, [], {});
+    const review: Impact = { ...value.impact, sourceSha256: sealed.sourceSha256,
+      changes: [{ ...value.impact.changes[0], ...attributeDelta, checks, risk: "A" }] };
+    const checkoutPlan = api.planLocalVerification(checkoutScripts, review, { ...sealed, changeImpact: undefined });
+    assert.equal(checkoutPlan.risk, "E"); assert.equal(checkoutPlan.mode, "full");
+    const checkoutCrlf = checkoutLf.replaceAll("\n", "\r\n");
+    assert.notEqual(sha256(checkoutCrlf), sha256(checkoutLf));
+    value.current.set(checkoutFile, checkoutCrlf);
+    const staleCheckout = readerApi.inspectLocalVerificationChangeImpact({ baselineHead: value.impact.baselineHead, impact: review });
+    assert.ok("actualDelta" in staleCheckout);
+    assert.deepEqual(staleCheckout.actualDelta, [attributeDelta]);
+    assert.notEqual(staleCheckout.sourceSha256, sealed.sourceSha256);
+    assert.equal(staleCheckout.status, "DRIFT");
+    value.current.set(checkoutFile, checkoutLf);
+    const restoredCheckout = readerApi.inspectLocalVerificationChangeImpact({ baselineHead: value.impact.baselineHead });
+    assert.ok("sourceSha256" in restoredCheckout);
+    assert.equal(restoredCheckout.sourceSha256, sealed.sourceSha256);
   });
   const automatic = (value: ReturnType<typeof scenario>) => api.deriveLocalVerificationSourceCoherence(scripts,
     { ...value.actual, sourceSha256: value.actual.changeImpact!.sourceSha256 });
@@ -8886,7 +8936,7 @@ async function verifyQualifiedSelectionControls() {
   };
   const verifyActualSourceGuardQualification = (ownerApi: Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationTargets">) => {
   const nativePortEffects = { ...sourceGuardHashes,
-    "scripts/verify-verification-infrastructure.mts": "18ee47321a2c87251a366481467266b116df4e0bb8a111c8854585c0c312f625" };
+    "scripts/verify-verification-infrastructure.mts": "df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490" };
   const nativePortAnalysis = (file: string, semanticChange = true): Analysis => {
     const value = qualityAnalysis(); value.changes = [{ ...value.changes[0]!, file, semanticChange }]; return value;
   };
@@ -8952,7 +9002,7 @@ async function verifyQualifiedSelectionControls() {
     assert.ok(redirected.blocking.includes("missing_exact_registered_source_guard:scripts/verify-executable-governance.mts"));
   });
   check("both reviewed direct quality leaves qualify once while invented hashes and markers leave Infrastructure blocked", () => {
-    const actual = { ...sourceGuardHashes, "scripts/verify-verification-infrastructure.mts": "18ee47321a2c87251a366481467266b116df4e0bb8a111c8854585c0c312f625" };
+    const actual = { ...sourceGuardHashes, "scripts/verify-verification-infrastructure.mts": "df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490" };
     const selected = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, actual);
     assert.equal(selected.targets.length, 2); assert.deepEqual(selected.blocking, []);
     assert.equal(new Set(selected.targets.map(target => target.step)).size, 2);
@@ -8973,7 +9023,7 @@ async function verifyQualifiedSelectionControls() {
   });
   const linuxSourceGuardHashes = {
     "scripts/verify-executable-governance.mts": "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc",
-    "scripts/verify-verification-infrastructure.mts": "c89eb095bf2aa1e866a2d0b24a2a682349f747c8d8e590afe4a11426fbabed92",
+    "scripts/verify-verification-infrastructure.mts": "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0",
   };
   const retiredAlpineSourceGuardHashes = {
     "scripts/verify-executable-governance.mts": "f5f8d2bdd3b5bc3fc9970c8635e481ce2d3577783adec7d474fd46e73e899dee",
@@ -9173,7 +9223,7 @@ export function launch(ports: {sourceDirectory: string}, args: string[], env: Re
     const result = qualify(scripts, value, fixtureHash); assert.equal(result.targets.length, 0); assert.ok(result.blockers.includes("dependency_or_command_contract_changed"));
   });
   check("reviewed Infrastructure footprint binds actual generated fragments Jiti recipes and installed dependency bytes", () => {
-    const paths = selectSourceInventory(execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, timeout: 10_000 })
+    const paths = selectSourceInventory(execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "-z"], { cwd: root, timeout: 10_000 })
       .toString("utf8").split("\0").filter(Boolean));
     const sources = new Map(paths.map(file => [file, readFileSync(path.join(root, file))]));
     const lock = readFileSync(path.join(root, "node_modules/.package-lock.json"), "utf8");
@@ -10333,7 +10383,16 @@ function verifyRetainedPublicControlEligibility(source: string) {
     assert.equal(sha256(nextNavigation), "765824e551d06e0879fc6dc1d2830bcde30bed1b77854749b89bf8567816f64c");
     const priorNavigation = undo(nextNavigation);
     assert.notEqual(nextNavigation, priorNavigation);
-    const nextInventory = readSource(i), priorInventory = undo(nextInventory.replace(/\r\n/gu, "\n"));
+    // Reconstruct the historical public-template fixture without newer checkout policy rules.
+    let nextInventory = readSource(i);
+    const inventoryEol = nextInventory.includes("\r\n") ? "\r\n" : "\n";
+    for (const addition of ['  if (file === ".gitattributes") return true;',
+      '    assert.notEqual(file, ".gitattributes", "The root Git attributes file must be Git tracked.");']) {
+      const line = addition + inventoryEol;
+      assert.equal(nextInventory.split(line).length, 2);
+      nextInventory = nextInventory.replace(line, "");
+    }
+    const priorInventory = undo(nextInventory.replace(/\r\n/gu, "\n"));
     const nextInfrastructure = readSource(f), priorInfrastructure = undo(nextInfrastructure.replace(/\r\n/gu, "\n"));
     assert.notEqual(nextInventory.replace(/\r\n/gu, "\n"), priorInventory);
     assert.notEqual(nextInfrastructure.replace(/\r\n/gu, "\n"), priorInfrastructure);

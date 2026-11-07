@@ -1787,13 +1787,17 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
     protections.push({ ...protection, check: check.check, references: unique(entryReferences) });
   }
   const rows = changes.map(change => {
+    const checkoutAttributes = change.file === ".gitattributes";
     const matched = owners.filter(owner => owner.files.includes(change.file));
     const registered = consumers.filter(consumer => consumer.files.includes(change.file) || matched.some(owner => consumer.files.some(entry =>
       [...references(entry)].some(target => owner.files.includes(target)))));
     const qualityChecks = /^(?:scripts|tests)\//u.test(change.file)
       ? ["verify:executable-governance", "verify:verification-infrastructure"].filter(check => Object.hasOwn(scripts, check)) : [];
+    const checkoutChecks = checkoutAttributes
+      ? ["verify:verification-infrastructure", "verify:isolated-supabase", "verify:migrations"].filter(check => Object.hasOwn(scripts, check)) : [];
     const covering = checks.filter(check => check.references.has(change.file));
     const unresolved = unique([...(matched.length ? unresolvedAuthorities : []), ...(covering.length ? [] : ["no_positive_source_protection_relationship"]),
+      ...(checkoutAttributes ? ["checkout_attributes_require_non_import_review"] : []),
       ...registered.flatMap(consumer => consumer.files.flatMap(entry => graphProblems.has(entry) ? [graphProblems.get(entry)!] : []))]);
     const previous = text(before, change.file), next = text(current, change.file), code = /\.[cm]?[jt]sx?$/u.test(change.file);
     const semanticChange = previous === undefined || next === undefined || !code || semanticSource(change.file, previous) !== semanticSource(change.file, next);
@@ -1802,7 +1806,7 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
     return { file: change.file, owners: matched.length ? unique(matched.map(owner => owner.owner)) : [change.file], capabilities: unique(matched.flatMap(owner => owner.capability ? [owner.capability] : [])),
       consumers: unique(registered.map(consumer => consumer.manifest + "#" + consumer.id)),
       contracts: unique([...obligations.filter(row => row.file === change.file).map(row => row.contract), ...registered.map(consumer => consumer.manifest)]),
-      candidateChecks: unique([...covering.map(check => check.check), ...qualityChecks]), unresolved, semanticChange, presentationOnly };
+      candidateChecks: unique([...covering.map(check => check.check), ...qualityChecks, ...checkoutChecks]), unresolved, semanticChange, presentationOnly };
   });
   const assertionRelocationDemand = localVerificationAssertionRelocationRequired({ baselineSources: before, currentSources: current });
   const demanded = new Set([...assertionRelocationDemand.files, ...assertionRelocationDemand.providers]);
@@ -2334,7 +2338,7 @@ export function qualifyLocalVerificationTargets(scripts: Readonly<Record<string,
   // The historical Alpine/Windows-mounted dependency context is not inherited.
   const sourceGuards = [
     { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", sha256: ["65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe", "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc"], marker: "Executable governance PASS" },
-    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["18ee47321a2c87251a366481467266b116df4e0bb8a111c8854585c0c312f625", "c89eb095bf2aa1e866a2d0b24a2a682349f747c8d8e590afe4a11426fbabed92"], marker: "PASS verification infrastructure:" },
+    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490", "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0"], marker: "PASS verification infrastructure:" },
   ];
   const knownContexts = sourceGuards.map(guard => guard.sha256.indexOf(sourceGuardSha256[guard.entry])).filter(index => index >= 0);
   const mixedContexts = new Set(knownContexts).size > 1;
@@ -2460,7 +2464,7 @@ export function planLocalVerification(scripts: Readonly<Record<string, string>>,
     // Conservative floors only raise risk. They are not a complete semantic/dependency classifier.
     if (/(?:^|\/)(?:sql|migrations)(?:\/|$)|\.sql$/iu.test(row.file) ||
       /(?:^|[\/._-])(?:auth|authentication|authorization|rls|permissions?)(?:[\/._-]|$)/iu.test(row.file)) rank = Math.max(rank, 3);
-    if (/^\.github\//u.test(row.file) || /^(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|(?:next|eslint|postcss|tailwind)\.config\.[^/]+|vercel\.json)$/u.test(row.file) ||
+    if (row.file === ".gitattributes" || /^\.github\//u.test(row.file) || /^(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|(?:next|eslint|postcss|tailwind)\.config\.[^/]+|vercel\.json)$/u.test(row.file) ||
       /^scripts\/(?:lib\/(?:isolated-|verification-|typescript-executable-graph)|verify-(?:isolated-supabase|verification-infrastructure)\.)/u.test(row.file)) rank = 4;
     assert.ok([row.owner, row.reviewedBy, row.rationale].every(present), "Every change requires an explicit owner review.");
     for (const list of [row.contracts, row.consumers, row.checks]) {

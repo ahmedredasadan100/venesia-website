@@ -5440,3 +5440,18 @@ Admission المتأثر على Windows بـ70 تحققًا.
 نجحت [حالات النص والطفرة](../.tmp-qa/windows-local-risk-durable-c6242155/lf-crlf-proof.json)
 على الصيغتين. اكتمل [Local Risk على Windows](../.tmp-qa/windows-local-risk-durable-c6242155/local-risk-result.json)
 بـ740 تحققًا دون تغيّر بصمات الملفين أثناء التشغيل. لا تعني النتيجة تشغيل بوابة الإصدار.
+
+### 27.74 Tracked Git Attributes in Verification Source Inventory — 7 November 2026
+
+كان قارئ تغييرات Git يرى `.gitattributes` بينما يستبعده [جرد المصدر](../scripts/lib/verification-source-inventory.mts)
+باعتباره ملفًا مخفيًا في الجذر. يقبل المالك الآن هذا المسار الجذري المتتبّع تحديدًا، ويرفض إدخاله كملف إضافي.
+تبقى بصمة البايتات الخام ضمن المصدر الفعلي، وتبقى استبعادات المسارات الخاصة والمخفية الأخرى كما هي.
+
+يرشّح [قارئ الأثر الحالي](../scripts/lib/isolated-public-verification.mts) Infrastructure وIsolated Supabase
+وجرد SQL لتغيير سياسة Checkout، ويحتفظ بمراجعة الأثر غير القابل للاستنتاج من الاستيراد وتصنيف E.
+يشمل الإثبات رفض إسقاط المسار من الـsnapshot ورفض الملفات المخفية غير المصرح بها، ورفض دليل قديم عند تبدّل
+تمثيل بايتات Checkout مع ثبات HEAD وقائمة تغييرات Git.
+
+تغيّر ملف الجرد وحده في الـclosure المؤهّل لـInfrastructure. جُدّدت بصمتا Infrastructure بعد تشغيل الحارسين
+القائمين في سياقي Windows وGNU، مع ثبات Governance ورفض السياق المختلط. بقي عقد Release Lock ومدخلاته الخام كما هي.
+[إيصال التأهيل](../.tmp-qa/p2-1-gitattributes/admission/qualified-effects.json)

@@ -9,6 +9,7 @@ export function sourceIncluded(file: string) {
   if (!file || file.includes("\\") || file.startsWith("/") || file.includes("\0")) return false;
   // The tracked public template is verification input, never an environment override.
   if (file === ".env.example") return true;
+  if (file === ".gitattributes") return true;
   const parts = file.split("/");
   if (parts.some(part => !part || part === "." || part === ".." || EXCLUDED_PART.test(part) || PRIVATE_FILE.test(part))) return false;
   // Hidden root files are opt-in because they may carry local credentials.
@@ -21,6 +22,7 @@ export function selectSourceInventory(tracked: readonly string[], additional: re
   assert.equal(new Set(additional).size, additional.length, "Additional source inventory contains duplicate paths.");
   for (const file of additional) {
     assert.notEqual(file, ".env.example", "The public environment template must be Git tracked.");
+    assert.notEqual(file, ".gitattributes", "The root Git attributes file must be Git tracked.");
     assert.ok(sourceIncluded(file), `Unsafe additional source: ${file}`);
   }
   const files = [...new Set([...tracked, ...additional])].filter(sourceIncluded).sort();
