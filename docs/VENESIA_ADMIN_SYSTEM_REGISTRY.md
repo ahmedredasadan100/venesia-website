@@ -5411,3 +5411,15 @@ Admission المتأثر على Windows بـ70 تحققًا.
 يحفظ [تحقيق البصمات](../.tmp-qa/integration-p1/admission-context/effects-matched-owner.json) الفصل بين تغيرات المصدر
 وبين سياق التنفيذ. يظل Release Lock في Windows محجوبًا في Local Risk بسبب CRLF في Compose وTransport رغم مطابقة
 بايتات Git للـlock. لم يتغير عقد البايتات أو Product. بوابة الإصدار منفصلة.
+
+### 27.72 Search and Public Delivery Fixture Boundaries — 7 November 2026
+
+يربط [Search Browser Fixture](../scripts/qa-home-story-presentation.mjs) التشغيل الحالي بالمسار الفيزيائي لنسخة
+العمل. يفحص مسار المصدر الفعلي قبل القراءة، ويمنع انتقال مالك القراءة الخادمي إلى حزمة المتصفح. يسجل التشغيل
+بصمات الملفات المقروءة في مجلد أدلة مستقل، ويتحقق من جاهزية صفحة Search قبل تسجيل إثبات Apply وClear.
+تظل أوضاع المقارنة التاريخية في مسارها القائم.
+
+يفحص [Public Content Delivery](../scripts/verify-public-content-delivery.mts) الملف الفعلي وتصدير
+`SidebarFeedPanel` وربطه الصريح بـSearch قبل إثبات السلوك. بقي مالك القراءة الخادمي في منفذ SSR المضبوط.
+تغطي ضوابط الرفض مصدرًا خارجيًا وJunction وحدّ Client/Server وغياب التهيئة والملف والتصدير والربط.
+إثبات Chromium يخص التنقل المحلي والـprojection في الـFixture. لم يتغير Product أو عقد العرض أو التخزين.

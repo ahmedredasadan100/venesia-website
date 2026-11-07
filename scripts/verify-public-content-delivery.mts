@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path, { dirname, extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,7 +75,7 @@ type PublicFeedSeries = {
   representative: Record<string, unknown> | null;
 };
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = realpathSync.native(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const nativeRequire = createRequire(import.meta.url);
 const read = (filename: string) =>
   readFileSync(resolve(ROOT, filename), "utf8").replace(/^\uFEFF/u, "");
@@ -90,10 +90,34 @@ function check(label: string, condition: unknown) {
 function loadTranspiledModule(
   filename: string,
   overrides: Record<string, unknown> = {},
-  fetchImplementation: typeof fetch = globalThis.fetch,
+  { fetchImplementation = globalThis.fetch, requiredExport, requiredOverride }: {
+    fetchImplementation?: typeof fetch;
+    requiredExport?: string;
+    requiredOverride?: { specifier: string; exports: CommonJsModule["exports"] };
+  } = {},
 ) {
-  const absoluteFilename = resolve(ROOT, filename);
-  const compiled = ts.transpileModule(read(filename), {
+  if (requiredOverride) {
+    const { specifier, exports } = requiredOverride;
+    assert.ok(
+      Object.hasOwn(overrides, specifier) && overrides[specifier] === exports,
+      `Delivery fixture source ${filename} requires the exact dependency binding ${specifier}`,
+    );
+  }
+  let absoluteFilename = resolve(ROOT, filename);
+  if (requiredExport) {
+    assert.ok(
+      lstatSync(absoluteFilename, { throwIfNoEntry: false })?.isFile(),
+      `Delivery fixture source is missing or is not a regular file: ${filename}`,
+    );
+    absoluteFilename = realpathSync.native(absoluteFilename);
+    assert.equal(
+      relative(ROOT, absoluteFilename).split(path.sep).join("/"),
+      filename,
+      `Delivery fixture source is not the physical worktree file: ${filename}`,
+    );
+  }
+  const source = readFileSync(absoluteFilename, "utf8").replace(/^\uFEFF/u, "");
+  const compiled = ts.transpileModule(source, {
     compilerOptions: {
       esModuleInterop: true,
       jsx: ts.JsxEmit.ReactJSX,
@@ -119,6 +143,13 @@ function loadTranspiledModule(
     dirname(absoluteFilename),
     fetchImplementation,
   );
+  if (requiredExport) {
+    assert.ok(
+      Object.hasOwn(targetModule.exports, requiredExport) &&
+        typeof targetModule.exports[requiredExport] === "function",
+      `Delivery fixture source ${filename} is missing required function export ${requiredExport}`,
+    );
+  }
   return targetModule.exports;
 }
 
@@ -468,8 +499,44 @@ const owner = loadTranspiledModule(
     "../public-content-path": publicContentPath,
     "./contract": publicContract,
   },
-  (input, init) => metaFetchImplementation(input, init),
+  { fetchImplementation: (input, init) => metaFetchImplementation(input, init) },
 );
+
+const listingConfigs = await jiti.import<Record<string, unknown>>(
+  "../src/lib/page-blocks/configs.ts",
+);
+const PaginationProbe = () => null;
+const searchPlatformConfig = await jiti.import<Record<string, unknown>>(
+  "../src/lib/page-blocks/search-platform-config.ts",
+);
+const sidebarFeedPanel = loadTranspiledModule(
+  "src/components/sidebar-feeds/SidebarFeedPanel.tsx",
+  { "../../lib/page-blocks/configs": listingConfigs },
+  { requiredExport: "SidebarFeedPanel" },
+);
+const searchRenderer = loadTranspiledModule(
+  "src/components/search-platform/SearchPlatformModule.tsx",
+  {
+    "next/image": "img",
+    "next/link": "a",
+    "../../lib/admin/content/content-types": contentTypes,
+    "../../lib/content/public-content-read": publicContract,
+    "../../lib/content/public-content-read/owner": owner,
+    "../../lib/page-blocks/search-platform-config": searchPlatformConfig,
+    "../../lib/page-blocks/configs": listingConfigs,
+    "../Pagination": PaginationProbe,
+    "../public/PublicContentSearchInput": () => null,
+    "../sidebar-feeds/SidebarFeedPanel": sidebarFeedPanel,
+  },
+  {
+    requiredExport: "default",
+    requiredOverride: {
+      specifier: "../sidebar-feeds/SidebarFeedPanel",
+      exports: sidebarFeedPanel,
+    },
+  },
+).default as (props: Record<string, unknown>) => Promise<unknown>;
+console.log("READY Public Content Delivery SearchPlatformModule and SidebarFeedPanel");
 
 const loadPublicContentCollection = owner.loadPublicContentCollection as (
   input: Record<string, unknown>,
@@ -2620,13 +2687,9 @@ check(
     !mediaDetailArticleSource.includes("renderArticleMarkdownHtml("),
 );
 
-const listingConfigs = await jiti.import<Record<string, unknown>>(
-  "../src/lib/page-blocks/configs.ts",
-);
 const paginationModel = await jiti.import<
   typeof import("../src/components/pagination-model.ts")
 >("../src/components/pagination-model.ts");
-const PaginationProbe = () => null;
 const listingReadInputs: Array<Record<string, unknown>> = [];
 const listingRenderer = loadTranspiledModule(
   "src/components/topics/TopicsListingContent.tsx",
@@ -2710,28 +2773,6 @@ check(
     emptyListingPagination[0]?.props.totalPages === 1,
 );
 
-const searchPlatformConfig = await jiti.import<Record<string, unknown>>(
-  "../src/lib/page-blocks/search-platform-config.ts",
-);
-const sidebarFeedPanel = loadTranspiledModule(
-  "src/components/sidebar-feeds/SidebarFeedPanel.tsx",
-  { "../../lib/page-blocks/configs": listingConfigs },
-);
-const searchRenderer = loadTranspiledModule(
-  "src/components/search-platform/SearchPlatformModule.tsx",
-  {
-    "next/image": "img",
-    "next/link": "a",
-    "../../lib/admin/content/content-types": contentTypes,
-    "../../lib/content/public-content-read": publicContract,
-    "../../lib/content/public-content-read/owner": owner,
-    "../../lib/page-blocks/search-platform-config": searchPlatformConfig,
-    "../../lib/page-blocks/configs": listingConfigs,
-    "../Pagination": PaginationProbe,
-    "../public/PublicContentSearchInput": () => null,
-    "../sidebar-feeds/SidebarFeedPanel": sidebarFeedPanel,
-  },
-).default as (props: Record<string, unknown>) => Promise<unknown>;
 for (const hasReadError of [false, true]) {
   resetScenario();
   replaceQueryPlan([{
