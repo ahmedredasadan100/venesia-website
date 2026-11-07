@@ -25,7 +25,7 @@ export default function CtaSection({ block }: BlockRendererProps) {
 
   return (
     <section className="px-4 py-10 @xl/slot-module:px-6 @xl/slot-module:py-12 @3xl/slot-module:py-16" data-block-variant={variant}>
-      <div className={`mx-auto max-w-7xl overflow-hidden rounded-[2rem] border p-6 @xl/slot-module:p-8 @3xl/slot-module:p-12 ${backgroundClass}`}>
+      <div className={`relative isolate mx-auto max-w-7xl overflow-hidden rounded-[2rem] border p-6 @xl/slot-module:p-8 @3xl/slot-module:p-12 ${backgroundClass}`}>
         {config.backgroundImage ? (
           <div
             aria-hidden
@@ -43,9 +43,9 @@ export default function CtaSection({ block }: BlockRendererProps) {
             <p className={`text-xs uppercase tracking-[0.2em] text-[#D8B87A]/70 ${pageBlockTextAlignClass(eyebrowFormat.alignment)} ${eyebrowFormat.bold ? "font-bold" : "font-normal"}`}>{config.eyebrow}</p>
           ) : null}
 
-          {titleFormat.visible && config.title ? (
-            <h2 className={`mt-4 text-3xl leading-tight text-white @xl/slot-module:text-4xl ${pageBlockTextAlignClass(titleFormat.alignment)} ${titleFormat.bold ? "font-bold" : "font-normal"}`}>
-              {config.title}
+          {(titleFormat.visible && config.title) || (highlightFormat.visible && config.highlight) ? (
+            <h2 className={`mt-4 text-3xl leading-tight text-white @xl/slot-module:text-4xl ${pageBlockTextAlignClass(titleFormat.alignment, "container")} ${titleFormat.bold ? "font-bold" : "font-normal"}`}>
+              {titleFormat.visible ? config.title : null}
               {highlightFormat.visible && config.highlight ? <span className={`mt-2 block text-[#D8B87A] ${pageBlockTextAlignClass(highlightFormat.alignment)} ${highlightFormat.bold ? "font-bold" : "font-normal"}`}>{config.highlight}</span> : null}
             </h2>
           ) : null}

@@ -1501,6 +1501,113 @@ check(
 );
 assertPlanConsumed("Feed parent grouped exact count");
 
+for (const allEmpty of [false, true]) {
+  resetScenario();
+  replaceQueryPlan([
+    {
+      label: "Feed visible taxonomy before result limit",
+      table: "topic_categories",
+      result: success([
+        { id: 311, name: "Empty", slug: "feed-empty", parent_id: null, sort_order: 1, is_active: true, status: "published" },
+        { id: 312, name: "Visible", slug: "feed-visible", parent_id: null, sort_order: 2, is_active: true, status: "published" },
+        { id: 313, name: "Later", slug: "feed-later", parent_id: null, sort_order: 3, is_active: true, status: "published" },
+      ]),
+    },
+    {
+      label: "Feed visible taxonomy selected Series",
+      table: "topic_series",
+      result: success([{ category_id: 311 }, { category_id: 312 }, { category_id: 313 }]),
+    },
+    {
+      label: "Feed exact scoped counts include categories beyond display limit",
+      table: "rpc:public_feed_category_counts",
+      inspect: (operations) => {
+        assert.deepEqual(operations[0]?.args[0], {
+          p_categories: [
+            { id: 311, slugs: ["feed-empty"] },
+            { id: 312, slugs: ["feed-visible"] },
+            { id: 313, slugs: ["feed-later"] },
+          ],
+          p_series_slugs: ["series-a"],
+        });
+      },
+      result: success([
+        { category_id: 311, article_count: 0 },
+        { category_id: 312, article_count: allEmpty ? 0 : 4 },
+        { category_id: 313, article_count: allEmpty ? 0 : 2 },
+      ]),
+    },
+  ]);
+  const visibleFeedCategories = await loadPublicContentFeedCategories({
+    limit: 1,
+    categorySlugs: ["feed-empty", "feed-visible", "feed-later"],
+    seriesSlugs: ["series-a"],
+  });
+  assert.deepEqual(visibleFeedCategories.map((category) => [category.slug, category.count]),
+    allEmpty ? [] : [["feed-visible", 4]],
+    "Category Feed hides scoped zero counts before the display limit without changing taxonomy data");
+  assertPlanConsumed(`Feed visible taxonomy allEmpty=${allEmpty}`);
+}
+
+for (const { size, positiveIndex, batchSizes } of [
+  { size: 60, positiveIndex: 59, batchSizes: [60] },
+  { size: 61, positiveIndex: 60, batchSizes: [60, 1] },
+  { size: 121, positiveIndex: 60, batchSizes: [60, 60] },
+  { size: 121, positiveIndex: 120, batchSizes: [60, 60, 1] },
+]) {
+  resetScenario();
+  const categoryRows = Array.from({ length: size }, (_, index) => ({
+    id: 1000 + index, name: `Category ${index + 1}`, slug: `feed-boundary-${index + 1}`,
+    parent_id: null, sort_order: index, is_active: true, status: "published",
+  }));
+  const steps: QueryPlanStep[] = [{
+    label: `Feed category boundary hierarchy ${size}`,
+    table: "topic_categories", result: success(categoryRows),
+  }];
+  for (const [batchIndex, batchSize] of batchSizes.entries()) {
+    const offset = batchIndex * 60;
+    const batch = categoryRows.slice(offset, offset + batchSize);
+    steps.push({
+      label: `Feed bounded exact count ${size}:${offset}`,
+      table: "rpc:public_feed_category_counts",
+      inspect: (operations) => {
+        assert.deepEqual(operations[0]?.args[0], {
+          p_categories: batch.map((category) => ({ id: category.id, slugs: [category.slug] })),
+          p_series_slugs: [],
+        });
+        assert.ok(batch.length <= 60, "Existing grouped-count RPC bound is preserved");
+      },
+      result: success(batch.map((category) => ({
+        category_id: category.id, article_count: category.id === 1000 + positiveIndex ? 3 : 0,
+      }))),
+    });
+  }
+  replaceQueryPlan(steps);
+  const visible = await loadPublicContentFeedCategories({ limit: 1, categorySlugs: [], seriesSlugs: [] });
+  assert.deepEqual(visible.map((category) => [category.id, category.count]), [[1000 + positiveIndex, 3]]);
+  assertPlanConsumed(`Feed categories ${size} preserve RPC60 with ${batchSizes.join("+")} and stop after sufficient eligible results`);
+}
+
+for (const invalidSecondBatch of [false, true]) {
+  resetScenario();
+  const categoryRows = Array.from({ length: 61 }, (_, index) => ({
+    id: 2000 + index, name: `Category ${index + 1}`, slug: `feed-failure-${index + 1}`,
+    parent_id: null, sort_order: index, is_active: true, status: "published",
+  }));
+  replaceQueryPlan([
+    { label: "Feed multi-batch failure hierarchy", table: "topic_categories", result: success(categoryRows) },
+    { label: "Feed successful empty first count batch", table: "rpc:public_feed_category_counts",
+      result: success(categoryRows.slice(0, 60).map((category) => ({ category_id: category.id, article_count: 0 }))) },
+    { label: "Feed failing second count batch", table: "rpc:public_feed_category_counts",
+      result: invalidSecondBatch ? success([{ category_id: 999999, article_count: 3 }]) : failure("Second grouped count unavailable") },
+  ]);
+  const readCategories = () => loadPublicContentFeedCategories({ limit: 1, categorySlugs: [], seriesSlugs: [] });
+  if (invalidSecondBatch) await expectContractFailure("Feed later count batch rejects an unrequested category identity", readCategories);
+  else await expectQueryFailure("Feed later count batch failure", readCategories);
+  check("Feed later count batch never caches partial results or false Empty", cacheWrites === 1);
+  assertPlanConsumed(`Feed later count batch invalid=${invalidSecondBatch}`);
+}
+
 resetScenario();
 replaceQueryPlan([
   {
@@ -2606,6 +2713,10 @@ check(
 const searchPlatformConfig = await jiti.import<Record<string, unknown>>(
   "../src/lib/page-blocks/search-platform-config.ts",
 );
+const sidebarFeedPanel = loadTranspiledModule(
+  "src/components/sidebar-feeds/SidebarFeedPanel.tsx",
+  { "../../lib/page-blocks/configs": listingConfigs },
+);
 const searchRenderer = loadTranspiledModule(
   "src/components/search-platform/SearchPlatformModule.tsx",
   {
@@ -2618,6 +2729,7 @@ const searchRenderer = loadTranspiledModule(
     "../../lib/page-blocks/configs": listingConfigs,
     "../Pagination": PaginationProbe,
     "../public/PublicContentSearchInput": () => null,
+    "../sidebar-feeds/SidebarFeedPanel": sidebarFeedPanel,
   },
 ).default as (props: Record<string, unknown>) => Promise<unknown>;
 for (const hasReadError of [false, true]) {

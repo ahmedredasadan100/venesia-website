@@ -5363,3 +5363,20 @@ Reports CSV يعتمد المالك المشترك الحالي للتاريخ �
 Admin Entity List يحتفظ بفحوص empty/invalid والفروع غير التفاعلية وتوقعات الطابع الزمني.
 لا Formatter موازٍ أو تعديل SQL/بيانات/CMS. Commit 2 وFinal Release Gate خارج هذه المرحلة.
 [تحقق المرشح المعزول](../.tmp-qa/integration-phase1/phase1-verification.json) يحدد الأدلة الصالحة وحدود المراجعة.
+
+### 27.69 Remaining Changes Integration — Phase 2 — 7 November 2026
+
+اعتماد المالك يضم دلتا Public Content Read وFeed وSearch وCTA وFeatured، مع حراسها والـfixtures المشتركة.
+الأساس هو Commit 1 عند 9a5c6682، وتبقى اعتمادات Header Layout وTopic Basic وReports CSV محفوظة.
+
+| المالك | السابق ← الحالي | المستهلكون والحدود |
+| --- | --- | --- |
+| Public Content Read | حد العرض قبل معرفة الأهلية ← استبعاد الفئات ذات العدّ الصفري قبل الحد، مع الحفاظ على ترتيب التصنيفات | Feed Categories ومرشحات الفئة والسلسلة. RPC العدّ الحالي بدفعات حتى 60، مع رفض الرد الناقص أو غير الصالح والحفاظ على حدود النشر والمحتوى المستبعد. |
+| SidebarFeedPanel | ترتيب مقدمة مستقل عن جسم العرض عبر المالك المشترك | Latest وMost Read وCategories وSeries وPublic Search. حدود الصور والبطاقات والـdefaults القائمة؛ تدقيق MediaSidebar مستقل. |
+| SearchPlatformModule / SearchFilters | ربط مقدمة Search بمنافذ Feed ومزامنة native controls مع URL المقبول عند Apply وClear وتغير projection | Public Search 182–188. ترتبط نتائج البحث بمحركه الحالي؛ تصميم Public Select وإعدادات CMS خارج الدلتا. |
+| topics-cms-mappers / TopicsInsightCtaSection / CtaSection | تمرير visibility وalignment والصورة، مع استقلال تنسيق highlight وحدود الصورة | CTA في Topics وعارض CTA العام. القيم الافتراضية والعقود الحالية للحركة والروابط محفوظة. |
+| FeaturedCarousel / FeaturedModuleSection | استيعاب مقدمة العرض وتحكم الأسهم ضمن Carousel القائم | المتغيرات السبعة، RTL والتنقل ولوحة المفاتيح والالتفاف، مع حفظ useAutoCarousel وFeedCarouselNavigation وFeedCarouselDots. |
+
+حارسا Search وQA Home يحتفظان بفروع Admin؛ تضاف أربعة hunks عامة لكل منهما. تغطي fixtures المشتركة العرض الفعلي
+وحالات الرفض والمحتوى غير المؤهل و60/61/121. [إثبات المرشح المعزول](../.tmp-qa/integration-phase2/phase2-verification.json)
+يحدد نتائج التحقق وحدود إثبات المتصفح وPostgreSQL المعزول. تبقى بوابة الإصدار منفصلة.

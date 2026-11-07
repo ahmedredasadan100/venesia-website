@@ -26,11 +26,11 @@ import {
 import {
   pageBlockTextAlignClass,
   resolveContentImageVisibility,
-  pageBlockTextPlacementClass,
 } from "../../lib/page-blocks/configs";
 import type { ResolvedPageBlock } from "../../lib/page-blocks/types";
 import PublicPagination from "../Pagination";
 import PublicContentSearchInput from "../public/PublicContentSearchInput";
+import { SidebarFeedPanel } from "../sidebar-feeds/SidebarFeedPanel";
 
 export type SearchPlatformSearchParams = Readonly<
   Record<string, string | string[] | undefined>
@@ -41,6 +41,8 @@ type SearchPlatformModuleProps = {
   publicPath?: string;
   searchParams?: SearchPlatformSearchParams;
 };
+
+const SEARCH_TOOLS_PANEL_SPACING_CLASS_NAME = "p-3 sm:p-4";
 
 const EMPTY_RESULT: PublicContentCollectionResult = {
   featured: null,
@@ -188,34 +190,25 @@ function SearchLauncher({
 
   return (
     <section
-      className={[
-        "border border-white/10 bg-white/[0.035] text-right shadow-[0_20px_70px_rgba(0,0,0,0.18)]",
-        compact ? "rounded-[1.5rem] p-5" : "rounded-[2rem] p-7 md:p-10",
-      ].join(" ")}
+      className="min-w-0 space-y-4 text-right"
       dir="rtl"
       data-search-platform-module="launcher"
       data-search-platform-scope={scopeParam ?? ""}
       data-search-runtime-state={hasReadError ? "error" : query ? (suggestions.length ? "data" : "empty") : "idle"}
       data-search-interface-display-formatting=""
     >
-      <p className="text-xs uppercase tracking-[0.28em] text-[#D8B87A]/70">Search</p>
-      {display.title.visible ? (
-        <h2
-          className={`${compact ? "mt-2 text-xl" : "mt-3 text-3xl"} text-white ${display.title.bold ? "font-semibold" : "font-normal"} ${pageBlockTextAlignClass(display.title.alignment)}`}
-          data-search-interface-element="title"
-        >
-          {config.title}
-        </h2>
-      ) : null}
-      {display.description.visible && config.description ? (
-        <p
-          className={`mt-3 leading-7 text-white/50 ${display.description.bold ? "font-bold" : "font-normal"} ${pageBlockTextAlignClass(display.description.alignment)} ${pageBlockTextPlacementClass(display.description.alignment)}`}
-          data-search-interface-element="description"
-        >
-          {config.description}
-        </p>
-      ) : null}
-      <div className="mt-5">
+      <SidebarFeedPanel
+        title={config.title}
+        eyebrow={config.description}
+        formatting={{ showTitle: display.title.visible, titleBold: display.title.bold, titleAlignment: display.title.alignment, showEyebrow: display.description.visible, eyebrowBold: display.description.bold, eyebrowAlignment: display.description.alignment }}
+        presentation="separated"
+        headingLevel="h2"
+        introductionDataAttributes={{ "data-search-module-introduction": "" }}
+        titleDataAttributes={{ "data-search-interface-element": "title" }}
+        descriptionDataAttributes={{ "data-search-interface-element": "description" }}
+        contentDataAttributes={{ "data-search-module-tools": "" }}
+        contentClassName={`border border-white/10 bg-white/[0.035] shadow-[0_20px_70px_rgba(0,0,0,0.18)] ${SEARCH_TOOLS_PANEL_SPACING_CLASS_NAME} ${compact ? "rounded-[1.5rem]" : "rounded-[2rem]"}`}
+      >
         <PublicContentSearchInput
           basePath={publicPath}
           submitPath={SEARCH_PLATFORM_PUBLIC_ROUTE.href}
@@ -231,23 +224,23 @@ function SearchLauncher({
           helpTextDisplay={display.helpText}
           showSearchAction={display.searchAction.visible}
         />
-      </div>
-      {hasReadError ? (
-        <p
-          role="alert"
-          className="mt-4 rounded-xl border border-red-300/20 bg-red-300/[0.06] px-4 py-3 text-sm leading-6 text-red-100/80"
-          data-search-interface-element="error-results"
-        >
-          تعذر تحميل النتائج المبدئية حاليًا. أعد المحاولة بعد قليل.
-        </p>
-      ) : query && suggestions.length === 0 ? (
-        <p
-          className="mt-4 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3 text-sm leading-6 text-white/50"
-          data-search-interface-element="preview-empty"
-        >
-          لا توجد نتائج مبدئية مطابقة. اضغط Enter لعرض صفحة البحث الكاملة.
-        </p>
-      ) : null}
+        {hasReadError ? (
+          <p
+            role="alert"
+            className="mt-4 rounded-xl border border-red-300/20 bg-red-300/[0.06] px-4 py-3 text-sm leading-6 text-red-100/80"
+            data-search-interface-element="error-results"
+          >
+            تعذر تحميل النتائج المبدئية حاليًا. أعد المحاولة بعد قليل.
+          </p>
+        ) : query && suggestions.length === 0 ? (
+          <p
+            className="mt-4 rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3 text-sm leading-6 text-white/50"
+            data-search-interface-element="preview-empty"
+          >
+            لا توجد نتائج مبدئية مطابقة. اضغط Enter لعرض صفحة البحث الكاملة.
+          </p>
+        ) : null}
+      </SidebarFeedPanel>
     </section>
   );
 }
@@ -279,7 +272,7 @@ function SearchFilters({
     "h-11 w-full rounded-xl border border-white/10 bg-[#070A0F] px-3 text-sm text-white outline-none transition focus:border-[#D8B87A]/45 focus:ring-2 focus:ring-[#D8B87A]/10";
 
   return (
-    <form action={SEARCH_PLATFORM_PUBLIC_ROUTE.href} method="get" className="grid gap-4 rounded-[1.5rem] border border-white/10 bg-white/[0.025] p-5 md:grid-cols-2 xl:grid-cols-4">
+    <form key={JSON.stringify([query, scopeParam, selectedType, selectedCategory, selectedSeries, selectedSort])} action={SEARCH_PLATFORM_PUBLIC_ROUTE.href} method="get" className="grid gap-4 rounded-[1.5rem] border border-white/10 bg-white/[0.025] p-5 md:grid-cols-2 xl:grid-cols-4">
       <input type="hidden" name="q" defaultValue={query} />
       {scopeParam ? <input type="hidden" name="types" value={scopeParam} /> : null}
 
@@ -495,25 +488,19 @@ export default async function SearchPlatformModule({
       data-search-runtime-state={hasReadError ? "error" : query ? (listing.items.length ? "data" : "empty") : "idle"}
       data-search-interface-display-formatting=""
     >
-      <header className="rounded-[2rem] border border-white/10 bg-white/[0.035] p-7 md:p-10">
-        <p className="text-xs uppercase tracking-[0.28em] text-[#D8B87A]/70">Search Platform</p>
-        {display.title.visible ? (
-          <h2
-            className={`mt-3 text-3xl text-white md:text-4xl ${display.title.bold ? "font-semibold" : "font-normal"} ${pageBlockTextAlignClass(display.title.alignment)}`}
-            data-search-interface-element="title"
-          >
-            {config.title}
-          </h2>
-        ) : null}
-        {display.description.visible && config.description ? (
-          <p
-            className={`mt-4 max-w-3xl leading-8 text-white/55 ${display.description.bold ? "font-bold" : "font-normal"} ${pageBlockTextAlignClass(display.description.alignment)} ${pageBlockTextPlacementClass(display.description.alignment)}`}
-            data-search-interface-element="description"
-          >
-            {config.description}
-          </p>
-        ) : null}
-        <div className="mt-6 max-w-3xl">
+      <SidebarFeedPanel
+        title={config.title}
+        eyebrow={config.description}
+        formatting={{ showTitle: display.title.visible, titleBold: display.title.bold, titleAlignment: display.title.alignment, showEyebrow: display.description.visible, eyebrowBold: display.description.bold, eyebrowAlignment: display.description.alignment }}
+        presentation="separated"
+        headingLevel="h2"
+        introductionDataAttributes={{ "data-search-module-introduction": "" }}
+        titleDataAttributes={{ "data-search-interface-element": "title" }}
+        descriptionDataAttributes={{ "data-search-interface-element": "description" }}
+        contentDataAttributes={{ "data-search-module-tools": "" }}
+        contentClassName={`rounded-[2rem] border border-white/10 bg-white/[0.035] ${SEARCH_TOOLS_PANEL_SPACING_CLASS_NAME}`}
+      >
+        <div className="max-w-3xl">
           <PublicContentSearchInput
             basePath={SEARCH_PLATFORM_PUBLIC_ROUTE.href}
             persistentParams={canonicalSearchParams}
@@ -528,7 +515,7 @@ export default async function SearchPlatformModule({
             showSearchAction={display.searchAction.visible}
           />
         </div>
-      </header>
+      </SidebarFeedPanel>
 
       {hasReadError ? (
         <div

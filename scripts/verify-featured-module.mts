@@ -279,14 +279,26 @@ check(
   "Featured navigation controls drive arrows, dots, and autoplay in the one public presenter",
   component.includes('presentation.variant === "carousel"') &&
     component.includes('? "legacy"') &&
-    carousel.includes("onClick={goToPrevious}") &&
-    carousel.includes("onClick={goToNext}") &&
+    carousel.includes('from "../feed-modules/FeedCarouselNavigation"') &&
+    carousel.includes('placement="image-edges"') &&
+    carousel.includes("onPrevious={goToPrevious}") &&
+    carousel.includes("onNext={goToNext}") &&
     carousel.includes("navigation.showArrows") &&
     carousel.includes("navigation.showDots") &&
     carousel.includes("navigation.autoplay") &&
     carousel.includes("<FeedCarouselDots"),
 );
 
+check(
+  "Featured arrows sit at the slide image edges and editorial introduction stays outside the card surface",
+  carousel.includes('data-featured-image-navigation=""') &&
+    carousel.includes('placement="image-edges"') &&
+    !carousel.includes("<button") &&
+    carousel.includes("{!isEditorial ? arrows : null}") &&
+    carousel.includes("{canAdvance && navigation.showDots ? (") &&
+    component.indexOf("<CollectionSectionHeader presentation={presentation} />") <
+      component.indexOf('className="min-w-0 overflow-hidden'),
+);
 check(
   "Featured owns compact navigation and following-module spacing without changing Page Composition",
   carousel.includes(

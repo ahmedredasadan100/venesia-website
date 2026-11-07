@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 import { createJiti } from "jiti";
 import ts from "typescript";
+import { isValidElement, type ReactElement } from "react";
+import * as jsxRuntime from "react/jsx-runtime";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => normalizeVerificationText(readFileSync(resolve(ROOT, path), "utf8"));
@@ -451,12 +453,71 @@ assert.ok(
   "Search filters must submit the active URL-owned query",
 );
 assert.ok(searchModule.includes('data-search-interface-display-formatting=""'));
-for (const element of ["title", "description", "results-title", "empty-results"]) {
+for (const element of ["results-title", "empty-results"]) {
   assert.ok(
     searchModule.includes(`data-search-interface-element="${element}"`),
     `Public Search interface must apply ${element} formatting`,
   );
 }
+assert.equal((searchModule.match(/<SidebarFeedPanel\s/gu) ?? []).length, 2, "Launcher and Results adopt the existing full module introduction owner");
+for (const key of ["title", "description"]) {
+  assert.equal((searchModule.match(new RegExp('"data-search-interface-element": "'+key+'"', 'gu')) ?? []).length, 2, `Both Search modes preserve their ${key} data marker through the shared owner`);
+}
+for (const binding of ["showTitle: display.title.visible", "titleBold: display.title.bold", "titleAlignment: display.title.alignment", "showEyebrow: display.description.visible", "eyebrowBold: display.description.bold", "eyebrowAlignment: display.description.alignment"]) {
+  assert.equal(searchModule.split(binding).length-1, 2, `Both Search modes preserve the saved ${binding} contract`);
+}
+assert.equal((searchModule.match(/headingLevel="h2"/gu) ?? []).length, 2, "Shared introduction adoption retains Search heading semantics");
+function assertSearchToolsPresentationSource(source: string) {
+  const tree = ts.createSourceFile("SearchPlatformModule.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const descendants = (root: ts.Node, predicate: (node: ts.Node) => boolean) => {
+    const found: ts.Node[] = []; const visit = (node: ts.Node) => { if (predicate(node)) found.push(node); ts.forEachChild(node, visit); }; visit(root); return found;
+  };
+  const spacing = descendants(tree, node => ts.isVariableDeclaration(node) && node.name.getText(tree) === "SEARCH_TOOLS_PANEL_SPACING_CLASS_NAME") as ts.VariableDeclaration[];
+  assert.equal(spacing.length, 1, "Search keeps one existing-owner tools spacing value");
+  assert.ok(spacing[0].initializer && ts.isStringLiteral(spacing[0].initializer));
+  assert.equal(spacing[0].initializer.text, "p-3 sm:p-4", "Search tools reuse the existing separated-panel padding scale");
+  const meaningful = (children: ts.NodeArray<ts.JsxChild>) => children.filter(child => !(ts.isJsxText(child) && !child.text.trim()) && !(ts.isJsxExpression(child) && !child.expression));
+  for (const name of ["SearchLauncher", "SearchPlatformModule"]) {
+    const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name); assert.ok(owner);
+    const panels = descendants(owner, node => ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "SidebarFeedPanel") as ts.JsxElement[];
+    assert.equal(panels.length, 1, name + " retains one existing panel owner");
+    const contentClass = panels[0].openingElement.attributes.properties.find((node): node is ts.JsxAttribute => ts.isJsxAttribute(node) && node.name.getText(tree) === "contentClassName");
+    assert.ok(contentClass?.initializer && ts.isJsxExpression(contentClass.initializer) && contentClass.initializer.expression && ts.isTemplateExpression(contentClass.initializer.expression));
+    const expression = contentClass.initializer.expression;
+    assert.equal(descendants(expression, node => ts.isIdentifier(node) && node.text === "SEARCH_TOOLS_PANEL_SPACING_CLASS_NAME").length, 1, name + " adopts the same spacing value");
+    const literalClasses = [expression.head.text, ...expression.templateSpans.map(span => span.literal.text)].join(" ");
+    assert.ok(!/(?:^|\s)(?:[a-z]+:)?p[xysetrlb]?-/u.test(literalClasses), name + " cannot override the shared compact padding locally");
+    const children = meaningful(panels[0].children);
+    if (name === "SearchLauncher") {
+      assert.equal(children.length, 2, "Launcher contains the input plus its existing failure/empty expression, without a kicker or spacer");
+      assert.ok(ts.isJsxSelfClosingElement(children[0]) && children[0].tagName.getText(tree) === "PublicContentSearchInput", "Launcher input is directly inside the panel without an orphan top-margin wrapper");
+      assert.ok(ts.isJsxExpression(children[1]) && children[1].expression?.getText(tree).startsWith("hasReadError"));
+    } else {
+      assert.equal(children.length, 1, "Results contains only its existing input width wrapper, without a kicker or spacer");
+      const wrapper = children[0]; assert.ok(ts.isJsxElement(wrapper) && wrapper.openingElement.tagName.getText(tree) === "div");
+      const className = wrapper.openingElement.attributes.properties.find((node): node is ts.JsxAttribute => ts.isJsxAttribute(node) && node.name.getText(tree) === "className");
+      assert.ok(className?.initializer && ts.isStringLiteral(className.initializer)); assert.equal(className.initializer.text, "max-w-3xl", "Results preserves width without the removed label margin");
+      const content = meaningful(wrapper.children); assert.equal(content.length, 1); assert.ok(ts.isJsxSelfClosingElement(content[0]) && content[0].tagName.getText(tree) === "PublicContentSearchInput");
+    }
+  }
+  assert.ok(source.includes(">Search Error</p>") && source.includes(">Search Results</p>"), "The separate failure/empty state copy is preserved");
+}
+assertSearchToolsPresentationSource(searchModule);
+function mutateSearchToolsInput(source: string, owner: string, transform: (input: string) => string) {
+  const start = source.indexOf(`function ${owner}(`); assert.ok(start >= 0);
+  return source.slice(0, start) + source.slice(start).replace(/<PublicContentSearchInput\b[\s\S]*?\/>/u, transform);
+}
+const searchToolsNegatives = [
+  ["restored launcher kicker", mutateSearchToolsInput(searchModule, "SearchLauncher", input => `<p>Search</p>${input}`)],
+  ["restored Results kicker", mutateSearchToolsInput(searchModule, "SearchPlatformModule", input => `<p>Search Platform</p>${input}`)],
+  ["empty label spacer", mutateSearchToolsInput(searchModule, "SearchLauncher", input => `<p className="h-4" />${input}`)],
+  ["orphan launcher top margin", mutateSearchToolsInput(searchModule, "SearchLauncher", input => `<div className="mt-5">${input}</div>`)],
+  ["orphan Results top margin", searchModule.replace('className="max-w-3xl"', 'className="mt-6 max-w-3xl"')],
+  ["excessive panel padding", searchModule.replace('"p-3 sm:p-4"', '"p-7 md:p-10"')],
+  ["disconnected shared spacing", searchModule.replace("${SEARCH_TOOLS_PANEL_SPACING_CLASS_NAME}", "p-3 sm:p-4")],
+] as const;
+for (const [name, source] of searchToolsNegatives) { assert.notEqual(source, searchModule, name + " mutation is exercised"); assert.throws(() => assertSearchToolsPresentationSource(source), name); }
+console.log(`PASS Search tools presentation: removed kickers, shared compact padding, direct/width-only input composition and ${searchToolsNegatives.length} source regression negatives.`);
 assert.ok(searchModule.includes("helpTextDisplay={display.helpText}"));
 assert.ok(searchModule.includes("showSearchAction={display.searchAction.visible}"));
 assert.ok(searchModule.includes("display.emptyResults.title"));
@@ -1166,6 +1227,82 @@ for (const legacy of [
 }
 console.log(`PASS Search selection adapter: actual source projection, ${searchSelectionRoundtrips} nonempty Action/JSON/read roundtrips, empty rejection and five legacy effective-scope cases.`);
 
+// Execute the existing Results read prelude and native filter renderer with
+// finite read substitutes. This protects the actual flags/URL/query chain,
+// including zero results, without reimplementing the Search engine or writing.
+const publicSearchContractOwner = await jiti.import<typeof import("../src/lib/content/public-content-read/contract.ts")>("../src/lib/content/public-content-read/contract.ts");
+type SearchRuntimeProbe = { config: import("../src/lib/page-blocks/search-platform-config.ts").SearchPlatformConfig; scope: { available: string[]; selected: string[] }; scopeParam?: string; query: string; selectedType: string; selectedCategory: string; selectedSeries: string; selectedSort: string; hasReadError: boolean };
+function searchRenderedNodes(value: unknown): ReactElement<Record<string, unknown>>[] {
+  return Array.isArray(value) ? value.flatMap(searchRenderedNodes) : isValidElement<Record<string, unknown>>(value) ? [value, ...searchRenderedNodes(value.props.children)] : [];
+}
+async function assertSearchPublicFilterContract(source: string) {
+  const tree = ts.createSourceFile("SearchPlatformModule.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const functions = tree.statements.filter(ts.isFunctionDeclaration), runtime = functions.find(node => node.name?.text === "SearchPlatformModule"), filters = functions.find(node => node.name?.text === "SearchFilters"); assert.ok(runtime?.body && filters);
+  const cutoff = runtime.body.statements.findIndex(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => item.name.getText(tree) === "suggestions")); assert.ok(cutoff > 0);
+  let filtersMount: ts.JsxSelfClosingElement | undefined;
+  function findMount(node: ts.Node) { if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(tree) === "SearchFilters") filtersMount = node; ts.forEachChild(node, findMount); }
+  findMount(runtime); assert.ok(filtersMount);
+  let condition: ts.Node | undefined = filtersMount.parent; while (condition && !ts.isConditionalExpression(condition)) condition = condition.parent;
+  assert.ok(condition && ts.isConditionalExpression(condition)); assert.equal(condition.condition.getText(tree), "query", "Enabled filters render for any active query, including zero results or empty taxonomy");
+  const helpers = ["firstParam", "listParam", "slugParam", "resolveScopedContentTypes"].map(name => { const node = functions.find(item => item.name?.text === name); assert.ok(node); return node.getText(tree); }).join("\n");
+  const empty = tree.statements.filter(ts.isVariableStatement).find(node => node.declarationList.declarations.some(item => item.name.getText(tree) === "EMPTY_RESULT")); assert.ok(empty);
+  const ownerTree = ts.createSourceFile("owner.ts", owner, ts.ScriptTarget.Latest, true), failure = ownerTree.statements.find((node): node is ts.ClassDeclaration => ts.isClassDeclaration(node) && node.name?.text === "PublicContentReadError"); assert.ok(failure);
+  const prefix = runtime.body.statements.slice(0, cutoff).map(node => node.getText(tree)).join("\n");
+  const compiled = ts.transpileModule(`${empty.getText(tree)}\n${helpers}\n${failure.getText(ownerTree).replace(/^export\s+/u, "")}\n${filters.getText(tree)}\nasync function searchProbe(block, searchParams){const publicPath = "/search";${prefix}\nreturn {config,scope,scopeParam,query,selectedType,selectedCategory,selectedSeries,selectedSort,hasReadError};}`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const calls: Record<string, unknown>[] = []; let taxonomyCalls = 0, failRead = false;
+  const dependencies = { CONTENT_TYPES: searchContentTypes.CONTENT_TYPES, isContentType: searchContentTypes.isContentType, getContentTypeLabel: searchContentTypes.getContentTypeLabel, asSearchPlatformConfig, normalizePublicContentSearchQuery: publicSearchContractOwner.normalizePublicContentSearchQuery, SEARCH_PLATFORM_PUBLIC_ROUTE: { href: "/search" }, Link: "a", loadPublicContentCollection: async (input: Record<string, unknown>) => { calls.push(input); if (failRead) throw new Error("unexpected-read-failure"); return { items: [], totalCount: 0 }; }, loadPublicContentFilterOptions: async () => { taxonomyCalls += 1; return { categories: [], series: [] }; } };
+  const executable = new Function("exports", "require", ...Object.keys(dependencies), compiled + "\nreturn {probe:searchProbe,filters:SearchFilters};")({}, (name: string) => { assert.equal(name, "react/jsx-runtime"); return jsxRuntime; }, ...Object.values(dependencies)) as { probe: (block: { template: { config: unknown } }, params: Record<string, string>) => Promise<SearchRuntimeProbe>; filters: (props: Record<string, unknown>) => unknown };
+  let cases = 0;
+  for (const configured of [asSearchPlatformConfig({ scope: "all" }), asSearchPlatformConfig({ scope: "selected", contentTypes: ["article", "news", "video"] })]) for (let mask = 0; mask < 2 ** SEARCH_PLATFORM_FILTERS.length; mask += 1) {
+    const enabled = SEARCH_PLATFORM_FILTERS.filter((_, index) => (mask & (1 << index)) !== 0), config = { ...configured, filters: enabled };
+    calls.length = 0; taxonomyCalls = 0;
+    const state = await executable.probe({ template: { config } }, { q: "بليل", types: "article,news,invalid", type: "news", category: "district", series: "guide", sort: "oldest", page: "2" });
+    assert.equal(calls.length, 1); assert.deepEqual(calls[0], { contentTypes: enabled.includes("content-type") ? ["news"] : ["article", "news"], search: "بليل", page: 2, pageSize: config.resultLimit, sort: "oldest", categorySlugs: enabled.includes("category") ? ["district"] : [], seriesSlug: enabled.includes("series") ? "guide" : "" }, "Actual flags and URL state restrict the current collection-read input");
+    assert.deepEqual(state.scope.available, ["article", "news"]); assert.equal(state.hasReadError, false); assert.equal(taxonomyCalls, enabled.includes("category") || enabled.includes("series") ? 1 : 0);
+    const rendered = searchRenderedNodes(executable.filters({ config: state.config, query: state.query, scopeParam: state.scopeParam, availableTypes: state.scope.available, selectedType: state.selectedType, selectedCategory: state.selectedCategory, selectedSeries: state.selectedSeries, selectedSort: state.selectedSort, categories: [], series: [] }));
+    const selects = rendered.filter(node => node.type === "select"); assert.deepEqual(selects.map(node => node.props.name), [...enabled.map(filter => ({ "content-type": "type", category: "category", series: "series" })[filter]), "sort"], "Only enabled native filters render, even with zero results and empty taxonomy");
+    for (const select of selects) assert.equal(select.props.defaultValue, ({ type: "news", category: "district", series: "guide", sort: "oldest" } as Record<string, string>)[String(select.props.name)], "Native controls display the actual active URL-owned selection");
+    assert.equal(new Set(selects.map(node => node.props.className)).size, 1, "All native Public filter selects retain the same existing owner styling");
+    const hidden = rendered.filter(node => node.type === "input"); assert.equal(hidden.find(node => node.props.name === "q")?.props.defaultValue, "بليل"); assert.equal(hidden.find(node => node.props.name === "types")?.props.value, "article,news");
+    const forms = rendered.filter(node => node.type === "form"); assert.equal(forms.length, 1, "The existing native filter form remains the sole reset boundary");
+    const form = forms[0]; assert.equal(form.props.action, "/search"); assert.equal(form.props.method, "get");
+    assert.equal(form.key, JSON.stringify([state.query, state.scopeParam, state.selectedType, state.selectedCategory, state.selectedSeries, state.selectedSort]), "Accepted canonical URL projection owns the native form identity, so all four uncontrolled selects reset together");
+    cases += 1;
+  }
+  const restricted = asSearchPlatformConfig({ scope: "selected", contentTypes: ["news"], filters: [...SEARCH_PLATFORM_FILTERS] });
+  calls.length = 0;
+  const state = await executable.probe({ template: { config: restricted } }, { q: "بليل", type: "gallery", category: "district", series: "guide" });
+  assert.deepEqual(calls[0].contentTypes, ["news"], "A URL type outside the saved subset cannot broaden results"); assert.equal(state.selectedType, "");
+  const oneType = searchRenderedNodes(executable.filters({ config: restricted, query: state.query, availableTypes: ["news"], selectedType: "", selectedCategory: "", selectedSeries: "", selectedSort: "newest", categories: [], series: [] }));
+  assert.deepEqual(oneType.filter(node => node.type === "select").map(node => node.props.name), ["category", "series", "sort"], "The current single-type suppression policy is retained; category/series are independent");
+  calls.length = 0; await executable.probe({ template: { config: restricted } }, { q: "  " }); assert.equal(calls.length, 0, "Idle query does not execute a collection search");
+  failRead = true; await assert.rejects(() => executable.probe({ template: { config: restricted } }, { q: "بليل" }), /unexpected-read-failure/u, "Unexpected read failures retain the existing propagation boundary");
+  const baseProjection = { config: asSearchPlatformConfig({ filters: [...SEARCH_PLATFORM_FILTERS] }), query: "بيت", scopeParam: "article,news", availableTypes: ["article", "news"], selectedType: "news", selectedCategory: "district", selectedSeries: "guide", selectedSort: "oldest", categories: [], series: [] };
+  const formIdentity = (projection: Record<string, unknown>) => { const forms = searchRenderedNodes(executable.filters(projection)).filter(node => node.type === "form"); assert.equal(forms.length, 1); return forms[0].key; };
+  const initialIdentity = formIdentity(baseProjection); assert.equal(formIdentity({ ...baseProjection }), initialIdentity, "The same accepted URL projection retains a stable native form identity");
+  const identityChanges = { query: "عقار", scopeParam: "news", selectedType: "article", selectedCategory: "other-district", selectedSeries: "other-guide", selectedSort: "newest" };
+  for (const [axis, value] of Object.entries(identityChanges)) assert.notEqual(formIdentity({ ...baseProjection, [axis]: value }), initialIdentity, `${axis} changes the accepted form projection and cannot retain stale native selections`);
+  return { runtimeStates: cases + 3, identityAxes: Object.keys(identityChanges).length };
+}
+const publicFilterCases = await assertSearchPublicFilterContract(searchModule);
+const searchPublicFilterNegatives = [
+  ["disabled type affects query", searchModule.replace('const requestedType = config.filters.includes("content-type")\n    ? firstParam(params.type)\n    : "";', 'const requestedType = firstParam(params.type);')],
+  ["disabled category affects query", searchModule.replace('const selectedCategory = config.filters.includes("category")\n    ? slugParam(searchParams.category)\n    : "";', 'const selectedCategory = slugParam(searchParams.category);')],
+  ["disabled series affects query", searchModule.replace('const selectedSeries = config.filters.includes("series")\n    ? slugParam(searchParams.series)\n    : "";', 'const selectedSeries = slugParam(searchParams.series);')],
+  ["query loses saved scope", searchModule.replace('contentTypes: scope.selected,', 'contentTypes: [...CONTENT_TYPES],')],
+  ["category detached from read", searchModule.replaceAll('categorySlugs: selectedCategory ? [selectedCategory] : [],', 'categorySlugs: [],')],
+  ["series detached from read", searchModule.replaceAll('seriesSlug: selectedSeries,', 'seriesSlug: "",')],
+  ["query omitted from native filter form", searchModule.replace('name="q" defaultValue={query}', 'name="q" defaultValue=""')],
+  ["scope omitted from native filter form", searchModule.replace('{scopeParam ? <input type="hidden" name="types" value={scopeParam} /> : null}', '{null}')],
+  ["disabled type filter renders", searchModule.replace('config.filters.includes("content-type") && availableTypes.length > 1', 'availableTypes.length > 1')],
+  ["enabled category filter omitted", searchModule.replace('{config.filters.includes("category") ? (', '{false ? (')],
+  ["filters wrongly depend on result count", searchModule.replace(') : query ? (\n        <SearchFilters', ') : query && listing.items.length ? (\n        <SearchFilters')],
+  ["missing accepted-projection form identity", searchModule.replace('key={JSON.stringify([query, scopeParam, selectedType, selectedCategory, selectedSeries, selectedSort])} ', '')],
+  ["constant native form identity", searchModule.replace('key={JSON.stringify([query, scopeParam, selectedType, selectedCategory, selectedSeries, selectedSort])}', 'key="search-filters"')],
+  ...["query", "scopeParam", "selectedType", "selectedCategory", "selectedSeries", "selectedSort"].map(axis => ["form identity omits " + axis, searchModule.replace('[query, scopeParam, selectedType, selectedCategory, selectedSeries, selectedSort]', '[' + ["query", "scopeParam", "selectedType", "selectedCategory", "selectedSeries", "selectedSort"].filter(name => name !== axis).join(', ') + ']')] as const),
+] as const;
+for (const [name, source] of searchPublicFilterNegatives) { assert.notEqual(source, searchModule, name + " mutation is exercised"); await assert.rejects(() => assertSearchPublicFilterContract(source), name); }
+console.log(`PASS Search Public filter contract: ${publicFilterCases.runtimeStates} actual-source flags/render/URL/read states, ${publicFilterCases.identityAxes} accepted-projection identity axes and ${searchPublicFilterNegatives.length} effective source regression negatives; no live writes.`);
 for (const type of searchContentTypes.CONTENT_TYPES) {
   const form = searchContractForm();
   form.delete("content_types");

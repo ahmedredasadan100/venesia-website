@@ -50,6 +50,8 @@ import {
 const PUBLIC_CONTENT_CACHE_TAG = "public-content";
 const ARTICLE_IMAGE_FALLBACK = "";
 const MEDIA_IMAGE_FALLBACK = "";
+// public_feed_category_counts rejects JSON arrays containing more than 60 entries.
+const PUBLIC_FEED_CATEGORY_COUNT_BATCH_SIZE = 60;
 
 /** Fetches only the fixed official oEmbed endpoint; never a caller-supplied host or embed HTML. */
 export async function readMetaVideoEmbed(
@@ -600,56 +602,67 @@ async function queryPublicContentFeedCategories(
     if (!input.seriesSlugs.length) return true;
     const descendantIds = getCategoryAndDescendantIds(categories, category.id);
     return descendantIds.some((id) => selectedSeriesCategoryIds.has(id));
-  }).slice(0, input.limit);
+  });
   if (!selected.length) return [];
 
-  const requested = selected.map((category) => {
-    const descendantIds = new Set(
-      getCategoryAndDescendantIds(categories, category.id),
-    );
-    return {
-      id: category.id,
-      slugs: categories
-        .filter((candidate) => descendantIds.has(candidate.id))
-        .map((candidate) => candidate.slug),
-    };
-  });
-  const { data, error } = await getSupabaseAdmin().rpc("public_feed_category_counts", {
-    p_categories: requested,
-    p_series_slugs: input.seriesSlugs,
-  });
-  if (error) {
-    failPublicContentRead("query_failed", {
-      context: "Public Content Feed grouped category count query failed",
-      error,
-      details: { categoryIds: selected.map((category) => category.id) },
-    });
-  }
-  if (!Array.isArray(data) || data.length !== selected.length) {
-    failPublicContentRead("contract_failed", {
-      context: "Public Content Feed grouped category count shape is invalid",
-      error: new Error("Public Content Feed category counts do not satisfy the read contract."),
-    });
-  }
   const counts = new Map<number, number>();
-  const selectedIds = new Set(selected.map((category) => category.id));
-  for (const row of data) {
-    if (!row || !selectedIds.has(row.category_id) || counts.has(row.category_id)
-      || !Number.isSafeInteger(row.article_count) || row.article_count < 0) {
-      failPublicContentRead("contract_failed", {
-        context: "Public Content Feed grouped category count row is invalid",
-        error: new Error("Public Content Feed category count does not satisfy the read contract."),
-        details: { categoryId: row.category_id },
+  let visibleCount = 0;
+  // Preserve the existing RPC's 60-category bound while applying the display
+  // limit after public-content eligibility, including leading empty categories.
+  for (let offset = 0; offset < selected.length; offset += PUBLIC_FEED_CATEGORY_COUNT_BATCH_SIZE) {
+    const batch = selected.slice(offset, offset + PUBLIC_FEED_CATEGORY_COUNT_BATCH_SIZE);
+    const requested = batch.map((category) => {
+      const descendantIds = new Set(
+        getCategoryAndDescendantIds(categories, category.id),
+      );
+      return {
+        id: category.id,
+        slugs: categories
+          .filter((candidate) => descendantIds.has(candidate.id))
+          .map((candidate) => candidate.slug),
+      };
+    });
+    const { data, error } = await getSupabaseAdmin().rpc("public_feed_category_counts", {
+      p_categories: requested,
+      p_series_slugs: input.seriesSlugs,
+    });
+    if (error) {
+      failPublicContentRead("query_failed", {
+        context: "Public Content Feed grouped category count query failed",
+        error,
+        details: { categoryIds: batch.map((category) => category.id) },
       });
     }
-    counts.set(row.category_id, row.article_count);
+    if (!Array.isArray(data) || data.length !== batch.length) {
+      failPublicContentRead("contract_failed", {
+        context: "Public Content Feed grouped category count shape is invalid",
+        error: new Error("Public Content Feed category counts do not satisfy the read contract."),
+      });
+    }
+    const selectedIds = new Set(batch.map((category) => category.id));
+    for (const row of data) {
+      if (!row || !selectedIds.has(row.category_id) || counts.has(row.category_id)
+        || !Number.isSafeInteger(row.article_count) || row.article_count < 0) {
+        failPublicContentRead("contract_failed", {
+          context: "Public Content Feed grouped category count row is invalid",
+          error: new Error("Public Content Feed category count does not satisfy the read contract."),
+          details: { categoryId: row.category_id },
+        });
+      }
+      counts.set(row.category_id, row.article_count);
+      if (row.article_count > 0) visibleCount += 1;
+    }
+    if (visibleCount >= input.limit) break;
   }
-  return selected.map((category) => ({
-    id: category.id,
-    name: category.name,
-    slug: category.slug,
-    count: counts.get(category.id)!,
-  }));
+  return selected
+    .filter((category) => (counts.get(category.id) ?? 0) > 0)
+    .slice(0, input.limit)
+    .map((category) => ({
+      id: category.id,
+      name: category.name,
+      slug: category.slug,
+      count: counts.get(category.id)!,
+    }));
 }
 
 export async function loadPublicContentFeedCategories(

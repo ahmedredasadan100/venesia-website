@@ -144,7 +144,7 @@ export default function SidebarSeriesWidget({
       <SeriesCard key={seriesItem.slug} item={seriesItem} layout={presentationVariant.layout} linkText={linkText} showImage={showImage} formatting={resolvedCardFormatting} />
     ));
     return (
-      <SidebarFeedPanel eyebrow={eyebrow} title={title} formatting={formatting}>
+      <SidebarFeedPanel eyebrow={eyebrow} title={title} formatting={formatting} presentation="separated">
         {presentationVariant.layout === "list" ? (
           <FeedGroupedList itemsPerGroup={presentationVariant.list.itemsPerGroup} showDots={presentationVariant.list.showDots} intervalSeconds={presentationVariant.list.intervalSeconds} itemLabel="سلاسل المحتوى" className="space-y-4">
             {cards}
@@ -159,7 +159,7 @@ export default function SidebarSeriesWidget({
   }
 
   return (
-    <SidebarFeedPanel eyebrow={eyebrow} title={title} formatting={formatting}>
+    <SidebarFeedPanel eyebrow={eyebrow} title={title} formatting={formatting} presentation="separated">
       <div ref={containerRef} className="touch-pan-y" role="region" aria-roledescription="carousel" aria-label={title} data-feed-presentation="slider" data-feed-slider-density="1" {...swipeHandlers}>
         <SeriesCard key={item.slug} item={item} layout="slider" linkText={linkText} showImage={showImage} formatting={resolvedCardFormatting} navigation={navigation} slideLabel={`${activeIndex + 1} من ${items.length}`} />
       </div>

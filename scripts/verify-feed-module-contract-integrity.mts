@@ -1240,7 +1240,7 @@ for (const layout of adoptionLayouts.categories) {
       }));
       assert.equal(html.includes('data-feed-category-name=""'), showName);
       assert.equal(html.includes('data-feed-category-count=""'), showCount);
-      if (showName) assert.match(html, /class="font-bold !text-center[^"]*" data-feed-category-name=""/u);
+      if (showName) assert.match(html, /class="[^"]*\bfont-bold !text-center[^"]*" data-feed-category-name=""/u);
       if (showCount) {
         assert.match(html, /font-bold !text-left[^"]*" data-feed-category-count=""/u);
         assert.ok(html.includes(">260</span>"), "Category topic count is source data, not query limit or group size");
@@ -2132,6 +2132,17 @@ assert.ok(categories.includes("resolvedCardFormatting.showCategory"));
 assert.ok(categories.includes("resolvedCardFormatting.showCount"));
 assert.ok(categories.includes("data-feed-category-name"));
 assert.ok(categories.includes("data-feed-category-count"));
+for (const presenter of [latest, popular, categories, series]) {
+  assert.ok(presenter.includes('presentation="separated"'), "Requested Feed families separate their introduction through the shared panel owner");
+}
+assert.ok(latest.includes('contentPresentation="independent"') && latest.includes('data-feed-article-divider=""'), "Latest retains its independent cards while all introductions adopt the full approved shared presentation");
+for (const presenter of [latest, popular, categories, series]) assert.ok(!presenter.includes("introductionStyle"), "Feed consumers cannot select a partial family-specific introduction style");
+assert.equal((series.match(/presentation="separated"/gu) ?? []).length, 2, "Series adopts the shared separated title-first introduction in both grouped and slider branches");
+assert.ok(categories.includes("items-center justify-between"), "Category name and scoped count share one compact horizontal row");
+assert.ok(popular.includes(":after:rounded-none") && popular.includes(":after:h-px") && popular.includes(":after:bg-[#D8B87A]/25") && popular.includes("[&>*:not(:last-child)]"),
+  "Most Read uses independent straight gold rules between items, excluding the final item and preserving rounded hover cards");
+assert.equal((popular.match(/\$\{POPULAR_SEPARATOR_CLASS_NAME\}/gu) ?? []).length, 2,
+  "Most Read list and grid both adopt the owner separator composition");
 assert.ok(series.includes("const image = showImage ?"));
 assert.ok(series.includes("alt={item.imageAlt}"));
 assert.ok(series.includes("formatting.showDescription"));
