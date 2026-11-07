@@ -5380,3 +5380,14 @@ Admin Entity List يحتفظ بفحوص empty/invalid والفروع غير ال
 حارسا Search وQA Home يحتفظان بفروع Admin؛ تضاف أربعة hunks عامة لكل منهما. تغطي fixtures المشتركة العرض الفعلي
 وحالات الرفض والمحتوى غير المؤهل و60/61/121. [إثبات المرشح المعزول](../.tmp-qa/integration-phase2/phase2-verification.json)
 يحدد نتائج التحقق وحدود إثبات المتصفح وPostgreSQL المعزول. تبقى بوابة الإصدار منفصلة.
+
+### 27.70 Media Review Verification Text Adoption — 7 November 2026
+
+نطاق P0 المعتمد هو مدخل Media Review المنطقي في حارس General Form. كانت ست طفرات متعددة الأسطر تبحث عن LF حرفيًا،
+فتعيد المدخل بلا تغيير على CRLF. أصبح مدخل هذه الطفرات وشرطها الإيجابي يمران عبر المالك القائم
+[normalizeVerificationText](../scripts/lib/verification-text.mjs)، وسُجّل الحارس في [قائمة المتبنّين](../scripts/fixtures/verification-text-adopters.json).
+بقيت القراءة العامة ومقارنات البايتات وعقود Product وCSV وSQL على مساراتها الحالية.
+
+أثبتت [مصفوفة الطفرات](../.tmp-qa/integration-p0/mutation-matrix.json) تغيّر الطفرات الثماني ورفضها على LF وCRLF وفق شروط العقد القائمة.
+نجح General Form كاملًا بـ246 تحققًا في كل صيغة، ونجح عقد التبنّي مع 34 متبنّيًا.
+[إيصال P0 المحلي](../.tmp-qa/integration-p0/p0-verification.json) يربط الأدلة ببصماتها. بوابة الإصدار منفصلة.

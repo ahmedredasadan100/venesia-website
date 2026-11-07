@@ -1,6 +1,7 @@
 [
   "scripts/verify-admin-collection-toolbar-system.mjs",
   "scripts/verify-admin-core-navigation-permission-join.mjs",
+  "scripts/verify-admin-form-system.mts",
   "scripts/verify-global-seo-fallback-chain.mts",
   "scripts/verify-featured-module.mts",
   "scripts/verify-legacy-project-media-canonicalization.mts",

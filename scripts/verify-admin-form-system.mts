@@ -34,6 +34,7 @@ import {
 import { ADMIN_INTERACTION_SYSTEM_CLOSURE } from "../src/lib/admin/interaction-system/governance-closure.ts";
 import { PAGE_MODULE_KINDS } from "../src/lib/page-blocks/types.ts";
 import { collectExecutableSourceGraph } from "./lib/typescript-executable-graph.mts";
+import { normalizeVerificationText } from "./lib/verification-text.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const jiti = createJiti(import.meta.url, { fsCache: false, jsx: { runtime: "automatic" } });
@@ -2255,7 +2256,9 @@ const publishingReviewDelegates = [{ module: "../../review/AdminEntityReviewPane
 const contentReviewDelegates = [{ module: "../review/AdminEntityReviewPanel", count: 1 }] as const;
 const articleReviewDelegates = [{ module: "../../content-workflow/ContentReviewPanel", count: 1 }, { module: "./ContentPublishingOptions", count: 1 }] as const;
 const mediaReviewDelegates = [{ module: "../../../content-workflow/ContentReviewPanel", count: 1 }, { module: "../ContentPublishingOptions", count: 1 }] as const;
-const mediaContentFormSource = read("src/components/admin/content/editors/media/MediaContentForm.tsx");
+const mediaContentFormSource = normalizeVerificationText(
+  read("src/components/admin/content/editors/media/MediaContentForm.tsx"),
+);
 function hasMediaReviewPanelContract(source: string) {
   const tree = ts.createSourceFile("MediaContentForm.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const component = tree.statements.find((node): node is ts.FunctionDeclaration =>
