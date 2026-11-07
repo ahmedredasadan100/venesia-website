@@ -5345,3 +5345,21 @@ No remaining focused failures؛ globalClosed=false، ولا Global/Release claim
 حذف منفذ المقاسات أو نقله، ويتطلب أن تُغيّر كل حالة سلبية المصدر فعليًا. لا تغيير في
 Product أو Header Layout المعتمد والمجمّد. الصيانة ضمن نفس 31 مسارًا، مع تحقق المرشح
 المعزول قبل الحفظ المحلي وإبقاء نتائج المحاولات السابقة في نطاقها التاريخي.
+
+### 27.68 Remaining Changes Integration — Phase 1 — 7 November 2026
+
+اعتماد المالك يشمل مجموعات 001 و002 و018 و024 وصيانة حارسي Admin Entity List وReports CSV
+بوصفهما تبعيتين مباشرتين. الأساس `93fcd217` واعتمادات Header Layout وForm Guard وTopic Basic قائمة.
+
+| النطاق / المالك | السابق ← الحالي | المستهلكون والحدود |
+| --- | --- | --- |
+| 001 — `content-dates.ts` | التاريخ المجرد من صيغة اسم الشهر إلى `DD/MM/YYYY` في العرض وReports CSV | Admin Date Cell وReview وTracking وPublic Content Read وReports. تبقى دلالة التاريخ والوقت والتخزين وNative Date Picker على عقودها. Tracking يحافظ على تفسيره للتاريخ المجرد كـinstant. |
+| 002 — Topic Detail route | عنوان بطاقة المقتطف يتبع ظهور المقتطف | يحفظ H1 وبيانات العرض الحالية؛ سياسة Topic Listing وRelated Topics منفصلة. |
+| 018 — Hero geometry وCSS | حد أدنى يسمح بتمدد المحتوى وBreadcrumb، مع توسيط الصورة في Reduced Motion | Hero الداخلي ومستهلكو الحركة الحاليون؛ معاينات 015/017 خارج النطاق. |
+| 024 — Public Pagination | مؤشر pointer للتحكم التفاعلي وdefault للمعطّل | Topics وMedia وSearch وTracking وProjects مع حفظ URL والصفحات والتركيز ولوحة المفاتيح. |
+
+Reports CSV يعتمد المالك المشترك الحالي للتاريخ المجرد. حارس التقارير يقارن الصفوف والبايتات كاملة،
+مع حفظ BOM والاقتباس والأسطر الجديدة والنص واتجاهه وعقد تصدير الطابع الزمني ذي الوقت.
+Admin Entity List يحتفظ بفحوص empty/invalid والفروع غير التفاعلية وتوقعات الطابع الزمني.
+لا Formatter موازٍ أو تعديل SQL/بيانات/CMS. Commit 2 وFinal Release Gate خارج هذه المرحلة.
+[تحقق المرشح المعزول](../.tmp-qa/integration-phase1/phase1-verification.json) يحدد الأدلة الصالحة وحدود المراجعة.

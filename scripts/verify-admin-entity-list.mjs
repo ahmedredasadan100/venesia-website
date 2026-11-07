@@ -2919,7 +2919,7 @@ for (const value of [null, undefined, "", "invalid", "2026-02-30", "2026-12-01"]
   const fixture = dateCellFixture(); const tree = fixture.render({ value, fallback: React.createElement("em", null, "لم يُنشر"), fallbackTitle: "حالة التاريخ", className: "date-probe" });
   const html = renderToStaticMarkup(tree); assert.equal(tree.props.title, "حالة التاريخ"); assert.equal(tree.props.className, "date-probe");
   assert.equal(fixture.observers.length, 0); assert.equal(fixture.window.count("resize"), 0); assert.equal(fixture.button(), undefined);
-  assert.ok(value === "2026-12-01" ? html.includes("01 Dec 2026") : html.includes("لم يُنشر")); fixture.cleanup();
+  assert.ok(value === "2026-12-01" ? html.includes("01/12/2026") : html.includes("لم يُنشر")); fixture.cleanup();
 }
 check("Empty, invalid and date-only cells retain exact fallback semantics without interactive timestamp controls", true);
 

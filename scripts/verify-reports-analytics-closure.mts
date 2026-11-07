@@ -457,11 +457,23 @@ const literalOriginalDatePort = {
 };
 const originalDates = originalDateSource ? loadReportPureModule<DateOwner>(originalDateSource) : literalOriginalDatePort;
 assert.equal(originalDates.ADMIN_DATE_TIME_PATTERN, "DD MMM YYYY, hh:mm A", "Export comparison must bind the original month-name contract");
-const previousPresentation = loadPresentation(originalPresentationSource, originalDates);
+const dateOnlyInput = "2026-12-01";
+const dateOnlyExport = "01/12/2026";
+assert.equal(originalDates.formatAdminDateTime(dateOnlyInput), "01 Dec 2026", "Historical date-only vector remains unchanged");
+// Only this date-only fixture takes the approved numeric form. Every other
+// value still comes from the frozen historical formatter.
+const expectedPresentation = loadPresentation(originalPresentationSource, {
+  ...originalDates,
+  formatAdminDateTime(value: string) {
+    return value === dateOnlyInput ? dateOnlyExport : originalDates.formatAdminDateTime(value);
+  },
+});
 const unrelatedDirections = '\u2066unrelated Latin\u2069 · \u2067عربي\u2069 · \u200E · 09/10/2026, 06:26 PM';
 const rtlEvents = [...originalCases.keys()].map((createdAt, index) => ({
   id: index + 1, action: 'تحديث "خاص"\nسطر جديد', actor: `مدير ${unrelatedDirections}`, entityLabel: 'عنصر "مهم", عربي', entityType: "topic", createdAt,
 }));
+const dateOnlyEvent = rtlEvents.find((event) => event.createdAt === dateOnlyInput);
+assert.ok(dateOnlyEvent);
 const rtlModel = {
   dashboard: { status: "ready", data: { kpis: { projects: { total: rtlEvents.length, published: 1, unpublished: 3 } }, recentProjects: rtlEvents.map((event) => ({ id: event.id, arabicName: event.entityLabel, code: `J"${event.id}",\n${unrelatedDirections}`, updatedAt: event.createdAt, publicationStatus: "published" })) } },
   reports: { status: "ready", data: parseReportsReadModel(rawReadModel()) },
@@ -485,27 +497,33 @@ const csvOwner = loadReportPureModule<{ bytes(rows: ReturnType<ReportPresentatio
 );
 const rtlCsvProof = (["projects", "audit"] as const).map((reportId) => {
   const current = currentPresentation.buildAdminReportPresentation(rtlModel, reportId, rtlContext);
-  const before = previousPresentation.buildAdminReportPresentation(rtlModel, reportId, rtlContext);
+  const expected = expectedPresentation.buildAdminReportPresentation(rtlModel, reportId, rtlContext);
   const rows = currentPresentation.buildAdminReportExportRows(current);
-  const expectedRows = previousPresentation.buildAdminReportExportRows(before);
-  assert.deepEqual(rows, expectedRows, `Actual ${reportId} export rows preserve the exact original month-name serialization`);
-  assert.ok(expectedRows.some((row) => row.context.includes("01 Dec 2026, 02:53 PM")), "Expected export is original month-name text, never numeric intermediate text");
+  const expectedRows = expectedPresentation.buildAdminReportExportRows(expected);
+  assert.deepEqual(rows, expectedRows, `Actual ${reportId} export rows preserve historical timestamp text and the approved numeric date-only value`);
+  const dateOnlyPrefix = reportId === "projects"
+    ? `J"${dateOnlyEvent.id}",\n${unrelatedDirections}`
+    : `${dateOnlyEvent.actor} · ${dateOnlyEvent.entityLabel}`;
+  const dateOnlyRows = rows.filter((row) => row.context === `${dateOnlyPrefix} · ${dateOnlyExport}`);
+  assert.equal(dateOnlyRows.length, reportId === "projects" ? 1 : 2, `Actual ${reportId} date-only rows preserve their text and export the approved numeric date`);
+  assert.ok(expectedRows.some((row) => row.context.includes("01 Dec 2026, 02:53 PM")), "Expected timestamp export retains the original month-name text");
   const actualBytes = Buffer.from(csvOwner.bytes(rows), "utf8"), expectedBytes = Buffer.from(csvOwner.bytes(expectedRows), "utf8");
   assert.deepEqual(actualBytes, expectedBytes, `Actual ${reportId} csvCell/CSV/BOM bytes remain exact`);
   assert.ok(actualBytes.toString("utf8").includes(unrelatedDirections), "Unrelated directionality marks survive export unchanged");
   assert.ok(current.recordGroups.some((group) => group.items.some((item) => item.meta.includes("\u206601/12/2026, 02:53 PM\u2069"))), "Actual UI presentation retains isolated timestamps inside Arabic metadata");
   assert.ok(rows.every((row) => !row.context.includes("\u206601/12/2026, 02:53 PM\u2069")), "New timestamp envelopes do not leak into CSV context");
-  return { reportId, rows: rows.length, byteLength: actualBytes.length, sha256: createHash("sha256").update(actualBytes).digest("hex") };
+  return { reportId, rows: rows.length, dateOnlyRows: dateOnlyRows.length, byteLength: actualBytes.length, sha256: createHash("sha256").update(actualBytes).digest("hex") };
 });
 if (originalDateSource) {
   for (const value of ["2026-12-01T12:53:00.000Z", "2026-04-23T22:30:00.000Z", "2026-12-01T12:53:00", "0001-12-01T12:53:00.000Z", "+010000-12-01T12:53:00.000Z", "2026-12-01", "invalid", ""]) {
-    assert.equal(dates.serializeAdminDateTimeDisplay(dates.formatAdminDateTime(value)), originalDates.formatAdminDateTime(value), "Parsing/timezone/fallback/date-only serialization equals the earliest captured owner");
+    const expected: string = value === dateOnlyInput ? dateOnlyExport : originalDates.formatAdminDateTime(value);
+    assert.equal(dates.serializeAdminDateTimeDisplay(dates.formatAdminDateTime(value)), expected, "Captured parsing, timezone and fallback serialization preserve historical outputs and the approved numeric date-only value");
   }
 }
 const bypassedExport = reportPresentation.replace("context: serializeAdminDateTimeDisplay(item.meta)", "context: item.meta");
 assert.notEqual(bypassedExport, reportPresentation, "Negative mutates the actual export inverse call");
 const bypassOwner = loadPresentation(bypassedExport, dates);
-const expectedAuditRows = previousPresentation.buildAdminReportExportRows(previousPresentation.buildAdminReportPresentation(rtlModel, "audit", rtlContext));
+const expectedAuditRows = expectedPresentation.buildAdminReportExportRows(expectedPresentation.buildAdminReportPresentation(rtlModel, "audit", rtlContext));
 assert.notDeepEqual(bypassOwner.buildAdminReportExportRows(bypassOwner.buildAdminReportPresentation(rtlModel, "audit", rtlContext)), expectedAuditRows, "Bypassing the inverse leaks marks and fails byte parity");
 const dateTree = ts.createSourceFile("content-dates.ts", dateSource, ts.ScriptTarget.Latest, true);
 const inverseNodes = matchingNodes(dateTree, (node) => ts.isFunctionDeclaration(node) && node.name?.text === "serializeAdminDateTimeDisplay");
@@ -518,10 +536,10 @@ const broadDates = loadReportPureModule<DateOwner>(broadDateSource), broadOwner 
 assert.notDeepEqual(broadOwner.buildAdminReportExportRows(broadOwner.buildAdminReportPresentation(rtlModel, "audit", rtlContext)), expectedAuditRows, "A broad bidi stripper corrupts unrelated content and fails parity");
 const rtlOutputArgument = process.argv.find((argument) => argument.startsWith("--date-rtl-output-file="));
 if (rtlOutputArgument) writeFileSync(resolve(root, rtlOutputArgument.slice("--date-rtl-output-file=".length)), JSON.stringify({
-  status: "PASS", basis: originalDateSource ? "earliest captured month-name date owner and original Reports owner" : "explicit original month-name export vectors through actual Reports owners", cases: rtlCsvProof, negatives: ["bypassed export serializer", "overbroad bidi stripping after correct serialization"], capturedParseParityCases: originalDateSource ? 8 : 0,
+  status: "PASS", basis: originalDateSource ? "earliest captured month-name date owner and original Reports owner with the approved date-only vector" : "explicit original month-name export vectors and the approved date-only vector through actual Reports owners", cases: rtlCsvProof, negatives: ["bypassed export serializer", "overbroad bidi stripping after correct serialization"], capturedParseParityCases: originalDateSource ? 8 : 0,
   sourceHashes: [dateOwnerPath, presentationOwnerPath, "src/app/admin/reports/export/route.ts"].map((path) => ({ path, sha256: createHash("sha256").update(readFileSync(resolve(root, path))).digest("hex") })),
   limitations: ["Pure actual report builders/export rows and actual route CSV fragment only; no authenticated HTTP route, DB read or audit mutation was executed.", "DOM visual order, font geometry and screen-reader/browser behavior require separate live RTL evidence."],
 }, null, 2) + "\n");
-console.log(`OK: Admin RTL timestamp/original export parity (${rtlCsvProof.length} reports, 2 negatives, ${originalDateSource ? 8 : 0} captured parsing cases).`);
+console.log(`OK: Admin RTL timestamp and numeric date-only export parity (${rtlCsvProof.length} reports, 2 negatives, ${originalDateSource ? 8 : 0} captured parsing cases).`);
 
 console.log("OK: Reports & Analytics capability behavior and ownership guards passed.");

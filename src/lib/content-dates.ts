@@ -25,16 +25,22 @@ export function normalizePublishedAtStorage(dateValue: string) {
   return `${dateValue}T12:00:00.000Z`;
 }
 
-export function formatArabicContentDate(value?: string | null) {
+export function formatArabicContentDate(
+  value?: string | null,
+  options: { dateOnlyAsInstant?: boolean } = {},
+) {
   if (!value) return "";
 
   try {
-    const parsed = value.includes("T") ? new Date(value) : new Date(`${value}T12:00:00`);
+    const parsed = value.includes("T") || options.dateOnlyAsInstant
+      ? new Date(value)
+      : new Date(`${value}T12:00:00`);
     if (Number.isNaN(parsed.getTime())) return value;
 
-    return new Intl.DateTimeFormat("ar-EG", {
-      day: "numeric",
-      month: "long",
+    return new Intl.DateTimeFormat("en-GB", {
+      numberingSystem: "latn",
+      day: "2-digit",
+      month: "2-digit",
       year: "numeric",
     }).format(parsed);
   } catch {
@@ -63,7 +69,7 @@ export function resolveTopicPublishedAt(options: {
 
 export const ADMIN_TIME_ZONE = "Africa/Cairo";
 export const ADMIN_DATE_TIME_PATTERN = "DD/MM/YYYY, hh:mm AM/PM";
-export const ADMIN_DATE_ONLY_PATTERN = "DD MMM YYYY";
+export const ADMIN_DATE_ONLY_PATTERN = "DD/MM/YYYY";
 
 const ADMIN_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   numberingSystem: "latn",
@@ -142,5 +148,5 @@ export function formatAdminDateOnly(value?: string | null) {
     return "—";
   }
 
-  return ADMIN_DATE_ONLY_FORMATTER.format(date);
+  return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
 }

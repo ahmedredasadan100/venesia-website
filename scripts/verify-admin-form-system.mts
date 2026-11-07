@@ -67,6 +67,7 @@ const {
   ADMIN_DATE_TIME_PATTERN,
   ADMIN_TIME_ZONE,
   formatAdminDateOnly,
+  formatArabicContentDate,
   formatAdminDateTime,
   serializeAdminDateTimeDisplay,
   parseFormPublishedDate,
@@ -3711,12 +3712,12 @@ for (const [label, changed] of [
 check(
   "Shared Date and Time owner fixes Admin presentation without changing the stored instant",
   ADMIN_DATE_TIME_PATTERN === "DD/MM/YYYY, hh:mm AM/PM" &&
-    ADMIN_DATE_ONLY_PATTERN === "DD MMM YYYY" &&
+    ADMIN_DATE_ONLY_PATTERN === "DD/MM/YYYY" &&
     ADMIN_TIME_ZONE === "Africa/Cairo" &&
     formatAdminDateTime("2026-08-06T23:24:00.000Z") ===
       "\u206607/08/2026, 02:24 AM\u2069" &&
-    formatAdminDateTime("2026-08-07") === "07 Aug 2026" &&
-    formatAdminDateOnly("2026-08-07") === "07 Aug 2026" &&
+    formatAdminDateTime("2026-08-07") === "07/08/2026" &&
+    formatAdminDateOnly("2026-08-07") === "07/08/2026" &&
     formatAdminDateOnly("2026-02-30") === "—",
 );
 check(
@@ -3744,8 +3745,10 @@ check(
     (value) => formatAdminDateTime(value) === "—",
   ) &&
     formatAdminDateTime("2026-02-30") === "—" &&
-    formatAdminDateTime("2024-02-29") === "29 Feb 2024" &&
-    formatAdminDateOnly("2026-12-01") === "01 Dec 2026" &&
+    formatAdminDateTime("2024-02-29") === "29/02/2024" &&
+    formatAdminDateOnly("2026-12-01") === "01/12/2026" &&
+    formatAdminDateOnly("2026-12-31") === "31/12/2026" &&
+    formatAdminDateOnly("2026-01-01") === "01/01/2026" &&
     formatAdminDateOnly("2026-12-01T00:53:00.000Z") === "—",
 );
 check(
@@ -3759,6 +3762,22 @@ check(
       "\u206601/12/2026, 02:53 PM", "01/12/2026, 02:53 PM\u2069",
     ].every((value) => serializeAdminDateTimeDisplay(value) === value),
 );
+check("Public content dates use the shared numeric date display while preserving local timezone interpretation and missing/invalid fallbacks", (() => {
+  for (const value of ["2026-08-07", "2024-02-29", "2026-12-31", "2026-08-06T23:24:00.000Z"]) {
+    const date = value.includes("T") ? new Date(value) : new Date(`${value}T12:00:00`);
+    const expected = new Intl.DateTimeFormat("en-GB", { numberingSystem: "latn", day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+    assert.equal(formatArabicContentDate(value), expected);
+    assert.match(expected, /^[0-9]{2}\/[0-9]{2}\/[0-9]{4}$/u);
+  }
+  for (const value of [undefined, null, ""]) assert.equal(formatArabicContentDate(value), "");
+  for (const value of ["invalid", "2026-13-01", "2026-13-01T00:00:00.000Z"]) assert.equal(formatArabicContentDate(value), value);
+  for (const value of ["2026-08-07", "2024-02-29", "2026-12-31", "2026-08-06T23:24:00.000Z"]) {
+    const expected = new Intl.DateTimeFormat("en-GB", { numberingSystem: "latn", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(value));
+    assert.equal(formatArabicContentDate(value, { dateOnlyAsInstant: true }), expected, "Tracking retains its previous instant interpretation");
+    if (value.includes("T")) assert.equal(formatArabicContentDate(value, { dateOnlyAsInstant: true }), formatArabicContentDate(value));
+  }
+  return true;
+})());
 check(
   "Admin timestamp serialization preserves the original English month tokens without converting the displayed day or time",
   ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"].every((month, index) =>
@@ -3783,8 +3802,8 @@ check(
 check(
   "Compact timestamp precision preserves invalid/empty sentinels and the independent date-only route",
   [undefined, null, "", "   ", "invalid", "2026-13-01T00:00:00.000Z", "2026-02-30"].every((value) => formatAdminDateTime(value, "date") === "—") &&
-    formatAdminDateTime("2026-08-07", "date") === "07 Aug 2026" &&
-    formatAdminDateTime("2024-02-29", "date") === "29 Feb 2024" &&
+    formatAdminDateTime("2026-08-07", "date") === "07/08/2026" &&
+    formatAdminDateTime("2024-02-29", "date") === "29/02/2024" &&
     formatAdminDateTime("2026-12-01", "date") === formatAdminDateOnly("2026-12-01"),
 );
 const datePrecisionInputs: (string | null | undefined)[] = [

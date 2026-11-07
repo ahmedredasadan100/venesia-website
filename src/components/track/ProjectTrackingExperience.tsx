@@ -13,6 +13,7 @@ import {
   type ProjectTrackingUpdate,
 } from "../../lib/projects/tracking/contract";
 import { getProjectTrackHref } from "../../lib/projects/public-helpers";
+import { formatArabicContentDate } from "../../lib/content-dates";
 
 type ProjectTrackingExperienceProps = {
   detail: ProjectTrackingPublicDetail;
@@ -31,12 +32,7 @@ const statusTextClasses = {
 } as const;
 
 function formatDate(value: string | null | undefined) {
-  if (!value) return "—";
-  return new Intl.DateTimeFormat("ar-EG", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(new Date(value));
+  return formatArabicContentDate(value, { dateOnlyAsInstant: true }) || "—";
 }
 
 function durationLabel(stage: ProjectTrackingStage) {

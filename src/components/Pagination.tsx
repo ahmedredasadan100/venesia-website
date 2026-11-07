@@ -22,11 +22,11 @@ export const PUBLIC_PAGINATION_PRESENTATION = Object.freeze({
   navigationControl:
     "inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-xl border px-4 py-2 text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B87A]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070B] motion-reduce:transition-none",
   navigationInteractive:
-    "border-white/10 bg-transparent text-white/60 hover:border-[#D8B87A]/35 hover:text-[#D8B87A]",
+    "cursor-pointer border-white/10 bg-transparent text-white/60 hover:border-[#D8B87A]/35 hover:text-[#D8B87A]",
   navigationDisabled:
     "cursor-not-allowed border-white/10 bg-transparent text-white/60 opacity-35",
   pageControl:
-    "inline-flex h-10 min-w-10 shrink-0 items-center justify-center rounded-xl border px-3 text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B87A]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070B] motion-reduce:transition-none",
+    "inline-flex h-10 min-w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border px-3 text-sm transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D8B87A]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#05070B] disabled:cursor-default motion-reduce:transition-none",
   pageActive:
     "border-[#D8B87A] bg-[#D8B87A] text-[#111]",
   pageInteractive:
