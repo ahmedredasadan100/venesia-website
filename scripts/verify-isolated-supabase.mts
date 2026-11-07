@@ -17,6 +17,7 @@ import { verifyIsolatedApplicationCliPulse } from "./verify-isolated-application
 import { verifyApplicationClosureCheckpointsOffline } from "./verify-application-closure-checkpoints.mts";
 import { selectSourceInventory, sourceIncluded } from "./lib/verification-source-inventory.mts";
 import { collectExecutableSourceGraph } from "./lib/typescript-executable-graph.mts";
+import { normalizeVerificationText } from "./lib/verification-text.mjs";
 import { windowsOwnedProcessCapability, spawnWindowsOwnedProcess, requestWindowsClosureCheckpoint,
   startWindowsClosureObservation, qualifyWindowsClosureEvidence } from "./lib/windows-owned-process.mts";
 import type { LocalVerificationInputObservations } from "./lib/isolated-public-verification.mts";
@@ -6611,7 +6612,18 @@ async function verifySharedChildControls(options?: { admissionOnly?: boolean }) 
         assert.equal(projected.states.size, 0); projected.children.clear();
       }
       const ownerText = applicationOwner.getText(file);
-      assert.ok(ownerText.indexOf('context.record("public-gate-pass", { gate: gate.name });\n      if (gateApp && !nativeApplications.has(gateApp)) await stopChild') >= 0);
+      const orderedPassAndStop = 'context.record("public-gate-pass", { gate: gate.name });\n      if (gateApp && !nativeApplications.has(gateApp)) await stopChild';
+      const preservesGateStopOrder = (source: string) => normalizeVerificationText(source).includes(orderedPassAndStop);
+      assert.ok(preservesGateStopOrder(ownerText));
+      const logicalOwnerText = normalizeVerificationText(ownerText);
+      for (const lineEnding of ["\n", "\r\n"]) {
+        const variant = logicalOwnerText.replaceAll("\n", lineEnding);
+        const original = orderedPassAndStop.replaceAll("\n", lineEnding);
+        const mutant = variant.replace(original, original.replace(" && !nativeApplications.has(gateApp)", ""));
+        assert.ok(preservesGateStopOrder(variant));
+        assert.notEqual(mutant, variant, "The mutation must remove the native application exclusion from the ordered stop");
+        assert.equal(preservesGateStopOrder(mutant), false);
+      }
     });
     if (process.platform === "win32") {
       const makeApplication = async (name: string, mode: string, overrides: Partial<Parameters<typeof buildApplication>[0]> = {}) => {

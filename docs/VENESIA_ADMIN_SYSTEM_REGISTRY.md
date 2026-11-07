@@ -5423,3 +5423,20 @@ Admission المتأثر على Windows بـ70 تحققًا.
 `SidebarFeedPanel` وربطه الصريح بـSearch قبل إثبات السلوك. بقي مالك القراءة الخادمي في منفذ SSR المضبوط.
 تغطي ضوابط الرفض مصدرًا خارجيًا وJunction وحدّ Client/Server وغياب التهيئة والملف والتصدير والربط.
 إثبات Chromium يخص التنقل المحلي والـprojection في الـFixture. لم يتغير Product أو عقد العرض أو التخزين.
+
+### 27.73 Windows Release Lock Checkout and Local Risk Text — 7 November 2026
+
+تثبّت [قواعد Git](../.gitattributes) تمثيل LF لمساري Compose وTransport المثبّتين ببصمات Release Lock.
+تبقى بصمات Git وقراءة البايتات الخام عند مالك Release Lock كما هي. قبل التصحيح كان إعداد
+`core.autocrlf=true` يعيد كتابة المسارين بصيغة CRLF عند Checkout جديد.
+
+يفحص [Local Risk](../scripts/verify-isolated-supabase.mts) ترتيب تسجيل نجاح البوابة ثم الإيقاف المشروط
+بعد تطبيع مدخل هذا الفحص النصي وحده عبر المالك المشترك. يشمل الفحص تمثيلي LF وCRLF وطفرة تحذف شرط
+استثناء التطبيق المملوك. يبقى إثبات هذه الحالة داخل Local Risk. قائمة Infrastructure الحالية لا تربط
+المصدر الكامل لهذا الحارس، لأنه يحتوي البصمات التي يقارنها Admission.
+
+نجح [Checkout جديد تحت autocrlf](../.tmp-qa/windows-local-risk-durable-c6242155/fresh-checkout.json)
+مع تطابق Disk وGit وIndex وLock للمسارين. بقي الملف الضابط خارج القاعدتين CRLF.
+نجحت [حالات النص والطفرة](../.tmp-qa/windows-local-risk-durable-c6242155/lf-crlf-proof.json)
+على الصيغتين. اكتمل [Local Risk على Windows](../.tmp-qa/windows-local-risk-durable-c6242155/local-risk-result.json)
+بـ740 تحققًا دون تغيّر بصمات الملفين أثناء التشغيل. لا تعني النتيجة تشغيل بوابة الإصدار.
