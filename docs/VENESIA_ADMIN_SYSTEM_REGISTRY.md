@@ -5391,3 +5391,23 @@ Admin Entity List يحتفظ بفحوص empty/invalid والفروع غير ال
 أثبتت [مصفوفة الطفرات](../.tmp-qa/integration-p0/mutation-matrix.json) تغيّر الطفرات الثماني ورفضها على LF وCRLF وفق شروط العقد القائمة.
 نجح General Form كاملًا بـ246 تحققًا في كل صيغة، ونجح عقد التبنّي مع 34 متبنّيًا.
 [إيصال P0 المحلي](../.tmp-qa/integration-p0/p0-verification.json) يربط الأدلة ببصماتها. بوابة الإصدار منفصلة.
+
+### 27.71 Media Review Prevention and Paired Admission — 7 November 2026
+
+يتحقق [عقد التبنّي القائم](../scripts/fixtures/verification-text-contract.mjs) من بقاء General Form في قائمة المتبنّين
+ومن مرور قراءة Media Review نفسها عبر المالك المشترك. يشترط [General Form](../scripts/verify-admin-form-system.mts)
+تغيّر مدخل كل طفرة وصحة TSX قبل تصنيفها كرفض للعقد. نجح 246 تحققًا لكل صيغة LF وCRLF، ورُفض حذف التسجيل
+والاستدعاء الشكلي والطفرة بلا أثر والطفرة المكسورة وفشل التحميل عند حدودها المقصودة.
+
+أعاد التحقيق إنتاج زوج Admission السابق على `69a3b27f` و`171b6b85` بنفس Windows Node 24.14.0 وبنفس الاعتمادات.
+بدأ الانحراف عند `93fcd217` مع Form Adoption Manifest ومدخلات Infrastructure، ثم تغيرت مدخلات Infrastructure مع
+`127e1358` وP0. تغيّر P1-A يقتصر في الـfootprint على مُنتج عقد النص ومدخل General Form المرتبط به.
+أُعيد تأهيل الزوجين عند [المالك الحالي](../scripts/lib/isolated-public-verification.mts) بعد تشغيل الحارسين المباشرين
+بالتنفيذ المملوك على Windows وUbuntu 24.04.4 / GNU Node 22.23.4 وتثبيت جديد مطابق للـlock. تطابقت البصمات قبل
+وبعد التشغيل، وأغلق التشغيل عملياته المملوكة. تظل البصمة المجهولة والسياق المختلط وتغيّر Guard أو بايتات Dependency مرفوضة.
+نجح ملف التحكم `--current-infrastructure-only` على نسخة GNU ذات بايتات Git بـ262 تحققًا، ونجح مسار اختيار
+Admission المتأثر على Windows بـ70 تحققًا.
+
+يحفظ [تحقيق البصمات](../.tmp-qa/integration-p1/admission-context/effects-matched-owner.json) الفصل بين تغيرات المصدر
+وبين سياق التنفيذ. يظل Release Lock في Windows محجوبًا في Local Risk بسبب CRLF في Compose وTransport رغم مطابقة
+بايتات Git للـlock. لم يتغير عقد البايتات أو Product. بوابة الإصدار منفصلة.

@@ -33,7 +33,7 @@ import {
 } from "../src/lib/admin/interaction-system/adoption-manifest.ts";
 import { ADMIN_INTERACTION_SYSTEM_CLOSURE } from "../src/lib/admin/interaction-system/governance-closure.ts";
 import { PAGE_MODULE_KINDS } from "../src/lib/page-blocks/types.ts";
-import { collectExecutableSourceGraph } from "./lib/typescript-executable-graph.mts";
+import { collectExecutableSourceGraph, parseTypeScriptSource } from "./lib/typescript-executable-graph.mts";
 import { normalizeVerificationText } from "./lib/verification-text.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -2260,7 +2260,7 @@ const mediaContentFormSource = normalizeVerificationText(
   read("src/components/admin/content/editors/media/MediaContentForm.tsx"),
 );
 function hasMediaReviewPanelContract(source: string) {
-  const tree = ts.createSourceFile("MediaContentForm.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const tree = parseTypeScriptSource("MediaContentForm.tsx", source);
   const component = tree.statements.find((node): node is ts.FunctionDeclaration =>
     ts.isFunctionDeclaration(node) && node.name?.text === "MediaContentForm");
   const parameter = component?.parameters[0];
@@ -2349,7 +2349,10 @@ check(
     mediaContentFormSource.replace('<ContentReviewPanel\n            presentation="panel"', '<ContentReviewPanel'),
     mediaContentFormSource.replace('from "../../../content-workflow/ContentReviewPanel"', 'from "../../../content-workflow/ParallelReviewPanel"'),
     `${mediaContentFormSource}\nconst duplicateReview = <ContentReviewPanel presentation="panel" />;`,
-  ].every(mutated => mutated !== mediaContentFormSource && !hasMediaReviewPanelContract(mutated)),
+  ].every(mutated => {
+    assert.notEqual(mutated, mediaContentFormSource, "Media Review panel mutation must change its input");
+    return !hasMediaReviewPanelContract(mutated);
+  }),
 );
 check(
   "bounded Review presentation negatives reject changed defaults, unsupported variants, wrong dashboard markers, parallel owners and missing Article opt-ins",

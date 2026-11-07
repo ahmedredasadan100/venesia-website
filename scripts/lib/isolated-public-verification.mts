@@ -2146,7 +2146,7 @@ export function localVerificationSourceGuardEffects(entry: string, sources: Read
       const producers = new Map([
         ["scripts/verify-verification-infrastructure.mts", "46f62c6228eb2306df1af056704a4c3c41dcd98b4a92ef54bf82531bbfb2a9a3"],
         ["scripts/lib/verification-module-loader.mjs", "23b537191a2f7eafc6b15ac9631faa1f701bfa0b7858c8870eff19254532d9e4"],
-        ["scripts/fixtures/verification-text-contract.mjs", "392c0e259233b4c8e67b03375c4e5f5eb66c9754a9843cfcaa64deb8778366e7"],
+        ["scripts/fixtures/verification-text-contract.mjs", "0aaac12bccc4e0d8e2730d50f97be6725b8c532cf41f745f5f04b58bc7de1092"],
         ["scripts/fixtures/admin-core-query-presentation-plan.mjs", "0edabba8604f429fe2ce8ddf8738fc545c395ee559f851c086305e7153552001"],
       ]);
       const read = (file: string) => {
@@ -2333,8 +2333,8 @@ export function qualifyLocalVerificationTargets(scripts: Readonly<Record<string,
   // Exact Windows24 and GNU Linux22.23.4/fresh-install contexts share this order.
   // The historical Alpine/Windows-mounted dependency context is not inherited.
   const sourceGuards = [
-    { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", sha256: ["a5b6306bf504b2669a090dc0051899323cd94c2afdd186d7bcafda57edb6ea94", "e4abd9183e9b7109b40cd5f686e842f4b1a9510e4528b47729bcba6278c8cc8a"], marker: "Executable governance PASS" },
-    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["cf94c6af79418b32c7953a4e5f4e88a6463844d26b3f185ec270e627a3d15c46", "1dc7b9131ac32554129437c7709e60dbc1cb793b49e6eaf73782c71fd808eeec"], marker: "PASS verification infrastructure:" },
+    { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", sha256: ["65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe", "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc"], marker: "Executable governance PASS" },
+    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["18ee47321a2c87251a366481467266b116df4e0bb8a111c8854585c0c312f625", "c89eb095bf2aa1e866a2d0b24a2a682349f747c8d8e590afe4a11426fbabed92"], marker: "PASS verification infrastructure:" },
   ];
   const knownContexts = sourceGuards.map(guard => guard.sha256.indexOf(sourceGuardSha256[guard.entry])).filter(index => index >= 0);
   const mixedContexts = new Set(knownContexts).size > 1;

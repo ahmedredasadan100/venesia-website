@@ -12,6 +12,8 @@ export async function verifyVerificationTextContract(root) {
   const controls = [];
   const adopters = JSON.parse(read('scripts/fixtures/verification-text-adopters.json'));
   assert.equal(new Set(adopters).size, adopters.length);
+  const mediaReviewGuard = 'scripts/verify-admin-form-system.mts';
+  assert.ok(adopters.includes(mediaReviewGuard), 'Media Review must remain registered in the verification text adopter inventory');
   for (const file of adopters) {
     const source = read(file);
     assert.match(source, /import \{ normalizeVerificationText \} from "\.\/lib\/verification-text\.mjs"/u);
@@ -22,6 +24,29 @@ export async function verifyVerificationTextContract(root) {
       ts.forEachChild(node, walk);
     }
     walk(ast); assert.ok(uses > 0, file + ' must actually adopt the owner');
+    if (file === mediaReviewGuard) {
+      const declarations = ast.statements.filter(ts.isVariableStatement)
+        .flatMap(statement => [...statement.declarationList.declarations]);
+      const inputs = declarations.filter(node => ts.isIdentifier(node.name) && node.name.text === 'mediaContentFormSource');
+      assert.equal(inputs.length, 1, 'Media Review must have a unique source input');
+      const normalize = inputs[0].initializer;
+      const readInput = normalize && ts.isCallExpression(normalize) && normalize.arguments.length === 1 ? normalize.arguments[0] : undefined;
+      const fileArgument = readInput && ts.isCallExpression(readInput) && readInput.arguments.length === 1 ? readInput.arguments[0] : undefined;
+      const canonicalImport = ast.statements.some(node => {
+        if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)
+          || node.moduleSpecifier.text !== './lib/verification-text.mjs' || node.importClause?.isTypeOnly) return false;
+        const bindings = node.importClause?.namedBindings;
+        return bindings && ts.isNamedImports(bindings) && bindings.elements.some(element =>
+          !element.isTypeOnly && element.name.text === 'normalizeVerificationText'
+          && (element.propertyName ?? element.name).text === 'normalizeVerificationText');
+      });
+      assert.ok(canonicalImport && normalize && ts.isCallExpression(normalize)
+        && ts.isIdentifier(normalize.expression) && normalize.expression.text === 'normalizeVerificationText'
+        && readInput && ts.isCallExpression(readInput) && ts.isIdentifier(readInput.expression) && readInput.expression.text === 'read'
+        && fileArgument && ts.isStringLiteral(fileArgument)
+        && fileArgument.text === 'src/components/admin/content/editors/media/MediaContentForm.tsx',
+      'Media Review must normalize the actual source input with the canonical verification text owner');
+    }
     // Complete logical source stays exact, including comments, ordering and whitespace.
     const expected = lf(source);
     for (const input of [expected, crlf(expected)]) {

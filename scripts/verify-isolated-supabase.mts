@@ -8866,7 +8866,7 @@ async function verifyQualifiedSelectionControls() {
     const value = analysis(); value.changes = [{ ...value.changes[0]!, candidateChecks: ["qa:qualified-control", "verify:admin-query-save-failure-contracts"] }];
     assert.equal(qualify({ ...scripts, "qa:qualified-control": step + " && " + step }, value, fixtureHash).targets.length, 1);
   });
-  const sourceGuardHashes = { "scripts/verify-executable-governance.mts": "a5b6306bf504b2669a090dc0051899323cd94c2afdd186d7bcafda57edb6ea94" };
+  const sourceGuardHashes = { "scripts/verify-executable-governance.mts": "65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe" };
   const qualityAnalysis = () => {
     const value = analysis(); value.changes = [{ ...value.changes[0]!, file: "scripts/fixtures/phase06-vector.mts", owners: ["existing-fixture"],
       capabilities: [], consumers: [], contracts: [], candidateChecks: ["verify:executable-governance", "verify:verification-infrastructure"] }];
@@ -8874,7 +8874,7 @@ async function verifyQualifiedSelectionControls() {
   };
   const verifyActualSourceGuardQualification = (ownerApi: Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationTargets">) => {
   const nativePortEffects = { ...sourceGuardHashes,
-    "scripts/verify-verification-infrastructure.mts": "cf94c6af79418b32c7953a4e5f4e88a6463844d26b3f185ec270e627a3d15c46" };
+    "scripts/verify-verification-infrastructure.mts": "18ee47321a2c87251a366481467266b116df4e0bb8a111c8854585c0c312f625" };
   const nativePortAnalysis = (file: string, semanticChange = true): Analysis => {
     const value = qualityAnalysis(); value.changes = [{ ...value.changes[0]!, file, semanticChange }]; return value;
   };
@@ -8940,7 +8940,7 @@ async function verifyQualifiedSelectionControls() {
     assert.ok(redirected.blocking.includes("missing_exact_registered_source_guard:scripts/verify-executable-governance.mts"));
   });
   check("both reviewed direct quality leaves qualify once while invented hashes and markers leave Infrastructure blocked", () => {
-    const actual = { ...sourceGuardHashes, "scripts/verify-verification-infrastructure.mts": "cf94c6af79418b32c7953a4e5f4e88a6463844d26b3f185ec270e627a3d15c46" };
+    const actual = { ...sourceGuardHashes, "scripts/verify-verification-infrastructure.mts": "18ee47321a2c87251a366481467266b116df4e0bb8a111c8854585c0c312f625" };
     const selected = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, actual);
     assert.equal(selected.targets.length, 2); assert.deepEqual(selected.blocking, []);
     assert.equal(new Set(selected.targets.map(target => target.step)).size, 2);
@@ -8960,8 +8960,8 @@ async function verifyQualifiedSelectionControls() {
     }
   });
   const linuxSourceGuardHashes = {
-    "scripts/verify-executable-governance.mts": "e4abd9183e9b7109b40cd5f686e842f4b1a9510e4528b47729bcba6278c8cc8a",
-    "scripts/verify-verification-infrastructure.mts": "1dc7b9131ac32554129437c7709e60dbc1cb793b49e6eaf73782c71fd808eeec",
+    "scripts/verify-executable-governance.mts": "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc",
+    "scripts/verify-verification-infrastructure.mts": "c89eb095bf2aa1e866a2d0b24a2a682349f747c8d8e590afe4a11426fbabed92",
   };
   const retiredAlpineSourceGuardHashes = {
     "scripts/verify-executable-governance.mts": "f5f8d2bdd3b5bc3fc9970c8635e481ce2d3577783adec7d474fd46e73e899dee",
