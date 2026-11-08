@@ -150,78 +150,93 @@ export function TrackingStageFormModal({
         onClose={onClose}
         onSuccess={onClose}
       >
-        {({ pending, requestClose }) => (
-          <>
-            <input type="hidden" name="project_id" value={projectId} />
-            {stage ? <input type="hidden" name="stage_id" value={stage.id} /> : null}
-            <AdminFormField label="اسم المرحلة" required>
-              <input
-                name="name"
-                defaultValue={stage?.name ?? ""}
-                required
+        {({ pending, requestClose }) => {
+          const startDateField = (
+            <AdminFormField label="تاريخ البداية">
+              <AdminDatePicker
+                name="start_date"
+                type="date"
+                defaultValue={stage?.start_date ?? ""}
                 disabled={pending}
                 className={field}
               />
-              <AdminFormError name="name" />
             </AdminFormField>
-            <AdminFormField label="الوصف">
-              <textarea
-                name="description"
-                defaultValue={stage?.description ?? ""}
-                rows={3}
-                disabled={pending}
-                className={`${field} resize-y`}
-              />
-              <AdminFormError name="description" />
-            </AdminFormField>
-            <AdminFormGrid>
-              <AdminFormField label="تاريخ البداية">
-                <AdminDatePicker
-                  name="start_date"
-                  type="date"
-                  defaultValue={stage?.start_date ?? ""}
+          );
+          const plannedDurationField = (
+            <AdminFormField label="المدة المخططة">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  name="planned_duration_value"
+                  type="number"
+                  min={1}
+                  defaultValue={stage?.planned_duration_value ?? ""}
                   disabled={pending}
                   className={field}
                 />
+                <AdminFormListboxSelect
+                  name="planned_duration_unit"
+                  focusTargetId="planned_duration_unit"
+                  options={[
+                    { value: "day", label: "يوم" },
+                    { value: "week", label: "أسبوع" },
+                    { value: "month", label: "شهر" },
+                  ]}
+                  defaultValue={stage?.planned_duration_unit ?? ""}
+                  placeholder="الوحدة"
+                  disabled={pending}
+                />
+              </div>
+              <AdminFormError name="planned_duration_value" />
+            </AdminFormField>
+          );
+          return (
+            <>
+              <input type="hidden" name="project_id" value={projectId} />
+              {stage ? <input type="hidden" name="stage_id" value={stage.id} /> : null}
+              <AdminFormField label="اسم المرحلة" required>
+                <input
+                  name="name"
+                  defaultValue={stage?.name ?? ""}
+                  required
+                  disabled={pending}
+                  className={field}
+                />
+                <AdminFormError name="name" />
               </AdminFormField>
-              <AdminFormField label="المدة المخططة">
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    name="planned_duration_value"
-                    type="number"
-                    min={1}
-                    defaultValue={stage?.planned_duration_value ?? ""}
-                    disabled={pending}
-                    className={field}
-                  />
-                  <AdminFormListboxSelect
-                    name="planned_duration_unit"
-                    focusTargetId="planned_duration_unit"
-                    options={[
-                      { value: "day", label: "يوم" },
-                      { value: "week", label: "أسبوع" },
-                      { value: "month", label: "شهر" },
-                    ]}
-                    defaultValue={stage?.planned_duration_unit ?? ""}
-                    placeholder="الوحدة"
-                    disabled={pending}
-                  />
-                </div>
-                <AdminFormError name="planned_duration_value" />
+              <AdminFormField label="الوصف">
+                <textarea
+                  name="description"
+                  defaultValue={stage?.description ?? ""}
+                  rows={3}
+                  disabled={pending}
+                  className={`${field} resize-y`}
+                />
+                <AdminFormError name="description" />
               </AdminFormField>
-            </AdminFormGrid>
-            <div className={`${ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME} flex items-center`}>
-              <AdminFormSwitch
-                name="is_visible"
-                label="مرئية في صفحة المتابعة"
-                surface={false}
-                defaultChecked={stage?.is_visible ?? true}
-                disabled={pending}
-              />
-            </div>
-            <ModalActions pending={pending} requestClose={requestClose} />
-          </>
-        )}
+              {stage ? (
+                <AdminFormGrid>
+                  {startDateField}
+                  {plannedDurationField}
+                </AdminFormGrid>
+              ) : (
+                <AdminFormGrid columns={12}>
+                  <AdminFormGridItem span={4}>{startDateField}</AdminFormGridItem>
+                  <AdminFormGridItem span={8}>{plannedDurationField}</AdminFormGridItem>
+                </AdminFormGrid>
+              )}
+              <div className={`${ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME} flex items-center`}>
+                <AdminFormSwitch
+                  name="is_visible"
+                  label="مرئية في صفحة المتابعة"
+                  surface={false}
+                  defaultChecked={stage?.is_visible ?? true}
+                  disabled={pending}
+                />
+              </div>
+              <ModalActions pending={pending} requestClose={requestClose} />
+            </>
+          );
+        }}
       </AdminFormRuntime>
     </VenesiaModal>
   );

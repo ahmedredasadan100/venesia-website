@@ -642,10 +642,11 @@ export const ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST = [
       "update-edit",
     ],
     presentationContract: {
-      scope: "tracking_update_mixed_field_row_composition",
+      scope: "tracking_form_date_and_update_row_composition",
       reference: { sourceFile: "src/components/admin/ui/AdminFormRuntime.tsx", exportName: "AdminFormGrid", mode: "aligned-fields" },
       requirements: [
         { target: "trackingUpdateTitleDatePublicationRow", requirement: "required", owner: { sourceFile: "src/components/admin/ui/AdminFormRuntime.tsx", exportName: "AdminFormGrid" }, conditions: { surfaces: ["update-create", "update-edit"], notes: "Stage/item Boolean surfaces and the other specialized Tracking layouts retain their existing composition; no generic layout is imposed." }, rationale: "The original title/date/publication 6/3/3 topology adopts aligned-fields and the existing embedded stacked Switch. The shared GridItem composition exposes embedded label/control slots while default and nonembedded Switch behavior stay intact. Hidden draft followed by published checkbox values, pending, error focus, gallery/video, save and modal lifecycle remain at their current owners; source proof is not live parity or approval." },
+        { target: "trackingCreateDateFieldWidth", requirement: "required", owner: { sourceFile: "src/components/admin/ui/AdminFormRuntime.tsx", exportName: "AdminFormGrid" }, conditions: { surfaces: ["stage-create", "item-create"] }, rationale: "Stage Create adopts the existing Item Create four-of-twelve desktop date slot and shared stacking breakpoint. Native AdminDatePicker, labels, values, validation and pending behavior are preserved." },
       ],
       evidence: [".tmp-qa/admin-development-batch-01/admin-wide-21-20261025/field-rows/"],
     },

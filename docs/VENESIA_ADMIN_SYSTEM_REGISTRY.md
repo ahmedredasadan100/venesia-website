@@ -5493,3 +5493,16 @@ Admission المتأثر على Windows بـ70 تحققًا.
 يشمل ذلك ملفات Markdown التي يمسحها Tailwind وبصمة CSS الناتج، لأن تغيير وثيقة يمكن أن يغيّر العرض المختبَر.
 يُرفض الدليل القديم غير المربوط، وأي اختلاف في المصدر أو المدخلات أو البيئة أو اكتمال السيناريو أو الخروج والتنظيف.
 تبقى هذه النتيجة دليلًا محليًا لـSearch Apply/Clear وفق [عقد §3.4](QA_RELEASE_CLOSURE.md#34-evidence-validity-after-a-head-change).
+
+### 27.77 Tracking Create Date Field Layout
+
+تستخدم المرحلتان والبنود [AdminDatePicker](../src/components/admin/ui/AdminDatePicker.tsx) بالفعل. أثبت Chromium أن اختلاف عرض
+حقل البداية ينتج من اعتماد Create للمرحلة عمودين من `md`، بينما يستخدم Create للبند أربع وحدات من شبكة 12 عند `xl`.
+يتبنى [Create للمرحلة](../src/components/admin/projects/tracking/TrackingForms.tsx) خانة التاريخ القائمة في Create للبند عبر
+`AdminFormGrid`. تأخذ مجموعة المدة المخططة الوحدات الثماني الباقية. يبقى ترتيب الحقول والتكديس الأصلي للبند مرجعًا.
+
+يظل `DD/MM/YYYY` معيار العرض للتاريخ المجرد. يحتفظ الإدخال بأيقونة وتقويم المتصفح وإرسال `YYYY-MM-DD` أو الفراغ،
+وبعقود الحفظ والمدة والإكمال والصلاحيات القائمة. يظل Edit للمرحلة على شبكته الحالية.
+يغطي [اختبار Chromium الموجّه](../.tmp-qa/tracking-date-adoption/after.stdout.log) عرض Create على Desktop وMobile RTL
+وتسليم FormData المعزول، مع فحوص Update القائمة. مراجعة المالك على مساري `/admin/projects/[id]/tracking`
+و`/admin/projects/[id]/tracking/stages/[stageId]` تبقى معلّقة.

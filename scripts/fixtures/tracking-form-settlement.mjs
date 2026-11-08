@@ -1,4 +1,63 @@
 import assert from "node:assert/strict";
+import path from "node:path";
+
+export async function verifyTrackingDateCreate(page, { kind, width, out }) {
+  const item = kind === "tracking-date-item";
+  const dialog = page.getByRole("dialog");
+  const form = dialog.locator("form");
+  await form.waitFor();
+  assert.equal(await form.getAttribute("id"), item ? "tracking-item-create" : "tracking-stage-create");
+  const dates = [];
+  for (const name of item ? ["start_date", "completion_date"] : ["start_date"]) {
+    const input = form.locator('input[name="' + name + '"]');
+    assert.equal(await input.getAttribute("data-admin-date-picker"), "");
+    assert.equal(await input.inputValue(), "");
+    const measured = await input.evaluate(element => {
+      const box = element.getBoundingClientRect(), style = getComputedStyle(element);
+      const label = element.closest("label").querySelector("[data-admin-form-label-text]").getBoundingClientRect();
+      const grid = getComputedStyle(element.closest("[data-admin-form-grid]")), gap = grid.columnGap;
+      return { x: box.x, y: box.y, gridDirection: grid.direction, nativePicker: typeof element.showPicker === "function",
+        presentation: { width: Math.round(box.width), height: Math.round(box.height), labelGap: Math.round(box.top - label.bottom),
+          type: element.type, direction: style.direction, padding: [style.paddingInlineStart, style.paddingInlineEnd],
+          borderRadius: style.borderRadius, appearance: style.appearance, colorScheme: style.colorScheme, gap } };
+    });
+    assert.equal(measured.nativePicker, true);
+    assert.equal(measured.presentation.type, "date");
+    assert.equal(measured.gridDirection, "rtl");
+    assert.equal(measured.presentation.height, 44);
+    const seed = "2026-09-05";
+    await input.fill(seed);
+    await input.focus();
+    await input.press("ArrowUp");
+    const edited = await input.inputValue();
+    assert.notEqual(edited, seed);
+    assert.match(edited, /^\d{4}-\d{2}-\d{2}$/u);
+    await input.press("ArrowDown");
+    assert.equal(await input.inputValue(), seed);
+    await input.fill("");
+    assert.deepEqual(await input.evaluate(node => ({ value: node.value, valid: node.validity.valid })), { value: "", valid: true });
+    if (name === "start_date") await input.fill(seed);
+    dates.push({ name, edited, ...measured });
+  }
+  await form.locator('input[name="name"]').fill("Tracking date proof");
+  await dialog.screenshot({ path: path.join(out, kind + "-" + width + ".png") });
+  await form.locator('button[type="submit"]').click();
+  await page.waitForFunction(() => window.calls === 1);
+  assert.equal(await form.locator('input[name="start_date"]').isDisabled(), true);
+  if (item) assert.equal(await form.locator('input[name="completion_date"]').isDisabled(), true);
+  const submitted = await page.evaluate(() => Object.fromEntries(window.payloads[0]));
+  assert.equal(submitted.start_date, "2026-09-05");
+  assert.equal(submitted.project_id, "1");
+  assert.equal(submitted.name, "Tracking date proof");
+  if (item) {
+    assert.equal(submitted.stage_id, "2");
+    assert.equal(submitted.status, "not_started");
+    assert.equal(submitted.completion_date, "");
+  }
+  await page.evaluate(() => window.finish());
+  await page.waitForFunction(() => window.proofClosed === 1);
+  return { dates, submitted, calls: await page.evaluate(() => window.calls) };
+}
 
 // The Action and list transport are isolated; the Form, cache helper, modal,
 // QueryClient and active query observer are the production owners.
