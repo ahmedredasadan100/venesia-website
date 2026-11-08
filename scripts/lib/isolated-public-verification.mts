@@ -8,11 +8,12 @@ import { constants as fsConstants, existsSync, lstatSync, mkdirSync, mkdtempSync
 import * as asyncFs from "node:fs/promises";
 import * as nodeModule from "node:module";
 import net from "node:net";
+import { release as osRelease, version as osVersion } from "node:os";
 import { Worker } from "node:worker_threads";
 import ts from "typescript";
 import { createClient } from "@supabase/supabase-js";
 import sharp from "sharp";
-import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadEntitySeoPersistenceOwner } from "../backfill-entity-seo-scores.mts";
 import { selectSourceInventory, sourceIncluded } from "./verification-source-inventory.mts";
@@ -2994,6 +2995,208 @@ export function validateSearchApplyClearExecution(input: {
   assert.ok(!manifest.sources.some(row => row.file === "src/lib/content/public-content-read/owner.ts"));
   return { family: "search-apply-clear", status: "PASS", cases: result.cases, browser: result.browser,
     sourceFiles: manifest.sources.length, bundleManifest: bundle };
+}
+
+/** Search binds the same Git inventory and owned execution inputs as local verification. */
+export function captureSearchApplyClearContext(environment: NodeJS.ProcessEnv) {
+  const root = realpathSync(ROOT);
+  assert.equal(realpathSync(process.cwd()), root);
+  assert.deepEqual(process.execArgv, ["--experimental-strip-types"], "Search evidence requires the registered Node flags.");
+  assert.ok(!process.env.NODE_OPTIONS, "Search evidence cannot be qualified with parent NODE_OPTIONS.");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "safe.directory=" + root.replaceAll("\\", "/"), "-c", "core.fsmonitor=false",
+    "--no-optional-locks", ...args], { cwd: root, env: environment, timeout: 30_000, maxBuffer: 32_000_000, windowsHide: true });
+  const head = git("rev-parse", "--verify", "HEAD^{commit}").toString().trim();
+  const tree = git("rev-parse", "--verify", head + "^{tree}").toString().trim();
+  assert.match(head, /^[a-f0-9]{40}$/u); assert.match(tree, /^[a-f0-9]{40}$/u);
+  const paths = (bytes: Buffer) => bytes.toString("utf8").split("\0").filter(Boolean);
+  const tracked = paths(git("ls-files", "--cached", "-z"));
+  const additional = paths(git("ls-files", "--others", "--exclude-standard", "-z")).filter(sourceIncluded);
+  const files = selectSourceInventory(tracked, additional);
+  const manifest = files.map(file => {
+    const path = safeSourcePath(file);
+    if (!existsSync(path)) return { file, sha256: null };
+    assert.ok(lstatSync(path).isFile() && realpathSync(path) === path, "Search evidence source escaped its checkout.");
+    return { file, sha256: digest(readFileSync(path)) };
+  });
+  const diff = ["--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
+  const source = { head, tree, manifest, sourceSha256: digest(JSON.stringify(manifest)),
+    testedDiffSha256: digest(git("diff", ...diff, head, "--")),
+    stagedDiffSha256: digest(git("diff", "--cached", ...diff, head, "--")),
+    changedFiles: [...new Set([...paths(git("diff", "--name-only", "--no-renames", "-z", head, "--")), ...additional])].sort() };
+  const runtime = localVerificationAdmissionRuntimeIdentity(["typescript", "jiti", "playwright", "postcss", "@tailwindcss/postcss", "react", "react-dom"]);
+  const require = nodeModule.createRequire(import.meta.url);
+  // The pinned Playwright registry selects headless-shell for the fixture's default headless launch.
+  const chromium = require("playwright-core/lib/coreBundle").registry.registry.findExecutable("chromium-headless-shell") as
+    { directory: string; executablePath(): string };
+  const browserExecutable = realpathSync(chromium.executablePath());
+  const fingerprintDirectory = (directory: string, limit: number) => {
+    assert.equal(realpathSync(directory), directory);
+    let size = 0;
+    const entries: Array<[string, string]> = [];
+    const walk = (current: string) => {
+      for (const name of readdirSync(current).sort()) {
+        const file = join(current, name), stat = lstatSync(file);
+        assert.ok(!stat.isSymbolicLink(), "Search runtime package contains a link.");
+        if (stat.isDirectory()) { walk(file); continue; }
+        assert.ok(stat.isFile() && (size += stat.size) <= limit && entries.length < 10_000, "Search runtime byte budget exceeded.");
+        entries.push([file.slice(directory.length + 1).replaceAll("\\", "/"), digest(readFileSync(file))]);
+      }
+    };
+    walk(directory);
+    return digest(JSON.stringify(entries));
+  };
+  assert.ok(browserExecutable.startsWith(realpathSync(chromium.directory) + sep));
+  const plan = planSearchApplyClearCoverage({});
+  const context = { root, source, command: plan.command, args: plan.fixtureArgs, deadlineMs: 180_000,
+    runtime: { ...runtime, os: [osRelease(), osVersion()], browserExecutable,
+      browserInstallationSha256: fingerprintDirectory(realpathSync(chromium.directory), 512 * 1024 * 1024),
+      webpackSha256: fingerprintDirectory(join(root, "node_modules/next/dist/compiled/webpack"), 16 * 1024 * 1024),
+      environmentSha256: digest(JSON.stringify(Object.entries(environment).filter(([key]) =>
+        key !== "VENESIA_SEARCH_APPLY_CLEAR_NONCE").sort(([left], [right]) => left.localeCompare(right)))) } };
+  assert.equal(git("rev-parse", "--verify", "HEAD^{commit}").toString().trim(), head, "Search HEAD changed during source capture.");
+  return context;
+}
+
+type SearchApplyClearContext = ReturnType<typeof captureSearchApplyClearContext>;
+type SearchApplyClearChild = Awaited<ReturnType<typeof runOwnedVerificationChild>>;
+type SearchEvidence = {
+  schema: 2; status: "PASS"; tested: SearchApplyClearContext; nonce: string; sources: { file: string; sha256: string }[];
+  exit: SearchApplyClearChild["rawExit"]; cleanup: SearchApplyClearChild["cleanup"]; identity: SearchApplyClearChild["identity"];
+  artifacts: { file: string; sha256: string }[]; releaseEvidence: false;
+};
+
+/** Section 3.4 separates exact source matches from retained documentation-only evidence. */
+export function searchApplyClearEvidenceEquivalence(tested: SearchApplyClearContext, current: SearchApplyClearContext, committedChanges: string[] | null) {
+  const { source: oldSource, ...oldContext } = tested;
+  const { source: newSource, ...newContext } = current;
+  assert.deepEqual(oldContext, newContext, "Search evidence command, inputs or execution environment differ.");
+  if (oldSource.head === newSource.head) {
+    assert.deepEqual(oldSource, newSource, "Search evidence source or tested Diff differs.");
+    return { kind: "retained_exact_context" as const, changedFiles: [] as string[] };
+  }
+  const isDoc = (file: string) => /^docs\/(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+\.md$/iu.test(file);
+  assert.ok(committedChanges?.length && committedChanges.every(isDoc), "Search evidence HEAD changed outside proven documentation-only scope.");
+  assert.ok(oldSource.changedFiles.every(isDoc) && newSource.changedFiles.every(isDoc)
+    && oldSource.stagedDiffSha256 === digest("") && newSource.stagedDiffSha256 === digest(""),
+  "Search evidence has additional executable or staged changes across HEAD.");
+  assert.deepEqual(oldSource.manifest.filter(({ file }) => !isDoc(file)), newSource.manifest.filter(({ file }) => !isDoc(file)),
+    "Search evidence relevant source inputs differ.");
+  const rawBefore = new Map(oldSource.manifest.map(row => [row.file, row.sha256]));
+  const rawAfter = new Map(newSource.manifest.map(row => [row.file, row.sha256]));
+  const changedFiles = [...new Set([...committedChanges, ...[...new Set([...rawBefore.keys(), ...rawAfter.keys()])]
+    .filter(file => rawBefore.get(file) !== rawAfter.get(file))])].sort();
+  return { kind: "retained_documentation_only" as const, changedFiles };
+}
+
+function searchEvidenceArtifact(runDirectory: string, file: string) {
+  const path = ownedPath({ runDirectory }, file);
+  assert.equal(realpathSync(path), path, "Search evidence artifact escaped its run directory.");
+  const stat = lstatSync(path);
+  assert.ok(stat.isFile() && stat.size <= 4_000_000, "Search evidence artifact is missing or out of bounds.");
+  return readFileSync(path);
+}
+
+export function validateSearchApplyClearEvidence(evidence: SearchEvidence, runDirectory: string, current: SearchApplyClearContext,
+  committedChanges: string[] | null = null) {
+  assert.ok(evidence.schema === 2 && evidence.status === "PASS" && evidence.releaseEvidence === false, "Search evidence schema or status is unqualified.");
+  assert.match(evidence.nonce, /^[a-f0-9-]{36}$/u);
+  assert.equal(evidence.tested.source.sourceSha256, digest(JSON.stringify(evidence.tested.source.manifest)), "Search evidence source manifest is invalid.");
+  const equivalence = searchApplyClearEvidenceEquivalence(evidence.tested, current, committedChanges);
+  const manifest = new Map(evidence.tested.source.manifest.map(row => [row.file, row.sha256]));
+  assert.deepEqual(evidence.sources, [current.args[0], "package.json", "package-lock.json", "src/app/globals.css"].map(file => ({
+    file, sha256: manifest.get(file),
+  })), "Search evidence inputs are missing or differ from the tested source.");
+  assert.deepEqual(evidence.exit, { code: 0, signal: null }, "Search evidence raw exit is not clean.");
+  assert.equal(evidence.cleanup.status, "PASS");
+  assert.equal(evidence.cleanup.platform, current.runtime.platform);
+  assert.equal(evidence.cleanup.processTreeVerified, true);
+  assert.equal(evidence.cleanup.forcedTermination, false);
+  assert.equal(evidence.cleanup.liveProcesses, 0);
+  assert.equal(evidence.cleanup.residualProcessesAfterExit, 0);
+  assert.ok(Number.isSafeInteger(evidence.identity.pid) && evidence.identity.pid! > 0);
+  const expected = ["public-search-apply-clear.stdout.log", "public-search-apply-clear.stderr.log",
+    ...(current.runtime.platform === "win32" ? ["public-search-apply-clear.native-identity.json", "public-search-apply-clear.native-result.json"] : [])];
+  assert.deepEqual(evidence.artifacts.map(row => row.file), expected, "Search evidence artifacts are missing, duplicated or out of order.");
+  const artifacts = evidence.artifacts.map(({ file, sha256 }) => {
+    const bytes = searchEvidenceArtifact(runDirectory, file);
+    assert.equal(digest(bytes), sha256, "Search evidence raw artifact changed: " + file);
+    return bytes.toString("utf8");
+  });
+  if (current.runtime.platform === "win32") {
+    const identity = JSON.parse(artifacts[2]) as WindowsJobIdentity, native = JSON.parse(artifacts[3]) as WindowsJobReceipt;
+    assert.equal(identity.rootPid, evidence.identity.pid);
+    assert.equal(identity.ownerJobAssignedBeforeResume, true);
+    assert.equal(identity.jobHandleNonInheritable, true);
+    assert.equal(identity.effectiveLimitFlags, 0x2000);
+    assert.equal(native.jobToken, identity.jobToken); assert.equal(native.rootPid, identity.rootPid);
+    assert.equal(native.status, "PASS"); assert.equal(native.reason, "completed"); assert.equal(native.rootExitCode, 0);
+    assert.equal(native.nativeFailure, null); assert.equal(native.cleanup.forcedTermination, false);
+    assert.equal(native.cleanup.rootHandleExited, true); assert.equal(native.cleanup.jobHandleClosed, true);
+    assert.equal(native.cleanup.processTreeVerified, true); assert.equal(native.cleanup.activeProcessesAfterCleanup, 0);
+  } else assert.equal(current.runtime.platform, "linux", "Search cleanup context is unqualified.");
+  const result = validateSearchApplyClearExecution({ args: current.args, code: evidence.exit.code!, stdout: artifacts[0], nonce: evidence.nonce, sources: evidence.sources });
+  const terminal = localVerificationFamilyReceipt(artifacts[0], "search-apply-clear");
+  assert.equal(terminal.browserExecutable, current.runtime.browserExecutable, "Search evidence ran a different Chromium executable.");
+  const styles = terminal.styles as { sha256: string; dependencies: { file: string; sha256: string }[] };
+  assert.ok(styles && /^[a-f0-9]{64}$/u.test(styles.sha256) && Array.isArray(styles.dependencies) && styles.dependencies.length,
+    "Search evidence is missing the actual CSS inputs and output.");
+  assert.deepEqual(styles.dependencies.map(row => row.file), [...new Set(styles.dependencies.map(row => row.file))].sort(),
+    "Search CSS dependencies are duplicated or out of order.");
+  for (const { file, sha256 } of styles.dependencies) {
+    assert.ok(!equivalence.changedFiles.includes(file), "Search documentation changed a scanned CSS input: " + file);
+    assert.ok(file.split("/").every(part => part && part !== "." && part !== "..") && !/[\\:\0]/u.test(file));
+    const path = join(current.root, file);
+    assert.equal(realpathSync(path), path, "Search CSS input escaped its checkout.");
+    assert.equal(digest(readFileSync(path)), sha256, "Search CSS input changed: " + file);
+  }
+  return { ...result, ...equivalence, styles };
+}
+
+export function recordSearchApplyClearEvidence(runDirectory: string, tested: SearchApplyClearContext, nonce: string, sources: SearchEvidence["sources"], child: SearchApplyClearChild) {
+  assert.equal(child.code, 0);
+  const files = ["public-search-apply-clear.stdout.log", "public-search-apply-clear.stderr.log",
+    ...(tested.runtime.platform === "win32" ? ["public-search-apply-clear.native-identity.json", "public-search-apply-clear.native-result.json"] : [])];
+  const evidence: SearchEvidence = { schema: 2, status: "PASS", tested, nonce, sources, exit: child.rawExit, cleanup: child.cleanup, identity: child.identity,
+    artifacts: files.map(file => ({ file, sha256: digest(searchEvidenceArtifact(runDirectory, file)) })), releaseEvidence: false };
+  assert.equal(evidence.artifacts[0].sha256, digest(child.stdout));
+  assert.equal(evidence.artifacts[1].sha256, digest(child.stderr));
+  return evidence;
+}
+
+export async function reuseSearchApplyClearEvidence(reference: string, environment: NodeJS.ProcessEnv) {
+  const match = /^(search-apply-clear-[a-zA-Z0-9]+):([a-f0-9]{64})$/u.exec(reference);
+  assert.ok(match, "Search evidence requires an owned run and its exact receipt SHA-256.");
+  const current = captureSearchApplyClearContext(environment);
+  const runDirectory = join(current.root, ".tmp-qa", match[1]);
+  const bytes = searchEvidenceArtifact(runDirectory, "evidence.json");
+  assert.equal(digest(bytes), match[2], "Search evidence receipt fingerprint differs.");
+  const evidence = JSON.parse(bytes.toString("utf8")) as SearchEvidence;
+  assert.ok(evidence.schema === 2 && /^[a-f0-9]{40}$/u.test(evidence.tested.source.head), "Search evidence schema or HEAD is unqualified.");
+  let changes: string[] | null = null;
+  if (evidence.tested.source.head !== current.source.head) {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "safe.directory=" + current.root.replaceAll("\\", "/"),
+      "-c", "core.fsmonitor=false", "--no-optional-locks", ...args], { cwd: current.root, env: environment, timeout: 30_000, windowsHide: true });
+    git("merge-base", "--is-ancestor", evidence.tested.source.head, current.source.head);
+    assert.equal(git("rev-parse", evidence.tested.source.head + "^{tree}").toString().trim(), evidence.tested.source.tree);
+    changes = git("diff", "--name-only", "--no-renames", "-z", evidence.tested.source.head, current.source.head, "--").toString().split("\0").filter(Boolean);
+  }
+  const accepted = validateSearchApplyClearEvidence(evidence, runDirectory, current, changes);
+  if (accepted.kind === "retained_documentation_only") {
+    // Tailwind can scan newly added Markdown as well as files in the old dependency list.
+    const require = nodeModule.createRequire(import.meta.url);
+    const input = join(current.root, "src/app/globals.css");
+    const compiled = await require("postcss")([require("@tailwindcss/postcss")({ base: current.root, optimize: false })])
+      .process(readFileSync(input, "utf8"), { from: input }) as { css: string; messages: { type: string; file: string }[] };
+    assert.equal(digest(compiled.css), accepted.styles.sha256, "Search documentation changed generated CSS.");
+    const dependencies = [...new Set(compiled.messages.filter(message => message.type === "dependency")
+      .map(message => relative(current.root, message.file).replaceAll(sep, "/")))].sort();
+    assert.deepEqual(dependencies, accepted.styles.dependencies.map(row => row.file), "Search documentation changed the CSS input set.");
+  }
+  assert.deepEqual(captureSearchApplyClearContext(environment), current, "Search evidence context changed during reuse.");
+  const identity = ({ head, tree, sourceSha256, testedDiffSha256, stagedDiffSha256 }: SearchApplyClearContext["source"]) =>
+    ({ head, tree, sourceSha256, testedDiffSha256, stagedDiffSha256 });
+  return { ...accepted, reference, tested: identity(evidence.tested.source), current: identity(current.source),
+    owner: "Search Apply/Clear", rerunRequired: false, executed: false, releaseEvidence: false };
 }
 
 /** Classify only owner-observed causal facts. Assertion text and a retry can never establish a Product cause. */

@@ -10576,9 +10576,13 @@ async function retainedFinalQualityOnly() {
 }
 
 async function verifySearchApplyClearBrowser() {
-  assert.deepEqual(process.argv.slice(2), ["--search-apply-clear-only"], "Use the exact Search Browser verification invocation.");
-  const { planSearchApplyClearCoverage, runOwnedVerificationChild, validateSearchApplyClearExecution, localVerificationFamilyReceipt } =
-    await import("./lib/isolated-public-verification.mts");
+  const flags = process.argv.slice(2);
+  const reuse = flags[1]?.startsWith("--reuse-search-evidence=") ? flags[1].slice("--reuse-search-evidence=".length) : undefined;
+  assert.deepEqual(flags, reuse === undefined ? ["--search-apply-clear-only"] : ["--search-apply-clear-only", "--reuse-search-evidence=" + reuse],
+    "Use the exact Search Browser verification invocation.");
+  const { planSearchApplyClearCoverage, runOwnedVerificationChild, validateSearchApplyClearExecution, localVerificationFamilyReceipt,
+    captureSearchApplyClearContext, recordSearchApplyClearEvidence, validateSearchApplyClearEvidence, reuseSearchApplyClearEvidence,
+    searchApplyClearEvidenceEquivalence } = await import("./lib/isolated-public-verification.mts");
   const { scripts } = JSON.parse(readFileSync(path.resolve(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
   const plan = planSearchApplyClearCoverage(scripts);
   const args = plan.fixtureArgs;
@@ -10588,7 +10592,6 @@ async function verifySearchApplyClearBrowser() {
   const evidenceRoot = path.resolve(physicalRoot, ".tmp-qa");
   mkdirSync(evidenceRoot, { recursive: true });
   assert.equal(realpathSync(evidenceRoot), evidenceRoot);
-  const runDirectory = mkdtempSync(path.resolve(evidenceRoot, "search-apply-clear-"));
   const sourceHash = (file: string) => sha256(readFileSync(path.resolve(physicalRoot, file)));
   const inputs = [args[0], "package.json", "package-lock.json", "src/app/globals.css"];
   const sources = inputs.map(file => ({ file, sha256: sourceHash(file) }));
@@ -10597,10 +10600,16 @@ async function verifySearchApplyClearBrowser() {
   const env: NodeJS.ProcessEnv = { CI: "1", NODE_ENV: "test", VENESIA_SEARCH_APPLY_CLEAR_NONCE: nonce };
   for (const key of ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT",
     "HOME", "USERPROFILE", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH"]) if (process.env[key] !== undefined) env[key] = process.env[key];
+  if (reuse !== undefined) {
+    console.log(JSON.stringify(await reuseSearchApplyClearEvidence(reuse, env)));
+    return;
+  }
+  const tested = captureSearchApplyClearContext(env);
+  const runDirectory = mkdtempSync(path.resolve(evidenceRoot, "search-apply-clear-"));
   const context = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...env }) };
   console.log("Search Apply/Clear evidence " + runDirectory);
   const child = await runOwnedVerificationChild({ sourceDirectory: physicalRoot, context, children: new Set(),
-    signal: new AbortController().signal }, args, env, "search-apply-clear", 180_000);
+    signal: new AbortController().signal }, args, env, "search-apply-clear", tested.deadlineMs);
   assert.equal(child.cleanup.status, "PASS");
   assert.equal(child.cleanup.liveProcesses, 0);
   const observation = { args, nonce, sources, code: child.code, stdout: child.stdout };
@@ -10628,9 +10637,55 @@ async function verifySearchApplyClearBrowser() {
     plan.registeredChecks);
   assert.deepEqual(planSearchApplyClearCoverage({ "qa:matching-search": plan.command, "qa:duplicate-search": plan.command + " && " + plan.command }).registeredChecks,
     ["qa:matching-search"]);
+  const evidence = recordSearchApplyClearEvidence(runDirectory, tested, nonce, sources, child);
+  const current = captureSearchApplyClearContext(env);
+  assert.deepEqual(current, tested, "Search evidence inputs changed during execution.");
+  validateSearchApplyClearEvidence(evidence, runDirectory, current);
+  const contextWithSource = (patch: Partial<typeof current.source>) => ({ ...current, source: { ...current.source, ...patch } });
+  const differentHead = contextWithSource({ head: "0".repeat(40) });
+  const evidenceNegatives = [
+    ["legacy or incomplete receipt", { ...evidence, schema: 1 as const }, current, /schema or status/u],
+    ["stale HEAD", evidence, differentHead, /HEAD changed/u],
+    ["different Git tree", evidence, contextWithSource({ tree: "0".repeat(40) }), /source or tested Diff/u],
+    ["different raw source fingerprint", evidence, contextWithSource({ sourceSha256: "0".repeat(64) }), /source or tested Diff/u],
+    ["different tested Diff", evidence, contextWithSource({ testedDiffSha256: "0".repeat(64) }), /source or tested Diff/u],
+    ["different staged Diff", evidence, contextWithSource({ stagedDiffSha256: "0".repeat(64) }), /source or tested Diff/u],
+    ["different command", evidence, { ...current, command: "node alternate" }, /inputs or execution environment/u],
+    ["different argv", evidence, { ...current, args: args.concat("--search-default-only") }, /inputs or execution environment/u],
+    ["different effective timeout", evidence, { ...current, deadlineMs: 1 }, /inputs or execution environment/u],
+    ["different child environment", evidence, { ...current, runtime: { ...current.runtime, environmentSha256: "0".repeat(64) } }, /inputs or execution environment/u],
+    ["different installed dependency bytes", evidence, { ...current, runtime: { ...current.runtime, installedLockSha256: "0".repeat(64) } }, /inputs or execution environment/u],
+    ["different Chromium installation", evidence, { ...current, runtime: { ...current.runtime, browserInstallationSha256: "0".repeat(64) } }, /inputs or execution environment/u],
+    ["missing bound inputs", { ...evidence, sources: [] }, current, /inputs are missing/u],
+    ["nonzero raw exit", { ...evidence, exit: { code: 1, signal: null } }, current, /raw exit is not clean/u],
+    ["signaled exit", { ...evidence, exit: { code: 0, signal: "SIGTERM" as const } }, current, /raw exit is not clean/u],
+    ["unverified cleanup", { ...evidence, cleanup: { ...evidence.cleanup, processTreeVerified: false } }, current, /false !== true/u],
+    ["residual browser process", { ...evidence, cleanup: { ...evidence.cleanup, residualProcessesAfterExit: 1 } }, current, /1 !== 0/u],
+    ["missing owned artifact", { ...evidence, artifacts: evidence.artifacts.slice(1) }, current, /artifacts are missing/u],
+    ["duplicate owned artifact", { ...evidence, artifacts: [...evidence.artifacts, evidence.artifacts[0]] }, current, /artifacts are missing/u],
+    ["artifact fingerprint mismatch", { ...evidence, artifacts: [{ ...evidence.artifacts[0], sha256: "0".repeat(64) }, ...evidence.artifacts.slice(1)] }, current, /raw artifact changed/u],
+  ] as const;
+  for (const [, mutated, context, expected] of evidenceNegatives) {
+    assert.throws(() => validateSearchApplyClearEvidence(mutated as typeof evidence, runDirectory, context), expected);
+  }
+  const doc = "docs/VENESIA_ADMIN_SYSTEM_REGISTRY.md";
+  const oldDocContext = contextWithSource({ changedFiles: [doc], stagedDiffSha256: sha256("") });
+  const newDocContext = { ...oldDocContext, source: { ...oldDocContext.source, head: "0".repeat(40),
+    manifest: oldDocContext.source.manifest.map(row => row.file === doc ? { ...row, sha256: "0".repeat(64) } : row) } };
+  assert.deepEqual(searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [doc]),
+    { kind: "retained_documentation_only", changedFiles: [doc] });
+  assert.throws(() => validateSearchApplyClearEvidence({ ...evidence, tested: oldDocContext }, runDirectory, newDocContext, [doc]),
+    /changed a scanned CSS input/u);
+  assert.throws(() => searchApplyClearEvidenceEquivalence(contextWithSource({ changedFiles: [args[0]] }), differentHead, [doc]), /additional executable/u);
+  assert.throws(() => searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [args[0]]), /outside proven documentation/u);
+  const rawEvidence = JSON.stringify(evidence, null, 2) + "\n";
   const report = { ...result, command: plan.command, args, nonce, sources, verifierSources,
-    negativeProof: rejects.map(([label]) => label), durationMs: child.durationMs, cleanup: child.cleanup, releaseEvidence: false };
+    negativeProof: [...rejects, ...evidenceNegatives].map(([label]) => label), durationMs: child.durationMs, cleanup: child.cleanup,
+    evidenceReference: path.basename(runDirectory) + ":" + sha256(rawEvidence), executed: true,
+    head: tested.source.head, tree: tested.source.tree, sourceSha256: tested.source.sourceSha256, testedDiffSha256: tested.source.testedDiffSha256,
+    releaseEvidence: false };
   writeFileSync(path.resolve(runDirectory, "result.json"), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
+  writeFileSync(path.resolve(runDirectory, "evidence.json"), rawEvidence, { flag: "wx", mode: 0o600 });
   console.log(JSON.stringify(report));
 }
 const verification = process.argv.includes("--ci-change-impact") || process.argv.includes("--change-impact-only") ? changeImpactOnly : process.argv.includes("--local-risk-verification-only") ? localRiskVerificationOnly : process.argv.includes("--retained-final-quality-only") ? retainedFinalQualityOnly : process.argv.includes("--public-image-config-only") ? async () => console.log(JSON.stringify(await verifyOwnedPublicImageConfig(true), null, 2)) : process.argv.includes("--cli-control-pulse-only") ? async () => console.log(JSON.stringify(await verifyIsolatedApplicationCliPulse(), null, 2)) : process.argv.includes("--closure-checkpoints-only") ? closureCheckpointsOnly : process.argv.includes("--restore-acl-only") ? restoreAclOnly : process.argv.includes("--admin-control-lease-only") ? adminControlLeaseOnly : process.argv.includes("--cli-diagnostics-only") ? cliDiagnosticsOnly : process.argv.includes("--network-boundary-only") ? networkBoundaryOnly : process.argv.includes("--current-infrastructure-only") ? currentInfrastructureOnly : process.argv.includes("--image-identity-only") ? imageIdentityOnly : main;
