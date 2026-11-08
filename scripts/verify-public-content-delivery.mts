@@ -7,7 +7,11 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import { createJiti } from "jiti";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import type { CtaBlockConfig } from "../src/lib/page-blocks/index.ts";
+import type { TopicsInsightCtaContent } from "../src/components/topics/topics-cms-mappers.ts";
 
 type CommonJsModule = { exports: Record<string, unknown> };
 type CommonJsFactory = (
@@ -509,11 +513,68 @@ const PaginationProbe = () => null;
 const searchPlatformConfig = await jiti.import<Record<string, unknown>>(
   "../src/lib/page-blocks/search-platform-config.ts",
 );
-const sidebarFeedPanel = loadTranspiledModule(
+const sidebarFeedPanel: typeof import("../src/components/sidebar-feeds/SidebarFeedPanel.tsx") = loadTranspiledModule(
   "src/components/sidebar-feeds/SidebarFeedPanel.tsx",
   { "../../lib/page-blocks/configs": listingConfigs },
   { requiredExport: "SidebarFeedPanel" },
-);
+) as typeof import("../src/components/sidebar-feeds/SidebarFeedPanel.tsx");
+const sidebarChild = createElement("span", { "data-delivery-fixture-item": "" }, "Scoped feed item");
+assert.match(renderToStaticMarkup(sidebarFeedPanel.SidebarFeedPanel({
+  title: "Scoped feed title", eyebrow: "Scoped feed description", children: sidebarChild,
+})), /^<section[^>]*><p[^>]*>Scoped feed description<\/p><h3[^>]*>Scoped feed title<\/h3><div[^>]*><span data-delivery-fixture-item="">Scoped feed item<\/span>/u);
+assert.match(renderToStaticMarkup(sidebarFeedPanel.SidebarFeedPanel({
+  title: "Scoped feed title", eyebrow: "Scoped feed description", children: sidebarChild,
+  presentation: "separated", contentPresentation: "independent", headingLevel: "h2",
+})), /<header[^>]*data-sidebar-feed-introduction=""[^>]*><h2[^>]*>.*?Scoped feed title.*?<\/h2><p[^>]*>Scoped feed description<\/p><\/header><div[^>]*data-sidebar-feed-items=""[^>]*><span data-delivery-fixture-item="">Scoped feed item<\/span>/u);
+assert.match(renderToStaticMarkup(sidebarFeedPanel.SidebarFeedPanel({
+  title: "Hidden feed title", eyebrow: "Hidden feed description", children: sidebarChild,
+  presentation: "separated", formatting: { showTitle: false, showEyebrow: false },
+})), /^<section[^>]*><div[^>]*data-sidebar-feed-items=""[^>]*><span data-delivery-fixture-item="">Scoped feed item<\/span><\/div><\/section>$/u);
+console.log("PASS SidebarFeedPanel actual owner preserves default, separated and hidden introduction branches");
+
+const ctaMapperFile = "src/components/topics/topics-cms-mappers.ts";
+const ctaTree = ts.createSourceFile(ctaMapperFile, read(ctaMapperFile), ts.ScriptTarget.Latest, true);
+const ctaContract = ctaTree.statements.find((node): node is ts.TypeAliasDeclaration =>
+  ts.isTypeAliasDeclaration(node) && node.name.text === "TopicsInsightCtaContent"
+  && ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword) === true);
+assert.ok(ctaContract && ts.isIntersectionTypeNode(ctaContract.type));
+const ctaBase = ctaContract.type.types[0];
+assert.ok(ts.isTypeReferenceNode(ctaBase));
+assert.equal(ctaBase.typeName.getText(ctaTree), "CtaBlockConfig");
+assert.ok(ctaTree.statements.some(node => ts.isImportDeclaration(node)
+  && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "../../lib/page-blocks"
+  && node.importClause?.isTypeOnly && node.importClause.namedBindings
+  && ts.isNamedImports(node.importClause.namedBindings)
+  && node.importClause.namedBindings.elements.some(binding => binding.name.text === "CtaBlockConfig" && !binding.propertyName)));
+
+type InheritedCtaPorts = Omit<CtaBlockConfig, "eyebrow" | "title" | "description">;
+function verifyInheritedCtaPorts(
+  mapped: Pick<TopicsInsightCtaContent, keyof InheritedCtaPorts>,
+  config: InheritedCtaPorts,
+) {
+  const retained: InheritedCtaPorts = mapped;
+  const canonical: Pick<TopicsInsightCtaContent, keyof InheritedCtaPorts> = config;
+  const keys = Object.keys(canonical) as Array<keyof InheritedCtaPorts>;
+  assert.deepEqual(keys.map(key => retained[key]), keys.map(key => canonical[key]),
+    "Mapped Topics CTA must preserve saved values for its inherited configuration ports");
+}
+
+const ctaMapper = loadTranspiledModule(
+  ctaMapperFile, {}, { requiredExport: "mapTopicsInsightCtaBlock" },
+) as typeof import("../src/components/topics/topics-cms-mappers.ts");
+const savedCtaPorts = {
+  showHighlight: false, highlightAlignment: "left", titleBold: false, ctaAlignment: "center",
+  backgroundImage: "/images/scoped-feed-cta.png", backgroundStyle: "dark",
+  primaryCta: { label: "Contact", href: "/contact", target: "_blank" },
+  secondaryCta: { label: "Read more", href: "/about", target: "_self" },
+} satisfies InheritedCtaPorts;
+const mappedCta = ctaMapper.mapTopicsInsightCtaBlock({
+  template: { config: savedCtaPorts },
+} as Parameters<typeof ctaMapper.mapTopicsInsightCtaBlock>[0]);
+verifyInheritedCtaPorts(mappedCta, savedCtaPorts);
+assert.equal(mappedCta.buttonHref, savedCtaPorts.primaryCta.href);
+console.log("PASS Topics CTA exact exported type preserves inherited configuration through its real mapper");
+
 const searchRenderer = loadTranspiledModule(
   "src/components/search-platform/SearchPlatformModule.tsx",
   {
@@ -1355,6 +1416,17 @@ check(
   queryLog.length === 2 && cacheHits === 1,
 );
 assertPlanConsumed("detail recovery");
+
+resetScenario();
+replaceQueryPlan([{
+  label: "detail invalid ISO-shaped authored date label",
+  table: "topics",
+  result: success(topicRow({ id: 106, slug: "invalid-date-label", date_label: "2026-02-29" })),
+}]);
+const invalidDateLabelDetail = await loadPublicContentDetail("article", "invalid-date-label");
+check("public detail preserves ISO-shaped authored text when the calendar date is invalid",
+  invalidDateLabelDetail?.date === "2026-02-29" && invalidDateLabelDetail.publishedAt === "2026-09-10T12:00:00.000Z");
+assertPlanConsumed("detail invalid ISO-shaped authored date label");
 
 async function verifyFilterOptionFailure(
   failedTable: "topic_categories" | "topic_series",

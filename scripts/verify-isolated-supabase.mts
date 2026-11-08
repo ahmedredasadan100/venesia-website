@@ -2592,7 +2592,7 @@ function verifyFinalQualityGatePlan() {
 
 /** Targeted negative proof over actual retained observations; it never grants a live admission seal. */
 export function verifyRetainedAssertionRelocationControls(api: Pick<typeof import("./lib/isolated-public-verification.mts"), "validateLocalVerificationAssertionRelocations">,
-  input: { baselineSources: ReadonlyMap<string, string | Buffer>; currentSources: ReadonlyMap<string, string | Buffer>; observations: readonly unknown[] }) {
+  input: Parameters<typeof api.validateLocalVerificationAssertionRelocations>[0]) {
   const form = "scripts/verify-admin-form-system.mts", page = "scripts/verify-page-block-editor-presentation.mts", helper = "scripts/fixtures/admin-form-section-contract.mts";
   const scopes = new Map([[form, "verifyUnifiedFormFields"], [page, "verifyBlockPanelComposition"]]);
   const original = api.validateLocalVerificationAssertionRelocations(input);
@@ -2603,13 +2603,14 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
   const rows = (value: unknown): Observation[] => { assert.ok(Array.isArray(value)); return value.map(object); };
   const results: Array<{ name: string; status: "BLOCKED"; failures: Array<{ file: string; scope: string; reason: string }> }> = [];
   const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
-  const reject = (name: string, affected: string, edit: (files: Map<string, string | Buffer>, observations: Observation[]) => void) => {
+  const reject = (name: string, affected: string, edit: (files: Map<string, string | Buffer>, observations: Observation[]) => void, reason?: RegExp) => {
     const currentSources = new Map(input.currentSources), observations = JSON.parse(JSON.stringify(input.observations)) as Observation[];
     try {
       edit(currentSources, observations);
-      const outcome = api.validateLocalVerificationAssertionRelocations({ baselineSources: input.baselineSources, currentSources, observations });
+      const outcome = api.validateLocalVerificationAssertionRelocations({ ...input, currentSources, observations });
       const failures = outcome.failures.filter(row => row.file === affected || affected === helper && (row.file === form || row.file === page || row.file === helper));
       assert.equal(outcome.status, "BLOCKED", name); assert.ok(failures.length > 0, name + " must fail its changed source/receipt, independently of missing parser proof");
+      if (reason) assert.ok(failures.some(failure => reason.test(failure.reason)), name + " must be rejected by its own contract: " + JSON.stringify(failures));
       results.push({ name, status: "BLOCKED", failures });
     } catch (error) {
       if (error instanceof Error) Object.defineProperty(error, "controlProgress", { value: { completed: [...results], failedCase: name } });
@@ -2624,6 +2625,11 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
     for (const receipt of observations.filter(row => row.kind === "assertion-relocation-observations")) {
       const bindings = object(receipt.sourceBindings);
       if (receipt.consumer === file) bindings.consumerRawSha256 = digest(files.get(file)!);
+      if (receipt.subjectFile === file) {
+        const bytes = files.get(file)!;
+        bindings.subjectRawSha256 = digest(bytes);
+        bindings.subjectReadSha256 = digest(bindings.subjectReadMode === "normalizeVerificationText" ? normalizeVerificationText(bytes.toString()) : bytes);
+      }
       if (receipt.calleeFile === file) {
         bindings.calleeRawSha256 = digest(files.get(file)!);
         const emitted = ts.transpileModule(files.get(file)!.toString(), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
@@ -2634,7 +2640,7 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
       }
     }
   };
-  const sourceMutation = (name: string, file: string, from: string, to: string) => reject(name, file, (files, observations) => { replace(files, file, from, to); refresh(files, observations, file); });
+  const sourceMutation = (name: string, file: string, from: string, to: string, affected = file, reason?: RegExp) => reject(name, affected, (files, observations) => { replace(files, file, from, to); refresh(files, observations, file); }, reason);
   sourceMutation("actual predicate deletion with same-count tautological compensation", helper, "assert.ok(panel.includes(premiumSurfaceClassName));", "assert.ok(true);");
   sourceMutation("actual predicate operator reversal", helper, 'assert.equal(neutral.type, "section");', 'assert.notEqual(neutral.type, "section");');
   for (const file of [form, page]) {
@@ -2679,6 +2685,56 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
   });
   reject("changed source consumer binding", form, (_files, observations) => { const receipt = observations.find(row => row.consumer === form); assert.ok(receipt); object(receipt.sourceBindings).consumerRawSha256 = "0".repeat(64); });
   reject("missing source dependency binding", form, (_files, observations) => { const receipt = observations.find(row => row.consumer === form); assert.ok(receipt); delete object(object(receipt.sourceBindings).dependencyBindings).AdminCard; });
+  const retained = input.baselineSources.get(form)?.toString().includes("verifyAdminFormSectionContract(source, {");
+  if (retained) {
+    const subject = "src/components/admin/ui/AdminForm.tsx", styles = "src/lib/admin/admin-ui-styles.ts", card = "src/components/admin/ui/AdminCard.tsx";
+    sourceMutation("retained Section implementation changes despite refreshed subject digest", subject, 'surface = "panel",', 'surface = "neutral",', form, /Retained Section source changed/u);
+    sourceMutation("retained Section premium style changes at the actual declaration", styles, '"rounded-2xl border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', '"rounded-none border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', page, /Retained Section dependency changed/u);
+    sourceMutation("retained Section Card changes at the actual render site", card, "className={`relative ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", "className={`static ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", form, /Retained Section dependency changed/u);
+    reject("retained Section rejects a JSX pragma that redirects the actual Card runtime", form, files => {
+      const before = files.get(card)!.toString();
+      files.set(card, before + "\n/** @jsxImportSource next/dist/compiled/react */\n");
+    }, /Retained Section dependency changed/u);
+    reject("retained Section runtime manifest changes the React input", page, files => {
+      const manifest = object(JSON.parse(files.get("package.json")!.toString()));
+      const dependencies = object(manifest.dependencies); assert.equal(typeof dependencies.react, "string"); assert.notEqual(dependencies.react, "0.0.0");
+      dependencies.react = "0.0.0"; files.set("package.json", JSON.stringify(manifest));
+    }, /Retained Section runtime dependency manifest changed/u);
+    sourceMutation("retained Section fixture assertion changes despite refreshed fixture digest", helper, 'assert.equal(neutral.type, "section");', 'assert.equal(neutral.type, "div");', form, /Retained Section fixture changed/u);
+    sourceMutation("retained Section cannot hide an independent assertion deleted from verifyTabs", page, "assert.equal(headings.length, 1);", "void headings.length;", page, /Retained Section scope lost independent assertion coverage/u);
+    for (const file of scopes.keys()) {
+      sourceMutation("retained Section consumer rewrites the native receipt writer " + file, file,
+        'events: observations.filter(event => event.kind === "assertion"),',
+        'events: observations.filter(event => event.kind !== "assertion"),', file, /Retained Section receipt writer changed/u);
+      const changeReceipt = (name: string, change: (receipt: Observation, observations: Observation[]) => void, reason: RegExp) => {
+        reject(name + " " + file, file, (_files, observations) => {
+          const receipt = observations.find(row => row.consumer === file && row.scope === scopes.get(file)); assert.ok(receipt); change(receipt, observations);
+        }, reason);
+      };
+      changeReceipt("duplicate Section receipt", (receipt, observations) => { observations.push(structuredClone(receipt)); }, /Section.*observations/u);
+      changeReceipt("Section receipt from an older invocation", receipt => { receipt.nonce = randomUUID(); }, /Missing or stale Section observations for the current invocation/u);
+      changeReceipt("Section receipt from a different source", receipt => { object(receipt.sourceBindings).subjectRawSha256 = "0".repeat(64); }, /Runtime source binding is stale/u);
+      changeReceipt("Section subject receipt comes from another checkout", receipt => {
+        object(receipt.sourceBindings).canonicalSourcePath = "/unowned-section-checkout/" + subject;
+      }, /Retained Section source read escaped the current worktree/u);
+      changeReceipt("Section assertion comes from another checkout", receipt => {
+        object(rows(receipt.events)[0].site).file = "file:///C:/unowned-section-checkout/" + helper;
+      }, /Retained Section assertion came from another worktree/u);
+      const originalEvent = (receipt: Observation) => {
+        const original = rows(receipt.events).filter(candidate => candidate.outcome === "passed" && object(candidate.context).candidateKind === "original");
+        const event = original.find(candidate => original.some(other => other !== candidate && JSON.stringify(other.site) === JSON.stringify(candidate.site)));
+        assert.ok(event, "Removing an input case must leave a successful invocation at the same assertion site.");
+        return event;
+      };
+      changeReceipt("retained Section original assertion lacks one actual execution", receipt => {
+        const missing = originalEvent(receipt); receipt.events = rows(receipt.events).filter(candidate => candidate !== missing);
+      }, /A retained Section predicate lost an actual original input case/u);
+      changeReceipt("retained Section original assertion execution is duplicated", receipt => {
+        receipt.events = [...rows(receipt.events), structuredClone(originalEvent(receipt))];
+      }, /Duplicate actual Section predicate input case/u);
+      changeReceipt("effective Section mutation has the wrong candidate digest", receipt => { rows(receipt.mutants)[0].candidateSha256 = "0".repeat(64); }, /Every effective source mutation requires one exact actual rejection receipt/u);
+    }
+  }
   return { status: "PASS" as const, scope: "pure-current-source-over-retained-raw-adversaries", positiveRelocations: original.relocations,
     cases: results, actualProfileExecutions: 0, liveAdmissionSeal: false, retainedPositiveObservations: true, syntheticNegativeMutations: true };
 }
@@ -2688,7 +2744,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
   "deriveLocalVerificationSourceImpact" | "localVerificationAssertionRelocationRequired" | "validateLocalVerificationAssertionRelocations" | "localVerificationSemanticSource" | "localVerificationPresentationSource" | "assertLocalVerificationProtectionMaintenance"
   | "planLocalVerification" | "assertLocalVerificationRequest" | "localVerificationCommandSteps"
   | "deriveLocalVerificationSourceCoherence" | "resolveLocalVerificationCiBaseline" | "localVerificationCiDiagnostic">,
-  repositoryScripts: Record<string, string>) {
+  repositoryScripts: Record<string, string>, unboundJavaScriptImpact: typeof api.deriveLocalVerificationSourceImpact) {
   const authority = "src/lib/admin/interaction-system/adoption-manifest.ts", formAuthority = "src/lib/admin/form-system/adoption-manifest.ts";
   const owner = "src/components/admin/ui/Phase03Owner.tsx", consumer = "src/app/admin/phase03/Consumer.tsx";
   const contract = "src/lib/admin/phase03/contracts.ts", entry = "scripts/verify-phase03-contract.mts", css = "src/styles/phase03.css";
@@ -2713,7 +2769,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
   scripts["ci:check"] = ["lint", "typecheck", checkName, ...tail].map(name => "npm run " + name).join(" && ");
   type Impact = import("./lib/isolated-public-verification.mts").LocalVerificationImpact;
   type Actual = import("./lib/isolated-public-verification.mts").LocalVerificationInputs;
-  const scenario = (edits: Array<[string, string | Buffer | undefined]>, baseline = originals) => {
+  const scenario = (edits: Array<[string, string | Buffer | undefined]>, baseline = originals, derive = api.deriveLocalVerificationSourceImpact) => {
     const current = new Map(baseline);
     for (const [file, source] of edits) if (source === undefined) current.delete(file); else current.set(file, source);
     const changes: import("./lib/isolated-public-verification.mts").LocalVerificationChange[] = edits.map(([file]) => ({
@@ -2725,7 +2781,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     const impact: Impact = { baselineHead: "a".repeat(40), finalHead: "b".repeat(40), sourceSha256: "c".repeat(64), changes };
     const actual: Actual = { baselineHead: impact.baselineHead, finalHead: impact.finalHead, sourceSha256: impact.sourceSha256,
       changes: changes.map(({ file, beforeSha256, afterSha256 }) => ({ file, beforeSha256, afterSha256 })),
-      changeImpact: api.deriveLocalVerificationSourceImpact(scripts, changes, current, baseline) };
+      changeImpact: derive(scripts, changes, current, baseline) };
     return { impact, actual, current, baseline };
   };
   const maintain = (value: ReturnType<typeof scenario>, mode: "updated" | "existing_dynamic_axes" = "updated") => {
@@ -3149,6 +3205,30 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     const result = api.deriveLocalVerificationSourceCoherence(scripts, { ...value.actual, sourceSha256: value.actual.changeImpact!.sourceSha256 });
     assert.equal(result.status, "DRIFT"); assert.equal(result.behavioralPass, false);
     assert.equal(result.fast.correspondence.find(row => row.contract === contract + "#spawnOwned")?.protected, false);
+  });
+  const activityOwner = "scripts/fixtures/admin-core-query-presentation-plan.mjs";
+  const activityExport = "assertCoreActivityDateReceipts";
+  const javascriptReceiptScenario = (derive = api.deriveLocalVerificationSourceImpact) => {
+    const baseline = new Map(originals);
+    const source = "export function " + activityExport + "(outcome) { return { projection: { qualified: outcome === true } }; }";
+    const guard = 'import assert from "node:assert/strict"; async function exercise() { const owner = await import("./fixtures/admin-core-query-presentation-plan.mjs"); '
+      + 'const run = () => owner.' + activityExport + '(true); const receipt = run(); assert.equal(receipt.projection.qualified, true); }';
+    baseline.set(activityOwner, source);
+    baseline.set(entry, guard);
+    return scenario([[activityOwner, source.replace("(outcome)", "(outcome, required)").replace("outcome === true", "outcome === required")],
+      [entry, guard.replace("(true);", "(true, true);").replace("receipt.projection.qualified, true", 'typeof receipt.projection.qualified, "boolean"')]], baseline, derive);
+  };
+  check("inferred return correspondence binds a JavaScript receipt imported through the actual MJS fixture path", () => {
+    const value = javascriptReceiptScenario();
+    const result = api.deriveLocalVerificationSourceCoherence(scripts, { ...value.actual, sourceSha256: value.actual.changeImpact!.sourceSha256 });
+    assert.equal(result.status, "PASS_AUTOMATIC_SOURCE_PROTECTION");
+    assert.equal(result.fast.correspondence.find(row => row.contract === activityOwner + "#" + activityExport)?.protected, true);
+    assert.equal(result.behavioralPass, false);
+  });
+  check("inferred return rejects a JavaScript declaration outside its Program with the exact owner and export", () => {
+    assert.throws(() => javascriptReceiptScenario(unboundJavaScriptImpact), {
+      name: "AssertionError", message: "Cannot bind inferred return source to its TypeScript Program: " + activityOwner + "#" + activityExport,
+    });
   });
   const intersectionRuntimeProducer = ' export function readDiagnostic(){return {complete:true as const,handlesClosed:true as const};}';
   const intersectionBefore = 'export type BaseReceipt={id:string}; export type RecordContract=BaseReceipt & {value:string}; export type OtherContract=BaseReceipt & {diagnostic?:{complete:boolean;handlesClosed:boolean}};' + intersectionRuntimeProducer;
@@ -3748,7 +3828,7 @@ function verifyLocalRiskVerificationPlan() {
     changes: Array<Pick<Change, "file" | "beforeSha256" | "afterSha256">> };
   type Plan = ReturnType<typeof import("./lib/isolated-public-verification.mts").planLocalVerification>;
   type Request = import("./lib/isolated-public-verification.mts").PublicGateRequest;
-  const api = new Function("assert", "sourceIncluded", "collectExecutableSourceGraph", "ROOT", "readFileSync", "safeSourcePath", "digest", "ts", "resolve", "dirname", "createHash", "fileURLToPath", code + ";return {planLocalVerification,assertLocalVerificationRequest,registeredVerificationNodeEntries,localVerificationCoverage,adminAdoptionGate,deriveLocalVerificationSourceImpact,deriveLocalVerificationSourceCoherence,resolveLocalVerificationCiBaseline,localVerificationCiDiagnostic,localVerificationSemanticSource,localVerificationPresentationSource,assertLocalVerificationProtectionMaintenance,localVerificationCommandSteps,localVerificationAssertionRelocationRequired,validateLocalVerificationAssertionRelocations};")(assert, sourceIncluded, collectExecutableSourceGraph, root, readFileSync, (name: string) => path.join(root, name), sha256, ts, path.resolve, path.dirname, createHash, fileURLToPath) as {
+  const loadApi = (compiler: typeof ts) => new Function("assert", "sourceIncluded", "collectExecutableSourceGraph", "ROOT", "readFileSync", "safeSourcePath", "digest", "ts", "resolve", "dirname", "createHash", "fileURLToPath", code + ";return {planLocalVerification,assertLocalVerificationRequest,registeredVerificationNodeEntries,localVerificationCoverage,adminAdoptionGate,deriveLocalVerificationSourceImpact,deriveLocalVerificationSourceCoherence,resolveLocalVerificationCiBaseline,localVerificationCiDiagnostic,localVerificationSemanticSource,localVerificationPresentationSource,assertLocalVerificationProtectionMaintenance,localVerificationCommandSteps,localVerificationAssertionRelocationRequired,validateLocalVerificationAssertionRelocations};")(assert, sourceIncluded, collectExecutableSourceGraph, root, readFileSync, (name: string) => path.join(root, name), sha256, compiler, path.resolve, path.dirname, createHash, fileURLToPath) as {
     planLocalVerification: typeof import("./lib/isolated-public-verification.mts").planLocalVerification;
     assertLocalVerificationRequest(request: Record<string, unknown>, plan: Plan): void;
     registeredVerificationNodeEntries(scripts: Readonly<Record<string, string>>, check: string): string[];
@@ -3765,8 +3845,16 @@ function verifyLocalRiskVerificationPlan() {
     resolveLocalVerificationCiBaseline: typeof import("./lib/isolated-public-verification.mts").resolveLocalVerificationCiBaseline;
     localVerificationCiDiagnostic: typeof import("./lib/isolated-public-verification.mts").localVerificationCiDiagnostic;
   };
+  const api = loadApi(ts);
+  const compilerWithoutJavaScript = new Proxy(ts, {
+    get(target, key, receiver) {
+      if (key !== "createProgram") return Reflect.get(target, key, receiver);
+      return (roots: readonly string[], options: ts.CompilerOptions, host: ts.CompilerHost) =>
+        target.createProgram(roots, { ...options, allowJs: false }, host);
+    },
+  });
   const scripts = JSON.parse(readSource("package.json")).scripts as Record<string, string>;
-  verifyLocalSourceImpactControls(api, scripts);
+  verifyLocalSourceImpactControls(api, scripts, loadApi(compilerWithoutJavaScript).deriveLocalVerificationSourceImpact);
   const fullPrefix = new Function("assert", ts.transpileModule(statement("GATES") + "\n" + statement("finalQualityScriptNames"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText + ";return finalQualityScriptNames;")(assert)(scripts) as string[];
@@ -7986,6 +8074,29 @@ async function ownedChildControlsOnly() {
 
 /** Execute the actual Admission data/authority declarations with bounded in-memory ports only. */
 async function verifyAdmissionQualificationControls() {
+  const sectionOwner: typeof import("./lib/isolated-public-verification.mts") = await import("./lib/isolated-public-verification.mts");
+  const sectionControls: Pick<typeof import("./verify-isolated-supabase.mts"), "verifyRetainedAssertionRelocationControls"> = {
+    verifyRetainedAssertionRelocationControls,
+  };
+  check("actual Section runtime identity binds the installed Next/link subtree and rejects an unqualified loader", () => {
+    const runtime = sectionOwner.localVerificationAdmissionRuntimeIdentity(["typescript", "jiti", "react", "react-dom"], ["next/link"]);
+    assert.ok(runtime.sectionModules?.some(([file, sha256]) => file === "node_modules/next/link.js" && /^[a-f0-9]{64}$/u.test(sha256)));
+    assert.ok(runtime.sectionModules?.some(([file]) => file === "node_modules/next/dist/client/link.js"));
+    assert.throws(() => sectionOwner.localVerificationAdmissionRuntimeIdentity([], ["next/unqualified"]), /qualified native loader/u);
+  });
+  check("actual retained Section validator and its controls reject a changed real guard with no current receipt", () => {
+    const entry = "scripts/verify-admin-form-system.mts", helper = "scripts/fixtures/admin-form-section-contract.mts";
+    const before = readSource(entry), candidate = before.replace('label: "Original label", required', 'label: "Changed label", required');
+    assert.notEqual(candidate, before);
+    const baselineSources = new Map([[entry, before], [helper, readSource(helper)]]), currentSources = new Map(baselineSources);
+    currentSources.set(entry, candidate);
+    const input = { baselineSources, currentSources, observations: [], nonce: randomUUID() };
+    assert.deepEqual(sectionOwner.validateLocalVerificationAssertionRelocations(input).failures, [
+      { file: entry, scope: "verifyUnifiedFormFields", reason: "Missing current native Section assertion observations" },
+    ]);
+    const api = { validateLocalVerificationAssertionRelocations: sectionOwner.validateLocalVerificationAssertionRelocations };
+    assert.throws(() => sectionControls.verifyRetainedAssertionRelocationControls(api, input), /actual positive scope must qualify/u);
+  });
   const source = readSource("scripts/lib/isolated-public-verification.mts");
   const tree = ts.createSourceFile("owner.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const declaration = (name: string) => {
@@ -8946,7 +9057,7 @@ async function verifyQualifiedSelectionControls() {
     const value = analysis(); value.changes = [{ ...value.changes[0]!, candidateChecks: ["qa:qualified-control", "verify:admin-query-save-failure-contracts"] }];
     assert.equal(qualify({ ...scripts, "qa:qualified-control": step + " && " + step }, value, fixtureHash).targets.length, 1);
   });
-  const sourceGuardHashes = { "scripts/verify-executable-governance.mts": "65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe" };
+  const sourceGuardHashes = { "scripts/verify-executable-governance.mts": "4f639944e2afbade8263def19e0d8f768df3666b1c9e40610b16a354a1426e65" };
   const qualityAnalysis = () => {
     const value = analysis(); value.changes = [{ ...value.changes[0]!, file: "scripts/fixtures/phase06-vector.mts", owners: ["existing-fixture"],
       capabilities: [], consumers: [], contracts: [], candidateChecks: ["verify:executable-governance", "verify:verification-infrastructure"] }];
@@ -8954,7 +9065,7 @@ async function verifyQualifiedSelectionControls() {
   };
   const verifyActualSourceGuardQualification = (ownerApi: Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationTargets">) => {
   const nativePortEffects = { ...sourceGuardHashes,
-    "scripts/verify-verification-infrastructure.mts": "df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490" };
+    "scripts/verify-verification-infrastructure.mts": "63ac310b394fe0d9fea1c79295e72b350eb9a31f9911a635ebab00cd27c9a8e4" };
   const nativePortAnalysis = (file: string, semanticChange = true): Analysis => {
     const value = qualityAnalysis(); value.changes = [{ ...value.changes[0]!, file, semanticChange }]; return value;
   };
@@ -9020,7 +9131,7 @@ async function verifyQualifiedSelectionControls() {
     assert.ok(redirected.blocking.includes("missing_exact_registered_source_guard:scripts/verify-executable-governance.mts"));
   });
   check("both reviewed direct quality leaves qualify once while invented hashes and markers leave Infrastructure blocked", () => {
-    const actual = { ...sourceGuardHashes, "scripts/verify-verification-infrastructure.mts": "df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490" };
+    const actual = nativePortEffects;
     const selected = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, actual);
     assert.equal(selected.targets.length, 2); assert.deepEqual(selected.blocking, []);
     assert.equal(new Set(selected.targets.map(target => target.step)).size, 2);
@@ -9047,10 +9158,14 @@ async function verifyQualifiedSelectionControls() {
     "scripts/verify-executable-governance.mts": "f5f8d2bdd3b5bc3fc9970c8635e481ce2d3577783adec7d474fd46e73e899dee",
     "scripts/verify-verification-infrastructure.mts": "96c02fd6676dfc6140a75f618fb240613091cf63bf27d8ff0c6c1a52ceaaba33",
   };
-  check("the retired Alpine context cannot authorize either current primary source guard", () => {
-    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, retiredAlpineSourceGuardHashes);
+  const retiredWindowsSourceGuardHashes = {
+    "scripts/verify-executable-governance.mts": "65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe",
+    "scripts/verify-verification-infrastructure.mts": "df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490",
+  };
+  for (const [name, retired] of [["Alpine", retiredAlpineSourceGuardHashes], ["Windows", retiredWindowsSourceGuardHashes]] as const) check("the retired " + name + " context cannot authorize either current primary source guard", () => {
+    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, retired);
     assert.deepEqual(result.targets, []); assert.equal(result.selections.filter(row => row.selected).length, 2);
-    for (const entry of Object.keys(retiredAlpineSourceGuardHashes)) {
+    for (const entry of Object.keys(retired)) {
       assert.equal(result.selections.find(row => row.family === entry)?.qualified, false);
       assert.ok(result.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:" + entry));
     }
@@ -10580,11 +10695,9 @@ async function verifySearchApplyClearBrowser() {
   const reuse = flags[1]?.startsWith("--reuse-search-evidence=") ? flags[1].slice("--reuse-search-evidence=".length) : undefined;
   assert.deepEqual(flags, reuse === undefined ? ["--search-apply-clear-only"] : ["--search-apply-clear-only", "--reuse-search-evidence=" + reuse],
     "Use the exact Search Browser verification invocation.");
-  const { planSearchApplyClearCoverage, runOwnedVerificationChild, validateSearchApplyClearExecution, localVerificationFamilyReceipt,
-    captureSearchApplyClearContext, recordSearchApplyClearEvidence, validateSearchApplyClearEvidence, reuseSearchApplyClearEvidence,
-    searchApplyClearEvidenceEquivalence } = await import("./lib/isolated-public-verification.mts");
+  const search = await import("./lib/isolated-public-verification.mts");
   const { scripts } = JSON.parse(readFileSync(path.resolve(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
-  const plan = planSearchApplyClearCoverage(scripts);
+  const plan = search.planSearchApplyClearCoverage(scripts);
   const args = plan.fixtureArgs;
   const nonce = randomUUID();
   const physicalRoot = realpathSync(root);
@@ -10601,22 +10714,25 @@ async function verifySearchApplyClearBrowser() {
   for (const key of ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT",
     "HOME", "USERPROFILE", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH"]) if (process.env[key] !== undefined) env[key] = process.env[key];
   if (reuse !== undefined) {
-    console.log(JSON.stringify(await reuseSearchApplyClearEvidence(reuse, env)));
+    const retained = await search.reuseSearchApplyClearEvidence(reuse, env);
+    assert.equal(retained.reference, reuse);
+    console.log(JSON.stringify(retained));
     return;
   }
-  const tested = captureSearchApplyClearContext(env);
+  await assert.rejects(() => search.reuseSearchApplyClearEvidence("unowned-search-reference", env), /owned run and its exact receipt/u);
+  const tested = search.captureSearchApplyClearContext(env);
   const runDirectory = mkdtempSync(path.resolve(evidenceRoot, "search-apply-clear-"));
   const context = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...env }) };
   console.log("Search Apply/Clear evidence " + runDirectory);
-  const child = await runOwnedVerificationChild({ sourceDirectory: physicalRoot, context, children: new Set(),
+  const child = await search.runOwnedVerificationChild({ sourceDirectory: physicalRoot, context, children: new Set(),
     signal: new AbortController().signal }, args, env, "search-apply-clear", tested.deadlineMs);
   assert.equal(child.cleanup.status, "PASS");
   assert.equal(child.cleanup.liveProcesses, 0);
   const observation = { args, nonce, sources, code: child.code, stdout: child.stdout };
-  const result = validateSearchApplyClearExecution(observation);
+  const result = search.validateSearchApplyClearExecution(observation);
   for (const source of verifierSources) assert.equal(sourceHash(source.file), source.sha256, "Search verifier changed during execution.");
 
-  const receipt = localVerificationFamilyReceipt(child.stdout, "search-apply-clear");
+  const receipt = search.localVerificationFamilyReceipt(child.stdout, "search-apply-clear");
   const cases = receipt.cases as Array<{ width: number; stages: string[] }>;
   const rejects = [
     ["same entry with default-only arguments", { ...observation, args: [args[0], "--search-family-only", "--search-default-only"] }, /exact fixture command/u],
@@ -10632,15 +10748,30 @@ async function verifySearchApplyClearBrowser() {
     ["receipt source mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, sources: [{ ...sources[0], sha256: "0".repeat(64) }, ...sources.slice(1)] }) }, /different input bytes/u],
     ["bundle manifest mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, bundleManifest: { ...result.bundleManifest, sha256: "0".repeat(64) } }) }, /manifest fingerprint differs/u],
   ] as const;
-  for (const [, mutated, expected] of rejects) assert.throws(() => validateSearchApplyClearExecution(mutated), expected);
-  assert.deepEqual(planSearchApplyClearCoverage({ ...scripts, "qa:wrong-search": "node " + args[0] + " --search-default-only" }).registeredChecks,
+  for (const [, mutated, expected] of rejects) assert.throws(() => search.validateSearchApplyClearExecution(mutated), expected);
+  assert.deepEqual(search.planSearchApplyClearCoverage({ ...scripts, "qa:wrong-search": "node " + args[0] + " --search-default-only" }).registeredChecks,
     plan.registeredChecks);
-  assert.deepEqual(planSearchApplyClearCoverage({ "qa:matching-search": plan.command, "qa:duplicate-search": plan.command + " && " + plan.command }).registeredChecks,
+  assert.deepEqual(search.planSearchApplyClearCoverage({ "qa:matching-search": plan.command, "qa:duplicate-search": plan.command + " && " + plan.command }).registeredChecks,
     ["qa:matching-search"]);
-  const evidence = recordSearchApplyClearEvidence(runDirectory, tested, nonce, sources, child);
-  const current = captureSearchApplyClearContext(env);
+  const alteredStdout = child.stdout + "\nunrecorded stdout";
+  const alteredStderr = child.stderr + "\nunrecorded stderr";
+  const recorderRejects = [
+    ["recorder child exit differs from success", { ...child, code: 1 }, { name: "AssertionError", actual: 1, expected: 0 }],
+    ["recorder child stdout differs from owned artifact", { ...child, stdout: alteredStdout },
+      { name: "AssertionError", actual: sha256(child.stdout), expected: sha256(alteredStdout) }],
+    ["recorder child stderr differs from owned artifact", { ...child, stderr: alteredStderr },
+      { name: "AssertionError", actual: sha256(child.stderr), expected: sha256(alteredStderr) }],
+  ] as const;
+  for (const [, mutated, expected] of recorderRejects) {
+    assert.throws(() => search.recordSearchApplyClearEvidence(runDirectory, tested, nonce, sources, mutated), expected);
+  }
+  const evidence = search.recordSearchApplyClearEvidence(runDirectory, tested, nonce, sources, child);
+  const current = search.captureSearchApplyClearContext(env);
   assert.deepEqual(current, tested, "Search evidence inputs changed during execution.");
-  validateSearchApplyClearEvidence(evidence, runDirectory, current);
+  assert.equal(search.validateSearchApplyClearEvidence(evidence, runDirectory, current).kind, "retained_exact_context");
+  const environmentProbe = { ...env, VENESIA_SEARCH_APPLY_CLEAR_CONTEXT_PROBE: nonce };
+  assert.throws(() => search.validateSearchApplyClearEvidence(evidence, runDirectory, search.captureSearchApplyClearContext(environmentProbe)),
+    /Search evidence command, inputs or execution environment differ/u);
   const contextWithSource = (patch: Partial<typeof current.source>) => ({ ...current, source: { ...current.source, ...patch } });
   const differentHead = contextWithSource({ head: "0".repeat(40) });
   const evidenceNegatives = [
@@ -10666,21 +10797,22 @@ async function verifySearchApplyClearBrowser() {
     ["artifact fingerprint mismatch", { ...evidence, artifacts: [{ ...evidence.artifacts[0], sha256: "0".repeat(64) }, ...evidence.artifacts.slice(1)] }, current, /raw artifact changed/u],
   ] as const;
   for (const [, mutated, context, expected] of evidenceNegatives) {
-    assert.throws(() => validateSearchApplyClearEvidence(mutated as typeof evidence, runDirectory, context), expected);
+    assert.throws(() => search.validateSearchApplyClearEvidence(mutated as typeof evidence, runDirectory, context), expected);
   }
   const doc = "docs/VENESIA_ADMIN_SYSTEM_REGISTRY.md";
   const oldDocContext = contextWithSource({ changedFiles: [doc], stagedDiffSha256: sha256("") });
   const newDocContext = { ...oldDocContext, source: { ...oldDocContext.source, head: "0".repeat(40),
     manifest: oldDocContext.source.manifest.map(row => row.file === doc ? { ...row, sha256: "0".repeat(64) } : row) } };
-  assert.deepEqual(searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [doc]),
+  assert.deepEqual(search.searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [doc]),
     { kind: "retained_documentation_only", changedFiles: [doc] });
-  assert.throws(() => validateSearchApplyClearEvidence({ ...evidence, tested: oldDocContext }, runDirectory, newDocContext, [doc]),
+  assert.throws(() => search.validateSearchApplyClearEvidence({ ...evidence, tested: oldDocContext }, runDirectory, newDocContext, [doc]),
     /changed a scanned CSS input/u);
-  assert.throws(() => searchApplyClearEvidenceEquivalence(contextWithSource({ changedFiles: [args[0]] }), differentHead, [doc]), /additional executable/u);
-  assert.throws(() => searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [args[0]]), /outside proven documentation/u);
+  assert.throws(() => search.searchApplyClearEvidenceEquivalence(contextWithSource({ changedFiles: [args[0]] }), differentHead, [doc]), /additional executable/u);
+  assert.throws(() => search.searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [args[0]]), /outside proven documentation/u);
   const rawEvidence = JSON.stringify(evidence, null, 2) + "\n";
   const report = { ...result, command: plan.command, args, nonce, sources, verifierSources,
-    negativeProof: [...rejects, ...evidenceNegatives].map(([label]) => label), durationMs: child.durationMs, cleanup: child.cleanup,
+    negativeProof: ["unowned evidence reference", "recaptured child environment differs", ...[...rejects, ...recorderRejects, ...evidenceNegatives].map(([label]) => label)],
+    durationMs: child.durationMs, cleanup: child.cleanup,
     evidenceReference: path.basename(runDirectory) + ":" + sha256(rawEvidence), executed: true,
     head: tested.source.head, tree: tested.source.tree, sourceSha256: tested.source.sourceSha256, testedDiffSha256: tested.source.testedDiffSha256,
     releaseEvidence: false };

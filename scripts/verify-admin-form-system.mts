@@ -33,6 +33,12 @@ import {
 } from "../src/lib/admin/interaction-system/adoption-manifest.ts";
 import { ADMIN_INTERACTION_SYSTEM_CLOSURE } from "../src/lib/admin/interaction-system/governance-closure.ts";
 import { PAGE_MODULE_KINDS } from "../src/lib/page-blocks/types.ts";
+import { reportInvalidAdminDateDraft } from "../src/lib/admin/form-dom-preservation.ts";
+import {
+  ADMIN_DATE_ONLY_PATTERN, ADMIN_DATE_TIME_PATTERN, ADMIN_TIME_ZONE, formatAdminDateOnly,
+  formatArabicContentDate, formatAdminDateTime, isDateOnlyValue, parseDateOnlyInput,
+  parseFormPublishedDate, resolveTopicPublishedAt, serializeAdminDateTimeDisplay,
+} from "../src/lib/content-dates.ts";
 import { collectExecutableSourceGraph, parseTypeScriptSource } from "./lib/typescript-executable-graph.mts";
 import { normalizeVerificationText } from "./lib/verification-text.mjs";
 
@@ -63,20 +69,6 @@ const { MEDIA_EDITABLE_CONTENT_TYPES } = await jiti.import<
 const { resolveAdminFormNavigationDecision, resolveAdminFormReturnPath, adminFormEditHref } = await jiti.import<
   typeof import("../src/lib/admin/form-runtime.ts")
 >("../src/lib/admin/form-runtime.ts");
-const {
-  ADMIN_DATE_ONLY_PATTERN,
-  ADMIN_DATE_TIME_PATTERN,
-  ADMIN_TIME_ZONE,
-  formatAdminDateOnly,
-  formatArabicContentDate,
-  formatAdminDateTime,
-  serializeAdminDateTimeDisplay,
-  parseFormPublishedDate,
-  resolveTopicPublishedAt,
-} = await jiti.import<typeof import("../src/lib/content-dates.ts")>(
-  "../src/lib/content-dates.ts",
-);
-
 const normalizePath = (value: string) => value.replaceAll("\\", "/");
 const absolutePath = (sourceFile: string) => join(ROOT, sourceFile);
 const read = (sourceFile: string) =>
@@ -2562,7 +2554,7 @@ function hasInlineListboxPresentationContract(source: string, formSource: string
       attribute.initializer.expression.text === key;
   };
   return Boolean(optionalProps(tree, "AdminListboxSelectProps", ports) &&
-    optionalProps(formTree, "AdminFormListboxSelectProps", [...ports, "labelClassName", "presentation"]) &&
+    optionalProps(formTree, "AdminFormListboxSelectProps", [...ports, "labelClassName", "layout", "presentation"]) &&
     optionalProps(tree, "AdminListboxSelectOption", ["icon"]) &&
     bindings && ts.isObjectBindingPattern(bindings) && ports.every(key =>
       bindings.elements.some(binding => binding.name.getText(tree) === key && !binding.initializer)) &&
@@ -3790,12 +3782,135 @@ check("Public content dates use the shared numeric date display while preserving
     assert.match(expected, /^[0-9]{2}\/[0-9]{2}\/[0-9]{4}$/u);
   }
   for (const value of [undefined, null, ""]) assert.equal(formatArabicContentDate(value), "");
-  for (const value of ["invalid", "2026-13-01", "2026-13-01T00:00:00.000Z"]) assert.equal(formatArabicContentDate(value), value);
+  for (const value of ["invalid", "2026-02-29", "2026-13-01", "2026-13-01T00:00:00.000Z"]) assert.equal(formatArabicContentDate(value), value);
   for (const value of ["2026-08-07", "2024-02-29", "2026-12-31", "2026-08-06T23:24:00.000Z"]) {
     const expected = new Intl.DateTimeFormat("en-GB", { numberingSystem: "latn", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(value));
     assert.equal(formatArabicContentDate(value, { dateOnlyAsInstant: true }), expected, "Tracking retains its previous instant interpretation");
     if (value.includes("T")) assert.equal(formatArabicContentDate(value, { dateOnlyAsInstant: true }), formatArabicContentDate(value));
   }
+  return true;
+})());
+check("Date-only calendar validity and input parsing are independently observable at the shared owner", (() => {
+  assert.equal(isDateOnlyValue("2024-02-29"), true);
+  assert.equal(isDateOnlyValue("2000-02-29"), true);
+  for (const invalid of ["2026-02-29", "1900-02-29", "2026-04-31", "0000-01-01", "2026-02-26T00:00:00Z", "26/02/2026"]) {
+    assert.equal(isDateOnlyValue(invalid), false, invalid);
+  }
+  assert.equal(parseDateOnlyInput("26/02/2026"), "2026-02-26");
+  assert.equal(parseDateOnlyInput("08/11/2026"), "2026-11-08");
+  assert.equal(parseDateOnlyInput("29/02/2024"), "2024-02-29");
+  assert.equal(parseDateOnlyInput(""), "");
+  for (const invalid of ["29/02/2026", "31/04/2026", "02/01/0000", "2026-02-26", "8/11/2026"]) {
+    assert.equal(parseDateOnlyInput(invalid), null, invalid);
+  }
+  return true;
+})());
+
+check("The actual invalid-date draft owner reports only the first eligible editor and returns its disposition", (() => {
+  class FormInput {
+    id: string;
+    marker: boolean;
+    willValidate: boolean;
+    validity: { customError: boolean };
+    constructor(id: string, marker: boolean, willValidate: boolean, customError: boolean) {
+      this.id = id;
+      this.marker = marker;
+      this.willValidate = willValidate;
+      this.validity = { customError };
+    }
+    hasAttribute(name: string) { return name === "data-admin-date-editor" && this.marker; }
+    reportValidity() { reported.push(this.id); return false; }
+  }
+  const reported: string[] = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, "HTMLInputElement");
+  const ignored = [new FormInput("unrelated", false, true, true),
+    new FormInput("disabled", true, false, true), new FormInput("valid", true, true, false)];
+  const form = (elements: FormInput[]) => ({ elements }) as unknown as HTMLFormElement;
+  Object.defineProperty(globalThis, "HTMLInputElement", { value: FormInput, configurable: true });
+  try {
+    assert.equal(reportInvalidAdminDateDraft(form(ignored)), false);
+    assert.deepEqual(reported, []);
+    assert.equal(reportInvalidAdminDateDraft(form([...ignored, new FormInput("first-invalid", true, true, true),
+      new FormInput("second-invalid", true, true, true)])), true);
+    assert.deepEqual(reported, ["first-invalid"]);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "HTMLInputElement", original);
+    else Reflect.deleteProperty(globalThis, "HTMLInputElement");
+  }
+  return true;
+})());
+
+function declaredDateFormPort(file: string, source: string, exportedType: string, port: string) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const declarations = tree.statements.filter((node): node is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(node) &&
+    node.name.text === exportedType && ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword) === true);
+  assert.equal(declarations.length, 1);
+  const type = declarations[0].type;
+  const parts = ts.isIntersectionTypeNode(type) ? type.types : [type];
+  const members = parts.flatMap(part => ts.isTypeLiteralNode(part) ? [...part.members] : [])
+    .filter(member => ts.isPropertySignature(member) && member.name.getText(tree) === port);
+  assert.equal(members.length, 1);
+  return members[0].getText(tree).trim().replace(/;$/u, "");
+}
+
+const datePickerSourceFile = "src/components/admin/ui/AdminDatePicker.tsx";
+const listboxPortSourceFile = "src/components/admin/ui/AdminFormListboxSelect.tsx";
+check("DatePicker external calendar and Listbox row mode retain their exact optional public type ports", (() => {
+  assert.equal(declaredDateFormPort(datePickerSourceFile, read(datePickerSourceFile), "AdminDatePickerProps", "calendarTrigger"), 'calendarTrigger?: "external"');
+  assert.equal(declaredDateFormPort(listboxPortSourceFile, read(listboxPortSourceFile), "AdminFormListboxSelectProps", "layout"), 'layout?: "stack" | "inline"');
+  for (const [file, exportedType, port, expected, invalidTypes] of [
+    [datePickerSourceFile, "AdminDatePickerProps", "calendarTrigger", 'calendarTrigger?: "external"', ['calendarTrigger: "external"', 'calendarTrigger?: string']],
+    [listboxPortSourceFile, "AdminFormListboxSelectProps", "layout", 'layout?: "stack" | "inline"', ['layout: "stack" | "inline"', 'layout?: "stack"', 'layout?: "stack" | "inline" | "other"']],
+  ] as const) {
+    const source = read(file);
+    for (const invalid of invalidTypes) {
+      const mutant = source.replace(expected, invalid);
+      assert.notEqual(mutant, source);
+      assert.throws(() => assert.equal(declaredDateFormPort(file, mutant, exportedType, port), expected), { code: "ERR_ASSERTION" });
+    }
+  }
+  return true;
+})());
+
+check("The date wrapper selects the real editable date owner while keeping the native timestamp branch", await (async () => {
+  const tree = ts.createSourceFile(datePickerSourceFile, read(datePickerSourceFile), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) &&
+    node.name?.text === "AdminDatePicker" && ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword) === true);
+  assert.equal(owner?.parameters[0]?.name.getText(tree), '{ type = "date", calendarTrigger, ...props }');
+  const picker = await jiti.import<typeof import("../src/components/admin/ui/AdminDatePicker.tsx")>("../src/components/admin/ui/AdminDatePicker.tsx");
+  const external = { name: "event_date", defaultValue: "2026-02-26", calendarTrigger: "external" } satisfies import("../src/components/admin/ui/AdminDatePicker.tsx").AdminDatePickerProps;
+  const editable = renderToStaticMarkup(picker.default(external));
+  assert.match(editable, /data-admin-date-editor=""[^>]*value="26\/02\/2026"/u);
+  assert.match(editable, /name="event_date"[^>]*value="2026-02-26"|value="2026-02-26"[^>]*name="event_date"/u);
+  assert.doesNotMatch(editable, /data-admin-date-trigger/u);
+  assert.match(renderToStaticMarkup(picker.default({ name: "event_date" })), /data-admin-date-trigger=""/u);
+  const timestamp = renderToStaticMarkup(picker.default({ name: "created_at", type: "datetime-local", defaultValue: "2026-02-26T09:30" }));
+  assert.match(timestamp, /type="datetime-local"/u);
+  assert.doesNotMatch(timestamp, /data-admin-date-editor/u);
+  return true;
+})());
+
+check("The actual AdminFormField keeps its wrapping label default and explicitly labels a composite date editor", await (async () => {
+  const formSource = "src/components/admin/ui/AdminForm.tsx";
+  const source = read(formSource);
+  const tree = ts.createSourceFile(formSource, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormField");
+  assert.equal(owner?.parameters[0]?.name.getText(tree), '{ label, htmlFor, hint, error, required, children, className = "", labelClassName }');
+  const dependencies = await unifiedPresentationDependencies();
+  const input = createElement("input", { id: "proof-date", name: "event_date" });
+  const verify = (candidate: string) => {
+    const { AdminFormField } = loadUnifiedFormOwners(candidate, dependencies);
+    const base = { label: "Date", children: input };
+    assert.equal(AdminFormField(base).type, "label");
+    const explicit = renderToStaticMarkup(AdminFormField({ ...base, htmlFor: "proof-date" }));
+    assert.match(explicit, /^<div[^>]*data-admin-form-field=""/u);
+    assert.match(explicit, /<label[^>]*for="proof-date"[^>]*>Date<\/label>/u);
+    assert.equal((explicit.match(/name="event_date"/gu) ?? []).length, 1);
+  };
+  verify(source);
+  const unbound = source.replace("htmlFor={htmlFor}", 'htmlFor="foreign"');
+  assert.notEqual(unbound, source);
+  assert.throws(() => verify(unbound), { code: "ERR_ASSERTION" });
   return true;
 })());
 check(

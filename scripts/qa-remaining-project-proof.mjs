@@ -113,6 +113,11 @@ try {
         };
       });
       const proof = await verifyTrackingDateJourney(page, { kind, width, out });
+      assert.deepEqual(
+        [proof.submitted.start_date, proof.edited.start_date, proof.reloaded],
+        ["2026-02-26", "2026-11-08", "08/11/2026"],
+        "The Tracking journey receipt must preserve native Create/Edit payloads and the reopened display date",
+      );
       assert.deepEqual(errors, []);
       results.push({ kind, viewport, locale, status: "PASS", ...proof });
       console.log(`PASS ${kind} (${width}px, ${locale}, RTL): Create and Edit date-only display, validation, submission and readback`);

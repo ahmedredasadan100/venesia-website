@@ -742,6 +742,41 @@ check("Header wrapper negatives reject dropped explicit artwork/icons or actions
   try { verifyHeaderWrapperForwarding({ [file]: source.replace(before, after) }); return false; } catch { return true; }
 }));
 
+function headerCompositionContract(source, exportName) {
+  const tree = ts.createSourceFile(`${exportName}.tsx`, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const isExported = declaration => ts.getModifiers(declaration)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword);
+  const declaration = tree.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === exportName && isExported(statement));
+  const contract = tree.statements.find(statement => ts.isTypeAliasDeclaration(statement) && statement.name.text === `${exportName}Props` && isExported(statement));
+  const parameter = declaration?.parameters[0];
+  const binding = parameter && ts.isObjectBindingPattern(parameter.name) && parameter.name.elements.find(element => element.name.getText(tree) === "composition");
+  const member = contract && ts.isTypeLiteralNode(contract.type) && contract.type.members.find(element => ts.isPropertySignature(element) && element.name.getText(tree) === "composition");
+  const printer = ts.createPrinter({ removeComments: true });
+  return {
+    binding: binding ? printer.printNode(ts.EmitHint.Unspecified, binding, tree) + "," : undefined,
+    member: member ? printer.printNode(ts.EmitHint.Unspecified, member, tree) : undefined,
+  };
+}
+const pageComposition = headerCompositionContract(pageHeader, "AdminPageContextHeader");
+assert.equal(pageComposition.binding, 'composition = "default",');
+assert.equal(pageComposition.member, 'composition?: "default" | "editor";');
+const contextComposition = headerCompositionContract(blockEditorHeader, "BlockEditorContextHeader");
+assert.equal(contextComposition.binding, "composition,");
+assert.equal(contextComposition.member?.replace(/;$/u, ""), 'composition?: AdminPageContextHeaderProps["composition"]');
+for (const [source, name, field, before, after] of [
+  [pageHeader, "AdminPageContextHeader", "binding", 'composition = "default",', 'composition = "editor",'],
+  [pageHeader, "AdminPageContextHeader", "member", 'composition?: "default" | "editor";', 'composition: "default" | "editor";'],
+  [pageHeader, "AdminPageContextHeader", "member", 'composition?: "default" | "editor";', 'composition?: "editor";'],
+  [pageHeader, "AdminPageContextHeader", "member", 'composition?: "default" | "editor";', 'composition?: "default" | "editor" | "other";'],
+  [blockEditorHeader, "BlockEditorContextHeader", "binding", "composition,", "composition: ignored,"],
+  [blockEditorHeader, "BlockEditorContextHeader", "member", 'composition?: AdminPageContextHeaderProps["composition"];', 'composition: AdminPageContextHeaderProps["composition"];'],
+  [blockEditorHeader, "BlockEditorContextHeader", "member", 'composition?: AdminPageContextHeaderProps["composition"];', 'composition?: "editor";'],
+]) {
+  const mutant = source.replace(before, after);
+  assert.notEqual(mutant, source, `The ${name} ${field} mutation must change the source`);
+  assert.notEqual(headerCompositionContract(mutant, name)[field], before, `The ${name} ${field} regression must change the protected port`);
+}
+check("Header declarations preserve optional shared composition and its default, rejecting narrowed, widened, required and disconnected ports", true);
+
 function loadVisualManifest(source = read("src/lib/admin/interaction-system/adoption-manifest.ts")) {
   const commonJsModule = { exports: {} }, code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   Function("exports", "module", "require", code)(commonJsModule.exports, commonJsModule, dependency => { throw new Error(`Visual contract must not introduce a runtime manifest dependency: ${dependency}`); });

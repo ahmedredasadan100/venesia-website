@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { verifyAdminFormSectionContract, type AdminFormSectionObservation } from "./fixtures/admin-form-section-contract.mts";
 import { getModuleEditorHeaderMetadata, getModuleEditorSectionMetadata, resolveModuleEditorCompositionApplicability, SLOT_MODULE_SLUG_METADATA, MODULE_KIND_METADATA, MODULE_EDITOR_TAB_LABELS } from "../src/lib/page-composition/module-registry-metadata.ts";
 import { collectExecutableSourceGraph, graphUsesExecutableBinding } from "./lib/typescript-executable-graph.mts";
+import type { AdminFormAdoptionEntry, AdminFormPresentationRequirement } from "../src/lib/admin/form-system/adoption-manifest.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) =>
@@ -49,6 +50,19 @@ async function verifyAdminModuleBatchControls() {
     new Function("exports", ...bindings.map(([name]) => name), ts.transpileModule(executable, { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(exported, ...bindings.map(([, value]) => value));
     return exported;
   };
+  const exportParameter = (source: string, exportName: string) => {
+    const tree = ts.createSourceFile(`${exportName}.tsx`, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const declaration = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === exportName
+      && Boolean(ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)));
+    assert.ok(declaration?.parameters[0], `Missing exported parameter for ${exportName}`);
+    return { tree, parameter: declaration.parameters[0] };
+  };
+  const sectionDefault = (source: string, exportName: string) => {
+    const { tree, parameter } = exportParameter(source, exportName);
+    assert.ok(ts.isObjectBindingPattern(parameter.name));
+    const binding = parameter.name.elements.find(element => element.name.getText(tree) === "section");
+    return binding?.getText(tree);
+  };
   const owners: Record<string, unknown> = {
     React: { createElement, Fragment }, Children, useState, useCallback,
     ...form, ...runtime, ...styles, ...config, ...textConfig, ...utils, ...contract,
@@ -56,10 +70,19 @@ async function verifyAdminModuleBatchControls() {
     AdminModuleTabIcon: headers.AdminModuleTabIcon, AdminFormControlHeader: headers.AdminFormControlHeader,
     AdminTextFormatControls: textControls.default,
   };
-  const presentation = compile(read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx"), owners);
-  const paths = {
-    listing: "src/components/admin/page-blocks/editors/ProjectsHubListingModuleEditor.tsx",
-    featured: "src/components/admin/page-blocks/editors/ProjectsHubFeaturedModuleEditor.tsx",
+  const presentationSource = read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx");
+  const presentation = compile(presentationSource, owners);
+  const fieldGrid = exportParameter(presentationSource, "ModuleEditorFieldGrid");
+  assert.ok(fieldGrid.parameter.type && ts.isTypeLiteralNode(fieldGrid.parameter.type));
+  const widthPort = fieldGrid.parameter.type.members.find(member => ts.isPropertySignature(member) && member.name.getText(fieldGrid.tree) === "columnWidths");
+  assert.equal(widthPort?.getText(fieldGrid.tree), 'columnWidths?: React.ComponentProps<typeof AdminFormGrid>["columnWidths"];');
+  const listingSource = read("src/components/admin/page-blocks/editors/ProjectsHubListingModuleEditor.tsx");
+  const featuredSource = read("src/components/admin/page-blocks/editors/ProjectsHubFeaturedModuleEditor.tsx");
+  assert.equal(sectionDefault(listingSource, "ProjectsHubListingModuleEditor"), 'section = "all"');
+  assert.equal(sectionDefault(featuredSource, "ProjectsHubFeaturedModuleEditor"), 'section = "all"');
+  const sources = {
+    listing: listingSource,
+    featured: featuredSource,
   };
   const nativeValues = (html: string) => {
     const ast = pageCompositionAst("<main>" + html + "</main>");
@@ -70,19 +93,34 @@ async function verifyAdminModuleBatchControls() {
     })).filter(node => node.name && node.name !== '"config_schema"').sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   };
   const client = read("src/components/admin/page-blocks/ContentModuleEditClient.tsx");
-  for (const [family, sourceFile] of Object.entries(paths)) {
-    const source = read(sourceFile);
-    const editor = compile(source, { ...owners, ...presentation }).default as React.ComponentType<{ config: unknown; section?: string }>;
+  for (const [family, source] of Object.entries(sources)) {
     const sections = family === "listing" ? ["content", "filters", "cards", "presentation"] : ["content", "cards", "presentation"];
     const cases = family === "listing"
       ? [config.asProjectsHubListingConfig({}), config.asProjectsHubListingConfig({ defaultView: "cards", defaultFilter: "residential", visibleFilters: ["residential"], pageSize: 48, showProjectImage: false, showPagination: false })]
       : [config.asProjectsHubFeaturedConfig({}), config.asProjectsHubFeaturedConfig({ title: "اسم عام مستقل", limit: 48, showProjectImage: false, showSliderDots: false, autoplayMs: 1000 })];
-    for (const value of cases) {
+    const verifyEditor = (editorSource: string, value: unknown) => {
+      const editor = compile(editorSource, { ...owners, ...presentation }).default as React.ComponentType<{ config: unknown; section?: string }>;
       const all = renderToStaticMarkup(createElement(editor, { config: value }));
-      const split = sections.map(section => renderToStaticMarkup(createElement(editor, { config: value, section }))).join("");
+      const bySection = sections.map(section => renderToStaticMarkup(createElement(editor, { config: value, section })));
+      const split = bySection.join("");
       assert.deepEqual(nativeValues(split), nativeValues(all), family + " split tabs retain every native value/options/boundary exactly once");
       assert.ok(!split.includes('name="config_schema"'), "The existing parent remains the sole schema input owner");
       if (family === "listing") assert.equal((split.match(/data-admin-form-listbox-layout="inline"/gu) ?? []).length, 2);
+      const fields = family === "listing" ? ["title", "default_filter", "show_project_image", "page_size"] : ["title", "show_project_image", "limit"];
+      for (const [index, field] of fields.entries()) {
+        const actual = bySection.map(html => nativeValues(html).some(input => input.name === JSON.stringify(field)));
+        assert.deepEqual(actual, bySection.map((_, candidate) => candidate === index), `${family} preserves the native section for ${field}`);
+      }
+    };
+    for (const value of cases) verifyEditor(source, value);
+    for (const [before, after] of [
+      ['section = "all"', 'section = "cards"'],
+      ['section === "all" || section === "cards"', 'section === "all" || section === "content"'],
+      ['name="show_project_image"', 'name="show_project_code"'],
+    ]) {
+      const mutant = source.replace(before, after);
+      assert.notEqual(mutant, source);
+      assert.throws(() => verifyEditor(mutant, cases[0]), /retain every native value|preserves the native section/u);
     }
     for (const section of sections) assert.ok(getModuleEditorSectionMetadata("content", section, `projects-hub-${family}`), family + ":" + section);
     assert.ok(client.includes(family === "listing" ? 'tabs={projectsListingTabs}' : 'tabs={projectsFeaturedTabs}'));
@@ -170,6 +208,22 @@ async function verifyAdminModuleBatchControls() {
     assert.throws(() => assertWidthPort(compileGrid(mutant)), `Effective width regression must be rejected: ${from} -> ${to}`);
   }
   const Identity = presentation.ModuleEditorIdentitySection as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorIdentitySection;
+  const assertFieldGridForwarding = (source: string) => {
+    const FieldGrid = compile(source, owners).ModuleEditorFieldGrid as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorFieldGrid;
+    const child = createElement("input", { name: "identity_port", defaultValue: "retained" });
+    const fieldProps = { children: null } satisfies Parameters<typeof FieldGrid>[0];
+    const plain = renderToStaticMarkup(createElement(FieldGrid, fieldProps, child));
+    for (const columnWidths of [styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus, styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus]) {
+      const html = renderToStaticMarkup(createElement(FieldGrid, { ...fieldProps, columnWidths }, child));
+      assert.ok(html.includes(columnWidths.map(width => `minmax(0,${width}px)`).join(" ")), "ModuleEditorFieldGrid must forward its width port to the actual Grid");
+      assert.deepEqual(nativeValues(html), nativeValues(plain));
+    }
+    assert.ok(!plain.includes("--admin-form-grid-columns"), "ModuleEditorFieldGrid keeps the omitted port on the shared default");
+  };
+  assertFieldGridForwarding(presentationSource);
+  const detachedWidths = presentationSource.replace("columnWidths={columnWidths}", "columnWidths={undefined}");
+  assert.notEqual(detachedWidths, presentationSource);
+  assert.throws(() => assertFieldGridForwarding(detachedWidths), /must forward its width port/u);
   for (const withSelection of [false, true]) {
     const html = renderToStaticMarkup(createElement(Identity, { name: "اسم الهوية المحفوظ", status: "published", inputClassName: "native-identity" }, withSelection ? createElement("select", { name: "identity_variant", defaultValue: "retained" }, createElement("option", { value: "retained" }, "نمط محفوظ")) : undefined));
     const ast = pageCompositionAst("<main>" + html + "</main>"), grid = ast.owned("div").find(node => ast.attr(node, "data-admin-form-grid") === '"aligned-fields"'); assert.ok(grid);
@@ -180,6 +234,82 @@ async function verifyAdminModuleBatchControls() {
     assert.ok(native.some(value => value.name === '"status"'), "Publication retains the original native switch owner");
   }
   check("Actual shared identity A/B SSR selects360/160 and360/180/160 through the bounded48rem Grid port, preserving generic defaults/native payloads and rejecting six effective layout regressions", true);
+  await verifyFormAdoptionRows();
+}
+
+async function verifyFormAdoptionRows() {
+  const [manifest, moduleTypes] = await Promise.all([
+    jiti.import<typeof import("../src/lib/admin/form-system/adoption-manifest.ts")>("../src/lib/admin/form-system/adoption-manifest.ts"),
+    jiti.import<typeof import("../src/lib/page-blocks/types.ts")>("../src/lib/page-blocks/types.ts"),
+  ]);
+  const sourceHeaderRequirement = (source: string) => {
+    const tree = ts.createSourceFile("form-adoption-manifest.ts", source, ts.ScriptTarget.Latest, true);
+    const moduleEntry = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "blockEditorAdoptionEntry");
+    assert.ok(moduleEntry?.body);
+    let headerTarget: ts.PropertyAssignment | undefined;
+    function visit(node: ts.Node) {
+      if (ts.isPropertyAssignment(node) && node.name.getText(tree) === "target" && ts.isStringLiteral(node.initializer) && node.initializer.text === "moduleContextHeaderLayout") {
+        assert.equal(headerTarget, undefined, "The generator has one Header layout requirement");
+        headerTarget = node;
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(moduleEntry.body);
+    return headerTarget?.getText(tree);
+  };
+  assert.equal(sourceHeaderRequirement(read("src/lib/admin/form-system/adoption-manifest.ts")), 'target: "moduleContextHeaderLayout"');
+
+  const entries: readonly AdminFormAdoptionEntry[] = manifest.ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST;
+  const presentation = "src/components/admin/page-blocks/ModuleEditorPresentation.tsx";
+  const grid = "src/components/admin/ui/AdminFormRuntime.tsx";
+  const assertRows = (actual: readonly AdminFormAdoptionEntry[]) => {
+    const row = (id: string, target: string) => {
+      const matches = actual.filter(entry => entry.id === id).flatMap(entry => entry.presentationContract?.requirements ?? []).filter(requirement => requirement.target === target);
+      assert.equal(matches.length, 1, `${id}/${target} must resolve one manifest requirement`);
+      return matches[0];
+    };
+    const required = (id: string, target: string, sourceFile: string, exportName: string) => {
+      const actualRow = row(id, target);
+      assert.equal(actualRow.requirement, "required", `${id}/${target} must remain required`);
+      assert.deepEqual(actualRow.owner, { sourceFile, exportName }, `${id}/${target} must retain its canonical owner`);
+      return actualRow;
+    };
+    for (const kind of moduleTypes.PAGE_MODULE_KINDS) {
+      const id = `block-template-${kind}-editor`;
+      required(id, "moduleContextHeaderLayout", presentation, "ModuleEditorHeader");
+      required(id, "moduleIdentity", presentation, "ModuleEditorIdentitySection");
+      required(id, "moduleTabsAndHeaders", presentation, "ModuleEditorTabs");
+      required(id, "fieldRowAlignmentAndComposition", grid, "AdminFormGrid");
+    }
+    for (const id of ["topic-category-create-edit", "topic-series-create-edit"]) {
+      const edit = required(id, "headerIdentityFieldSizing", grid, "AdminFormGrid");
+      assert.deepEqual(edit.presentation, { port: "columnWidths", value: "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus" });
+      assert.deepEqual(edit.conditions?.surfaces, ["edit"]);
+      const create = row(id, "headerIdentityFieldSizingCreate");
+      assert.equal(create.requirement, "not_applicable");
+      assert.equal(create.owner, undefined);
+      assert.deepEqual(create.conditions?.surfaces, ["create"]);
+    }
+    const tracking = required("project-tracking-create-edit", "trackingCreateDateFieldWidth", grid, "AdminFormGrid");
+    assert.deepEqual(tracking.conditions?.surfaces, ["stage-create", "item-create"]);
+    const map = required("page-composition-and-seo", "visualMap", "src/components/admin/page-blocks/PageVisualSlotMap.tsx", "default");
+    assert.deepEqual(map.conditions?.surfaces, ["composition"]);
+    required("block-template-create-modals", "createActions", "src/components/admin/ui/AdminForm.tsx", "AdminStickyFormBar");
+  };
+  assertRows(entries);
+  const heroId = "block-template-hero-editor", header = "moduleContextHeaderLayout";
+  for (const mutation of [
+    { id: heroId, target: header, mutate: () => [], expected: /must resolve one manifest requirement/u },
+    { id: heroId, target: header, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, requirement: "not_applicable" as const }], expected: /must remain required/u },
+    { id: "project-tracking-create-edit", target: "trackingCreateDateFieldWidth", mutate: (row: AdminFormPresentationRequirement) => [{ ...row, owner: { sourceFile: presentation, exportName: "ModuleEditorFieldGrid" } }], expected: /must retain its canonical owner/u },
+  ]) {
+    const altered = entries.map(entry => entry.id === mutation.id && entry.presentationContract ? {
+      ...entry,
+      presentationContract: { ...entry.presentationContract, requirements: entry.presentationContract.requirements.flatMap(row => row.target === mutation.target ? mutation.mutate(row) : [row]) },
+    } : entry);
+    assert.throws(() => assertRows(altered), mutation.expected);
+  }
+  check("Actual generated Header, Taxonomy, Tracking, Visual Map and Create adoption rows retain their scoped owners and reject missing, foreign and downgraded requirements", true);
 }
 if (process.argv.includes("--premium-output-contract")) {
   check("Premium acceptance fresh output retains default behavior and rejects malformed, linked or existing boundaries without historical writes", verifyPremiumAcceptanceOutputContract());

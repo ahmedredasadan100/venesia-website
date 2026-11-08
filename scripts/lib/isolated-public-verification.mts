@@ -402,13 +402,14 @@ export function validateLocalVerificationAssertionRelocations(input: {
   baselineSources: ReadonlyMap<string, string | Buffer>;
   currentSources: ReadonlyMap<string, string | Buffer>;
   observations: readonly unknown[];
+  nonce?: string;
 }) {
   type Value = string | number | boolean | null | undefined | Value[] | { [key: string]: Value };
   type Environment = Map<string, Value>;
   type Predicate = { operator: string; actual: Value; expected: Value; case: Value };
   const failures: Array<{ file: string; scope: string; reason: string }> = [];
   const obligations: Array<{ file: string; scope: string; site: number; predicate: string; cases: number }> = [];
-  const relocations: Array<{ file: string; scope: string; before: number; after: number; matched: number; beforeFingerprint: string; afterFingerprint: string }> = [];
+  const relocations: Array<{ file: string; scope: string; mode: "migrated" | "retained"; before: number; after: number; matched: number; beforeFingerprint: string; afterFingerprint: string }> = [];
   const providerProofs = new Map<string, { file: string; sourceSha256: string; consumers: string[]; assertionSites: number }>();
   const demand: (condition: unknown, message: string) => asserts condition = (condition, message) => { if (!condition) throw new Error(message); };
   const record = (value: unknown): Record<string, unknown> => { demand(value !== null && typeof value === "object" && !Array.isArray(value), "Expected bounded observation object"); return value as Record<string, unknown>; };
@@ -441,6 +442,185 @@ export function validateLocalVerificationAssertionRelocations(input: {
     // regex literals. Literal values remain exact; only trivia is excluded.
     demand(node.getSourceFile() === tree, "Predicate node belongs to another source closure");
     return stable(project(node));
+  };
+  /** Preserve reachable bindings and all eager effects. Only inert, disconnected declarations may differ. */
+  const retainedSectionSources = (sources: ReadonlyMap<string, string | Buffer>, subjectFile: string, styleFile: string, compiledField: boolean) => {
+    // TypeScript compiles LF and CRLF to the same Section syntax. The receipt
+    // separately binds raw bytes, including the checkout's actual line endings.
+    const sourceOverrides = new Proxy(new Map([...sources].filter(([file]) => /\.[cm]?[jt]sx?$/u.test(file)).map(([file, bytes]) => [file, bytes.toString().replaceAll("\r\n", "\n")])), {
+      get(target, property) {
+        if (property === "get") return (file: string) => {
+          demand(target.has(file), "Missing exact retained Section dependency: " + file);
+          return target.get(file);
+        };
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: [subjectFile], sourceOverrides, symbolAware: false, nativeEagerImports: true });
+    const modules = new Map<string, {
+      tree: ts.SourceFile;
+      definitions: Map<string, ts.Statement>;
+      imports: Map<string, { file: string; name: string }>;
+      exports: Map<string, string>;
+      passive: Set<ts.Statement>;
+      retained: Set<ts.Statement>;
+      initializers: Map<ts.Statement, readonly string[]>;
+    }>();
+    for (const [file, tree] of graph) {
+      demand(sources.has(file), "Missing exact retained Section dependency: " + file);
+      const definitions = new Map<string, ts.Statement>(), imports = new Map<string, { file: string; name: string }>();
+      const exports = new Map<string, string>(), passive = new Set<ts.Statement>(), retained = new Set<ts.Statement>();
+      const bind = (name: string, statement: ts.Statement) => {
+        demand(!definitions.has(name) && !imports.has(name), "Ambiguous retained Section binding: " + file + "#" + name);
+        definitions.set(name, statement);
+        if (ts.canHaveModifiers(statement)) {
+          const modifiers = ts.getModifiers(statement);
+          if (modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword))
+            exports.set(modifiers.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword) ? "default" : name, name);
+        }
+      };
+      for (const statement of tree.statements) {
+        if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && !statement.importClause?.isTypeOnly) {
+          const specifier = statement.moduleSpecifier.text;
+          if (specifier.startsWith(".")) {
+            const base = resolve(ROOT, dirname(file), specifier).slice(ROOT.length + 1).replaceAll("\\", "/");
+            const candidates = [base, ...[".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.mts", "/index.js"].map(extension => base + extension)]
+              .filter(candidate => graph.has(candidate));
+            demand(candidates.length === 1, "Unresolved or ambiguous retained Section dependency: " + file + " → " + specifier);
+            const register = (local: string, name: string) => {
+              demand(!imports.has(local) && !definitions.has(local), "Ambiguous retained Section import: " + local);
+              imports.set(local, { file: candidates[0], name });
+            };
+            if (statement.importClause?.name) register(statement.importClause.name.text, "default");
+            const bindings = statement.importClause?.namedBindings;
+            if (bindings && ts.isNamespaceImport(bindings)) register(bindings.name.text, "*");
+            if (bindings && ts.isNamedImports(bindings)) for (const element of bindings.elements) {
+              if (!element.isTypeOnly) register(element.name.text, (element.propertyName ?? element.name).text);
+            }
+          } else demand(!/^(?:@\/|@src\/|file:|https?:|\/|[A-Za-z]:)/u.test(specifier), "Unsupported retained Section module: " + specifier);
+        } else if ((ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement)) && statement.name) {
+          bind(statement.name.text, statement);
+          passive.add(statement);
+        } else if (ts.isVariableStatement(statement)) {
+          for (const declaration of statement.declarationList.declarations) if (ts.isIdentifier(declaration.name)) bind(declaration.name.text, statement);
+        }
+      }
+      modules.set(file, { tree, definitions, imports, exports, passive, retained, initializers: new Map() });
+    }
+    // An unused constant may still execute code while a module is imported.
+    // Only literals and reads of proven own data properties are inert.
+    type StaticData = string | ReadonlyMap<string, StaticData>;
+    const staticModules = new Map<string, Map<string, StaticData>>();
+    const evaluatingModules = new Set<string>();
+    const moduleData = (file: string) => {
+      const cached = staticModules.get(file);
+      if (cached) return cached;
+      if (evaluatingModules.has(file)) return new Map<string, StaticData>();
+      evaluatingModules.add(file);
+      const entry = modules.get(file)!;
+      const values = new Map<string, StaticData>();
+      let initializerCalls: string[] = [];
+      const boundValue = (value: StaticData | undefined): value is string => typeof value === "string" && value !== "opaque";
+      const evaluate = (node: ts.Expression): StaticData | undefined => {
+        if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)
+          || [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind)) return key(node, entry.tree);
+        if (ts.isRegularExpressionLiteral(node) || ts.isArrayLiteralExpression(node) && node.elements.every(element => evaluate(element))) return "opaque";
+        if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node)) return evaluate(node.expression);
+        if (ts.isTemplateExpression(node)) {
+          const values = node.templateSpans.map(span => evaluate(span.expression));
+          return values.every(value => boundValue(value) && !value.startsWith("join:")) ? stable([key(node, entry.tree), values]) : undefined;
+        }
+        if (ts.isIdentifier(node)) {
+          const imported = entry.imports.get(node.text);
+          if (!imported) return values.get(node.text);
+          const binding = modules.get(imported.file)!.exports.get(imported.name);
+          return binding ? moduleData(imported.file).get(binding) : undefined;
+        }
+        if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
+          const owner = evaluate(node.expression);
+          return owner && typeof owner !== "string" ? owner.get(node.name.text) : undefined;
+        }
+        // Keep the exact eager style-list calls and their order even when the
+        // containing object is unused. No assumption about the result is needed.
+        if (ts.isCallExpression(node) && !node.questionDotToken && ts.isPropertyAccessExpression(node.expression)
+          && !node.expression.questionDotToken && node.expression.name.text === "join"
+          && ts.isArrayLiteralExpression(node.expression.expression)
+          && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0])) {
+          const values = node.expression.expression.elements.map(element => evaluate(element));
+          if (values.every(boundValue)) {
+            const call = stable([key(node, entry.tree), values]);
+            initializerCalls.push(call);
+            return "join:" + call;
+          }
+        }
+        if (ts.isObjectLiteralExpression(node)) {
+          const properties = new Map<string, StaticData>();
+          for (const property of node.properties) {
+            if (!ts.isPropertyAssignment(property) || ts.isComputedPropertyName(property.name)) return;
+            const name = property.name.text, value = evaluate(property.initializer);
+            if (name === "__proto__" || properties.has(name) || value === undefined) return;
+            properties.set(name, value);
+          }
+          return properties;
+        }
+      };
+      for (const statement of entry.tree.statements) {
+        if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+        initializerCalls = [];
+        let allInert = true;
+        for (const declaration of statement.declarationList.declarations) {
+          const value = declaration.initializer && evaluate(declaration.initializer);
+          if (ts.isIdentifier(declaration.name) && value !== undefined) values.set(declaration.name.text, value);
+          else allInert = false;
+        }
+        if (allInert) {
+          entry.passive.add(statement);
+          if (initializerCalls.length) entry.initializers.set(statement, initializerCalls);
+        }
+      }
+      evaluatingModules.delete(file);
+      staticModules.set(file, values);
+      return values;
+    };
+    for (const file of modules.keys()) moduleData(file);
+    const retainExport = (file: string, name: string) => {
+      const entry = modules.get(file);
+      demand(entry && name !== "*", "Unsupported retained Section export: " + file + "#" + name);
+      const local = entry.exports.get(name), declaration = local && entry.definitions.get(local);
+      demand(declaration, "Missing retained Section export: " + file + "#" + name);
+      retain(file, declaration);
+    };
+    const retain = (file: string, statement: ts.Statement) => {
+      const entry = modules.get(file)!;
+      if (entry.retained.has(statement)) return;
+      entry.retained.add(statement);
+      if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) return;
+      const visit = (node: ts.Node) => {
+        if (ts.isIdentifier(node)) {
+          demand(!["eval", "Function", "require"].includes(node.text), "Dynamic retained Section dependency: " + file);
+          const declaration = entry.definitions.get(node.text), imported = entry.imports.get(node.text);
+          if (declaration) retain(file, declaration);
+          if (imported) retainExport(imported.file, imported.name);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(statement);
+    };
+    retainExport(subjectFile, "AdminFormSection");
+    retainExport(styleFile, "ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME");
+    if (compiledField) retainExport(styleFile, "adminFormLabelClassName");
+    for (const [file, entry] of modules) for (const statement of entry.tree.statements) {
+      if (!entry.passive.has(statement)) retain(file, statement);
+    }
+    return new Map([...modules].map(([file, entry]) => {
+      // Jiti recognizes JSX pragmas even after the first statement. Keep
+      // compiler directives that can alter execution without changing its AST.
+      const directives = entry.tree.text.match(/@jsx(?:ImportSource|Runtime|Frag)?\s+[^\s*]+|@ts-(?:no)?check\b|\/\/\/[ \t]*<reference\b[^\r\n]*/gu) ?? [];
+      const statements = entry.tree.statements.flatMap(statement => entry.retained.has(statement)
+        ? [key(statement, entry.tree)] : entry.initializers.get(statement) ?? []);
+      return [file, { directives, statements }];
+    }));
   };
   const namedScope = (node: ts.Node) => { const names: string[] = []; for (let parent = node.parent; parent; parent = parent.parent) if (ts.isFunctionDeclaration(parent) && parent.name) names.unshift(parent.name.text); return names.join("/"); };
   const calls = (tree: ts.SourceFile) => {
@@ -488,7 +668,8 @@ export function validateLocalVerificationAssertionRelocations(input: {
     for (const scope of scopes) {
       const oldScopeCalls = oldCalls.filter(node => namedScope(node) === scope), nextScopeCalls = nextCalls.filter(node => namedScope(node) === scope);
       const previousCount = count(oldScopeCalls, oldTree), nextCount = count(nextScopeCalls, nextTree);
-      const receipt = receipts.find(value => value.consumer === file && value.scope === scope);
+      const scopeReceipts = receipts.filter(value => value.consumer === file && value.scope === scope);
+      const receipt = scopeReceipts[0];
       let observedDelegation = false;
       const inspectObserved = (node: ts.Node, tree: ts.SourceFile) => { if (ts.isCallExpression(node) && namedScope(node) === scope && observedImports.has(node.expression.getText(tree))) observedDelegation = true; ts.forEachChild(node, child => inspectObserved(child, tree)); }; inspectObserved(oldTree, oldTree); inspectObserved(nextTree, nextTree);
       if (nextCount.total >= previousCount.total && nextCount.comparisons >= previousCount.comparisons && !receipt && !observedDelegation) continue;
@@ -530,14 +711,14 @@ export function validateLocalVerificationAssertionRelocations(input: {
           const mutant = record(proof.mutant);
           demand(mutant.actualRejected === true && Array.isArray(mutant.removedGuardOutput) && mutant.removedGuardOutput.some(value => typeof value === "string" && value.includes("/../private/")), "Actual private-entry assertion removal must be detected");
           obligations.push({ file, scope, site: oldOwner.getStart(oldTree), predicate: "recursive-own-literal-command-and-private-entry-boundaries", cases: negative.length + positive.length });
-          relocations.push({ file, scope, before: previousCount.total, after: nextCount.total, matched: previousCount.total, beforeFingerprint, afterFingerprint });
+          relocations.push({ file, scope, mode: "migrated", before: previousCount.total, after: nextCount.total, matched: previousCount.total, beforeFingerprint, afterFingerprint });
           continue;
         }
-        demand(receipt && receipt.schema === 1 && typeof receipt.nonce === "string" && /^[a-f0-9-]{36}$/iu.test(receipt.nonce), "Missing current native Section assertion observations");
+        demand(scopeReceipts.length <= 1, "Duplicate current native Section assertion observations");
+        demand(receipt && receipt.schema === 1 && typeof receipt.nonce === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(receipt.nonce), "Missing current native Section assertion observations");
         const calleeFile = String(receipt.calleeFile), subjectFile = String(receipt.subjectFile);
         demand(/^(?:scripts|tests)\/.+\.[cm]?[jt]sx?$/u.test(calleeFile) && /^src\/.+\.tsx$/u.test(subjectFile), "Unsupported actual callee/subject source");
         const calleeSource = source(input.currentSources, calleeFile), subjectSource = source(input.currentSources, subjectFile);
-        demand(source(input.baselineSources, subjectFile) === subjectSource, "Changed subject owner cannot inherit a relocation-only proof");
         const binding = record(receipt.sourceBindings);
         demand(binding.consumerRawSha256 === hash(source(input.currentSources, file)) && binding.calleeRawSha256 === hash(calleeSource) && binding.subjectRawSha256 === hash(subjectSource), "Runtime source binding is stale");
         const readSubject = binding.subjectReadMode === "raw-utf8" ? subjectSource : binding.subjectReadMode === "normalizeVerificationText" ? subjectSource.replace(/\r\n/gu, "\n") : undefined;
@@ -583,6 +764,12 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const compileCall = loaderExpression.expression;
         demand(compileCall.arguments[0] && ts.isIdentifier(compileCall.arguments[0]) && compileCall.arguments[0].text === loaderParameter, "Loader ignores or replaces the actual mutant candidate");
         const compilerName = compileCall.expression.getText(nextTree);
+        const priorDelegates: ts.CallExpression[] = [];
+        const inspectPriorDelegate = (node: ts.Node) => {
+          if (ts.isCallExpression(node) && node.expression.getText(oldTree) === exportName) priorDelegates.push(node);
+          ts.forEachChild(node, inspectPriorDelegate);
+        }; inspectPriorDelegate(oldOwner);
+        const retainedDelegation = priorDelegates.length > 0;
         const oldSectionCalls: ts.CallExpression[] = [];
         const inspectOldSection = (node: ts.Node) => {
           if (ts.isVariableDeclaration(node) && node.initializer) {
@@ -592,7 +779,32 @@ export function validateLocalVerificationAssertionRelocations(input: {
             if (ts.isIdentifier(node.name) && node.name.text === "Section" && ts.isPropertyAccessExpression(initializer) && initializer.name.text === "AdminFormSection" && ts.isCallExpression(initializer.expression)) oldSectionCalls.push(initializer.expression);
           } ts.forEachChild(node, inspectOldSection);
         }; inspectOldSection(oldOwner);
-        demand(oldSectionCalls.length === 1 && key(oldSectionCalls[0], oldTree) === key(compileCall, nextTree), "Actual consumer compiler arguments/dependencies changed from the original owner");
+        if (retainedDelegation) {
+          demand(input.nonce === receipt.nonce, "Missing or stale Section observations for the current invocation");
+          demand(binding.canonicalSourcePath.replaceAll("\\", "/") === resolve(ROOT, subjectFile).replaceAll("\\", "/"), "Retained Section source read escaped the current worktree");
+          const prior = priorDelegates[0];
+          demand(priorDelegates.length === 1 && oldSectionCalls.length === 0 && ts.isExpressionStatement(prior.parent)
+            && prior.parent.parent === oldOwner.body && key(prior, oldTree) === key(delegate, nextTree), "Retained Section delegation changed from the original owner");
+          const priorImport = oldTree.statements.filter(ts.isImportDeclaration).filter(node => key(node, oldTree) === key(imported[0], nextTree));
+          demand(priorImport.length === 1, "Retained Section fixture import changed owner");
+          const priorLoader = allVariables(oldTree).filter(node => ts.isIdentifier(node.name) && node.name.text === loaderPort.name.text && beneath(node, oldOwner));
+          demand(priorLoader.length === 1 && key(priorLoader[0], oldTree) === key(loaderBinding[0], nextTree), "Retained Section compiler arguments/dependencies changed from the original owner");
+          const oldPrelude = oldOwner.body!.statements.slice(0, oldOwner.body!.statements.indexOf(prior.parent));
+          const nextPrelude = nextOwner.body!.statements.slice(0, delegateIndex);
+          demand(stable(oldPrelude.map(node => key(node, oldTree))) === stable(nextPrelude.map(node => key(node, nextTree))), "Retained Section delegate changed its source, inputs, or reachability");
+          const writers = (owner: ts.FunctionDeclaration, tree: ts.SourceFile, index: number) => owner.body!.statements.slice(index + 1).filter(statement => {
+            let found = false;
+            const visit = (node: ts.Node) => { if (ts.isIdentifier(node) && ["observationEnabled", "observations", "nonce", loaderPort.name.text].includes(node.text)) found = true; ts.forEachChild(node, visit); };
+            visit(statement); return found;
+          }).map(statement => key(statement, tree));
+          const priorWriters = writers(oldOwner, oldTree, oldOwner.body!.statements.indexOf(prior.parent));
+          demand(priorWriters.length === 1 && stable(priorWriters) === stable(writers(nextOwner, nextTree, delegateIndex)), "Retained Section receipt writer changed");
+          demand(source(input.baselineSources, calleeFile) === calleeSource, "Retained Section fixture changed its assertions or mutation inputs");
+          for (const manifest of ["package.json", "package-lock.json"]) demand(source(input.baselineSources, manifest) === source(input.currentSources, manifest),
+            "Retained Section runtime dependency manifest changed: " + manifest);
+        } else {
+          demand(oldSectionCalls.length === 1 && key(oldSectionCalls[0], oldTree) === key(compileCall, nextTree), "Actual consumer compiler arguments/dependencies changed from the original owner");
+        }
         const argumentSource = delegate.arguments[0];
         demand(ts.isIdentifier(argumentSource), "Actual consumer source must use its direct read binding");
         const readBinding = currentVariables.filter(node => ts.isIdentifier(node.name) && node.name.text === argumentSource.text && beneath(node, nextOwner));
@@ -647,12 +859,20 @@ export function validateLocalVerificationAssertionRelocations(input: {
         demand(typeof callee.runtimeSource === "string" && callee.runtimeSha256 === hash(callee.runtimeSource)
           && runtimeKey(callee.runtimeSource) === emittedFunctionKey(calleeOwner, calleeTree), "Runtime helper is not the current actual source function");
         const subjectTree = parse(subjectFile, subjectSource);
+        if (!retainedDelegation) demand(source(input.baselineSources, subjectFile) === subjectSource, "Changed subject owner cannot inherit a relocation-only proof");
         const styleImports = subjectTree.statements.filter(ts.isImportDeclaration).filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)
           && node.importClause.namedBindings.elements.some(element => (element.propertyName ?? element.name).text === "ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME"));
         demand(styleImports.length === 1 && ts.isStringLiteral(styleImports[0].moduleSpecifier), "Actual subject style authority is missing");
         const styleBase = resolve(ROOT, dirname(subjectFile), styleImports[0].moduleSpecifier.text).slice(ROOT.length + 1).replaceAll("\\", "/");
         const styleFile = [styleBase, styleBase + ".ts", styleBase + ".tsx"].find(candidate => input.currentSources.has(candidate)); demand(styleFile, "Missing canonical style owner source");
-        demand(source(input.baselineSources, styleFile) === source(input.currentSources, styleFile), "Changed style authority cannot inherit original inputs");
+        if (retainedDelegation) {
+          const baselineSection = retainedSectionSources(input.baselineSources, subjectFile, styleFile, compileCall.arguments.length === 2);
+          const currentSection = retainedSectionSources(input.currentSources, subjectFile, styleFile, compileCall.arguments.length === 2);
+          demand(stable(baselineSection.get(subjectFile)) === stable(currentSection.get(subjectFile)), "Retained Section source changed: " + subjectFile);
+          for (const file of new Set([...baselineSection.keys(), ...currentSection.keys()])) {
+            if (file !== subjectFile) demand(stable(baselineSection.get(file)) === stable(currentSection.get(file)), "Retained Section dependency changed: " + file);
+          }
+        } else demand(source(input.baselineSources, styleFile) === source(input.currentSources, styleFile), "Changed style authority cannot inherit original inputs");
         const styleTree = parse(styleFile, source(input.currentSources, styleFile)), styleDeclaration = namedVariable(styleTree, "ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME");
         demand(styleDeclaration.initializer && ts.isStringLiteralLike(styleDeclaration.initializer), "Only the actual literal style authority is supported");
         const premiumValue = styleDeclaration.initializer.text, premiumPort = port("premiumSurfaceClassName");
@@ -676,7 +896,7 @@ export function validateLocalVerificationAssertionRelocations(input: {
           demand(ts.isStringLiteral(imported.moduleSpecifier), "Nonliteral component dependency");
           const base = resolve(ROOT, dirname(subjectFile), imported.moduleSpecifier.text).slice(ROOT.length + 1).replaceAll("\\", "/");
           const dependency = [base, base + ".tsx", base + ".ts"].find(candidate => input.currentSources.has(candidate)); demand(dependency, "Missing actual component dependency");
-          demand(source(input.baselineSources, dependency) === source(input.currentSources, dependency), "Changed component dependency cannot inherit relocation proof");
+          if (!retainedDelegation) demand(source(input.baselineSources, dependency) === source(input.currentSources, dependency), "Changed component dependency cannot inherit relocation proof");
         }
         const baselinePrelude = new Set(oldOwner.body!.statements.map(statement => key(statement, oldTree)));
         for (const statement of nextOwner.body!.statements.slice(0, delegateIndex)) {
@@ -807,6 +1027,7 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const locate = (event: Record<string, unknown>) => {
           const location = record(event.site), url = String(location.file);
           demand(url.startsWith("file:") && fileURLToPath(url).replaceAll("\\", "/").endsWith("/" + calleeFile), "Assertion came from a foreign helper");
+          if (retainedDelegation) demand(fileURLToPath(url).replaceAll("\\", "/") === resolve(ROOT, calleeFile).replaceAll("\\", "/"), "Retained Section assertion came from another worktree");
           demand(Number.isSafeInteger(location.line) && Number.isSafeInteger(location.column), "Invalid actual assertion source coordinates");
           const position = calleeTree.getPositionOfLineAndCharacter(Number(location.line) - 1, Number(location.column) - 1);
           const found = calls(calleeTree).filter(node => node.getStart(calleeTree) <= position && position < node.end);
@@ -984,9 +1205,13 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const original = buildProjector(oldTree, oldOwner), shared = buildProjector(calleeTree, calleeOwner);
         const passed = events.map(record).filter(event => event.outcome === "passed" && record(event.context).candidateKind === "original");
         const witnesses: Array<{ node: ts.CallExpression; context: Record<string, unknown>; predicates: Predicate[] }> = [];
+        const witnessedCases = new Map<ts.CallExpression, Set<Environment>>();
+        const sharedCases = new Map<ts.CallExpression, Environment[]>();
         const decoded = (value: unknown): unknown => { const facts = record(value); if (facts.type === "undefined") return undefined; if (facts.type === "null") return null; return facts.value; };
         for (const event of passed) {
-          const node = locate(event), context = record(event.context), cases = shared.contexts(node);
+          const node = locate(event), context = record(event.context);
+          const cases = sharedCases.get(node) ?? shared.contexts(node);
+          sharedCases.set(node, cases);
           demand(context.phase === "predicate" && context.mutation === null && context.candidateSha256 === originalDigest, "Actual positive event has a foreign candidate/control origin");
           const matching = cases.filter(environment => {
             const profile = objectTerm(environment.get("profile")); if (!profile) return false;
@@ -1003,6 +1228,12 @@ export function validateLocalVerificationAssertionRelocations(input: {
               && (!environment.has("text") || environment.get("text") === context.metadataText);
           });
           demand(matching.length === 1, "Actual event does not identify one exact source-derived finite input case");
+          if (retainedDelegation) {
+            const observed = witnessedCases.get(node) ?? new Set<Environment>();
+            demand(!observed.has(matching[0]), "Duplicate actual Section predicate input case");
+            observed.add(matching[0]);
+            witnessedCases.set(node, observed);
+          }
           const predicates = shared.predicates(node, matching[0]);
           const firstComponent = (value: Value): { [key: string]: Value } | undefined => {
             if (Array.isArray(value)) { for (const entry of value) { const found = firstComponent(entry); if (found) return found; } return undefined; }
@@ -1023,6 +1254,11 @@ export function validateLocalVerificationAssertionRelocations(input: {
           }
           witnesses.push({ node, context, predicates });
         }
+        if (retainedDelegation) for (const site of allSharedSites) {
+          if (controlSites.includes(site)) continue;
+          const expected = sharedCases.get(site) ?? shared.contexts(site);
+          demand(expected.length > 0 && witnessedCases.get(site)?.size === expected.length, "A retained Section predicate lost an actual original input case");
+        }
         const paritySites = witnesses.filter(witness => {
           const node = witness.node, first = node.arguments[0], second = node.arguments[1];
           return node.expression.getText(calleeTree) === "assert.equal" && first && ts.isCallExpression(first) && first.expression.getText(calleeTree) === "renderToStaticMarkup"
@@ -1033,6 +1269,35 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const originalVectors = vectors.map(record).filter(vector => record(vector.context).candidateKind === "original");
         demand(originalVectors.length > 0 && originalVectors.every(vector => paritySites.some(witness => witness.context.vector === record(vector.context).vector
           && stable(witness.context.header) === stable(record(vector.context).header))), "Original React/direct invocation boundary lacks actual parity evidence");
+        const previousProvider = providerProofs.get(calleeFile);
+        const provider = { file: calleeFile, sourceSha256: hash(calleeSource), consumers: [...new Set([...(previousProvider?.consumers ?? []), file])].sort(), assertionSites: allSharedSites.length };
+        if (retainedDelegation) {
+          // These local checks never migrated to the Section fixture. Keep
+          // their operator coverage by lexical owner and leave any general
+          // assertion-quality failures to Source Protection.
+          const operatorCoverage = (nodes: readonly ts.CallExpression[], tree: ts.SourceFile, owner: ts.FunctionDeclaration) => {
+            const coverage = new Map<string, number>();
+            for (const node of nodes) {
+              const owners: string[] = [];
+              for (let parent = node.parent; parent && parent !== owner; parent = parent.parent) {
+                if (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent)) {
+                  const declaration = parent.parent;
+                  if (ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name)) owners.unshift(declaration.name.text);
+                }
+              }
+              const operator = owners.join("/") + "#" + node.expression.getText(tree);
+              coverage.set(operator, (coverage.get(operator) ?? 0) + 1);
+            }
+            return coverage;
+          };
+          const before = operatorCoverage(oldScopeCalls, oldTree, oldOwner), after = operatorCoverage(nextScopeCalls, nextTree, nextOwner);
+          for (const [operator, total] of before) demand((after.get(operator) ?? 0) >= total, "Retained Section scope lost independent assertion coverage: " + operator);
+          const sharedFingerprint = hash(stable(allSharedSites.map(node => key(node, calleeTree))));
+          relocations.push({ file, scope, mode: "retained", before: allSharedSites.length, after: allSharedSites.length,
+            matched: allSharedSites.length, beforeFingerprint: sharedFingerprint, afterFingerprint: sharedFingerprint });
+          providerProofs.set(calleeFile, provider);
+          continue;
+        }
         const compatible = (old: Predicate, next: Predicate) => {
           const equalTruth = (predicate: Predicate) => predicate.operator === "truth" || predicate.operator === "assert.equal" && typeof predicate.expected === "boolean";
           if (stable(old.actual) === stable(next.actual) && stable(old.expected) === stable(next.expected) && (old.operator === next.operator || equalTruth(old) && equalTruth(next))) return true;
@@ -1083,9 +1348,8 @@ export function validateLocalVerificationAssertionRelocations(input: {
           obligations.push({ file, scope, site: old.getStart(oldTree), predicate: hash(stable(cases.map(environment => original.predicates(old, environment)))), cases: cases.length }); matched += 1;
         }
         demand(matched === oldScopeCalls.length, "A declining bucket contains an unmatched original assertion");
-        relocations.push({ file, scope, before: previousCount.total, after: nextCount.total, matched, beforeFingerprint, afterFingerprint });
-        const previousProvider = providerProofs.get(calleeFile);
-        providerProofs.set(calleeFile, { file: calleeFile, sourceSha256: hash(calleeSource), consumers: [...new Set([...(previousProvider?.consumers ?? []), file])].sort(), assertionSites: allSharedSites.length });
+        relocations.push({ file, scope, mode: "migrated", before: previousCount.total, after: nextCount.total, matched, beforeFingerprint, afterFingerprint });
+        providerProofs.set(calleeFile, provider);
       } catch (error) { failures.push({ file, scope, reason: error instanceof Error ? error.message : "Unsupported assertion relocation proof" }); }
     }
   }
@@ -1296,13 +1560,17 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
         readFile: candidate => candidate === virtualFile ? source : undefined, getCanonicalFileName: candidate => candidate,
         useCaseSensitiveFileNames: () => true, getNewLine: () => "\n" };
       const program = ts.createProgram([virtualFile], { noEmit: true, noLib: true, noResolve: true, types: [], strict: true,
+        allowJs: /\.[cm]?jsx?$/u.test(file),
         target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }, host);
+      assert.ok(program.getSourceFile(virtualFile) === tree, "Cannot bind inferred return source to its TypeScript Program: " + file + "#" + symbol);
       context = { checker: program.getTypeChecker(), tree }; inferredOwners.set(file, context);
     }
     const declarations = context.tree.statements.filter(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === symbol
       && ts.getModifiers(statement)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword));
     if (declarations.length !== 1 || !ts.isFunctionDeclaration(declarations[0]) || declarations[0].type) return undefined;
-    const owner = declarations[0], signature = context.checker.getSignatureFromDeclaration(owner);
+    const owner = declarations[0];
+    assert.ok(owner.name && context.checker.getSymbolAtLocation(owner.name), "Cannot bind inferred return declaration: " + file + "#" + symbol);
+    const signature = context.checker.getSignatureFromDeclaration(owner);
     if (!signature) return undefined;
     const type = context.checker.getReturnTypeOfSignature(signature);
     if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never | ts.TypeFlags.TypeParameter)) return undefined;
@@ -2106,7 +2374,7 @@ export function localVerificationInstalledRuntimePackages(packageNames: Iterable
 }
 
 /** Actual installed/runtime identity; mismatch or an unresolved bounded package closure rejects qualification. */
-export function localVerificationAdmissionRuntimeIdentity(packageNames: Iterable<string>) {
+export function localVerificationAdmissionRuntimeIdentity(packageNames: Iterable<string>, sectionModuleRequests: readonly string[] = []) {
   const installedSource = readFileSync(join(ROOT, "node_modules/.package-lock.json"), "utf8"), projectSource = readFileSync(join(ROOT, "package-lock.json"), "utf8");
   const installed = JSON.parse(installedSource).packages as Record<string, Record<string, unknown>>;
   const locked = JSON.parse(projectSource).packages as Record<string, Record<string, unknown>>;
@@ -2119,9 +2387,44 @@ export function localVerificationAdmissionRuntimeIdentity(packageNames: Iterable
     const manifest = JSON.parse(readFileSync(join(ROOT, entry.root, "package.json"), "utf8")) as { version?: string };
     assert.equal(manifest.version, installed[entry.root].version, "Actual runtime package version differs from the installed lock.");
   }
+  // The Section compiler eagerly imports the Header's module graph. Bind the
+  // native Next/link subtree it loads, within the existing package read budget.
+  const sectionModules = new Map<string, string>();
+  if (sectionModuleRequests.length) {
+    const native = nodeModule.createRequire(join(ROOT, "package.json")), modulesRoot = join(ROOT, "node_modules") + sep;
+    let bytes = 0;
+    const visit = (entry: NodeJS.Module) => {
+      const file = entry.filename;
+      assert.ok(file.startsWith(modulesRoot) && realpathSync(file) === file && lstatSync(file).isFile(), "Section runtime module escaped its installed source.");
+      const relative = file.slice(ROOT.length + 1).replaceAll("\\", "/");
+      if (sectionModules.has(relative)) return;
+      let packageRoot = dirname(file);
+      while (packageRoot.startsWith(modulesRoot) && !Object.hasOwn(installed, packageRoot.slice(ROOT.length + 1).replaceAll("\\", "/"))) packageRoot = dirname(packageRoot);
+      assert.ok(packageRoot.startsWith(modulesRoot), "Section runtime module lacks a locked installed package.");
+      const manifest = join(packageRoot, "package.json"), lockedPackage = installed[packageRoot.slice(ROOT.length + 1).replaceAll("\\", "/")];
+      assert.equal(realpathSync(manifest), manifest, "Section runtime package manifest escaped its installed source.");
+      const metadata = readFileSync(manifest);
+      assert.equal(JSON.parse(metadata.toString("utf8")).version, lockedPackage.version, "Section runtime package differs from its lock.");
+      const source = readFileSync(file);
+      bytes += source.length + metadata.length;
+      assert.ok(bytes <= 96 * 1024 * 1024 && sectionModules.size < 10_000, "Section runtime dependency closure exceeded its bounded read budget.");
+      sectionModules.set(relative, digest(JSON.stringify({ source: digest(source), manifest: digest(metadata) })));
+      for (const child of entry.children) visit(child);
+    };
+    for (const request of sectionModuleRequests) {
+      assert.equal(request, "next/link", "Section runtime subpath lacks a qualified native loader.");
+      const file = native.resolve(request);
+      assert.ok(file.startsWith(modulesRoot) && realpathSync(file) === file, "Section runtime subpath escaped its installed source.");
+      native(request);
+      const entry = native.cache[file];
+      assert.ok(entry?.loaded, "Section runtime subpath did not yield its actual native module.");
+      visit(entry);
+    }
+  }
   return { node: process.version, v8: process.versions.v8, modules: process.versions.modules, platform: process.platform, arch: process.arch,
     executable: process.execPath, executableSha256: digest(readFileSync(process.execPath)), execArgv: [...process.execArgv],
-    installedLockSha256: digest(installedSource), projectLockSha256: digest(projectSource), installedDependenciesMatchProjectLock: true as const, packages };
+    installedLockSha256: digest(installedSource), projectLockSha256: digest(projectSource), installedDependenciesMatchProjectLock: true as const, packages,
+    ...(sectionModules.size ? { sectionModules: [...sectionModules].sort(([left], [right]) => left.localeCompare(right)) } : {}) };
 }
 
 /** Recompute the native eager executable closure from bound bytes; generated/unresolved execution is never qualified. */
@@ -2338,8 +2641,8 @@ export function qualifyLocalVerificationTargets(scripts: Readonly<Record<string,
   // Exact Windows24 and GNU Linux22.23.4/fresh-install contexts share this order.
   // The historical Alpine/Windows-mounted dependency context is not inherited.
   const sourceGuards = [
-    { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", sha256: ["65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe", "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc"], marker: "Executable governance PASS" },
-    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490", "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0"], marker: "PASS verification infrastructure:" },
+    { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", sha256: ["4f639944e2afbade8263def19e0d8f768df3666b1c9e40610b16a354a1426e65", "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc"], marker: "Executable governance PASS" },
+    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["63ac310b394fe0d9fea1c79295e72b350eb9a31f9911a635ebab00cd27c9a8e4", "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0"], marker: "PASS verification infrastructure:" },
   ];
   const knownContexts = sourceGuards.map(guard => guard.sha256.indexOf(sourceGuardSha256[guard.entry])).filter(index => index >= 0);
   const mixedContexts = new Set(knownContexts).size > 1;
@@ -2616,7 +2919,7 @@ function readLocalVerificationInputs(context: Pick<PrivatePublicVerificationCont
       const proofs = relocations.filter(proof => proof.file === row.file);
       const providers = admissionQualification.assertions!.providers.filter(proof => proof.file === row.file);
       return proofs.length || providers.length ? { ...row, rawFailures: row.failures, failures: row.failures.filter(reason =>
-        !(proofs.length && ["qa_assertion_count_decreased_requires_explicit_protection_review", "qa_assertion_owner_or_operator_coverage_decreased_requires_explicit_protection_review"].includes(reason))
+        !(proofs.some(proof => proof.mode === "migrated") && ["qa_assertion_count_decreased_requires_explicit_protection_review", "qa_assertion_owner_or_operator_coverage_decreased_requires_explicit_protection_review"].includes(reason))
         && reason !== "qa_assertion_relocation_requires_qualified_execution"),
         qualifiedRelocation: { predicates: proofs, providers } } : row;
     }) };
@@ -2705,25 +3008,29 @@ export async function qualifyLocalVerificationAdmission(options: { baselineHead?
   for (const profile of profiles) assert.ok(Object.keys(scripts).some(check => {
     try { return registeredVerificationNodeEntries(scripts, check).includes(profile.entry); } catch { return false; }
   }), "Admission profile must use an existing registered executable owner.");
-  const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: profiles.map(profile => profile.entry),
+  const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: [...profiles.map(profile => profile.entry), "src/components/admin/ui/AdminForm.tsx"],
     sourceOverrides: new Map([...currentSources].filter(([file]) => /\.[cm]?[jt]sx?$/u.test(file)).map(([file, bytes]) => [file, bytes.toString()])),
     symbolAware: false, nativeEagerImports: true });
   const packageNames = new Set<string>(["typescript", "react", "react-dom"]);
+  const sectionModuleRequests = new Set<string>();
   for (const tree of graph.values()) {
     const visit = (node: ts.Node) => {
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      if ((ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly || ts.isExportDeclaration(node) && !node.isTypeOnly) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
         const specifier = node.moduleSpecifier.text;
         if (!specifier.startsWith(".") && !nodeModule.isBuiltin(specifier)) {
           assert.ok(!/^(?:@\/|@src\/|file:|https?:|\/|[A-Za-z]:)/u.test(specifier), "Admission has an unresolved native module alias.");
-          const parts = specifier.split("/"); packageNames.add(parts[0].startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
+          if (specifier === "next/link") sectionModuleRequests.add(specifier);
+          else {
+            const parts = specifier.split("/"); packageNames.add(parts[0].startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
+          }
         }
       }
       ts.forEachChild(node, visit);
     }; visit(tree);
   }
-  const runtime = localVerificationAdmissionRuntimeIdentity(packageNames);
+  const runtime = localVerificationAdmissionRuntimeIdentity(packageNames, [...sectionModuleRequests]);
   const snapshot = () => { const source = sourceSnapshot(); return { finalHead: source.finalHead, sourceSha256: source.sourceSha256,
-    runtime: localVerificationAdmissionRuntimeIdentity(packageNames) }; };
+    runtime: localVerificationAdmissionRuntimeIdentity(packageNames, [...sectionModuleRequests]) }; };
   const assertSnapshot = () => assert.deepEqual(snapshot(), { finalHead: before.finalHead, sourceSha256: before.sourceSha256, runtime },
     "Admission source, dependency or runtime closure changed during execution.");
   const evidenceRoot = resolve(ROOT, ".tmp-qa"); mkdirSync(evidenceRoot, { recursive: true });
@@ -2797,7 +3104,7 @@ export async function qualifyLocalVerificationAdmission(options: { baselineHead?
       assert.equal((raw as Record<string, unknown>).schema, 1); assert.equal((raw as Record<string, unknown>).nonce, nonce,
         "Missing or stale observations cannot prove this invocation.");
     }
-    assertions = validateLocalVerificationAssertionRelocations({ baselineSources, currentSources, observations: [...assertionsRaw, inputRaw] });
+    assertions = validateLocalVerificationAssertionRelocations({ baselineSources, currentSources, observations: [...assertionsRaw, inputRaw], nonce });
     inputs = validateLocalVerificationInputObservations({ sources: currentSources, observations: inputRaw });
     assert.equal(assertions.status, "PASS", "Original predicates lack qualified source/execution correspondence.");
     assert.equal(inputs.status, "PASS", "Verification inputs lack qualified actual-consumer evidence.");

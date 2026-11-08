@@ -217,7 +217,9 @@ export async function verifyTrackingFormSettlement(page, { rejectRefetch }) {
     assert.equal(await page.locator('input[name="update_id"]').inputValue(), "3");
     assert.equal(await page.locator('input[name="title"]').inputValue(), "Saved title");
     assert.equal(await page.locator('textarea[name="body"]').inputValue(), "Saved body");
-    await assertDateValue(trackingDateField(page.locator("form"), "occurred_on"), "05/09/2026", "2026-09-05");
+    const occurredOn = trackingDateField(page.locator("form"), "occurred_on");
+    assert.equal(await occurredOn.input.inputValue(), "2026-09-05");
+    assert.equal(await occurredOn.editor.inputValue(), "05/09/2026");
     assert.equal(await page.locator('input[name="image_urls"]').inputValue(), "/images/venesia-5.png");
     const videos = JSON.parse(await page.locator('input[name="videos_json"]').inputValue());
     assert.equal(videos.length, 1);
