@@ -607,7 +607,7 @@ export const ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST = [
         date_picker: {
           ...ADMIN_DATE_PICKER_OWNER_ADOPTION_DECISION,
           rationale:
-            "Tracking date fields render AdminDatePicker directly; stored date strings and domain validation remain unchanged.",
+            "Tracking date fields render the shared DD/MM/YYYY editor and native calendar. The picker passes the existing ISO value to the Tracking domain without changing its validation or timestamp storage.",
         },
         switch: {
           state: "adopted",

@@ -6,7 +6,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { PROJECT_FORM_JOURNEY_ENTRY, verifyProjectFormJourney } from "./fixtures/project-form-journey.mjs";
 
-import { TRACKING_FORM_SETTLEMENT_ENTRY, verifyTrackingDateCreate, verifyTrackingFormSettlement } from "./fixtures/tracking-form-settlement.mjs";
+import { TRACKING_FORM_SETTLEMENT_ENTRY, verifyTrackingDateJourney, verifyTrackingFormSettlement } from "./fixtures/tracking-form-settlement.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
@@ -30,10 +30,30 @@ import Project from '@src/app/admin/projects/ProjectEditForm';
 import {createEmptyProjectEntry} from '@src/lib/admin/projects/project-entry-contract';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
 window.refetches=0; window.calls=0; window.saved=0; window.proofClosed=0; window.payloads=[];
-window.action=async(previous,data)=>{window.calls++;window.payloads.push([...data.entries()]);return new Promise(resolve=>window.finish=()=>resolve({status:'warning',mode:'create',revision:previous.revision+1,title:'تم الحفظ — يلزم التحقق من النتيجة',message:'حدّث القائمة للتحقق ولا تعِد العملية.',code:'saved_requires_reconciliation_reload'}));};
 const root=createRoot(document.getElementById('root'));
-function Fixture({kind}) {const [open,setOpen]=useState(true);useQuery({queryKey:['admin-entity-list','project_tracking_stages','query','fixture'],initialData:{rows:[]},staleTime:Infinity,enabled:kind==='tracking',queryFn:async()=>{window.saved++;return {rows:[]};}});const props={open,onClose:()=>{window.proofClosed++;setOpen(false);},onSaved:()=>{window.saved++;}};return <>{kind==='project'?<Project bundle={createEmptyProjectEntry('residential')}/>:kind==='location'?<Location {...props} mode="create" level="governorate" parentOptions={[]}/>:kind==='tracking-date-item'?<TrackingItemFormModal {...props} projectId={1} stageId={2}/>:<TrackingStageFormModal {...props} projectId={1}/>}</>;}
-const client=new QueryClient();window.mount=kind=>{window.refetches=0;window.calls=0;window.saved=0;window.proofClosed=0;window.payloads=[];window.proofNavigations=[];if(kind.startsWith('tracking-settlement'))window.action=async(previous,data)=>{window.calls++;window.payloads.push([...data.entries()]);return new Promise(resolve=>window.finish=()=>resolve({status:'success',mode:'edit',revision:previous.revision+1,title:'Saved',result:{id:3}}));};root.render(<QueryClientProvider client={client}><AdminFeedbackProvider>{kind.startsWith('tracking-settlement')?<TrackingSettlementFixture client={client}/>:<Fixture key={kind} kind={kind}/>}</AdminFeedbackProvider></QueryClientProvider>);};
+function Fixture({kind, stored}) {
+  const [open,setOpen]=useState(true);
+  useQuery({queryKey:['admin-entity-list','project_tracking_stages','query','fixture'],initialData:{rows:[]},staleTime:Infinity,enabled:kind==='tracking',queryFn:async()=>{window.saved++;return {rows:[]};}});
+  const props={open,onClose:()=>{window.proofClosed++;setOpen(false);},onSaved:()=>{window.saved++;}};
+  if(kind==='project') return <Project bundle={createEmptyProjectEntry('residential')}/>;
+  if(kind==='location') return <Location {...props} mode="create" level="governorate" parentOptions={[]}/>;
+  if(kind==='tracking-date-item') return <TrackingItemFormModal {...props} projectId={1} stageId={2} item={stored}/>;
+  return <TrackingStageFormModal {...props} projectId={1} stage={stored}/>;
+}
+const client=new QueryClient();
+let fixtureMount=0;
+window.mount=(kind, stored)=>{
+  window.refetches=0;window.calls=0;window.saved=0;window.proofClosed=0;window.payloads=[];window.proofNavigations=[];
+  const settlement=kind.startsWith('tracking-settlement');
+  window.action=async(previous,data)=>{
+    window.calls++;window.payloads.push([...data.entries()]);
+    return new Promise(resolve=>window.finish=()=>{
+      const state={mode:stored||settlement?'edit':'create',revision:previous.revision+1};
+      resolve(settlement?{...state,status:'success',title:'Saved',result:{id:3}}:{...state,status:'warning',title:'تم الحفظ — يلزم التحقق من النتيجة',message:'حدّث القائمة للتحقق ولا تعِد العملية.',code:'saved_requires_reconciliation_reload'});
+    });
+  };
+  root.render(<QueryClientProvider client={client}><AdminFeedbackProvider>{settlement?<TrackingSettlementFixture client={client}/>:<Fixture key={++fixtureMount} kind={kind} stored={stored}/>}</AdminFeedbackProvider></QueryClientProvider>);
+};
 ` + TRACKING_FORM_SETTLEMENT_ENTRY);
 await writeFile(path.join(out, "navigation.ts"), `export { unstable_rethrow } from 'next/dist/client/components/unstable-rethrow.browser'; const router={push(href){window.proofNavigations.push(href);history.pushState({},'',href);},replace(href){window.proofNavigations.push(href);history.replaceState({},'',href);},refresh(){}};export const useRouter=()=>router;export const usePathname=()=>'/fixture';export const useSearchParams=()=>new URLSearchParams();`);
 await writeFile(path.join(out, "link.tsx"), `import React from 'react';export default function Link({href,children,prefetch,...props}){return <a href={href} {...props}>{children}</a>;}`);
@@ -70,7 +90,8 @@ try {
     : journeyOnly ? ["project-journey-residential", "project-journey-commercial"] : ["location", "tracking", "project", "tracking-settlement", "tracking-settlement-reject"];
   for (const { width, kind } of widths.flatMap(width => kinds.map(kind => ({ width, kind })))) {
     const viewport = { width, height: 900 };
-    const context = await browser.newContext({ viewport });
+    const locale = trackingDateOnly ? { 1440: "en-US", 900: "de-DE", 390: "ar-EG" }[width] : undefined;
+    const context = await browser.newContext({ viewport, locale });
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     const errors = [];
@@ -79,9 +100,22 @@ try {
     await page.waitForFunction(() => typeof window.mount === "function").catch(error => { throw new Error(`${error.message}; browser errors: ${JSON.stringify(errors)}`); });
     await page.evaluate(kind => window.mount(kind), kind);
     if (kind.startsWith("tracking-date-")) {
-      const proof = await verifyTrackingDateCreate(page, { kind, width, out });
+      await page.evaluate(() => {
+        window.pickerCalls = [];
+        window.nativePickerReturns = [];
+        const showPicker = HTMLInputElement.prototype.showPicker;
+        HTMLInputElement.prototype.showPicker = function () {
+          window.pickerCalls.push(this);
+          if (window.openNativePicker) {
+            showPicker.call(this);
+            window.nativePickerReturns.push(this);
+          }
+        };
+      });
+      const proof = await verifyTrackingDateJourney(page, { kind, width, out });
       assert.deepEqual(errors, []);
-      results.push({ kind, viewport, status: "PASS", ...proof });
+      results.push({ kind, viewport, locale, status: "PASS", ...proof });
+      console.log(`PASS ${kind} (${width}px, ${locale}, RTL): Create and Edit date-only display, validation, submission and readback`);
       await context.close();
       continue;
     }
@@ -142,5 +176,5 @@ try {
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
-  await writeFile(path.join(out, widthArgument ? `results-${widths[0]}.json` : "results.json"), JSON.stringify({ results, limits: "Mounted real components; deferred Action and Next navigation ports isolated. Separate verifier proves actual Actions/SQL. No authenticated HTTP, full page, live DB or production claim." }, null, 2));
+  await writeFile(path.join(out, widthArgument ? `results-${widths[0]}.json` : "results.json"), JSON.stringify({ results, limits: "Mounted real components; deferred Action and Next navigation ports isolated. Calendar trigger invokes the browser API; calendar selection is delivered through native input/change events. Separate verifier proves actual Actions/SQL. No authenticated HTTP, full page, live DB or production claim." }, null, 2));
 }

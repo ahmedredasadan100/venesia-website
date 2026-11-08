@@ -646,7 +646,7 @@ export const ADMIN_NO_EXPLICIT_CONSUMER_CAPABILITIES = {
 export const ADMIN_DATE_PICKER_OWNER_ADOPTION_DECISION = {
   state: "adopted",
   rationale:
-    "The consumer reaches AdminDatePicker through Form fields or shared Collection filters; native date strings remain unchanged.",
+    "The consumer reaches AdminDatePicker through Form fields or shared Collection filters. Date-only editing uses DD/MM/YYYY and submits the existing YYYY-MM-DD value; local date/time stays native.",
 } as const satisfies AdminConsumerCapabilityOverride;
 
 export const ADMIN_SCROLLBAR_OWNER_ADOPTION_DECISION = {

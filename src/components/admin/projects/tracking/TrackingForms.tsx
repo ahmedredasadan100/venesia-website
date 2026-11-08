@@ -1,7 +1,7 @@
 "use client";
 import { TRACKING_MEDIA_SLOT } from "../../../../lib/projects/tracking/contract";
 
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import AdminDatePicker from "../../ui/AdminDatePicker";
 
 import {
@@ -53,6 +53,7 @@ export function TrackingProfileFormModal({
   profile: TrackingStageMetrics["profile"];
 }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
 
   return (
     <VenesiaModal
@@ -79,8 +80,9 @@ export function TrackingProfileFormModal({
           <>
             <input type="hidden" name="project_id" value={projectId} />
             <AdminFormGrid>
-              <AdminFormField label="تاريخ استلام المشروع">
+              <AdminFormField label="تاريخ استلام المشروع" htmlFor={`${dateFieldId}-project-receipt`}>
                 <AdminDatePicker
+                  id={`${dateFieldId}-project-receipt`}
                   name="project_receipt_date"
                   type="date"
                   defaultValue={profile?.project_receipt_date ?? ""}
@@ -89,8 +91,9 @@ export function TrackingProfileFormModal({
                 />
                 <AdminFormError name="project_receipt_date" />
               </AdminFormField>
-              <AdminFormField label="تاريخ استلام الرخصة">
+              <AdminFormField label="تاريخ استلام الرخصة" htmlFor={`${dateFieldId}-license-receipt`}>
                 <AdminDatePicker
+                  id={`${dateFieldId}-license-receipt`}
                   name="license_receipt_date"
                   type="date"
                   defaultValue={profile?.license_receipt_date ?? ""}
@@ -124,6 +127,7 @@ export function TrackingStageFormModal({
   stage,
 }: ModalBase & { projectId: number; stage?: TrackingStageRow }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
   const mode = stage ? ("edit" as const) : ("create" as const);
   return (
     <VenesiaModal
@@ -152,8 +156,9 @@ export function TrackingStageFormModal({
       >
         {({ pending, requestClose }) => {
           const startDateField = (
-            <AdminFormField label="تاريخ البداية">
+            <AdminFormField label="تاريخ البداية" htmlFor={`${dateFieldId}-start-date`}>
               <AdminDatePicker
+                id={`${dateFieldId}-start-date`}
                 name="start_date"
                 type="date"
                 defaultValue={stage?.start_date ?? ""}
@@ -254,6 +259,7 @@ export function TrackingItemFormModal({
   item?: TrackingItemRow;
 }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
   const mode = item ? ("edit" as const) : ("create" as const);
   return (
     <VenesiaModal
@@ -321,8 +327,9 @@ export function TrackingItemFormModal({
                 />
               </AdminFormGridItem>
               <AdminFormGridItem span={4}>
-                <AdminFormField label="تاريخ البداية">
+                <AdminFormField label="تاريخ البداية" htmlFor={`${dateFieldId}-start-date`}>
                   <AdminDatePicker
+                    id={`${dateFieldId}-start-date`}
                     name="start_date"
                     type="date"
                     defaultValue={item?.start_date ?? ""}
@@ -332,8 +339,9 @@ export function TrackingItemFormModal({
                 </AdminFormField>
               </AdminFormGridItem>
               <AdminFormGridItem span={4}>
-                <AdminFormField label="تاريخ الإكمال">
+                <AdminFormField label="تاريخ الإكمال" htmlFor={`${dateFieldId}-completion-date`}>
                   <AdminDatePicker
+                    id={`${dateFieldId}-completion-date`}
                     name="completion_date"
                     type="date"
                     defaultValue={item?.completion_date ?? ""}
@@ -373,6 +381,7 @@ export function TrackingUpdateFormModal({
   update?: TrackingUpdateRow;
 }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
   const mode = update ? ("edit" as const) : ("create" as const);
   return (
     <VenesiaModal
@@ -414,8 +423,9 @@ export function TrackingUpdateFormModal({
                 </AdminFormField>
               </AdminFormGridItem>
               <AdminFormGridItem span={3}>
-                <AdminFormField label="تاريخ التحديث" required>
+                <AdminFormField label="تاريخ التحديث" htmlFor={`${dateFieldId}-occurred-on`} required>
                   <AdminDatePicker
+                    id={`${dateFieldId}-occurred-on`}
                     name="occurred_on"
                     type="date"
                     defaultValue={

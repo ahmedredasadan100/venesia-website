@@ -139,29 +139,38 @@ try {
   }, queryPort(tracking));
   const trackingLoad = loader(setup.ports);
   const actions = trackingLoad("src/app/admin/projects/tracking-actions.ts");
-  const stageInput = { project_id: 1, name: "proof stage", description: "", start_date: "", planned_duration_value: "", planned_duration_unit: "", is_visible: "on" };
+  const stageInput = { project_id: 1, name: "proof stage", description: "", start_date: "2026-02-26", planned_duration_value: "", planned_duration_unit: "", is_visible: "on" };
   setup.state.failures = 2;
   const stage = await actions.createTrackingStageAction(initial(), form(stageInput));
   check("Tracking create reports committed cache warning", stage.status, "warning");
   check("Tracking cache retry never repeats create RPC", [setup.state.rpcCalls, setup.state.attempts], [1, 2]);
   check("Tracking create preserves saved handoff identity", stage.editHref, `/admin/projects/1/tracking/stages/${stage.entityId}`);
   check("Tracking SQL holds exactly one created stage", (await tracking.query("select count(*)::int as n from project_tracking_stages")).rows[0].n, 1);
+  check("Tracking Stage Create stores ISO date without swapping day and month", (await tracking.query("select start_date::text as date from project_tracking_stages where id=$1", [stage.entityId])).rows[0].date, "2026-02-26");
   const cases = [
     ["profile", () => actions.saveTrackingProfileAction(initial("edit"), form({ project_id: 1, project_receipt_date: "2026-05-01", license_receipt_date: "", contractor_name: "proof contractor" }))],
-    ["stage edit", () => actions.updateTrackingStageAction(initial("edit"), form({ ...stageInput, stage_id: stage.entityId, name: "saved edit" }))],
+    ["stage edit", () => actions.updateTrackingStageAction(initial("edit"), form({ ...stageInput, stage_id: stage.entityId, name: "saved edit", start_date: "2026-11-08" }))],
     ["stage visibility", () => actions.setTrackingStageVisibilityAction(1, stage.entityId, false, "proof stage")],
     ["stage reorder", () => actions.reorderTrackingStagesAction(1, [stage.entityId])],
   ];
   for (const [name, operation] of cases) { setup.state.failures = 2; const result = await operation(); check(`Tracking ${name} retains committed warning (${result.message})`, result.status ?? result.feedbackStatus, "warning"); }
-  const itemInput = { project_id: 1, stage_id: stage.entityId, name: "proof item", description: "", status: "in_progress", start_date: "", completion_date: "", is_visible: "on" };
+  check("Tracking Stage Edit reads back the new ISO date", (await tracking.query("select start_date::text as date from project_tracking_stages where id=$1", [stage.entityId])).rows[0].date, "2026-11-08");
+  const itemInput = { project_id: 1, stage_id: stage.entityId, name: "proof item", description: "", status: "in_progress", start_date: "2026-02-26", completion_date: "", is_visible: "on" };
   setup.state.failures = 2;
   const item = await actions.createTrackingItemAction(initial(), form(itemInput));
   check("Tracking item create preserves warning and identity", [item.status, item.result.id], ["warning", item.entityId]);
+  const readItemDates = async () => (await tracking.query("select start_date::text, completion_date::text from project_tracking_items where id=$1", [item.entityId])).rows[0];
+  check("Tracking Item Create stores the ISO date and nullable completion", await readItemDates(), { start_date: "2026-02-26", completion_date: null });
   for (const [name, operation] of [
-    ["item edit", () => actions.updateTrackingItemAction(initial("edit"), form({ ...itemInput, item_id: item.entityId, name: "saved item" }))],
+    ["item edit", () => actions.updateTrackingItemAction(initial("edit"), form({ ...itemInput, item_id: item.entityId, name: "saved item", status: "completed", start_date: "2026-11-08", completion_date: "2026-11-30" }))],
     ["item visibility", () => actions.setTrackingItemVisibilityAction(1, stage.entityId, item.entityId, false, "proof item")],
     ["item reorder", () => actions.reorderTrackingItemsAction(1, stage.entityId, [item.entityId])],
   ]) { setup.state.failures = 2; const result = await operation(); check(`Tracking ${name} retains committed warning`, result.status ?? result.feedbackStatus, "warning"); }
+  check("Tracking Item Edit reads back both new ISO dates", await readItemDates(), { start_date: "2026-11-08", completion_date: "2026-11-30" });
+  const beforeDisplayDate = setup.state.rpcCalls;
+  check("Tracking Stage Action rejects display date before mutation", (await actions.updateTrackingStageAction(initial("edit"), form({ ...stageInput, stage_id: stage.entityId, start_date: "08/11/2026" }))).status, "error");
+  check("Tracking Item Action rejects display date before mutation", (await actions.updateTrackingItemAction(initial("edit"), form({ ...itemInput, item_id: item.entityId, start_date: "08/11/2026" }))).status, "error");
+  check("Display date sent no Tracking RPC", setup.state.rpcCalls, beforeDisplayDate);
   const updateInput = { project_id: 1, item_id: item.entityId, occurred_on: "2026-06-01", title: "proof update", body: "saved body", publication_status: "draft", image_urls: "", videos_json: "[]" };
   setup.state.failures = 2;
   const update = await actions.createTrackingUpdateAction(initial(), form(updateInput));

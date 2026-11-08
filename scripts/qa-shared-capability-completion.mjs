@@ -15,8 +15,10 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AdminFeedbackProvider, { useAdminFeedback } from "@src/components/admin/AdminFeedbackProvider";
 import AdminFormRuntime from "@src/components/admin/ui/AdminFormRuntime";
+import { AdminFormField } from "@src/components/admin/ui/AdminForm";
 import AdminDatePicker, { openAdminDatePicker } from "@src/components/admin/ui/AdminDatePicker";
 import TopicDateLabelField from "@src/components/admin/content/editors/article/TopicDateLabelField";
+import AdminEntityListFilters from "@src/components/admin/entity-list/AdminEntityListFilters";
 import { BlockEditorSaveFeedback } from "@src/components/admin/page-blocks/BlockEditorContextHeader";
 import {resolveHeroContentControlsForVariant} from "@src/lib/hero/hero-content-controls";
 import ProjectDetailsHero from "@src/components/projects/details/ProjectDetailsHero";
@@ -54,15 +56,30 @@ function FormFixture({saved=false, warning=false, revision='0', value='Initial'}
     <button type="submit">Save fixture</button>
   </AdminFormRuntime></RedirectBoundary>;
 }
-function DateFixture() {
-  const [date,setDate]=useState('2026-09-12'); const ref=React.useRef(null);
-  return <form dir="rtl"><label>Date<AdminDatePicker ref={ref} name="date" aria-label="Date" value={date} onChange={e=>setDate(e.target.value)} min="2026-09-01" max="2026-09-30"/></label>
+function DateFixture({savedDate='2026-11-08'}) {
+  const [date,setDate]=useState(savedDate); const ref=React.useRef(null);
+  return <form dir="rtl" noValidate onSubmit={event=>{event.preventDefault(); window.savedDate=new FormData(event.currentTarget).get('date');}}>
+    <AdminFormField label="Date" htmlFor="fixture-date"><AdminDatePicker id="fixture-date" ref={ref} name="date" value={date} onChange={event=>setDate(event.target.value)} min="2026-11-01" max="2026-11-30"/></AdminFormField>
     <button type="button" onClick={()=>openAdminDatePicker(ref.current)}>Open calendar</button>
     <AdminDatePicker aria-label="Local time" name="local_time" type="datetime-local" defaultValue="2026-09-12T09:30"/>
     <AdminDatePicker aria-label="Invalid date" name="invalid" defaultValue="not-a-date"/>
     <AdminDatePicker aria-label="Empty date" name="empty" defaultValue=""/>
+    <AdminDatePicker aria-label="Stepped date" name="stepped" min="2026-11-01" step={2}/>
     <TopicDateLabelField defaultValue="Legacy text" publishedAt="2026-09-12T09:30:00Z"/>
-    <output data-value="">{date}</output></form>;
+    <output data-value="">{date}</output><button type="submit">Save date</button></form>;
+}
+function DateFilterFixture() {
+  const [values,setValues]=useState({dateFrom:'',dateTo:''});
+  return <AdminFloatingLayerProvider><AdminEntityListFilters basePath="/fixture" search={{value:'',placeholder:'Search fixture'}}
+    filters={[
+      {id:'activity-date-from',paramKey:'dateFrom',label:'تاريخ النشاط من',type:'date',allValue:''},
+      {id:'activity-date-to',paramKey:'dateTo',label:'تاريخ النشاط إلى',type:'date',allValue:''},
+    ]} values={values} onQueryPatch={(patch,behavior)=>{
+      const url=new URL(window.location.href);
+      for(const [key,value] of Object.entries(patch)) value===null?url.searchParams.delete(key):url.searchParams.set(key,value);
+      window.history[behavior+'State'](null,'',url);
+      setValues({dateFrom:url.searchParams.get('dateFrom')??'',dateTo:url.searchParams.get('dateTo')??''});
+    }}/></AdminFloatingLayerProvider>;
 }
 function RowsFixture() {
   const data = useAdminBoundedClientInstantMutation({entity:'isolated-qa',initialRows:rows});
@@ -98,8 +115,8 @@ function BrochureFixture({href=null,hidden=false}) {
 }
 window.mount = (kind, options={}) => {
   window.options=options;
-  const Component={form:FormFixture,date:DateFixture,rows:RowsFixture,preview:PreviewFixture,brochure:BrochureFixture}[kind];
-  root.render(<QueryClientProvider client={client}><AdminFeedbackProvider><Component {...options}/></AdminFeedbackProvider></QueryClientProvider>);
+  const Component={form:FormFixture,date:DateFixture,dateFilters:DateFilterFixture,rows:RowsFixture,preview:PreviewFixture,brochure:BrochureFixture}[kind];
+  root.render(<QueryClientProvider client={client}><AdminFeedbackProvider><Component key={options.savedDate} {...options}/></AdminFeedbackProvider></QueryClientProvider>);
 };
 window.mount('date');
 `;
@@ -126,25 +143,101 @@ const results=[];
 const only=process.argv.find(arg=>arg.startsWith("--only="))?.slice(7);
 async function check(label,run){if(only && !label.includes(only)) return; await run();results.push(label);console.log(`PASS ${label}`);}
 try {
-  for(const timezoneId of ['Africa/Cairo','America/Los_Angeles']) {
-    const context=await browser.newContext({timezoneId});
+  for(const {timezoneId,locale,viewport} of [
+    {timezoneId:'Africa/Cairo',locale:'ar-EG',viewport:{width:1440,height:900}},
+    {timezoneId:'America/Los_Angeles',locale:'en-US',viewport:{width:390,height:844}},
+  ]) {
+    const context=await browser.newContext({timezoneId,locale,viewport});
     await context.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort());
     const page=await context.newPage(); await page.goto(url); await page.waitForSelector('[data-admin-date-picker]');
-    await check(`VEN-A08 native contract ${timezoneId}`,async()=>{
+    await check(`VEN-A08 date presentation and native contract ${timezoneId} ${viewport.width}`,async()=>{
       assert.equal(await page.getByLabel('Local time',{exact:true}).inputValue(),'2026-09-12T09:30');
       assert.equal(await page.getByLabel('Invalid date',{exact:true}).inputValue(),'');
       assert.equal(await page.getByLabel('Empty date',{exact:true}).inputValue(),'');
       assert.equal(await page.locator('[name=date_label]').inputValue(),'Legacy text');
-      const date=page.getByLabel('Date',{exact:true}); await date.fill(''); assert.equal(await date.inputValue(),'');
-      await date.fill('2026-08-31'); assert.equal(await date.evaluate(el=>el.validity.rangeUnderflow),true);
-      await date.fill('2026-10-01'); assert.equal(await date.evaluate(el=>el.validity.rangeOverflow),true);
-      await date.fill('2026-09-30'); assert.equal(await date.evaluate(el=>el.checkValidity()),true);
-      const keyboardDate=page.getByLabel('Empty date',{exact:true}); await keyboardDate.fill('2026-09-12'); await keyboardDate.focus(); await page.keyboard.press('ArrowUp'); assert.notEqual(await keyboardDate.inputValue(),'2026-09-12');
-      await date.fill('2026-09-12');
+      const date=page.locator('[name=date]'),editor=page.getByRole('textbox',{name:'Date',exact:true});
+      assert.equal(await date.inputValue(),'2026-11-08');
+      assert.equal(await editor.inputValue(),'08/11/2026');
+      assert.equal(await editor.getAttribute('dir'),'ltr');
+      await page.locator('label[for="fixture-date"]').click();
+      assert.equal(await editor.evaluate(el=>document.activeElement===el),true);
+      await editor.press('ControlOrMeta+A');
+      await editor.pressSequentially('26/11/2026');
+      assert.equal(await date.inputValue(),'2026-11-26');
+      assert.equal(await page.locator('[data-value]').textContent(),'2026-11-26');
+      assert.deepEqual(await date.evaluate(el=>new FormData(el.form).getAll(el.name)),['2026-11-26']);
+      await page.getByRole('button',{name:'Save date'}).click();
+      assert.equal(await page.evaluate(()=>window.savedDate),'2026-11-26');
+      await page.evaluate(()=>window.mount('date',{savedDate:window.savedDate}));
+      await page.waitForFunction(()=>document.querySelector('#fixture-date')?.defaultValue==='26/11/2026');
+      assert.equal(await editor.inputValue(),'26/11/2026');
+      assert.equal(await date.inputValue(),'2026-11-26');
+      for(const value of ['31/11/2026','29/02/2026','2026-11-08','2/11/2026']) {
+        await editor.fill(value);
+        assert.equal(await editor.evaluate(el=>el.validity.customError),true,value);
+        await page.getByRole('button',{name:'Save date'}).click();
+        assert.equal(await page.evaluate(()=>window.savedDate),'2026-11-26',value);
+      }
+      await date.fill('2026-10-31'); assert.equal(await date.evaluate(el=>el.validity.rangeUnderflow),true);
+      assert.equal(await editor.evaluate(el=>el.validity.customError),true);
+      await date.fill('2026-12-01'); assert.equal(await date.evaluate(el=>el.validity.rangeOverflow),true);
+      assert.equal(await editor.evaluate(el=>el.validity.customError),true);
+      await date.fill('2026-11-30'); assert.equal(await date.evaluate(el=>el.checkValidity()),true);
+      assert.equal(await editor.inputValue(),'30/11/2026');
+      const steppedEditor=page.getByRole('textbox',{name:'Stepped date',exact:true});
+      const steppedDate=page.locator('[name=stepped]');
+      await steppedEditor.fill('02/11/2026');
+      assert.equal(await steppedDate.evaluate(el=>el.validity.stepMismatch),true);
+      assert.equal(await steppedEditor.evaluate(el=>el.validity.customError),true);
+      await steppedEditor.fill('03/11/2026');
+      assert.equal(await steppedDate.inputValue(),'2026-11-03');
+      assert.equal(await steppedEditor.evaluate(el=>el.validity.valid),true);
+      await editor.press('ControlOrMeta+A'); await editor.press('Backspace');
+      assert.equal(await date.inputValue(),'');
+      assert.deepEqual(await date.evaluate(el=>new FormData(el.form).getAll(el.name)),['']);
+      const emptyEditor=page.getByRole('textbox',{name:'Empty date',exact:true}),keyboardDate=page.locator('[name=empty]');
+      await emptyEditor.fill('29/02/2028'); assert.equal(await keyboardDate.inputValue(),'2028-02-29');
+      await keyboardDate.fill('2026-11-08'); await keyboardDate.focus(); await page.keyboard.press('ArrowUp'); assert.notEqual(await keyboardDate.inputValue(),'2026-11-08');
+      assert.notEqual(await emptyEditor.inputValue(),'08/11/2026');
+      await date.fill('2026-11-08');
+      await page.evaluate(()=>{const show=HTMLInputElement.prototype.showPicker;HTMLInputElement.prototype.showPicker=function(){show.call(this);window.calendarOpenedFrom=this.name;};});
+      await page.locator('[data-admin-date-control]:has([name=date]) [data-admin-date-trigger]').click();
+      assert.equal(await page.evaluate(()=>window.calendarOpenedFrom),'date');
+      await page.keyboard.press('Escape');
       await page.getByRole('button',{name:'Open calendar'}).evaluate(el=>{HTMLInputElement.prototype.showPicker=()=>{throw new DOMException('unsupported');};el.click();});
-      assert.equal(await date.evaluate(el=>document.activeElement===el),true);
+      assert.equal(await editor.evaluate(el=>document.activeElement===el),true);
       assert.equal(await page.locator('form').getAttribute('dir'),'rtl');
-    }); await context.close();
+    });
+    await check(`VEN-A08 Activity filter Apply, invalid draft rejection, and Clear ${timezoneId} ${viewport.width}`,async()=>{
+      await page.evaluate(()=>window.mount('dateFilters'));
+      const trigger=page.locator('[data-admin-filter-trigger]');
+      const from=page.getByRole('textbox',{name:'تاريخ النشاط من',exact:true});
+      const to=page.getByRole('textbox',{name:'تاريخ النشاط إلى',exact:true});
+      const apply=page.getByRole('button',{name:'تطبيق الفلاتر',exact:true});
+      await trigger.click();
+      await from.fill('08/11/2026');
+      await from.fill('31/11/2026');
+      await to.fill('09/11/2026');
+      await apply.click();
+      assert.equal(new URL(page.url()).searchParams.has('dateFrom'),false);
+      assert.equal(new URL(page.url()).searchParams.has('dateTo'),false);
+      assert.equal(await from.inputValue(),'31/11/2026');
+      assert.equal(await from.evaluate(el=>el.validity.customError && document.activeElement===el),true);
+      await from.fill('08/11/2026'); await to.fill(''); await apply.click();
+      assert.equal(new URL(page.url()).searchParams.get('dateFrom'),'2026-11-08');
+      const chip=page.locator('[data-admin-collection-context-row]');
+      assert.match(await chip.textContent(),/08\/11\/2026/u);
+      assert.doesNotMatch(await chip.textContent(),/2026-11-08/u);
+      await trigger.click(); assert.equal(await from.inputValue(),'08/11/2026');
+      await from.press('ControlOrMeta+A'); await from.press('Backspace'); await apply.click();
+      assert.equal(new URL(page.url()).searchParams.has('dateFrom'),false);
+      assert.equal(await chip.count(),0);
+      await trigger.click(); await from.fill('31/11/2026');
+      await page.getByRole('button',{name:'مسح الكل',exact:true}).click();
+      assert.equal(await from.inputValue(),'');
+      assert.equal(await from.evaluate(el=>el.validity.valid),true);
+    });
+    await context.close();
   }
   const page=await browser.newPage(); const browserErrors=[]; page.on('pageerror',e=>browserErrors.push(String(e)));
   await page.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort());

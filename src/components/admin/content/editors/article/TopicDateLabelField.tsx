@@ -62,6 +62,7 @@ export default function TopicDateLabelField({ defaultValue, publishedAt, draftDi
             ref={inputRef}
             id="topic-published-at"
             type="date"
+            calendarTrigger="external"
             name="published_at"
             disabled={disabled}
             value={dateValue}
@@ -70,7 +71,7 @@ export default function TopicDateLabelField({ defaultValue, publishedAt, draftDi
             }}
             aria-label="تاريخ النشر الظاهر"
             data-topic-date-picker-input=""
-            className="min-w-0 flex-1 cursor-pointer bg-transparent px-3 py-3 text-sm text-white outline-none disabled:cursor-not-allowed"
+            className="min-w-0 flex-1 bg-transparent px-3 py-3 text-sm text-white outline-none disabled:cursor-not-allowed"
           />
         </div>
       </div>

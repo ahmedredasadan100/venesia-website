@@ -121,6 +121,8 @@ export function AdminFormSection({
 
 type AdminFormFieldProps = {
   label: ReactNode;
+  /** Associate a single editor explicitly when its control also contains a button. */
+  htmlFor?: string;
   hint?: ReactNode;
   error?: ReactNode;
   required?: boolean;
@@ -132,17 +134,22 @@ type AdminFormFieldProps = {
   presentation?: "default" | "panel";
 };
 
-export function AdminFormField({ label, hint, error, required, children, className = "", labelClassName }: AdminFormFieldProps) {
-    return (
-      <label data-admin-form-field="" className={`${labelClassName ?? adminFormLabelClassName({ textInset: true })} ${className}`.trim()}>
-        <span data-admin-form-label-text>
-          {label}{required ? <> <span className="text-red-400">*</span></> : null}
-        </span>
-        <div data-admin-form-field-control="" className="min-w-0">{children}</div>
-        {hint ? <span className={adminFormHintClassName({ textInset: true })}>{hint}</span> : null}
-        {error ? <span role="alert" className="mt-2 block text-xs font-semibold text-red-300">{error}</span> : null}
-      </label>
-    );
+export function AdminFormField({ label, htmlFor, hint, error, required, children, className = "", labelClassName }: AdminFormFieldProps) {
+  const Field = htmlFor ? "div" : "label";
+  const labelContent = <>{label}{required ? <> <span className="text-red-400">*</span></> : null}</>;
+
+  return (
+    <Field data-admin-form-field="" className={`${labelClassName ?? adminFormLabelClassName({ textInset: true })} ${className}`.trim()}>
+      {htmlFor ? (
+        <label data-admin-form-label-text htmlFor={htmlFor}>{labelContent}</label>
+      ) : (
+        <span data-admin-form-label-text>{labelContent}</span>
+      )}
+      <div data-admin-form-field-control="" className="min-w-0">{children}</div>
+      {hint ? <span className={adminFormHintClassName({ textInset: true })}>{hint}</span> : null}
+      {error ? <span role="alert" className="mt-2 block text-xs font-semibold text-red-300">{error}</span> : null}
+    </Field>
+  );
 }
 
 type AdminStickyFormBarProps = {

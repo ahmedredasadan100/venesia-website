@@ -24,6 +24,7 @@ import {
 import type { AdminActionFeedback } from "../../../lib/admin/admin-action-feedback";
 import {
   captureAdminFormControls,
+  reportInvalidAdminDateDraft,
   restoreAdminFormControls,
   serializeAdminForm,
   type AdminFormControlSnapshot,
@@ -438,9 +439,12 @@ function focusTarget(targetIdOrName: string) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       const escapedName = CSS.escape(targetIdOrName);
-      const target =
+      const field =
         document.getElementById(targetIdOrName) ??
         document.querySelector<HTMLElement>(`[name="${escapedName}"]`);
+      const target = field?.matches("[data-admin-date-picker][type=date]")
+        ? field.closest("[data-admin-date-control]")?.querySelector<HTMLElement>("[data-admin-date-editor]") ?? field
+        : field;
       if (!target) return;
       const prefersReducedMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
@@ -826,6 +830,10 @@ function AdminFormRuntimeInstance<TResult = unknown>({
         action={formAction}
         onSubmitCapture={(event) => {
           const form = event.currentTarget;
+          if (reportInvalidAdminDateDraft(form)) {
+            event.preventDefault();
+            return;
+          }
           if (finalizeFieldsOnSubmit) {
             // Field owners finish their drafts before native payload, baseline
             // and restoration snapshots are read, regardless of current focus.

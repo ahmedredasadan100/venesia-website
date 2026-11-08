@@ -27,7 +27,7 @@ import {
   type VideoMediaPayload,
   type MetaVideoEmbedResult,
 } from "../../admin/media-topic-payload";
-import { formatArabicContentDate } from "../../content-dates";
+import { formatAdminDateOnly, formatArabicContentDate, isDateOnlyValue } from "../../content-dates";
 import type { Json } from "../../database.types";
 import { logError } from "../../logging";
 import { resolveLocalPublicImage } from "../../media/resolve-local-public-image";
@@ -421,7 +421,9 @@ function mapCollectionRow(row: PublicContentRow): PublicContentSummary {
     categorySlug: row.category_slug ?? "",
     series: row.series ?? "",
     seriesSlug: row.series_slug ?? "",
-    date: row.date_label || formatArabicContentDate(row.published_at ?? "") || "",
+    date: row.date_label && isDateOnlyValue(row.date_label)
+      ? formatAdminDateOnly(row.date_label)
+      : row.date_label || formatArabicContentDate(row.published_at),
     publishedAt: row.published_at ?? "",
     isFeatured: Boolean(row.is_featured),
     isPopular: Boolean(row.is_popular),

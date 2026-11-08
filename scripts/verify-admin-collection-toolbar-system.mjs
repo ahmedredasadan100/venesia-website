@@ -468,8 +468,10 @@ function filterFixture(source = toolbar, adapterSource = topicsAdapter, sourceFo
   }, sourceFor("src/components/admin/VenesiaModal.tsx"), globals);
   const Search = props => React.createElement("input", { type: "search", value: props.value, placeholder: props.placeholder, disabled: props.disabled, onChange() {} });
   const DatePicker = props => React.createElement("input", props);
+  const contentDates = pure("src/lib/content-dates.ts");
   const owner = loadPureTypeScriptModule("src/components/admin/entity-list/AdminEntityListFilters.tsx", {
     "../../../lib/admin/admin-ui-styles": styles,
+    "../../../lib/content-dates": contentDates,
     react: hooks, "react-dom": { createPortal: node => node }, "next/navigation": { useSearchParams: () => new URLSearchParams(current.search), useRouter: () => Object.fromEntries(["push", "replace"].map(behavior => [behavior, (href, options) => { routeCalls.push({ behavior, href, options }); current = new URL(href, current); }])) },
     "../../../hooks/use-client-mounted": { useClientMounted: () => true }, "../../../lib/admin/entity-list": { ...url, ...normalizer },
     "../VenesiaModal": modalModule, "../ui/AdminSearchInput": { default: Search }, "../ui/AdminDatePicker": { default: DatePicker },
@@ -478,7 +480,7 @@ function filterFixture(source = toolbar, adapterSource = topicsAdapter, sourceFo
   }, source, globals).default;
   const dateTimeCell = loadPureTypeScriptModule("src/components/admin/ui/AdminDataGridDateTimeCell.tsx", {
     react: hooks, "react-dom": { createPortal: node => node },
-    "../../../lib/content-dates": pure("src/lib/content-dates.ts"),
+    "../../../lib/content-dates": contentDates,
     "./useAdminFloatingMenuPosition": { useAdminFloatingMenuPosition: () => null },
   }, sourceFor("src/components/admin/ui/AdminDataGridDateTimeCell.tsx"), globals);
   const gridIcons = loadPureTypeScriptModule("src/components/admin/ui/AdminDataGrid.tsx", { "../../../lib/admin/admin-ui-styles": styles, "next/link": { default: () => null }, "./AdminCheckbox": { default: () => null }, "./AdminDataGridQueryStatus": { default: () => null }, "./AdminDataGridDateTimeCell": dateTimeCell, "./admin-scrollbar-styles": { ADMIN_SCROLLBAR_VISUAL_CLASSES: scrollbar.VENESIA_SCROLLBAR_VISUAL_CLASSES } }, sourceFor("src/components/admin/ui/AdminDataGrid.tsx"));

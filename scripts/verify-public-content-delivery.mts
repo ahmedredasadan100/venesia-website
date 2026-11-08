@@ -788,6 +788,7 @@ check(
     collectionData.items[0]?.slug === "p1-ghi-fixture" &&
     collectionData.totalCount === 1,
 );
+check("collection preserves authored legacy date labels", collectionData.items[0]?.date === "10 سبتمبر 2026");
 assertPlanConsumed("collection Data");
 const collectionReadsAfterData = queryLog.length;
 await loadPublicContentCollection({
@@ -1332,7 +1333,7 @@ replaceQueryPlan([
   {
     label: "detail recovery",
     table: "topics",
-    result: success(topicRow({ id: 105, slug: "detail-recovery" })),
+    result: success(topicRow({ id: 105, slug: "detail-recovery", date_label: "2026-11-08" })),
   },
 ]);
 const recoveredDetail = await loadPublicContentDetail(
@@ -1342,6 +1343,10 @@ const recoveredDetail = await loadPublicContentDetail(
 check(
   "request after detail failure reaches source and succeeds",
   recoveredDetail?.slug === "detail-recovery" && queryLog.length === 2,
+);
+check(
+  "public detail formats a date-only label and preserves the publication timestamp",
+  recoveredDetail?.date === "08/11/2026" && recoveredDetail.publishedAt === "2026-09-10T12:00:00.000Z",
 );
 check("recovered detail success is cached", cacheWrites === 1);
 await loadPublicContentDetail("article", "detail-recovery");

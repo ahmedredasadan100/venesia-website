@@ -2911,8 +2911,10 @@ function verifySubmitFieldFinalization(source: string) {
       form.ownerDocument.activeElement = control;
       const submittedBaselineRef: { current: unknown } = { current: null };
       const submittedControlsRef: { current: unknown } = { current: null };
+      let invalidDate = false;
       const bindings = {
         finalizeFieldsOnSubmit: enabled,
+        reportInvalidAdminDateDraft: (target: typeof form) => { assert.equal(target, form); return invalidDate; },
         flushSync: (callback: () => void) => { calls.push("sync-start"); callback(); commitFieldDraft?.(); calls.push("sync-end"); },
         queueMicrotask: () => { calls.push("deferred"); },
         submittedBaselineRef,
@@ -2922,19 +2924,31 @@ function verifySubmitFieldFinalization(source: string) {
         clearFeedback: (channel: string) => { assert.equal(channel, "form:topic"); calls.push("feedback"); },
         feedbackChannel: "form:topic",
       };
-      const submit = new Function(...Object.keys(bindings), `${compiled}\nreturn submit;`)(...Object.values(bindings)) as (event: { currentTarget: typeof form }) => void;
-      submit({ currentTarget: form });
+      const submit = new Function(...Object.keys(bindings), `${compiled}\nreturn submit;`)(...Object.values(bindings)) as (event: { currentTarget: typeof form; preventDefault: () => void }) => void;
+      submit({ currentTarget: form, preventDefault: () => { throw new Error("A valid date must not prevent submit"); } });
       assert.deepEqual(calls, [...(enabled ? ["sync-start", "finalize-event", "sync-end"] : []), "serialize", "capture", "feedback"], `${kind}, enabled=${enabled}: own-form finalization precedes both snapshots regardless of focus`);
       const expected = enabled ? "raw-draft-and-slug" : "  Raw draft & slug  ";
       assert.equal(submittedBaselineRef.current, expected, "The submitted dirty baseline uses the finalized value");
       assert.equal(submittedControlsRef.current, expected, "Failure restoration preserves exactly the finalized submitted draft");
+      invalidDate = true;
+      calls.length = 0;
+      submittedBaselineRef.current = null;
+      submittedControlsRef.current = null;
+      submit({ currentTarget: form, preventDefault: () => { calls.push("prevent"); } });
+      assert.deepEqual(calls, ["prevent"], "An invalid date draft stops submit before finalization, snapshots or feedback");
+      assert.equal(submittedBaselineRef.current, null);
+      assert.equal(submittedControlsRef.current, null);
     }
   }
 }
 check("Topic opt-in submit event synchronously commits only its own form's field drafts before baseline and failure snapshots regardless of focus; omitted consumers remain unchanged", (() => { verifySubmitFieldFinalization(runtime); return true; })());
 const synchronousFinalization = runtime.match(/flushSync\(\(\) => \{\s*form\.dispatchEvent\(new Event\("admin-form-before-submit"\)\);\s*\}\);/)?.[0];
 assert.ok(synchronousFinalization);
+const invalidDateRejection = runtime.match(/if \(reportInvalidAdminDateDraft\(form\)\) \{\s*event\.preventDefault\(\);\s*return;/)?.[0];
+assert.ok(invalidDateRejection);
 const finalizationMutations = [
+  ["if (reportInvalidAdminDateDraft(form)) {", "if (false) {"],
+  [invalidDateRejection, invalidDateRejection.replace("return;", "")],
   ["finalizeFieldsOnSubmit?: boolean;", "finalizeFieldsOnSubmit: boolean;"],
   ["finalizeFieldsOnSubmit = false", "finalizeFieldsOnSubmit = true"],
   ["if (finalizeFieldsOnSubmit) {", "if (true) {"],

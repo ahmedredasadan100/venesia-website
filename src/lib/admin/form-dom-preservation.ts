@@ -18,6 +18,20 @@ export type AdminFormControlSnapshot =
       selected: readonly boolean[];
     };
 
+function invalidDateDrafts(form: HTMLFormElement) {
+  return Array.from(form.elements).filter((element): element is HTMLInputElement =>
+    element instanceof HTMLInputElement && element.hasAttribute("data-admin-date-editor") &&
+    element.willValidate && element.validity.customError,
+  );
+}
+
+export function reportInvalidAdminDateDraft(form: HTMLFormElement) {
+  const invalid = invalidDateDrafts(form)[0];
+  if (!invalid) return false;
+  invalid.reportValidity();
+  return true;
+}
+
 export function serializeAdminForm(form: HTMLFormElement) {
   const serverOwnedNames = new Set(
     Array.from(form.elements).flatMap((element) => {
@@ -27,16 +41,18 @@ export function serializeAdminForm(form: HTMLFormElement) {
     }),
   );
 
-  return JSON.stringify(
-    Array.from(new FormData(form).entries())
+  const payload = Array.from(new FormData(form).entries())
       .filter(([name]) => !serverOwnedNames.has(name))
       .map(([name, value]) => [
         name,
         typeof value === "string"
           ? value
           : `${value.name}:${value.size}:${value.type}:${value.lastModified}`,
-      ]),
-  );
+      ]);
+  // An unfinished date edit has no ISO value to contribute to FormData.
+  // It still participates in navigation protection without entering the payload.
+  const drafts = invalidDateDrafts(form).map(({ value }) => value);
+  return JSON.stringify(drafts.length ? { payload, drafts } : payload);
 }
 
 /**

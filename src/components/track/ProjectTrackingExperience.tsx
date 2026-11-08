@@ -13,7 +13,7 @@ import {
   type ProjectTrackingUpdate,
 } from "../../lib/projects/tracking/contract";
 import { getProjectTrackHref } from "../../lib/projects/public-helpers";
-import { formatArabicContentDate } from "../../lib/content-dates";
+import { formatAdminDateOnly, formatArabicContentDate } from "../../lib/content-dates";
 
 type ProjectTrackingExperienceProps = {
   detail: ProjectTrackingPublicDetail;
@@ -568,7 +568,7 @@ export default function ProjectTrackingExperience({
                       <div className="flex min-w-0 items-baseline gap-2">
                         <dt className="shrink-0 text-white/40">تاريخ البداية :</dt>
                         <dd className="min-w-0 whitespace-nowrap">
-                          {formatDate(activeStage.startDate)}
+                          {formatAdminDateOnly(activeStage.startDate)}
                         </dd>
                       </div>
                       <div className="flex min-w-0 items-baseline gap-2">
@@ -824,11 +824,11 @@ export default function ProjectTrackingExperience({
                 <dl className="mt-5 space-y-3 border-t border-white/10 pt-5 text-sm">
                   <div className="flex justify-between gap-3">
                     <dt className="text-white/45">استلام المشروع</dt>
-                    <dd>{formatDate(detail.profile.projectReceiptDate)}</dd>
+                    <dd>{formatAdminDateOnly(detail.profile.projectReceiptDate)}</dd>
                   </div>
                   <div className="flex justify-between gap-3">
                     <dt className="text-white/45">استلام الترخيص</dt>
-                    <dd>{formatDate(detail.profile.licenseReceiptDate)}</dd>
+                    <dd>{formatAdminDateOnly(detail.profile.licenseReceiptDate)}</dd>
                   </div>
                   {detail.profile.contractorName ? (
                     <div className="flex justify-between gap-3">

@@ -5506,3 +5506,30 @@ Admission المتأثر على Windows بـ70 تحققًا.
 يغطي [اختبار Chromium الموجّه](../.tmp-qa/tracking-date-adoption/after.stdout.log) عرض Create على Desktop وMobile RTL
 وتسليم FormData المعزول، مع فحوص Update القائمة. مراجعة المالك على مساري `/admin/projects/[id]/tracking`
 و`/admin/projects/[id]/tracking/stages/[stageId]` تبقى معلّقة.
+
+### 27.78 Global Date-only Presentation
+
+كان تحرير `type=date` يعرض الترتيب الذي يختاره المتصفح، مع أن خلايا العرض وReports CSV تبنّت `DD/MM/YYYY` سابقًا.
+وكان عرض Tracking العام يفسّر تاريخ البداية والاستلام كتوقيت، فيمكن أن يظهر اليوم السابق غرب UTC. كما كانت بعض
+قيم `date_label` الصحيحة تصل إلى العرض العام بصيغة التخزين، وتظهر شرائح فلترة Activity Log بالصيغة نفسها.
+
+يملك [content-dates.ts](../src/lib/content-dates.ts) التحقق التقويمي والتحويل بين `08/11/2026` و`2026-11-08`.
+يستخدم [AdminDatePicker](../src/components/admin/ui/AdminDatePicker.tsx) هذا العقد في محرر نصّي ثابت الصيغة مع التقويم
+الأصلي. يرسل حقل التاريخ الأصلي وحده القيمة أو الفراغ. يرفض Form Runtime المسودة غير الصالحة قبل أخذ لقطات
+الحفظ ويحميها عند محاولة الخروج، مع استمرار عقد التحقق من القيم المطلوبة عند الحفظ.
+
+يشمل التبنّي ملفات Tracking (استلام المشروع والرخصة، بداية المرحلة والبند، إكمال البند، وتاريخ التحديث)، ومحررات
+النشر للمحتوى والميديا، وفلترَي البداية والنهاية في Activity Log. يتحقق مالك الفلاتر من محرر التاريخ قبل التطبيق
+ويمسح المسودة غير الصالحة عند مسح الفلاتر. يوحّد Public Content Read عرض `date_label` إذا
+كانت تاريخًا مجرّدًا صالحًا ويحتفظ بالنصوص التحريرية القديمة. يستخدم Tracking العام المنسّق نفسه لتواريخ المراحل
+والاستلام. تبقى `published_at` و`occurred_at` وتوقيتات التدقيق وحقول `datetime-local` على عقودها الحالية، بما فيها
+حماية توقيت النشر الموجود. لا يتغير تخزين التاريخ أو قيمة الـAPI أو حدود النشاط اليومية أو صلاحيات الكتابة.
+
+إثبات القبول في [Chromium لمراحل وبنود Tracking](../scripts/qa-remaining-project-proof.mjs)، و[إجراءات الحفظ وقراءة SQL](../scripts/verify-remaining-project-proof.mjs)،
+و[اختبار المالك المشترك وActivity Log](../scripts/qa-shared-capability-completion.mjs)، و[Public Content Delivery](../scripts/verify-public-content-delivery.mts).
+
+**فجوة الدليل الحي — معلّقة.** تبقى رحلات Admin المصادَق عليها على `/admin/projects/[id]/tracking` (الملف والمراحل)،
+و`/admin/projects/[id]/tracking/stages/[stageId]` (البنود)، و`/admin/projects/[id]/tracking/items/[itemId]` (التحديثات)،
+و`/admin/activity-log`، و`/admin/content/topics/new` و`/admin/content/topics/[id]` (المواضيع والميديا) بانتظار إثبات حي.
+الأدلة الحالية من مكوّنات فعلية في Chromium وإجراءات حفظ وقراءة SQL معزولة. تبقى مراجعة العرض الحي على
+`/track-your-project/[slug]` ومراجعة الإصدار منفصلتين.

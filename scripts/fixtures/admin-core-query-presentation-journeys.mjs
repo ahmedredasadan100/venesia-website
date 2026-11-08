@@ -184,19 +184,23 @@ export async function runCoreQueryPresentationJourneys(ctx){
    await field.getByRole('option',{name:spec.filter.optionLabel,exact:true}).click();await page.getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();await assertPage(spec,filtered);
    if(spec.entity==='activity_log'){
     const observations=[];
-    for(const [key,id,emptyValue]of [['dateFrom','activity-date-from','2026-01-04'],['dateTo','activity-date-to','2026-01-02']]){
+    for(const [key,id,emptyValue,emptyDisplay]of [['dateFrom','activity-date-from','2026-01-04','04/01/2026'],['dateTo','activity-date-to','2026-01-02','02/01/2026']]){
      const prefix=key==='dateFrom'?'date-from':'date-to',seed='2026-01-03';
-     await page.locator('[data-admin-filter-trigger]').click();const owner=page.locator('[data-admin-filter-modal-fields]'),date=owner.locator('[data-admin-filter-field="'+id+'"] input[data-admin-date-picker]');
+     await page.locator('[data-admin-filter-trigger]').click();
+     const field=page.locator('[data-admin-filter-modal-fields] [data-admin-filter-field="'+id+'"]');
+     const date=field.locator('input[data-admin-date-picker]'),editor=field.locator('input[data-admin-date-editor]');
      await expect(date).toHaveAttribute('type','date');await expect(date).toBeEnabled();await date.fill(seed);await date.focus();await expect(date).toBeFocused();
+     await expect(editor).toHaveValue('03/01/2026');
      await date.press('ArrowUp');await expect(date).not.toHaveValue(seed);const keyboardChanged=await date.inputValue();assert.match(keyboardChanged,/^\d{4}-\d{2}-\d{2}$/u);
      await date.press('ArrowDown');await expect(date).toHaveValue(seed);await date.press('ControlOrMeta+A');await date.press('Backspace');await expect(date).toHaveValue('');
-     await date.fill(seed);await page.getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();const included=await checkpoint(spec,prefix+'-included');await assertPage(spec,included);assert.deepEqual(included.completeIds,filtered.completeIds);
-     await page.locator('[data-admin-filter-trigger]').click();await expect(date).toHaveValue(seed);await date.fill(emptyValue);await page.getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();const excluded=await checkpoint(spec,prefix+'-empty');await assertPage(spec,excluded);assert.equal(excluded.pagination.totalRows,0);
-     await page.locator('[data-admin-filter-trigger]').click();await expect(date).toHaveValue(emptyValue);await date.focus();await date.press('ControlOrMeta+A');await date.press('Backspace');await expect(date).toHaveValue('');await page.getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();const cleared=await checkpoint(spec,prefix+'-cleared');await assertPage(spec,cleared);assert.deepEqual(cleared.completeIds,filtered.completeIds);
+     await expect(editor).toHaveValue('');await editor.pressSequentially('03/01/2026');await expect(date).toHaveValue(seed);await page.getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();const included=await checkpoint(spec,prefix+'-included');await assertPage(spec,included);assert.deepEqual(included.completeIds,filtered.completeIds);
+     await expect(page.locator('[data-admin-collection-context-row]')).toContainText('03/01/2026');
+     await page.locator('[data-admin-filter-trigger]').click();await expect(date).toHaveValue(seed);await expect(editor).toHaveValue('03/01/2026');await editor.fill(emptyDisplay);await expect(date).toHaveValue(emptyValue);await page.getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();const excluded=await checkpoint(spec,prefix+'-empty');await assertPage(spec,excluded);assert.equal(excluded.pagination.totalRows,0);
+     await page.locator('[data-admin-filter-trigger]').click();await expect(date).toHaveValue(emptyValue);await expect(editor).toHaveValue(emptyDisplay);await date.focus();await date.press('ControlOrMeta+A');await date.press('Backspace');await expect(date).toHaveValue('');await expect(editor).toHaveValue('');await page.getByRole('button',{name:'تطبيق الفلاتر',exact:true}).click();const cleared=await checkpoint(spec,prefix+'-cleared');await assertPage(spec,cleared);assert.deepEqual(cleared.completeIds,filtered.completeIds);
      assert.equal(new URL(page.url()).searchParams.has(key),false);assert.equal(new URL(page.url()).searchParams.get('entityType'),spec.filter.value);
      observations.push({field:key,sourceControlId:id,type:'date',focused:true,seed,keyboardChanged,keyboardRestored:seed,clearedValue:'',emptyValue,appliedValues:[seed,emptyValue,''],nativeCheckpointIds:[included.id,excluded.id,cleared.id],unrelatedQuerySortEntityTypePreserved:true,appliedClearRemovedParam:true});
     }
-    dateFilterEvidence={observations,automaticCoverage:[],globalClosed:false,boundary:'Native keyboard/change/clear and existing UTC date filters against labelled synthetic read fixtures only; no audited Product-write or popup-calendar proof.'};
+    dateFilterEvidence={observations,automaticCoverage:[],globalClosed:false,boundary:'Numeric date editor, native keyboard/change/clear and existing UTC date filters against labelled synthetic read fixtures only; no audited Product-write or popup-calendar proof.'};
    }
    await page.getByRole('button',{name:'مسح كل الفلاتر',exact:true}).click();await assertPage(spec,first);filterBoundary={key:spec.filter.key,actualFilterAndClear:true,filteredRows:filtered.pagination.totalRows,otherDeclaredFilterKeysRemainUnproven:Object.keys(spec.contract.rawFilterSchemas).filter(key=>key!==spec.filter.key&&!(dateFilterEvidence&&['dateFrom','dateTo'].includes(key)))};
   }
