@@ -624,6 +624,10 @@ const originalSearchBindings: Record<string, string> = {
   empty_results_title: "{config.interfaceDisplay.emptyResults.title}", empty_results_description: "{config.interfaceDisplay.emptyResults.description}",
   result_limit: "{String(config.resultLimit)}", search_presentation: "{config.presentation}", default_sort: "{config.defaultSort}",
 };
+const presentationFieldLayout = searchEditorAst.statements.filter(ts.isVariableStatement)
+  .flatMap(node => [...node.declarationList.declarations])
+  .find(node => ts.isIdentifier(node.name) && node.name.text === "PRESENTATION_FIELD_LAYOUT_CLASS_NAME");
+assert.equal(presentationFieldLayout?.initializer?.getText(searchEditorAst), '"flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex"', "Presentation controls share an intrinsic wrapping row through the Listbox layout marker");
 for (const node of searchControls) {
   const name = searchLiteral(node, "name");
   if (name && originalSearchBindings[name]) assert.equal(searchAttribute(node, "defaultValue")?.initializer?.getText(searchEditorAst), originalSearchBindings[name], `${name} retains its canonical initial value`);
@@ -633,16 +637,16 @@ for (const node of searchControls) {
     assert.equal(header.length, 1, `${name} uses one shared control header as its label`);
     assert.equal(searchLiteral(header[0], "presentation"), "compact-inline");
     assert.ok(!searchAttribute(header[0], "description"), `${name} does not repeat its label or visible options`);
-    assert.ok(!searchAttribute(node, "layout"), `${name} retains the full-width shared stacked layout for complete option text`);
-    assert.equal(searchLiteral(node, "sizing"), "full");
+    assert.equal(searchLiteral(node, "layout"), "inline");
+    assert.equal(searchLiteral(node, "sizing"), "content");
     assert.equal(searchLiteral(node, "controlSize"), "compact");
     assert.equal(searchAttribute(node, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
-    assert.ok(!searchAttribute(node, "className"), `${name} delegates layout and spacing to the shared listbox`);
+    assert.equal(searchAttribute(node, "className")?.initializer?.getText(searchEditorAst), "{PRESENTATION_FIELD_LAYOUT_CLASS_NAME}", `${name} shares the wrapping row that preserves complete option text`);
     let ancestor: ts.Node | undefined = node.parent;
     while (ancestor && !(ts.isJsxElement(ancestor) && searchTag(ancestor.openingElement) === "AdminCard")) ancestor = ancestor.parent;
     assert.ok(ancestor && ts.isJsxElement(ancestor), `${name} retains its shared field card`);
     assert.equal(searchLiteral(ancestor.openingElement, "presentation"), "field");
-    assert.equal(searchLiteral(ancestor.openingElement, "className"), "h-full");
+    assert.equal(searchLiteral(ancestor.openingElement, "className"), "self-start");
   }
 }
 for (const row of searchControls.filter(node => searchTag(node) === "ModuleEditorVisibilityAlignRow")) {
@@ -1014,8 +1018,10 @@ const searchPresentationNegatives = [
   ["disabled text setting", searchEditor.replace('name="title"', 'name="title" disabled'), contentEditor],
   ["lost accessible text label", searchEditor.replace('aria-label={hideLabel ? label : undefined}', ''), contentEditor],
   ["lost compact Listbox", searchEditor.replace('controlSize="compact"', 'controlSize="default"'), contentEditor],
-  ["clipped inline Listbox", searchEditor.replace('name="search_presentation"', 'name="search_presentation" layout="inline"'), contentEditor],
-  ["lost shared field Card", searchEditor.replace(/(<AdminCard presentation=)"field"(?= className="h-full">\s*<AdminFormListboxSelect)/u, '$1"premium"'), contentEditor],
+  ["stacked Listbox regression", searchEditor.replace('layout="inline"', 'layout="stack"'), contentEditor],
+  ["clipped equal-track Listbox", searchEditor.replace('className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}', ''), contentEditor],
+  ["lost intrinsic Listbox sizing", searchEditor.replace('sizing="content"', 'sizing="full"'), contentEditor],
+  ["lost shared field Card", searchEditor.replace(/(<AdminCard presentation=)"field"(?= className="self-start">\s*<AdminFormListboxSelect)/u, '$1"premium"'), contentEditor],
   ["parallel assignment owner", searchEditor, contentEditor.replace('from "./ModuleEditorPresentation";', 'from "./ParallelPresentation";')],
   ["disconnected search assignments", searchEditor, contentEditor.replaceAll("assignmentContext={assignmentContext}", "assignmentContext={otherContext}")],
   ["hidden search usage banner", searchEditor, contentEditor.replaceAll("assignmentContext={assignmentContext}", "assignmentContext={assignmentContext} showUsageBanner={false}")],

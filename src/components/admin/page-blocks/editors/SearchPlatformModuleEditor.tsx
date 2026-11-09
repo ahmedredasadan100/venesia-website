@@ -50,6 +50,8 @@ const FILTER_LABELS: Record<SearchPlatformFilter, string> = {
   series: "السلسلة",
 };
 
+const PRESENTATION_FIELD_LAYOUT_CLASS_NAME = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";
+
 function TextField({
   label,
   name,
@@ -296,9 +298,11 @@ export default function SearchPlatformModuleEditor({
             </ModuleEditorSectionHeading>
           ) : null}
           <AdminFormGrid columns={3}>
-            <AdminCard presentation="field" className="h-full">
+            <AdminCard presentation="field" className="self-start">
               <AdminFormListboxSelect
                 name="result_limit"
+                layout="inline"
+                className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}
                 controlSize="compact"
                 labelClassName={adminFormLabelClassName()}
                 label={
@@ -313,12 +317,14 @@ export default function SearchPlatformModuleEditor({
                   value: String(limit),
                   label: String(limit),
                 }))}
-                sizing="full"
+                sizing="content"
               />
             </AdminCard>
-            <AdminCard presentation="field" className="h-full">
+            <AdminCard presentation="field" className="self-start">
               <AdminFormListboxSelect
                 name="search_presentation"
+                layout="inline"
+                className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}
                 controlSize="compact"
                 labelClassName={adminFormLabelClassName()}
                 label={
@@ -333,12 +339,14 @@ export default function SearchPlatformModuleEditor({
                   value: presentation,
                   label: PRESENTATION_LABELS[presentation],
                 }))}
-                sizing="full"
+                sizing="content"
               />
             </AdminCard>
-            <AdminCard presentation="field" className="h-full">
+            <AdminCard presentation="field" className="self-start">
               <AdminFormListboxSelect
                 name="default_sort"
+                layout="inline"
+                className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}
                 controlSize="compact"
                 labelClassName={adminFormLabelClassName()}
                 label={
@@ -353,7 +361,7 @@ export default function SearchPlatformModuleEditor({
                   { value: "newest", label: "الأحدث" },
                   { value: "oldest", label: "الأقدم" },
                 ]}
-                sizing="full"
+                sizing="content"
               />
             </AdminCard>
           </AdminFormGrid>
