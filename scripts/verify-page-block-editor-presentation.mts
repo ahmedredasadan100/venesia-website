@@ -52,7 +52,7 @@ function hasProjectsListingAlignedPresentation(source: string) {
   const [textGrid, ...otherTextGrids] = ast.owned("ModuleEditorFieldGrid");
   if (!["ModuleEditorSection", "ModuleEditorFieldGrid"].every(name => ast.canonical(name, "/ModuleEditorPresentation")) ||
       !["AdminCard", "AdminFormGrid", "AdminFormField", "AdminFormListboxSelect", "AdminFormSwitch"].every(name => ast.canonical(name, "/ui")) ||
-      !["adminFormFieldClassName", "adminFormLabelClassName"].every(name => ast.canonical(name, "/admin-ui-styles")) ||
+      !["ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME", "adminFormFieldClassName", "adminFormLabelClassName"].every(name => ast.canonical(name, "/admin-ui-styles")) ||
       !["/AdminModuleTabs", "/ui"].some(suffix => ast.canonical("AdminModuleSectionHeader", suffix)) ||
       !textGrid || otherTextGrids.length !== 0 || ast.attr(textGrid, "presentation") !== '"plain"' || textGrid.attributes.properties.length !== 1 ||
       !["eyebrow", "title"].every(name => ast.owned("input").some(input => ast.attr(input, "name") === JSON.stringify(name) && ast.inside(input, textGrid.parent))) ||
@@ -126,7 +126,7 @@ function hasProjectsListingAlignedPresentation(source: string) {
       ast.attr(sizeField, "labelClassName") !== '{adminFormLabelClassName({ layout: "inline-compact-control" })}' ||
       ast.attr(size, "type") !== '"number"' || ast.attr(size, "min") !== "{1}" || ast.attr(size, "max") !== "{48}" ||
       ast.attr(size, "defaultValue") !== "{config.pageSize}" || ast.attr(size, "dir") !== '"ltr"' ||
-      ast.attr(size, "className") !== '{adminFormFieldClassName("", "compact")}') return false;
+      ast.attr(size, "className") !== '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}') return false;
 
   const switches = ast.owned("VisibilityToggle").filter(node => ast.inside(node, displayInterface.parent));
   return switches.length === 3 && [
@@ -198,6 +198,7 @@ async function verifyAdminModuleBatchControls() {
     listingSource.replace('controlSize="compact"', 'controlSize="default"'),
     listingSource.replace(/(<AdminCard presentation=)"field"(?= className="self-start">\s*<AdminFormListboxSelect)/u, '$1"premium"'),
     listingSource.replace('layout: "inline-compact-control"', 'layout: "stack"'),
+    listingSource.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName("", "compact")'),
     listingSource.replace('name="show_view_toggle"', 'name="show_pagination"'),
     listingSource.replace('name="visible_filters"', 'name="lost_visible_filters"'),
     listingSource.replace('id="projects-listing-interface"', 'id="projects-listing-interface" description="إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة فقط."'),

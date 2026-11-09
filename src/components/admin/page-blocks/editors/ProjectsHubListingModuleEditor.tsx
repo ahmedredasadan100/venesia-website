@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,
   adminFormFieldClassName,
   adminFormLabelClassName,
 } from "../../../../lib/admin/admin-ui-styles";
@@ -240,7 +241,7 @@ export default function ProjectsHubListingModuleEditor({
                     max={48}
                     defaultValue={config.pageSize}
                     dir="ltr"
-                    className={adminFormFieldClassName("", "compact")}
+                    className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
                   />
                 </AdminFormField>
               </AdminCard>
