@@ -79,11 +79,10 @@ function TextField({
   if (hideLabel) return input;
 
   return (
-    <AdminCard presentation="field" className="h-full">
+    <AdminCard presentation="field" className={horizontal ? "self-start" : "h-full"}>
       <AdminFormField
         labelClassName={adminFormLabelClassName()}
-        // Preserve the existing desktop row height for the two neighboring cards.
-        className={horizontal ? `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-field]:flex-row items-center gap-x-3 xl:min-h-23` : undefined}
+        className={horizontal ? `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-field]:flex-row items-center gap-x-3` : undefined}
         label={
           <AdminFormControlHeader
             title={label}
@@ -134,7 +133,7 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.title.visible}
               boldDefault={config.interfaceDisplay.title.bold}
               alignmentDefault={config.interfaceDisplay.title.alignment}
-              className="h-full"
+              cardPresentation="field"
             >
               <TextField
                 label="نص العنوان"
@@ -152,7 +151,7 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.description.visible}
               boldDefault={config.interfaceDisplay.description.bold}
               alignmentDefault={config.interfaceDisplay.description.alignment}
-              className="h-full"
+              cardPresentation="field"
             >
               <TextField
                 label="نص الوصف"
@@ -170,7 +169,7 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.helpText.visible}
               boldDefault={config.interfaceDisplay.helpText.bold}
               alignmentDefault={config.interfaceDisplay.helpText.alignment}
-              className="h-full"
+              cardPresentation="field"
             >
               <TextField
                 label="نص المساعدة"
@@ -191,7 +190,6 @@ export default function SearchPlatformModuleEditor({
               showName="show_search_action"
               controlMode="visibility-only"
               showDefault={config.interfaceDisplay.searchAction.visible}
-              className="h-full"
             />
             <ModuleEditorVisibilityAlignRow
               label="عنوان النتائج"
@@ -202,7 +200,6 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.resultsTitle.visible}
               boldDefault={config.interfaceDisplay.resultsTitle.bold}
               alignmentDefault={config.interfaceDisplay.resultsTitle.alignment}
-              className="h-full"
             />
             <TextField
               label="عنوان حالة عدم وجود نتائج"

@@ -184,6 +184,25 @@ async function verifyAdminModuleBatchControls() {
   };
   const presentationSource = read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx");
   const presentation = compile(presentationSource, owners);
+  const VisibilityAlignRow = presentation.ModuleEditorVisibilityAlignRow as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorVisibilityAlignRow;
+  const rowProps = {
+    label: "نص الاختبار", className: "min-w-0", showName: "show_text", showDefault: true,
+    boldName: "text_bold", boldDefault: true, alignmentName: "text_alignment", alignmentDefault: "right",
+  } satisfies Parameters<typeof VisibilityAlignRow>[0];
+  const rowInput = createElement("input", { name: "text", defaultValue: "قيمة محفوظة" });
+  const defaultRow = renderToStaticMarkup(createElement(VisibilityAlignRow, rowProps, rowInput));
+  const premiumRow = renderToStaticMarkup(createElement(VisibilityAlignRow, { ...rowProps, cardPresentation: "premium" }, rowInput));
+  const fieldRow = renderToStaticMarkup(createElement(VisibilityAlignRow, { ...rowProps, cardPresentation: "field" }, rowInput));
+  const openingCard = (presentation: "premium" | "field", className: string) => {
+    const props = { presentation, className, children: null };
+    return renderToStaticMarkup(createElement(card.default, props)).replace(/<\/section>$/u, "");
+  };
+  const premiumCard = openingCard("premium", "self-start p-3 min-w-0");
+  const fieldCard = openingCard("field", "self-start min-w-0");
+  assert.equal(defaultRow, premiumRow, "Omitted card presentation remains exactly premium");
+  assert.ok(premiumRow.startsWith(premiumCard) && fieldRow.startsWith(fieldCard) && premiumCard !== fieldCard);
+  assert.equal(premiumRow.slice(premiumCard.length), fieldRow.slice(fieldCard.length), "The field inset preserves all formatting controls and native fields");
+  check("Actual formatting row SSR keeps the premium default and delegates only the opt-in field inset to the canonical Card", true);
   const fieldGrid = exportParameter(presentationSource, "ModuleEditorFieldGrid");
   assert.ok(fieldGrid.parameter.type && ts.isTypeLiteralNode(fieldGrid.parameter.type));
   const widthPort = fieldGrid.parameter.type.members.find(member => ts.isPropertySignature(member) && member.name.getText(fieldGrid.tree) === "columnWidths");

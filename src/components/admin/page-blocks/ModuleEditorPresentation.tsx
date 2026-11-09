@@ -455,6 +455,7 @@ type ModuleEditorVisibilityAlignRowBaseProps = {
   description?: ReactNode;
   icon?: ReactNode;
   className?: string;
+  cardPresentation?: "premium" | "field";
   children?: ReactNode;
 };
 
@@ -499,6 +500,7 @@ export function ModuleEditorVisibilityAlignRow({
   description,
   icon,
   className = "",
+  cardPresentation = "premium",
   children,
 }: ModuleEditorVisibilityAlignRowProps) {
   const [alignment, setAlignment] =
@@ -577,8 +579,9 @@ export function ModuleEditorVisibilityAlignRow({
   );
 
 
+  const cardClassName = cardPresentation === "field" ? "self-start" : "self-start p-3";
   return (
-    <AdminCard presentation="premium" className={`self-start p-3 ${className}`.trim()}>
+    <AdminCard presentation={cardPresentation} className={`${cardClassName} ${className}`.trim()}>
       <div data-module-editor-control-row="" data-module-editor-control-mode={controlMode} data-module-editor-settings-composition="compact-inline" className="space-y-2.5">
         {submittedValues}
         <div data-module-editor-settings-header="" className="flex min-w-0 flex-wrap items-center gap-1">

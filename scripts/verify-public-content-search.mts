@@ -659,6 +659,8 @@ for (const row of searchControls.filter(node => searchTag(node) === "ModuleEdito
   const showName = searchLiteral(row, "showName")!;
   assert.ok(!searchAttribute(row, "description"), `${showName} avoids the explanatory hints explicitly removed by the Owner`);
   const key = ({ show_search_title: "title", show_search_description: "description", show_search_help_text: "helpText", show_search_results_title: "resultsTitle", show_search_action: "searchAction" } as Record<string, string>)[showName];
+  assert.equal(searchLiteral(row, "cardPresentation"), ["title", "description", "helpText"].includes(key) ? "field" : undefined, `${showName} uses the compact field card only when it owns a text input`);
+  assert.ok(!searchAttribute(row, "className"), `${showName} uses the shared natural card height`);
   assert.equal(searchAttribute(row, "showDefault")?.initializer?.getText(searchEditorAst), `{config.interfaceDisplay.${key}.visible}`);
   if (key === "searchAction") {
     assert.equal(searchLiteral(row, "controlMode"), "visibility-only");
@@ -717,7 +719,7 @@ assert.ok(textFieldParameters && ts.isObjectBindingPattern(textFieldParameters) 
 const [textFieldOwner, ...duplicateTextFieldOwners] = searchJsxNodes(textField).filter(node => searchTag(node) === "AdminFormField");
 assert.ok(textFieldOwner && duplicateTextFieldOwners.length === 0, "The ordinary text template uses one canonical field owner");
 assert.equal(searchAttribute(textFieldOwner, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
-assert.equal(searchAttribute(textFieldOwner, "className")?.initializer?.getText(searchEditorAst), '{horizontal ? `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-field]:flex-row items-center gap-x-3 xl:min-h-23` : undefined}');
+assert.equal(searchAttribute(textFieldOwner, "className")?.initializer?.getText(searchEditorAst), '{horizontal ? `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-field]:flex-row items-center gap-x-3` : undefined}');
 const textFieldLabel = searchAttribute(textFieldOwner, "label");
 assert.ok(textFieldLabel);
 const [textFieldHeader] = searchJsxNodes(textFieldLabel).filter(node => searchTag(node) === "AdminFormControlHeader");
@@ -725,7 +727,7 @@ assert.ok(textFieldHeader);
 assert.equal(searchAttribute(textFieldHeader, "presentation")?.initializer?.getText(searchEditorAst), '{horizontal ? "compact-inline" : "leading-icon"}');
 assert.ok(ts.isJsxElement(textFieldOwner.parent) && ts.isJsxElement(textFieldOwner.parent.parent) && searchTag(textFieldOwner.parent.parent.openingElement) === "AdminCard");
 assert.equal(searchLiteral(textFieldOwner.parent.parent.openingElement, "presentation"), "field");
-assert.equal(searchLiteral(textFieldOwner.parent.parent.openingElement, "className"), "h-full");
+assert.equal(searchAttribute(textFieldOwner.parent.parent.openingElement, "className")?.initializer?.getText(searchEditorAst), '{horizontal ? "self-start" : "h-full"}');
 const scopeInput = nativeSearchInputs.find(node => searchLiteral(node, "name") === "search_scope")!;
 assert.equal(searchLiteral(scopeInput, "type"), "hidden");
 assert.equal(searchAttribute(scopeInput, "value")?.initializer?.getText(searchEditorAst), '{allContentTypesSelected ? "all" : "selected"}', "Empty and subsets use existing selected-scope validation; all six use the existing all scope");
@@ -973,13 +975,19 @@ function assertSearchSharedPresentationSource(presentation: string, card: string
   }
   for (const name of ["AdminCard", "AdminFormControlHeader", "AdminFormSwitch", "AdminTextFormatControls"]) namedImport("../ui", name);
   const row = declaration(tree, "ModuleEditorVisibilityAlignRow");
+  const rowParameters = row.parameters[0]?.name;
+  assert.ok(rowParameters && ts.isObjectBindingPattern(rowParameters));
+  assert.equal(rowParameters.elements.find(binding => binding.name.getText(tree) === "cardPresentation")?.initializer?.getText(tree), '"premium"', "Omitted card presentation preserves the shared premium default");
+  const cardClasses = row.body!.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]).find(binding => binding.name.getText(tree) === "cardClassName");
+  assert.equal(cardClasses?.initializer?.getText(tree), 'cardPresentation === "field" ? "self-start" : "self-start p-3"', "Only the field opt-in delegates its compact inset to AdminCard");
   assert.ok(row.body!.statements.every(node => ts.isVariableStatement(node) || ts.isReturnStatement(node) || ts.isEmptyStatement(node)), "No alternate row return path precedes the shared surface");
   const rowReturns = row.body!.statements.filter(ts.isReturnStatement);
   assert.equal(rowReturns.length, 1);
   let rowReturn = rowReturns[0].expression;
   while (rowReturn && ts.isParenthesizedExpression(rowReturn)) rowReturn = rowReturn.expression;
   assert.ok(rowReturn && ts.isJsxElement(rowReturn) && rowReturn.openingElement.tagName.getText() === "AdminCard", "The actual default row returns the canonical Card directly");
-  assert.equal(attribute(rowReturn.openingElement, "presentation"), "premium");
+  assert.equal(attribute(rowReturn.openingElement, "presentation"), "cardPresentation");
+  assert.equal(attribute(rowReturn.openingElement, "className"), '`${cardClassName} ${className}`.trim()');
   const header = elements(rowReturn, "AdminFormControlHeader");
   assert.equal(header.length, 1);
   for (const [name, value] of Object.entries({ title: "label", description: "description", icon: "icon", presentation: "compact-inline" })) assert.equal(attribute(header[0], name), value, `Shared row retains ${name}`);
@@ -1033,6 +1041,10 @@ const searchPresentationNegatives = [
   ["horizontal Text row leaks to another field", searchEditor.replace('name="empty_results_title"', 'name="empty_results_title" horizontal'), contentEditor],
   ["horizontal Text row becomes default", searchEditor.replace('horizontal = false', 'horizontal = true'), contentEditor],
   ["lost shared Field row composition", searchEditor.replace('data-[admin-form-field]:flex-row', ''), contentEditor],
+  ["restored placeholder height floor", searchEditor.replace('items-center gap-x-3`', 'items-center gap-x-3 xl:min-h-23`'), contentEditor],
+  ["lost compact text formatter card", searchEditor.replace('cardPresentation="field"', ''), contentEditor],
+  ["compact card leaks to visibility-only row", searchEditor.replace('showName="show_search_action"', 'showName="show_search_action" cardPresentation="field"'), contentEditor],
+  ["formatting row stretches to its grid track", searchEditor.replace('showName="show_search_action"', 'showName="show_search_action" className="h-full"'), contentEditor],
   ["lost compact Listbox", searchEditor.replace('controlSize="compact"', 'controlSize="default"'), contentEditor],
   ["stacked Listbox regression", searchEditor.replace(/(name="search_presentation"\s+layout=)"inline"/u, '$1"stack"'), contentEditor],
   ["clipped equal-track Listbox", searchEditor.replace('className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}', ''), contentEditor],
@@ -1048,7 +1060,10 @@ for (const [name, editor, parent] of searchPresentationNegatives) {
 }
 const searchOwnerNegatives = [
   ["parallel shared Card", searchPresentationSource.replace('from "../ui";', 'from "../ParallelUi";'), searchCardSource, searchUiSource],
-  ["lost row surface", searchPresentationSource.replace('<AdminCard presentation="premium" className={`self-start p-3 ${className}`.trim()}>', '<section className={`self-start p-3 ${className}`.trim()}>'), searchCardSource, searchUiSource],
+  ["lost row surface", searchPresentationSource.replace('<AdminCard presentation={cardPresentation}', '<section'), searchCardSource, searchUiSource],
+  ["changed shared row default", searchPresentationSource.replace('cardPresentation = "premium"', 'cardPresentation = "field"'), searchCardSource, searchUiSource],
+  ["detached card presentation", searchPresentationSource.replace('presentation={cardPresentation}', 'presentation="premium"'), searchCardSource, searchUiSource],
+  ["lost premium inset", searchPresentationSource.replace('cardPresentation === "field" ? "self-start" : "self-start p-3"', 'cardPresentation === "field" ? "self-start" : "self-start"'), searchCardSource, searchUiSource],
   ["lost submitted values", searchPresentationSource.replace("{submittedValues}", "{null}"), searchCardSource, searchUiSource],
   ["wrong visibility submission", searchPresentationSource.replace("String(enableVisibility ? show : showDefault)", '"false"'), searchCardSource, searchUiSource],
   ["disconnected visibility callback", searchPresentationSource.replace("setShow(event.target.checked)", "setShow(false)"), searchCardSource, searchUiSource],
