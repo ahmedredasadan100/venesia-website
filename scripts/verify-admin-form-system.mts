@@ -1570,7 +1570,8 @@ async function verifyBlockEditorFieldNoticeClassification() {
     AdminFormControlHeader: owners.headers.AdminFormControlHeader, AdminFormGrid: runtimeOwner.AdminFormGrid,
     AdminFormListboxSelect: listboxOwner.default, AdminModuleSectionHeader: owners.headers.AdminModuleSectionHeader,
     AdminModuleTabIcon: owners.headers.AdminModuleTabIcon, useOptionalAdminFormRuntime: runtimeOwner.useOptionalAdminFormRuntime,
-    AdminNotice: noticeOwner.default, ModuleEditorSectionHeading: outsideSection, ModuleEditorVisibilityAlignRow: outsideSection };
+    AdminNotice: noticeOwner.default, ModuleEditorSection: formOwner.AdminFormSection,
+    ModuleEditorSectionHeading: outsideSection, ModuleEditorVisibilityAlignRow: outsideSection };
   let executable = source;
   for (const declaration of tree.statements.filter(ts.isImportDeclaration).reverse()) executable = executable.slice(0, declaration.getStart(tree)) + executable.slice(declaration.end);
   const editorExports: Partial<typeof import("../src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx")> = {};

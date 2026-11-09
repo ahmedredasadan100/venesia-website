@@ -6,8 +6,12 @@ import {
   getContentTypeLabel,
   type ContentType,
 } from "../../../../lib/admin/content/content-types";
-import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
-import { ADMIN_FORM, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
+import {
+  ADMIN_FORM,
+  ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
+  adminFormFieldClassName,
+  adminFormLabelClassName,
+} from "../../../../lib/admin/admin-ui-styles";
 import {
   SEARCH_PLATFORM_FILTERS,
   SEARCH_PLATFORM_PRESENTATIONS,
@@ -21,6 +25,7 @@ import { ADMIN_FORM_STACK_CLASS_NAME,
   AdminActionButton,
   AdminCheckbox,
   AdminFormControlHeader,
+  AdminFormField,
   AdminFormGrid,
   AdminFormListboxSelect,
 } from "../../ui";
@@ -28,6 +33,7 @@ import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModu
 import { useOptionalAdminFormRuntime } from "../../ui/AdminFormRuntime";
 import AdminNotice from "../../AdminNotice";
 import {
+  ModuleEditorSection,
   ModuleEditorSectionHeading,
   ModuleEditorVisibilityAlignRow,
 } from "../ModuleEditorPresentation";
@@ -48,44 +54,38 @@ function TextField({
   label,
   name,
   defaultValue,
-  description,
-  surface = true,
   hideLabel = false,
 }: {
   label: string;
   name: string;
   defaultValue: string;
-  description?: string;
-  surface?: boolean;
   hideLabel?: boolean;
 }) {
-  const field = (
-    <label className="flex h-full min-w-0 flex-col gap-3">
-      {hideLabel ? (
-        <span className="sr-only">{label}</span>
-      ) : (
+  const input = (
+    <input
+      name={name}
+      defaultValue={defaultValue}
+      aria-label={hideLabel ? label : undefined}
+      required
+      className={adminFormFieldClassName("h-11")}
+    />
+  );
+
+  if (hideLabel) return input;
+
+  return (
+    <AdminCard presentation="field" className="h-full">
+      <AdminFormField labelClassName={adminFormLabelClassName()} label={
         <AdminFormControlHeader
           title={label}
-          description={description ? <span id={`${name}-description`} aria-hidden="true">{description}</span> : undefined}
           icon={<AdminModuleTabIcon name="content" />}
           presentation="leading-icon"
         />
-      )}
-      <input
-        name={name}
-        defaultValue={defaultValue}
-        aria-describedby={description && !hideLabel ? `${name}-description` : undefined}
-        required
-        className={fieldClassName("h-11 mt-auto")}
-      />
-    </label>
-  );
-
-  return surface ? (
-    <AdminCard presentation="premium" className="h-full p-3">
-      {field}
+      }>
+        {input}
+      </AdminFormField>
     </AdminCard>
-  ) : field;
+  );
 }
 
 export default function SearchPlatformModuleEditor({
@@ -130,7 +130,6 @@ export default function SearchPlatformModuleEditor({
                 label="نص العنوان"
                 name="title"
                 defaultValue={config.title}
-                surface={false}
                 hideLabel
               />
             </ModuleEditorVisibilityAlignRow>
@@ -149,7 +148,6 @@ export default function SearchPlatformModuleEditor({
                 label="نص الوصف"
                 name="description"
                 defaultValue={config.description}
-                surface={false}
                 hideLabel
               />
             </ModuleEditorVisibilityAlignRow>
@@ -168,7 +166,6 @@ export default function SearchPlatformModuleEditor({
                 label="نص المساعدة"
                 name="help_text"
                 defaultValue={config.helpText}
-                surface={false}
                 hideLabel
               />
             </ModuleEditorVisibilityAlignRow>
@@ -220,7 +217,7 @@ export default function SearchPlatformModuleEditor({
           <input type="hidden" name="search_scope" value={allContentTypesSelected ? "all" : "selected"} />
             <fieldset className="min-w-0" aria-invalid={!hasContentTypes || undefined} aria-describedby={!hasContentTypes ? "search-content-types-error" : undefined}>
               <legend className="sr-only">أنواع المحتوى المشمولة في البحث</legend>
-              <AdminCard presentation="premium" className="min-w-0 p-3">
+              <ModuleEditorSection presentation="panel" header={
                 <AdminModuleSectionHeader
                   id="search-content-types"
                   sectionHeading="أنواع المحتوى المشمولة في البحث"
@@ -236,6 +233,7 @@ export default function SearchPlatformModuleEditor({
                     </AdminActionButton>
                   </>}
                 />
+              }>
                 <div data-search-platform-option-group="content-types" className="space-y-3">
                   <AdminFormGrid columns={3}>
                     {CONTENT_TYPES.map((contentType) => (
@@ -257,11 +255,11 @@ export default function SearchPlatformModuleEditor({
                     <AdminNotice variant="danger" dismissible={false} message="اختر نوع محتوى واحدًا على الأقل للنطاق المحدد." />
                   </div> : null}
                 </div>
-              </AdminCard>
+              </ModuleEditorSection>
             </fieldset>
             <fieldset className="min-w-0">
               <legend className="sr-only">الفلاتر المتاحة للزائر</legend>
-              <AdminCard presentation="premium" className="min-w-0 p-3">
+              <ModuleEditorSection presentation="panel" header={
                 <AdminModuleSectionHeader
                   id="search-filters"
                   sectionHeading="الفلاتر المتاحة للزائر"
@@ -269,6 +267,7 @@ export default function SearchPlatformModuleEditor({
                   sectionHeaderPresentation="premium"
                   sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME}
                 />
+              }>
                 <div data-search-platform-option-group="filters" className="space-y-3">
                   <AdminFormGrid columns={3}>
                     {SEARCH_PLATFORM_FILTERS.map((filter) => (
@@ -284,7 +283,7 @@ export default function SearchPlatformModuleEditor({
                     ))}
                   </AdminFormGrid>
                 </div>
-              </AdminCard>
+              </ModuleEditorSection>
             </fieldset>
         </div>
       ) : null}
@@ -297,17 +296,18 @@ export default function SearchPlatformModuleEditor({
             </ModuleEditorSectionHeading>
           ) : null}
           <AdminFormGrid columns={3}>
-            <AdminCard presentation="premium" className="h-full p-3">
+            <AdminCard presentation="field" className="h-full">
               <AdminFormListboxSelect
                 name="result_limit"
+                controlSize="compact"
+                labelClassName={adminFormLabelClassName()}
                 label={
                   <AdminFormControlHeader
                     title="عدد النتائج في الصفحة"
                     icon={<AdminModuleTabIcon name="specifications" />}
-                    presentation="leading-icon"
+                    presentation="compact-inline"
                   />
                 }
-                className="flex h-full flex-col justify-between"
                 defaultValue={String(config.resultLimit)}
                 options={SEARCH_PLATFORM_RESULT_LIMITS.map((limit) => ({
                   value: String(limit),
@@ -316,17 +316,18 @@ export default function SearchPlatformModuleEditor({
                 sizing="full"
               />
             </AdminCard>
-            <AdminCard presentation="premium" className="h-full p-3">
+            <AdminCard presentation="field" className="h-full">
               <AdminFormListboxSelect
                 name="search_presentation"
+                controlSize="compact"
+                labelClassName={adminFormLabelClassName()}
                 label={
                   <AdminFormControlHeader
                     title="طريقة العرض"
                     icon={<AdminModuleTabIcon name="overview" />}
-                    presentation="leading-icon"
+                    presentation="compact-inline"
                   />
                 }
-                className="flex h-full flex-col justify-between"
                 defaultValue={config.presentation}
                 options={SEARCH_PLATFORM_PRESENTATIONS.map((presentation) => ({
                   value: presentation,
@@ -335,17 +336,18 @@ export default function SearchPlatformModuleEditor({
                 sizing="full"
               />
             </AdminCard>
-            <AdminCard presentation="premium" className="h-full p-3">
+            <AdminCard presentation="field" className="h-full">
               <AdminFormListboxSelect
                 name="default_sort"
+                controlSize="compact"
+                labelClassName={adminFormLabelClassName()}
                 label={
                   <AdminFormControlHeader
                     title="الترتيب الافتراضي"
                     icon={<AdminModuleTabIcon name="settings" />}
-                    presentation="leading-icon"
+                    presentation="compact-inline"
                   />
                 }
-                className="flex h-full flex-col justify-between"
                 defaultValue={config.defaultSort}
                 options={[
                   { value: "newest", label: "الأحدث" },

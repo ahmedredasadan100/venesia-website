@@ -631,13 +631,18 @@ for (const node of searchControls) {
   if (searchTag(node) === "AdminFormListboxSelect") {
     const header = searchJsxNodes(searchAttribute(node, "label")!).filter(child => searchTag(child) === "AdminFormControlHeader");
     assert.equal(header.length, 1, `${name} uses one shared control header as its label`);
-    assert.equal(searchLiteral(header[0], "presentation"), "leading-icon");
+    assert.equal(searchLiteral(header[0], "presentation"), "compact-inline");
     assert.ok(!searchAttribute(header[0], "description"), `${name} does not repeat its label or visible options`);
+    assert.ok(!searchAttribute(node, "layout"), `${name} retains the full-width shared stacked layout for complete option text`);
     assert.equal(searchLiteral(node, "sizing"), "full");
+    assert.equal(searchLiteral(node, "controlSize"), "compact");
+    assert.equal(searchAttribute(node, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
+    assert.ok(!searchAttribute(node, "className"), `${name} delegates layout and spacing to the shared listbox`);
     let ancestor: ts.Node | undefined = node.parent;
     while (ancestor && !(ts.isJsxElement(ancestor) && searchTag(ancestor.openingElement) === "AdminCard")) ancestor = ancestor.parent;
-    assert.ok(ancestor && ts.isJsxElement(ancestor), `${name} retains its premium setting card`);
-    assert.equal(searchLiteral(ancestor.openingElement, "presentation"), "premium");
+    assert.ok(ancestor && ts.isJsxElement(ancestor), `${name} retains its shared field card`);
+    assert.equal(searchLiteral(ancestor.openingElement, "presentation"), "field");
+    assert.equal(searchLiteral(ancestor.openingElement, "className"), "h-full");
   }
 }
 for (const row of searchControls.filter(node => searchTag(node) === "ModuleEditorVisibilityAlignRow")) {
@@ -695,6 +700,16 @@ assert.equal(nativeSearchInputs.length, 2, "The existing text-input template and
 const nativeTextInput = nativeSearchInputs.find(node => searchLiteral(node, "type") !== "hidden")!;
 assert.ok(searchAttribute(nativeTextInput, "required") && searchAttribute(nativeTextInput, "defaultValue"));
 assert.ok(!searchAttribute(nativeTextInput, "value") && !searchAttribute(nativeTextInput, "maxLength"));
+assert.equal(searchAttribute(nativeTextInput, "className")?.initializer?.getText(searchEditorAst), '{adminFormFieldClassName("h-11")}');
+assert.equal(searchAttribute(nativeTextInput, "aria-label")?.initializer?.getText(searchEditorAst), "{hideLabel ? label : undefined}");
+const textField = searchEditorAst.statements.filter(ts.isFunctionDeclaration).find(node => node.name?.text === "TextField");
+assert.ok(textField);
+const [textFieldOwner, ...duplicateTextFieldOwners] = searchJsxNodes(textField).filter(node => searchTag(node) === "AdminFormField");
+assert.ok(textFieldOwner && duplicateTextFieldOwners.length === 0, "The ordinary text template uses one canonical field owner");
+assert.equal(searchAttribute(textFieldOwner, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
+assert.ok(ts.isJsxElement(textFieldOwner.parent) && ts.isJsxElement(textFieldOwner.parent.parent) && searchTag(textFieldOwner.parent.parent.openingElement) === "AdminCard");
+assert.equal(searchLiteral(textFieldOwner.parent.parent.openingElement, "presentation"), "field");
+assert.equal(searchLiteral(textFieldOwner.parent.parent.openingElement, "className"), "h-full");
 const scopeInput = nativeSearchInputs.find(node => searchLiteral(node, "name") === "search_scope")!;
 assert.equal(searchLiteral(scopeInput, "type"), "hidden");
 assert.equal(searchAttribute(scopeInput, "value")?.initializer?.getText(searchEditorAst), '{allContentTypesSelected ? "all" : "selected"}', "Empty and subsets use existing selected-scope validation; all six use the existing all scope");
@@ -712,11 +727,7 @@ assert.ok(contentEditor.includes('const isSearchPlatform = editorKey === "search
 assert.ok(searchJsxNodes(searchEditorAst).every(node => !["AdminModuleTabs", "ModuleEditorTabs"].includes(searchTag(node))), "The parent remains the only rendered tab owner; importing its shared icon does not create tabs");
 const sharedTabsSource = read("src/components/admin/ui/AdminModuleTabs.tsx");
 assert.ok(sharedTabsSource.includes("{tabs.map((tab) => (") && sharedTabsSource.includes("hidden={tab.id !== activeId}"), "Inactive field groups remain mounted for native FormData and draft preservation");
-assert.equal(
-  searchEditor.match(/^\s+hideLabel\r?$/gmu)?.length,
-  3,
-  "Title, description, and help text must keep accessible labels without repeating them visually",
-);
+assert.deepEqual(searchControls.filter(node => searchTag(node) === "TextField" && searchAttribute(node, "hideLabel")).map(node => searchLiteral(node, "name")), ["title", "description", "help_text"], "Title, description, and help text keep accessible labels without repeating them visually");
 for (const removedSearchActionControl of [
   'name="search_action_text"',
   'boldName="search_action_bold"',
@@ -757,19 +768,22 @@ for (const contract of searchOptionGroupContracts) {
   assert.equal(optionGrids.length, 1, `${contract.group} has one shared option grid`);
   assert.equal(searchAttribute(optionGrids[0], "columns")?.initializer?.getText(searchEditorAst), "{3}", `${contract.group} adopts the existing responsive three-column grid`);
   assert.ok(!searchAttribute(optionGrids[0], "presentation") && !searchAttribute(optionGrids[0], "className"), `${contract.group} retains shared grid breakpoints and spacing without local layout overrides`);
-  const cards = groupNodes.filter(node => searchTag(node) === "AdminCard");
-  assert.equal(cards.length, 1, `${contract.group} uses one grouped card, without nested option cards`);
-  assert.equal(searchLiteral(cards[0], "presentation"), "premium");
-  assert.equal(searchLiteral(cards[0], "className"), "min-w-0 p-3", `${contract.group} adopts Topic Panel padding without forced height`);
-  let cardAncestor: ts.Node | undefined = group.parent;
-  while (cardAncestor && cardAncestor !== fieldset && cardAncestor !== cards[0].parent) cardAncestor = cardAncestor.parent;
-  assert.equal(cardAncestor, cards[0].parent, `${contract.group} is contained by its premium card`);
+  const panels = groupNodes.filter(node => searchTag(node) === "ModuleEditorSection");
+  assert.equal(panels.length, 1, `${contract.group} uses one shared Section without nested Panels`);
+  assert.ok(groupNodes.every(node => searchTag(node) !== "AdminCard"), `${contract.group} delegates its Panel surface to the shared Section`);
+  const [panel] = panels;
+  assert.equal(searchLiteral(panel, "presentation"), "panel");
+  assert.ok(!searchAttribute(panel, "className") && !searchAttribute(panel, "style"), `${contract.group} inherits Section padding and geometry`);
+  assert.ok(ts.isJsxElement(panel.parent) && panel.parent.parent === fieldset && group.parent.parent === panel.parent, `${contract.group} keeps its shared Panel inside its native fieldset`);
   const legends = groupNodes.filter(node => searchTag(node) === "legend");
   assert.equal(legends.length, 1, `${contract.group} retains one native group label`);
   assert.ok(ts.isJsxElement(legends[0].parent));
   assert.equal(legends[0].parent.children.filter(ts.isJsxText).map(node => node.text.trim()).join(""), contract.legend);
   const headers = groupNodes.filter(node => searchTag(node) === "AdminModuleSectionHeader");
   assert.equal(headers.length, 1, `${contract.group} has one shared visible header`);
+  const panelHeader = searchAttribute(panel, "header");
+  assert.ok(panelHeader);
+  assert.deepEqual(searchJsxNodes(panelHeader).filter(node => searchTag(node) === "AdminModuleSectionHeader"), headers, `${contract.group} renders its Header through the shared Section`);
   assert.equal(searchLiteral(headers[0], "id"), contract.id);
   assert.equal(searchLiteral(headers[0], "sectionHeading"), contract.legend);
   assert.equal(searchLiteral(headers[0], "sectionHeaderPresentation"), "premium");
@@ -831,7 +845,9 @@ for (const contract of searchOptionGroupContracts) {
   assert.ok(groupNodes.filter(node => searchTag(node) !== "AdminActionButton").every(node => !searchAttribute(node, "disabled") && !searchAttribute(node, "onClick")), `${contract.group} never disables its checkbox group; only the existing selection actions handle clicks`);
 }
 for (const [source, path, names] of [
-  [searchEditorAst, "../ModuleEditorPresentation", ["ModuleEditorVisibilityAlignRow"]],
+  [searchEditorAst, "../ModuleEditorPresentation", ["ModuleEditorSection", "ModuleEditorVisibilityAlignRow"]],
+  [searchEditorAst, "../../ui", ["AdminCard", "AdminFormField", "AdminFormGrid", "AdminFormListboxSelect"]],
+  [searchEditorAst, "../../../../lib/admin/admin-ui-styles", ["adminFormFieldClassName", "adminFormLabelClassName"]],
   [searchEditorAst, "../../ui/AdminModuleTabs", ["AdminModuleSectionHeader"]],
   [searchEditorAst, "../../ui/AdminFormRuntime", ["useOptionalAdminFormRuntime"]],
   [ts.createSourceFile("ContentModuleEditClient.tsx", contentEditor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), "./ModuleEditorPresentation", ["ModuleEditorPagesTab"]],
@@ -899,7 +915,7 @@ const searchPanelNegatives = [
   ["lost shared Panel header", searchEditor.replace('sectionHeading="أنواع المحتوى المشمولة في البحث"', 'sectionHeading=""'), contentEditor],
   ["parallel Panel header owner", searchEditor.replace('from "../../ui/AdminModuleTabs";', 'from "../../ui/ParallelHeaders";'), contentEditor],
   ["unapproved Panel header geometry", searchEditor.replace('id="search-content-types"', 'id="search-content-types" standalone'), contentEditor],
-  ["changed Panel padding", searchEditor.replace('className="min-w-0 p-3"', 'className="min-w-0 p-6"'), contentEditor],
+  ["changed Panel padding", searchEditor.replace(/<ModuleEditorSection(?=\s)/u, '<ModuleEditorSection className="p-6"'), contentEditor],
   ["disabled types", searchEditor.replace('name="content_types"', 'name="content_types" disabled'), contentEditor],
   ["disabled filters", searchEditor.replace('name="search_filters"', 'name="search_filters" disabled'), contentEditor],
   ["missing types group", searchEditor.replace('data-search-platform-option-group="content-types"', 'data-search-platform-option-group="missing-types"'), contentEditor],
@@ -996,6 +1012,10 @@ const searchPresentationNegatives = [
   ["wrong visibility default", searchEditor.replace("showDefault={config.interfaceDisplay.title.visible}", "showDefault={false}"), contentEditor],
   ["wrong alignment default", searchEditor.replace("alignmentDefault={config.interfaceDisplay.title.alignment}", 'alignmentDefault="left"'), contentEditor],
   ["disabled text setting", searchEditor.replace('name="title"', 'name="title" disabled'), contentEditor],
+  ["lost accessible text label", searchEditor.replace('aria-label={hideLabel ? label : undefined}', ''), contentEditor],
+  ["lost compact Listbox", searchEditor.replace('controlSize="compact"', 'controlSize="default"'), contentEditor],
+  ["clipped inline Listbox", searchEditor.replace('name="search_presentation"', 'name="search_presentation" layout="inline"'), contentEditor],
+  ["lost shared field Card", searchEditor.replace(/(<AdminCard presentation=)"field"(?= className="h-full">\s*<AdminFormListboxSelect)/u, '$1"premium"'), contentEditor],
   ["parallel assignment owner", searchEditor, contentEditor.replace('from "./ModuleEditorPresentation";', 'from "./ParallelPresentation";')],
   ["disconnected search assignments", searchEditor, contentEditor.replaceAll("assignmentContext={assignmentContext}", "assignmentContext={otherContext}")],
   ["hidden search usage banner", searchEditor, contentEditor.replaceAll("assignmentContext={assignmentContext}", "assignmentContext={assignmentContext} showUsageBanner={false}")],
