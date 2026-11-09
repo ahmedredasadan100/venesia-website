@@ -11,6 +11,7 @@ import {
   ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
   adminFormFieldClassName,
   adminFormLabelClassName,
+  type AdminFormControlSize,
 } from "../../../../lib/admin/admin-ui-styles";
 import {
   SEARCH_PLATFORM_FILTERS,
@@ -59,20 +60,24 @@ function TextField({
   defaultValue,
   hideLabel = false,
   horizontal = false,
+  controlSize,
 }: {
   label: string;
   name: string;
   defaultValue: string;
   hideLabel?: boolean;
   horizontal?: boolean;
+  controlSize?: AdminFormControlSize;
 }) {
+  const layout = horizontal ? "field-sizing-content min-w-20" : "";
+  const defaultHeight = controlSize === "compact" ? "" : "h-11";
   const input = (
     <input
       name={name}
       defaultValue={defaultValue}
       aria-label={hideLabel ? label : undefined}
       required
-      className={adminFormFieldClassName(horizontal ? "h-11 field-sizing-content min-w-20" : "h-11")}
+      className={adminFormFieldClassName(`${defaultHeight} ${layout}`.trim(), controlSize)}
     />
   );
 
@@ -100,9 +105,11 @@ function TextField({
 export default function SearchPlatformModuleEditor({
   config,
   section = "all",
+  placeholderControlSize,
 }: {
   config: SearchPlatformConfig;
   section?: "all" | "text" | "search" | "presentation";
+  placeholderControlSize?: AdminFormControlSize;
 }) {
   const formRuntime = useOptionalAdminFormRuntime();
   const [selectedContentTypes, setSelectedContentTypes] = useState<ContentType[]>(() => [...config.contentTypes]);
@@ -183,6 +190,7 @@ export default function SearchPlatformModuleEditor({
               name="placeholder"
               defaultValue={config.placeholder}
               horizontal
+              controlSize={placeholderControlSize}
             />
             <ModuleEditorVisibilityAlignRow
               cardPresentation="field"

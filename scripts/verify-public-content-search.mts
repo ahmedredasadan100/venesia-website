@@ -635,6 +635,7 @@ for (const node of searchControls) {
     assert.ok(!searchAttribute(node, "description"), `${name} does not repeat its already explicit field label`);
     const horizontal = searchAttribute(node, "horizontal");
     assert.ok(name === "placeholder" ? horizontal && !horizontal.initializer : !horizontal, "Only the placeholder field opts into the horizontal Text row");
+    assert.equal(searchAttribute(node, "controlSize")?.initializer?.getText(searchEditorAst), name === "placeholder" ? "{placeholderControlSize}" : undefined, "Only the placeholder consumes the optional Text field density");
   }
   if (searchTag(node) === "AdminFormListboxSelect") {
     const header = searchJsxNodes(searchAttribute(node, "label")!).filter(child => searchTag(child) === "AdminFormControlHeader");
@@ -710,10 +711,14 @@ assert.equal(nativeSearchInputs.length, 2, "The existing text-input template and
 const nativeTextInput = nativeSearchInputs.find(node => searchLiteral(node, "type") !== "hidden")!;
 assert.ok(searchAttribute(nativeTextInput, "required") && searchAttribute(nativeTextInput, "defaultValue"));
 assert.ok(!searchAttribute(nativeTextInput, "value") && !searchAttribute(nativeTextInput, "maxLength"));
-assert.equal(searchAttribute(nativeTextInput, "className")?.initializer?.getText(searchEditorAst), '{adminFormFieldClassName(horizontal ? "h-11 field-sizing-content min-w-20" : "h-11")}');
+assert.equal(searchAttribute(nativeTextInput, "className")?.initializer?.getText(searchEditorAst), '{adminFormFieldClassName(`${defaultHeight} ${layout}`.trim(), controlSize)}');
 assert.equal(searchAttribute(nativeTextInput, "aria-label")?.initializer?.getText(searchEditorAst), "{hideLabel ? label : undefined}");
 const textField = searchEditorAst.statements.filter(ts.isFunctionDeclaration).find(node => node.name?.text === "TextField");
 assert.ok(textField);
+const textFieldBindings = textField.body?.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]) ?? [];
+const textFieldInitializer = (name: string) => textFieldBindings.find(binding => binding.name.getText(searchEditorAst) === name)?.initializer?.getText(searchEditorAst);
+assert.equal(textFieldInitializer("layout"), 'horizontal ? "field-sizing-content min-w-20" : ""');
+assert.equal(textFieldInitializer("defaultHeight"), 'controlSize === "compact" ? "" : "h-11"', "Compact uses the shared height while other inputs retain 44px");
 const textFieldParameters = textField.parameters[0]?.name;
 assert.ok(textFieldParameters && ts.isObjectBindingPattern(textFieldParameters) && textFieldParameters.elements.some(binding => binding.name.getText(searchEditorAst) === "horizontal" && binding.initializer?.kind === ts.SyntaxKind.FalseKeyword), "Omitted horizontal retains existing Text field presentation");
 const [textFieldOwner, ...duplicateTextFieldOwners] = searchJsxNodes(textField).filter(node => searchTag(node) === "AdminFormField");
@@ -736,6 +741,9 @@ assert.ok(searchTabsSource.includes('isSearchPlatform') && searchTabsSource.incl
 assert.ok(searchTabsSource.includes('section={section === "content" ? "text" : section}') && searchTabsSource.includes('sectionHeaderPresentation: "control"'));
 assert.ok(searchTabsSource.includes('contentSurface: section === "search" ? "neutral" as const : undefined'), "Only the Search tab removes its outer card around the two full-width Panels");
 const searchTabsAst = ts.createSourceFile("SearchPlatformTabs.tsx", searchTabsSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const searchEditorMounts = searchJsxNodes(searchTabsAst).filter(node => node.tagName.getText(searchTabsAst) === "SearchPlatformModuleEditor");
+assert.equal(searchEditorMounts.length, 1);
+assert.equal(searchAttribute(searchEditorMounts[0], "placeholderControlSize")?.initializer?.getText(searchTabsAst), '{block.slug === "topics-search" ? "compact" : undefined}', "The Topics Search consumer alone opts into a compact placeholder; other Search records use the shared default");
 const assignmentTabs = searchJsxNodes(searchTabsAst).filter(node => node.tagName.getText(searchTabsAst) === "ModuleEditorPagesTab");
 assert.equal(assignmentTabs.length, 1, "Search delegates assignments to one shared Pages tab");
 assert.equal(searchAttribute(assignmentTabs[0], "moduleName")?.initializer?.getText(searchTabsAst), "{block.name}");
@@ -1046,6 +1054,9 @@ const searchPresentationNegatives = [
   ["disabled text setting", searchEditor.replace('name="title"', 'name="title" disabled'), contentEditor],
   ["lost accessible text label", searchEditor.replace('aria-label={hideLabel ? label : undefined}', ''), contentEditor],
   ["lost horizontal placeholder", searchEditor.replace(/^\s+horizontal$/mu, ""), contentEditor],
+  ["lost compact placeholder density", searchEditor.replace("controlSize={placeholderControlSize}", ""), contentEditor],
+  ["compact placeholder leaks to every Search record", searchEditor, contentEditor.replace('placeholderControlSize={block.slug === "topics-search" ? "compact" : undefined}', 'placeholderControlSize="compact"')],
+  ["compact placeholder retains a 44px override", searchEditor.replace('controlSize === "compact" ? "" : "h-11"', '"h-11"'), contentEditor],
   ["horizontal Text row leaks to another field", searchEditor.replace('name="empty_results_title"', 'name="empty_results_title" horizontal'), contentEditor],
   ["horizontal Text row becomes default", searchEditor.replace('horizontal = false', 'horizontal = true'), contentEditor],
   ["lost shared Field row composition", searchEditor.replace('data-[admin-form-field]:flex-row', ''), contentEditor],

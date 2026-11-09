@@ -440,6 +440,7 @@ export default function ContentModuleEditClient({
             <SearchPlatformModuleEditor
               config={config as ReturnType<typeof asSearchPlatformConfig>}
               section={section === "content" ? "text" : section}
+              placeholderControlSize={block.slug === "topics-search" ? "compact" : undefined}
             />
           ),
         })),

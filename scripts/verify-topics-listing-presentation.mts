@@ -442,6 +442,37 @@ for (const [topics, collection] of [
   assert.ok(topics !== topicsEditor || collection !== collectionEditor);
   assert.ok(!hasTopicsCompactPresentation(topics, collection));
 }
+function hasTopicsInlineItemLimit(source: string) {
+  const tree = ts.createSourceFile("collection.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const listboxes: ts.JsxOpeningLikeElement[] = [];
+  function visit(node: ts.Node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === "AdminFormListboxSelect") listboxes.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === name);
+  const itemLimit = listboxes.find(node => attribute(node, "name")?.initializer?.getText(tree) === '"item_limit"');
+  if (!itemLimit) return false;
+  const attributes = itemLimit.attributes.properties;
+  const spread = attributes.findIndex(property => ts.isJsxSpreadAttribute(property) && property.expression.getText(tree) === "listboxPresentation");
+  const row = attribute(itemLimit, "className"), label = attribute(itemLimit, "labelClassName");
+  return source.includes('const COMPACT_LISTBOX_ROW_CLASS_NAME = "justify-between data-[admin-form-listbox-layout=inline]:flex";') &&
+    source.includes('className: `flex-wrap ${COMPACT_LISTBOX_ROW_CLASS_NAME}`') &&
+    spread >= 0 && row && label && attributes.indexOf(row) > spread && attributes.indexOf(label) > spread &&
+    row.initializer?.getText(tree) === '{compact ? COMPACT_LISTBOX_ROW_CLASS_NAME : undefined}' &&
+    label.initializer?.getText(tree) === '{compact ? `flex-1 ${listboxPresentation.labelClassName}` : undefined}' &&
+    listboxes.every(node => node === itemLimit || (!attribute(node, "className") && !attribute(node, "labelClassName")));
+}
+assert.ok(hasTopicsInlineItemLimit(collectionEditor));
+for (const mutant of [
+  collectionEditor.replace('className={compact ? COMPACT_LISTBOX_ROW_CLASS_NAME : undefined}', ''),
+  collectionEditor.replace('`flex-1 ${listboxPresentation.labelClassName}`', 'listboxPresentation.labelClassName'),
+  collectionEditor.replace('name="presentation"', 'name="presentation" className={COMPACT_LISTBOX_ROW_CLASS_NAME}'),
+]) {
+  assert.notEqual(mutant, collectionEditor);
+  assert.ok(!hasTopicsInlineItemLimit(mutant));
+}
+check("Only the compact item limit keeps the control beside its wrapping label; the other listboxes retain their layout", true);
 check(
   "Collection options adopt the shared Admin category-tree depth contract",
   collectionEditor.includes("depth?: number;"),
