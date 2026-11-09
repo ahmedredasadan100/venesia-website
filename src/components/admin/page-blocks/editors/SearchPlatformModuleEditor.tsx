@@ -50,18 +50,21 @@ const FILTER_LABELS: Record<SearchPlatformFilter, string> = {
   series: "السلسلة",
 };
 
-const PRESENTATION_FIELD_LAYOUT_CLASS_NAME = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";
+const HORIZONTAL_FIELD_FLOW_CLASS_NAME = "flex-wrap justify-between";
+const PRESENTATION_FIELD_LAYOUT_CLASS_NAME = `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-listbox-layout=inline]:flex`;
 
 function TextField({
   label,
   name,
   defaultValue,
   hideLabel = false,
+  horizontal = false,
 }: {
   label: string;
   name: string;
   defaultValue: string;
   hideLabel?: boolean;
+  horizontal?: boolean;
 }) {
   const input = (
     <input
@@ -69,7 +72,7 @@ function TextField({
       defaultValue={defaultValue}
       aria-label={hideLabel ? label : undefined}
       required
-      className={adminFormFieldClassName("h-11")}
+      className={adminFormFieldClassName(horizontal ? "h-11 field-sizing-content min-w-20" : "h-11")}
     />
   );
 
@@ -77,13 +80,18 @@ function TextField({
 
   return (
     <AdminCard presentation="field" className="h-full">
-      <AdminFormField labelClassName={adminFormLabelClassName()} label={
-        <AdminFormControlHeader
-          title={label}
-          icon={<AdminModuleTabIcon name="content" />}
-          presentation="leading-icon"
-        />
-      }>
+      <AdminFormField
+        labelClassName={adminFormLabelClassName()}
+        // Preserve the existing desktop row height for the two neighboring cards.
+        className={horizontal ? `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-field]:flex-row items-center gap-x-3 xl:min-h-23` : undefined}
+        label={
+          <AdminFormControlHeader
+            title={label}
+            icon={<AdminModuleTabIcon name="content" />}
+            presentation={horizontal ? "compact-inline" : "leading-icon"}
+          />
+        }
+      >
         {input}
       </AdminFormField>
     </AdminCard>
@@ -175,6 +183,7 @@ export default function SearchPlatformModuleEditor({
               label="النص داخل حقل البحث"
               name="placeholder"
               defaultValue={config.placeholder}
+              horizontal
             />
             <ModuleEditorVisibilityAlignRow
               label="أيقونة البحث"
