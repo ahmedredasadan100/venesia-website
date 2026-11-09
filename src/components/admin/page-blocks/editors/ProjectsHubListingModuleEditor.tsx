@@ -80,6 +80,7 @@ export default function ProjectsHubListingModuleEditor({
         <ModuleEditorFieldGrid presentation="plain">
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
+              cardPresentation="field"
               label="النص التمهيدي"
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_eyebrow"
@@ -102,6 +103,7 @@ export default function ProjectsHubListingModuleEditor({
           </ModuleEditorField>
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
+              cardPresentation="field"
               label="عنوان القسم"
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_title"

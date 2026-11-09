@@ -70,9 +70,10 @@ export default function ProjectsHubFeaturedModuleEditor({
       {section === "all" ? <input type="hidden" name="config_schema" value="projects-hub-featured" /> : null}
 
       {section === "all" || section === "content" ? <>
-        <ModuleEditorFieldGrid>
+        <ModuleEditorFieldGrid presentation="plain">
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
+              cardPresentation="field"
               label="العنوان"
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_title"
@@ -92,6 +93,7 @@ export default function ProjectsHubFeaturedModuleEditor({
           </ModuleEditorField>
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
+              cardPresentation="field"
               label="العنوان الفرعي"
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_subtitle"

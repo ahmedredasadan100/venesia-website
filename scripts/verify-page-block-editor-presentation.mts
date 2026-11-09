@@ -201,8 +201,23 @@ async function verifyAdminModuleBatchControls() {
   const fieldCard = openingCard("field", "self-start min-w-0");
   assert.equal(defaultRow, premiumRow, "Omitted card presentation remains exactly premium");
   assert.ok(premiumRow.startsWith(premiumCard) && fieldRow.startsWith(fieldCard) && premiumCard !== fieldCard);
-  assert.equal(premiumRow.slice(premiumCard.length), fieldRow.slice(fieldCard.length), "The field inset preserves all formatting controls and native fields");
-  check("Actual formatting row SSR keeps the premium default and delegates only the opt-in field inset to the canonical Card", true);
+  const nativeInputs = (html: string) => {
+    const rendered = pageCompositionAst(`<main>${html}</main>`);
+    return rendered.owned("input").map(node => node.getText(rendered.tree));
+  };
+  assert.deepEqual(nativeInputs(fieldRow), nativeInputs(premiumRow), "Compact field geometry retains all native formatting, Switch and text inputs");
+  assert.ok(premiumRow.includes('data-admin-form-switch-surface="compact"') && premiumRow.includes(">ظاهر</span>") && premiumRow.includes('class="space-y-2.5"'));
+  assert.ok(fieldRow.includes('data-admin-form-switch-surface="embedded"') && fieldRow.includes('data-admin-form-switch-layout="inline"') && fieldRow.includes('class="space-y-2"'));
+  assert.match(fieldRow, /<span class="sr-only">إظهار نص الاختبار<\/span>/u);
+  for (const defaultChecked of [true, false]) {
+    const switchProps = { name: "visibility", label: "اسم التبديل", embedded: true, embeddedLayout: "inline", defaultChecked, value: "true", uncheckedValue: "false" } as const;
+    const visibleLabel = renderToStaticMarkup(createElement(switches.default, switchProps));
+    const hiddenLabel = renderToStaticMarkup(createElement(switches.default, { ...switchProps, showLabel: false }));
+    assert.equal(visibleLabel, renderToStaticMarkup(createElement(switches.default, { ...switchProps, showLabel: true })));
+    assert.match(hiddenLabel, /<span class="sr-only">اسم التبديل<\/span>/u);
+    assert.deepEqual(nativeInputs(hiddenLabel), nativeInputs(visibleLabel), "Hiding the label visually preserves the native checked/unchecked tuple");
+  }
+  check("Actual formatting row SSR preserves the premium default and uses an accessible inline Switch in compact field cards with native payload parity", true);
   const RepeaterCard = presentation.ModuleEditorRepeaterCard as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorRepeaterCard;
   const repeaterProps = { title: "بطاقة الاختبار", children: createElement("input", { name: "original_card", defaultValue: "محفوظ" }) };
   const defaultCard = renderToStaticMarkup(createElement(RepeaterCard, repeaterProps));
@@ -242,6 +257,16 @@ async function verifyAdminModuleBatchControls() {
   }
   check("Projects Listing uses the shared plain Text grid and titled Filters/List Display sections with original native bindings; negatives reject header, grid, density, field and copy drift", true);
   const featuredSource = read("src/components/admin/page-blocks/editors/ProjectsHubFeaturedModuleEditor.tsx");
+  for (const [source, names] of [[listingSource, ["show_eyebrow", "show_title"]], [featuredSource, ["show_title", "show_subtitle"]]] as const) {
+    const usesTextFieldCards = (candidate: string) => {
+      const ast = pageCompositionAst(candidate), rows = ast.owned("ModuleEditorVisibilityAlignRow");
+      return ast.canonical("ModuleEditorVisibilityAlignRow", "/ModuleEditorPresentation") && rows.length === names.length &&
+        rows.every((row, index) => ast.attr(row, "showName") === JSON.stringify(names[index]) && ast.attr(row, "cardPresentation") === '"field"' && ast.attr(row, "className") === undefined);
+    };
+    const legacy = source.replace('cardPresentation="field"', "");
+    assert.ok(usesTextFieldCards(source) && legacy !== source && !usesTextFieldCards(legacy));
+  }
+  check("Projects Listing and Featured Text use the shared compact card presentation without local geometry", true);
   check("Projects Featured opts only the three presentation controls into the shared compact size and leaves the labeled limit without a placeholder", hasProjectsFeaturedCompactControls(featuredSource));
   for (const mutant of [
     featuredSource.replace('controlSize="compact"', 'controlSize="default"'),

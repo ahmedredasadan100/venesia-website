@@ -515,6 +515,7 @@ export function ModuleEditorVisibilityAlignRow({
     controlMode === "text" && enableAlignment && Boolean(alignmentName);
   const hasBoldControl =
     controlMode === "text" && enableBold && Boolean(boldName);
+  const compactCard = cardPresentation === "field";
 
   const submittedBold = hasBoldControl
     ? bold
@@ -553,12 +554,15 @@ export function ModuleEditorVisibilityAlignRow({
     >
       {enableVisibility && part !== "format" ? (
         <AdminFormSwitch
-          label={show ? "ظاهر" : "مخفي"}
+          label={compactCard ? `إظهار ${label}` : show ? "ظاهر" : "مخفي"}
+          showLabel={!compactCard}
           checked={show}
           onChange={(event) => setShow(event.target.checked)}
           surface={false}
+          embedded={compactCard}
+          embeddedLayout="inline"
           wrapLabel
-          className={density === "compact" ? "!min-w-0 !gap-1 !px-1" : undefined}
+          className={!compactCard && density === "compact" ? "!min-w-0 !gap-1 !px-1" : undefined}
         />
       ) : null}
       {part !== "visibility" && (hasAlignmentControl || hasBoldControl) ? (
@@ -581,10 +585,10 @@ export function ModuleEditorVisibilityAlignRow({
   );
 
 
-  const cardClassName = cardPresentation === "field" ? "self-start" : "self-start p-3";
+  const cardClassName = compactCard ? "self-start" : "self-start p-3";
   return (
     <AdminCard presentation={cardPresentation} className={`${cardClassName} ${className}`.trim()}>
-      <div data-module-editor-control-row="" data-module-editor-control-mode={controlMode} data-module-editor-settings-composition="compact-inline" className="space-y-2.5">
+      <div data-module-editor-control-row="" data-module-editor-control-mode={controlMode} data-module-editor-settings-composition="compact-inline" className={compactCard ? "space-y-2" : "space-y-2.5"}>
         {submittedValues}
         <div data-module-editor-settings-header="" className="flex min-w-0 flex-wrap items-center gap-1">
           <div className="min-w-20 flex-1">

@@ -659,7 +659,7 @@ for (const row of searchControls.filter(node => searchTag(node) === "ModuleEdito
   const showName = searchLiteral(row, "showName")!;
   assert.ok(!searchAttribute(row, "description"), `${showName} avoids the explanatory hints explicitly removed by the Owner`);
   const key = ({ show_search_title: "title", show_search_description: "description", show_search_help_text: "helpText", show_search_results_title: "resultsTitle", show_search_action: "searchAction" } as Record<string, string>)[showName];
-  assert.equal(searchLiteral(row, "cardPresentation"), ["title", "description", "helpText"].includes(key) ? "field" : undefined, `${showName} uses the compact field card only when it owns a text input`);
+  assert.equal(searchLiteral(row, "cardPresentation"), "field", `${showName} uses the shared compact Text card`);
   assert.ok(!searchAttribute(row, "className"), `${showName} uses the shared natural card height`);
   assert.equal(searchAttribute(row, "showDefault")?.initializer?.getText(searchEditorAst), `{config.interfaceDisplay.${key}.visible}`);
   if (key === "searchAction") {
@@ -978,8 +978,10 @@ function assertSearchSharedPresentationSource(presentation: string, card: string
   const rowParameters = row.parameters[0]?.name;
   assert.ok(rowParameters && ts.isObjectBindingPattern(rowParameters));
   assert.equal(rowParameters.elements.find(binding => binding.name.getText(tree) === "cardPresentation")?.initializer?.getText(tree), '"premium"', "Omitted card presentation preserves the shared premium default");
-  const cardClasses = row.body!.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]).find(binding => binding.name.getText(tree) === "cardClassName");
-  assert.equal(cardClasses?.initializer?.getText(tree), 'cardPresentation === "field" ? "self-start" : "self-start p-3"', "Only the field opt-in delegates its compact inset to AdminCard");
+  const rowBindings = row.body!.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]);
+  const rowInitializer = (name: string) => rowBindings.find(binding => binding.name.getText(tree) === name)?.initializer?.getText(tree);
+  assert.equal(rowInitializer("compactCard"), 'cardPresentation === "field"');
+  assert.equal(rowInitializer("cardClassName"), 'compactCard ? "self-start" : "self-start p-3"', "Only the field opt-in delegates its compact inset to AdminCard");
   assert.ok(row.body!.statements.every(node => ts.isVariableStatement(node) || ts.isReturnStatement(node) || ts.isEmptyStatement(node)), "No alternate row return path precedes the shared surface");
   const rowReturns = row.body!.statements.filter(ts.isReturnStatement);
   assert.equal(rowReturns.length, 1);
@@ -988,6 +990,9 @@ function assertSearchSharedPresentationSource(presentation: string, card: string
   assert.ok(rowReturn && ts.isJsxElement(rowReturn) && rowReturn.openingElement.tagName.getText() === "AdminCard", "The actual default row returns the canonical Card directly");
   assert.equal(attribute(rowReturn.openingElement, "presentation"), "cardPresentation");
   assert.equal(attribute(rowReturn.openingElement, "className"), '`${cardClassName} ${className}`.trim()');
+  const controlsRow = elements(rowReturn, "div").find(node => attribute(node, "data-module-editor-control-row") === "");
+  assert.ok(controlsRow);
+  assert.equal(attribute(controlsRow, "className"), 'compactCard ? "space-y-2" : "space-y-2.5"');
   const header = elements(rowReturn, "AdminFormControlHeader");
   assert.equal(header.length, 1);
   for (const [name, value] of Object.entries({ title: "label", description: "description", icon: "icon", presentation: "compact-inline" })) assert.equal(attribute(header[0], name), value, `Shared row retains ${name}`);
@@ -1001,7 +1006,10 @@ function assertSearchSharedPresentationSource(presentation: string, card: string
   ], "Shared row preserves its exact native visibility/formatting submission");
   const switches = elements(row, "AdminFormSwitch"), formatting = elements(row, "AdminTextFormatControls");
   assert.equal(switches.length, 1); assert.equal(formatting.length, 1);
-  for (const [name, value] of Object.entries({ checked: "show", onChange: "(event) => setShow(event.target.checked)", surface: "false" })) assert.equal(attribute(switches[0], name), value, `Shared visibility ${name}`);
+  for (const [name, value] of Object.entries({
+    label: 'compactCard ? `إظهار ${label}` : show ? "ظاهر" : "مخفي"', showLabel: "!compactCard",
+    checked: "show", onChange: "(event) => setShow(event.target.checked)", surface: "false", embedded: "compactCard", embeddedLayout: "inline",
+  })) assert.equal(attribute(switches[0], name), value, `Shared visibility ${name}`);
   for (const [name, value] of Object.entries({ alignment: "hasAlignmentControl ? alignment : undefined", onAlignmentChange: "hasAlignmentControl ? setAlignment : undefined", bold: "hasBoldControl ? (bold ?? false) : undefined", onBoldChange: "hasBoldControl ? setBold : undefined" })) assert.equal(attribute(formatting[0], name), value, `Shared formatting ${name}`);
   const cardTree = parse("AdminCard.tsx", card), cardOwner = declaration(cardTree, "AdminCard");
   assert.ok(cardOwner.body!.statements.length === 1 && ts.isReturnStatement(cardOwner.body!.statements[0]), "Card has one shared surface return, without a legacy branch");
@@ -1043,7 +1051,7 @@ const searchPresentationNegatives = [
   ["lost shared Field row composition", searchEditor.replace('data-[admin-form-field]:flex-row', ''), contentEditor],
   ["restored placeholder height floor", searchEditor.replace('items-center gap-x-3`', 'items-center gap-x-3 xl:min-h-23`'), contentEditor],
   ["lost compact text formatter card", searchEditor.replace('cardPresentation="field"', ''), contentEditor],
-  ["compact card leaks to visibility-only row", searchEditor.replace('showName="show_search_action"', 'showName="show_search_action" cardPresentation="field"'), contentEditor],
+  ["visibility-only row loses compact card", searchEditor.replace(/(cardPresentation=)"field"(?=\s+label="أيقونة البحث")/u, '$1"premium"'), contentEditor],
   ["formatting row stretches to its grid track", searchEditor.replace('showName="show_search_action"', 'showName="show_search_action" className="h-full"'), contentEditor],
   ["lost compact Listbox", searchEditor.replace('controlSize="compact"', 'controlSize="default"'), contentEditor],
   ["stacked Listbox regression", searchEditor.replace(/(name="search_presentation"\s+layout=)"inline"/u, '$1"stack"'), contentEditor],
@@ -1063,7 +1071,9 @@ const searchOwnerNegatives = [
   ["lost row surface", searchPresentationSource.replace('<AdminCard presentation={cardPresentation}', '<section'), searchCardSource, searchUiSource],
   ["changed shared row default", searchPresentationSource.replace('cardPresentation = "premium"', 'cardPresentation = "field"'), searchCardSource, searchUiSource],
   ["detached card presentation", searchPresentationSource.replace('presentation={cardPresentation}', 'presentation="premium"'), searchCardSource, searchUiSource],
-  ["lost premium inset", searchPresentationSource.replace('cardPresentation === "field" ? "self-start" : "self-start p-3"', 'cardPresentation === "field" ? "self-start" : "self-start"'), searchCardSource, searchUiSource],
+  ["lost premium inset", searchPresentationSource.replace('compactCard ? "self-start" : "self-start p-3"', 'compactCard ? "self-start" : "self-start"'), searchCardSource, searchUiSource],
+  ["restored compact Switch badge", searchPresentationSource.replace('showLabel={!compactCard}', 'showLabel={true}'), searchCardSource, searchUiSource],
+  ["compact Switch style leaks to premium", searchPresentationSource.replace('embedded={compactCard}', 'embedded={true}'), searchCardSource, searchUiSource],
   ["lost submitted values", searchPresentationSource.replace("{submittedValues}", "{null}"), searchCardSource, searchUiSource],
   ["wrong visibility submission", searchPresentationSource.replace("String(enableVisibility ? show : showDefault)", '"false"'), searchCardSource, searchUiSource],
   ["disconnected visibility callback", searchPresentationSource.replace("setShow(event.target.checked)", "setShow(false)"), searchCardSource, searchUiSource],

@@ -10,6 +10,8 @@ export type AdminFormSwitchProps = {
   id?: string;
   name?: string;
   label: ReactNode;
+  /** Keep the accessible label when the parent already supplies the visible caption. */
+  showLabel?: boolean;
   icon?: ReactNode;
   defaultChecked?: boolean;
   checked?: boolean;
@@ -34,6 +36,7 @@ export default function AdminFormSwitch({
   id,
   name,
   label,
+  showLabel = true,
   icon,
   defaultChecked = false,
   checked,
@@ -70,8 +73,9 @@ export default function AdminFormSwitch({
       <span className="absolute start-0.5 top-0.5 size-4 rounded-full bg-white/80 shadow transition peer-checked:translate-x-4 peer-checked:bg-white rtl:peer-checked:-translate-x-4" />
     </span>
   );
+  const labelClassName = surface || presentation === "premium" ? "min-w-0 text-start leading-5" : undefined;
   const labelContent = (
-    <span className={surface || presentation === "premium" ? "min-w-0 text-start leading-5" : undefined}>
+    <span className={showLabel ? labelClassName : "sr-only"}>
       {label}
     </span>
   );
@@ -89,7 +93,7 @@ export default function AdminFormSwitch({
               {icon}
             </span>
           ) : null}
-          <span className="min-w-0 flex-1 text-start leading-5">{label}</span>
+          <span className={showLabel ? "min-w-0 flex-1 text-start leading-5" : "sr-only"}>{label}</span>
           {switchControl}
         </label>
       </AdminCard>

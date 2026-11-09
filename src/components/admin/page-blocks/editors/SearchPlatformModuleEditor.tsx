@@ -185,6 +185,7 @@ export default function SearchPlatformModuleEditor({
               horizontal
             />
             <ModuleEditorVisibilityAlignRow
+              cardPresentation="field"
               label="أيقونة البحث"
               icon={<AdminModuleTabIcon name="seo" />}
               showName="show_search_action"
@@ -192,6 +193,7 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.searchAction.visible}
             />
             <ModuleEditorVisibilityAlignRow
+              cardPresentation="field"
               label="عنوان النتائج"
               icon={<AdminModuleTabIcon name="overview" />}
               showName="show_search_results_title"
