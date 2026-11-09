@@ -2,7 +2,6 @@
 
 import {
   adminFormFieldClassName,
-  adminFormHintClassName,
   adminFormLabelClassName,
 } from "../../../../lib/admin/admin-ui-styles";
 import {
@@ -77,11 +76,7 @@ export default function ProjectsHubListingModuleEditor({
       ) : null}
 
       {section === "all" || section === "content" ? <>
-        <p className={adminFormHintClassName({ textInset: true })}>
-          يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات.
-        </p>
-
-        <ModuleEditorFieldGrid>
+        <ModuleEditorFieldGrid presentation="plain">
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
               label="النص التمهيدي"

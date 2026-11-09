@@ -49,12 +49,15 @@ function hasProjectsFeaturedCompactControls(source: string) {
 
 function hasProjectsListingAlignedPresentation(source: string) {
   const ast = pageCompositionAst(source);
-  if (!ast.canonical("ModuleEditorSection", "/ModuleEditorPresentation") ||
+  const [textGrid, ...otherTextGrids] = ast.owned("ModuleEditorFieldGrid");
+  if (!["ModuleEditorSection", "ModuleEditorFieldGrid"].every(name => ast.canonical(name, "/ModuleEditorPresentation")) ||
       !["AdminCard", "AdminFormGrid", "AdminFormField", "AdminFormListboxSelect", "AdminFormSwitch"].every(name => ast.canonical(name, "/ui")) ||
       !["adminFormFieldClassName", "adminFormLabelClassName"].every(name => ast.canonical(name, "/admin-ui-styles")) ||
       !["/AdminModuleTabs", "/ui"].some(suffix => ast.canonical("AdminModuleSectionHeader", suffix)) ||
+      !textGrid || otherTextGrids.length !== 0 || ast.attr(textGrid, "presentation") !== '"plain"' || textGrid.attributes.properties.length !== 1 ||
+      !["eyebrow", "title"].every(name => ast.owned("input").some(input => ast.attr(input, "name") === JSON.stringify(name) && ast.inside(input, textGrid.parent))) ||
       /إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة فقط\./u.test(source) ||
-      !source.includes("يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات.")) return false;
+      /يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات\./u.test(source.replace(/\s+/gu, " "))) return false;
 
   const names = [
     ["projects-listing-filters", "filters"],
@@ -198,11 +201,13 @@ async function verifyAdminModuleBatchControls() {
     listingSource.replace('name="show_view_toggle"', 'name="show_pagination"'),
     listingSource.replace('name="visible_filters"', 'name="lost_visible_filters"'),
     listingSource.replace('id="projects-listing-interface"', 'id="projects-listing-interface" description="إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة فقط."'),
+    listingSource.replace('<ModuleEditorFieldGrid presentation="plain">', '<ModuleEditorFieldGrid>'),
+    listingSource.replace('<ModuleEditorFieldGrid presentation="plain">', '<ModuleEditorFieldGrid presentation="plain"><p>يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات.</p>'),
   ]) {
     assert.notEqual(mutant, listingSource);
     assert.ok(!hasProjectsListingAlignedPresentation(mutant));
   }
-  check("Projects Listing aligns Filters and List Display with shared titled sections, inline controls and the original native bindings; negatives reject header, grid, density, field and copy drift", true);
+  check("Projects Listing uses the shared plain Text grid and titled Filters/List Display sections with original native bindings; negatives reject header, grid, density, field and copy drift", true);
   const featuredSource = read("src/components/admin/page-blocks/editors/ProjectsHubFeaturedModuleEditor.tsx");
   check("Projects Featured opts only the three presentation controls into the shared compact size and leaves the labeled limit without a placeholder", hasProjectsFeaturedCompactControls(featuredSource));
   for (const mutant of [
@@ -257,6 +262,11 @@ async function verifyAdminModuleBatchControls() {
       for (const [index, field] of fields.entries()) {
         const actual = bySection.map(html => nativeValues(html).some(input => input.name === JSON.stringify(field)));
         assert.deepEqual(actual, bySection.map((_, candidate) => candidate === index), `${family} preserves the native section for ${field}`);
+      }
+      if (family === "listing") {
+        const text = bySection[sections.indexOf("content")]!;
+        assert.equal((text.match(/data-admin-form-grid="plain"/gu) ?? []).length, 1, "Text renders one plain grid through the shared owner");
+        assert.doesNotMatch(text, /يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات\./u);
       }
     };
     for (const value of cases) verifyEditor(source, value);

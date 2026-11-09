@@ -278,13 +278,16 @@ export function ModuleEditorFieldGrid({
   children,
   className = "",
   columnWidths,
+  presentation = "aligned-fields",
 }: {
   children: ReactNode;
   className?: string;
   columnWidths?: React.ComponentProps<typeof AdminFormGrid>["columnWidths"];
+  /** Complete cards can retain normal flow without allocating label, control and support rows. */
+  presentation?: "plain" | "aligned-fields";
 }) {
   return (
-    <AdminFormGrid columns={12} presentation="aligned-fields" columnWidths={columnWidths} className={className}>
+    <AdminFormGrid columns={12} presentation={presentation} columnWidths={columnWidths} className={className}>
       {children}
     </AdminFormGrid>
   );
