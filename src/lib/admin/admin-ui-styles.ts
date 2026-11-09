@@ -274,9 +274,18 @@ export const ADMIN_LIST_PAGE = {
     "flex flex-col gap-4 rounded-[18px] border border-[#D8B87A]/14 bg-[#080B10]/92 px-4 py-4 shadow-[0_18px_70px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.035)] md:flex-row md:items-center md:justify-between",
 } as const;
 
-export function adminFormFieldClassName(extra = "") {
+export const ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES = {
+  default: "h-11",
+  compact: "h-9",
+} as const;
+
+export type AdminFormControlSize = keyof typeof ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES;
+
+export function adminFormFieldClassName(extra = "", controlSize: AdminFormControlSize = "default") {
+  const compact = controlSize === "compact";
+  const heightClassName = compact ? `${ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES.compact} min-h-9` : "min-h-11";
   return [
-    "w-full min-w-0 min-h-11 rounded-2xl border border-white/10 bg-[#05070B] px-4 py-2.5 text-sm text-white outline-none transition placeholder:text-white/25 focus:border-[#D8B87A]/45",
+    `w-full min-w-0 ${heightClassName} rounded-2xl border border-white/10 bg-[#05070B] px-4 ${compact ? "py-1.5" : "py-2.5"} text-sm text-white outline-none transition placeholder:text-white/25 focus:border-[#D8B87A]/45`,
     extra,
   ]
     .filter(Boolean)

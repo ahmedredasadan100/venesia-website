@@ -25,6 +25,28 @@ function check(label: string, condition: unknown) {
   console.log(`PASS ${label}`);
 }
 
+function hasProjectsFeaturedCompactControls(source: string) {
+  const ast = pageCompositionAst(source);
+  const choices = ast.owned("AdminFormListboxSelect");
+  const selection = choices.find(choice => ast.attr(choice, "name") === '"selection_mode"');
+  const inputs = ast.owned("input");
+  const numbers = inputs.filter(input => ['"limit"', '"autoplay_ms"'].includes(ast.attr(input, "name") ?? ""));
+  const usesCompactFieldClass = (input: ts.JsxOpeningLikeElement) => {
+    const initializer = input.attributes.properties.find((attribute): attribute is ts.JsxAttribute =>
+      ts.isJsxAttribute(attribute) && attribute.name.getText(ast.tree) === "className")?.initializer;
+    const expression = initializer && ts.isJsxExpression(initializer) ? initializer.expression : undefined;
+    if (!expression || !ts.isCallExpression(expression) || expression.expression.getText(ast.tree) !== "adminFormFieldClassName" || expression.arguments.length !== 2) return false;
+    const size = expression.arguments[1];
+    return size && ts.isStringLiteral(size) && size.text === "compact";
+  };
+  return Boolean(selection && ast.canonical("AdminFormListboxSelect", "/ui") && ast.attr(selection, "controlSize") === '"compact"' &&
+    choices.filter(choice => ast.attr(choice, "controlSize") !== undefined).length === 1 && numbers.length === 2 &&
+    new Set(numbers.map(input => ast.attr(input, "name"))).size === 2 && ast.canonical("adminFormFieldClassName", "/admin-ui-styles") &&
+    numbers.every(input => ast.attr(input, "type") === '"number"' && usesCompactFieldClass(input)) &&
+    numbers.some(input => ast.attr(input, "name") === '"limit"' && ast.attr(input, "placeholder") === undefined) &&
+    inputs.filter(usesCompactFieldClass).length === 2);
+}
+
 async function verifyAdminModuleBatchControls() {
   const [form, runtime, card, headers, styles, switches, listbox, config, textConfig, utils, contract, textControls] = await Promise.all([
     jiti.import<typeof import("../src/components/admin/ui/AdminForm.tsx")>("../src/components/admin/ui/AdminForm.tsx"),
@@ -78,6 +100,17 @@ async function verifyAdminModuleBatchControls() {
   assert.equal(widthPort?.getText(fieldGrid.tree), 'columnWidths?: React.ComponentProps<typeof AdminFormGrid>["columnWidths"];');
   const listingSource = read("src/components/admin/page-blocks/editors/ProjectsHubListingModuleEditor.tsx");
   const featuredSource = read("src/components/admin/page-blocks/editors/ProjectsHubFeaturedModuleEditor.tsx");
+  check("Projects Featured opts only the three presentation controls into the shared compact size and leaves the labeled limit without a placeholder", hasProjectsFeaturedCompactControls(featuredSource));
+  for (const mutant of [
+    featuredSource.replace('controlSize="compact"', 'controlSize="default"'),
+    featuredSource.replace('controlSize="compact"', ''),
+    featuredSource.replace('name="limit"', 'name="limit" placeholder="فارغ = بدون حد"'),
+    featuredSource.replace(/(adminFormFieldClassName\([^,\r\n]+), "compact"\)/u, '$1)'),
+    featuredSource.replace('className={fieldClassName("h-11 min-w-0")}', 'className={adminFormFieldClassName("", "compact")}'),
+  ]) {
+    assert.notEqual(mutant, featuredSource);
+    assert.ok(!hasProjectsFeaturedCompactControls(mutant));
+  }
   assert.equal(sectionDefault(listingSource, "ProjectsHubListingModuleEditor"), 'section = "all"');
   assert.equal(sectionDefault(featuredSource, "ProjectsHubFeaturedModuleEditor"), 'section = "all"');
   const sources = {

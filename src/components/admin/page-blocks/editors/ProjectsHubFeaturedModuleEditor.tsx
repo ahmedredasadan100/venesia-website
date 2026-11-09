@@ -15,7 +15,7 @@ import { ADMIN_FORM_STACK_CLASS_NAME,
   AdminFormSwitch,
 } from "../../ui";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import { adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
+import { adminFormFieldClassName, adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import { resolvePageBlockTextFormat } from "../../../../lib/page-blocks/configs";
 import {
@@ -170,6 +170,7 @@ export default function ProjectsHubFeaturedModuleEditor({
           <AdminCard presentation="premium" className="self-start p-3">
           <AdminFormListboxSelect
             name="selection_mode"
+            controlSize="compact"
             label={<AdminFormControlHeader title="قاعدة الاختيار" presentation="compact-inline" icon={<AdminModuleTabIcon name="section" />} />}
             defaultValue={config.selectionMode}
             options={FEATURED_SELECTION_MODE_OPTIONS}
@@ -186,9 +187,8 @@ export default function ProjectsHubFeaturedModuleEditor({
               min={1}
               max={48}
               defaultValue={config.limit ?? ""}
-              placeholder="فارغ = بدون حد"
               dir="ltr"
-              className={fieldClassName("h-11")}
+              className={adminFormFieldClassName("", "compact")}
             />
           </label>
           </AdminCard>
@@ -204,7 +204,7 @@ export default function ProjectsHubFeaturedModuleEditor({
               step={500}
               defaultValue={config.autoplayMs}
               dir="ltr"
-              className={fieldClassName("h-11")}
+              className={adminFormFieldClassName("", "compact")}
             />
           </label>
           </AdminCard>

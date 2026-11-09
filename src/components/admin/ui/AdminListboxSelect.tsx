@@ -5,7 +5,9 @@ import { createPortal } from "react-dom";
 import { useClientMounted } from "../../../hooks/use-client-mounted";
 import {
   ADMIN_CINEMATIC_GOLD_V1,
+  ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES,
   type AdminCollectionPresentation,
+  type AdminFormControlSize,
 } from "../../../lib/admin/admin-ui-styles";
 import {
   ADMIN_FILTER_MENU_ATTR,
@@ -36,6 +38,8 @@ export type AdminListboxSelectProps = {
   showPlaceholderForEmptyValue?: boolean;
   allowEmptySelection?: boolean;
   sizing?: "full" | "content" | "content-relaxed" | "medium" | "wide";
+  /** Selects the trigger height; menu and inline choices keep their own sizes. */
+  controlSize?: AdminFormControlSize;
   /** Registers with exclusive floating layer when provided. */
   layerId?: string;
   openLayerId?: string | null;
@@ -88,6 +92,7 @@ export default function AdminListboxSelect({
   showPlaceholderForEmptyValue = false,
   allowEmptySelection = false,
   sizing = "content-relaxed",
+  controlSize = "default",
   layerId,
   openLayerId,
   onOpenLayer,
@@ -574,7 +579,7 @@ export default function AdminListboxSelect({
             setOpen(!isOpen);
           }}
           onKeyDown={handleKeyDown}
-          className={`flex h-11 cursor-pointer items-center justify-between gap-2 rounded-2xl border text-sm outline-none transition disabled:cursor-not-allowed disabled:opacity-55 ${cinematic ? isOpen ? ADMIN_CINEMATIC_GOLD_V1.collection.controlOpen : ADMIN_CINEMATIC_GOLD_V1.collection.control : "border-white/10 bg-black/28 text-white hover:border-white/18 focus:border-[#D8B87A]/45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D8B87A]/70"} ${triggerSizingClassName}`}
+          className={`flex ${ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES[controlSize]} cursor-pointer items-center justify-between gap-2 rounded-2xl border text-sm outline-none transition focus-visible:outline-solid disabled:cursor-not-allowed disabled:opacity-55 ${cinematic ? isOpen ? ADMIN_CINEMATIC_GOLD_V1.collection.controlOpen : ADMIN_CINEMATIC_GOLD_V1.collection.control : "border-white/10 bg-black/28 text-white hover:border-white/18 focus:border-[#D8B87A]/45 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D8B87A]/70"} ${triggerSizingClassName}`}
         >
           <span className={`min-w-0 truncate ${cinematic ? selected && !emptyValueUsesPlaceholder ? "text-current" : "opacity-65" : selected && !emptyValueUsesPlaceholder ? "text-white/78" : "text-white/35"}`}>
             {displayValue}

@@ -44,6 +44,7 @@ export type AdminFormListboxSelectProps = {
   inlineOptionClassName?: AdminListboxSelectProps["inlineOptionClassName"];
   dir?: "rtl" | "ltr";
   sizing?: AdminListboxSelectProps["sizing"];
+  controlSize?: AdminListboxSelectProps["controlSize"];
 };
 
 export default function AdminFormListboxSelect({
@@ -77,6 +78,7 @@ export default function AdminFormListboxSelect({
   inlineOptionClassName,
   dir = "rtl",
   sizing = "content-relaxed",
+  controlSize,
 }: AdminFormListboxSelectProps) {
   const generatedId = useId();
   const controlId = id ?? `admin-form-listbox-${generatedId}`;
@@ -177,6 +179,7 @@ export default function AdminFormListboxSelect({
         inlineOptionClassName={inlineOptionClassName}
         dir={dir}
         sizing={sizing}
+        controlSize={controlSize}
         className={sizing === "full" ? "w-full" : "max-w-full"}
       />
       </div>

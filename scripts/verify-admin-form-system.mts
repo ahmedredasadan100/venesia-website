@@ -139,6 +139,7 @@ if (process.argv.includes("--unified-presentation")) {
   check("Unified Layout retains natural flow, aside/secondary ordering and the existing Grid port", await verifyUnifiedFormLayout());
   check("Unified Field defaults retain native bindings, hints/errors and mixed-row slots", await verifyUnifiedFormFields());
   await verifyUnifiedFormListbox();
+  check("Shared listbox restores keyboard outline style and opts into compact sizing without changing native binding or default geometry", await verifyCompactControlPresentation());
   check("Unified Actions retain Pending, native Save/Close, save-only and runtime callback ownership", await verifyUnifiedFormActions());
   console.log(`Unified presentation verification passed (${passed} affected owner checks; source/SSR only).`);
   process.exit(0);
@@ -250,6 +251,53 @@ async function unifiedPresentationDependencies() {
     jiti.import<typeof import("../src/lib/admin/admin-ui-styles.ts")>("../src/lib/admin/admin-ui-styles.ts"),
   ]);
   return { card, headers, styles };
+}
+
+async function verifyCompactControlPresentation() {
+  const [listbox, formListbox, styles] = await Promise.all([
+    jiti.import<typeof import("../src/components/admin/ui/AdminListboxSelect.tsx")>("../src/components/admin/ui/AdminListboxSelect.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormListboxSelect.tsx")>("../src/components/admin/ui/AdminFormListboxSelect.tsx"),
+    jiti.import<typeof import("../src/lib/admin/admin-ui-styles.ts")>("../src/lib/admin/admin-ui-styles.ts"),
+  ]);
+  assert.deepEqual(styles.ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES, { default: "h-11", compact: "h-9" });
+  const standardField = styles.adminFormFieldClassName("example-extra");
+  const compactField = styles.adminFormFieldClassName("example-extra", "compact");
+  assert.equal(standardField, styles.adminFormFieldClassName("example-extra", "default"));
+  assert.match(standardField, /\bmin-h-11\b/u);
+  assert.match(standardField, /\bpy-2\.5\b/u);
+  assert.equal(compactField.replace("h-9 min-h-9", "min-h-11").replace("py-1.5", "py-2.5"), standardField);
+
+  const options = [{ value: "one", label: "One" }, { value: "two", label: "Two" }];
+  const triggerClass = (html: string) => {
+    const className = html.match(/<button\b[^>]*\brole="combobox"[^>]*\bclass="([^"]+)"/u)?.[1];
+    assert.ok(className, "The actual listbox trigger owns the presentation classes");
+    return className.split(/\s+/u);
+  };
+  const assertTrigger = (html: string, size: "h-11" | "h-9") => {
+    const classes = triggerClass(html);
+    assert.ok(classes.includes(size));
+    assert.ok(classes.includes("focus-visible:outline-solid") && classes.includes("focus-visible:outline-2") && classes.includes("focus-visible:outline-offset-2"));
+    assert.ok(classes.includes("focus-visible:outline-[#D8B87A]/70") || classes.includes("focus-visible:outline-[#EDC878]"));
+  };
+  for (const presentation of ["default", "cinematic"] as const) {
+    const props = { id: "example-direct", value: "one", options, onChange: () => {}, presentation };
+    const standard = renderToStaticMarkup(createElement(listbox.default, props));
+    const explicitDefault = renderToStaticMarkup(createElement(listbox.default, { ...props, controlSize: "default" }));
+    const compact = renderToStaticMarkup(createElement(listbox.default, { ...props, controlSize: "compact" }));
+    assertTrigger(standard, "h-11");
+    assertTrigger(compact, "h-9");
+    assert.equal(explicitDefault, standard);
+    assert.equal(compact.replace("flex h-9 cursor-pointer", "flex h-11 cursor-pointer"), standard);
+    assert.equal(renderToStaticMarkup(createElement(listbox.default, { ...props, inline: true, controlSize: "compact" })), renderToStaticMarkup(createElement(listbox.default, { ...props, inline: true })));
+  }
+  const props = { id: "example-form", name: "choice", label: "Choice", defaultValue: "one", options };
+  const standard = renderToStaticMarkup(createElement(formListbox.default, props));
+  const compact = renderToStaticMarkup(createElement(formListbox.default, { ...props, controlSize: "compact" }));
+  assertTrigger(standard, "h-11");
+  assertTrigger(compact, "h-9");
+  assert.match(standard, /<select\b[^>]*name="choice"[^>]*data-admin-form-listbox-source=""/u);
+  assert.equal(compact.replace("flex h-9 cursor-pointer", "flex h-11 cursor-pointer"), standard);
+  return true;
 }
 
 function loadUnifiedFormOwners(source: string, dependencies: Awaited<ReturnType<typeof unifiedPresentationDependencies>>) {

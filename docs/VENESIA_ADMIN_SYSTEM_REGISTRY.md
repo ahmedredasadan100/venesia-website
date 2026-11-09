@@ -5591,3 +5591,9 @@ Admission المتأثر على Windows بـ70 تحققًا.
 - **Media Sidebar.** صحح التدقيق تصنيف `N/A` السابق الذي لم يكن له اعتماد مالك، وسجل فجوة انطباق وتغطية وتبنٍّ. جرد 6 routes و18 assignment دليل مؤرّخ على النطاق المشاهد. اختبر الـfixture السابق Media Default صناعيًا، ولم يركّب ودجات Media Sidebar الفعلية أو يثبت Filled State. قرارات الـkicker والـempty state والاستثناءات تظل مؤجلة. [تدقيق Media وSearch Header](../.tmp-qa/unified-product-admin-batch-01-02/adoption-integrity-search-header-audit/report.md)
 
 حُفظت النسخة الكاملة من سجل الأصل وإيصالاته في Snapshot التوحيد. تبقى الإيصالات بأصلها وتواريخها وحالاتها. يظل `globalClosed=false`.
+
+### Content 108 — الحقول المضغوطة وتركيز القائمة — 9 نوفمبر 2026
+
+اعتمد تبويب «العرض والاختيار» خيار ارتفاع 36px للقائمة والرقمين بعد التجربة المعزولة. يملك `adminFormFieldClassName` ارتفاع الحقل الأصلي وحشوه، ويملك `AdminListboxSelect` زر القائمة وإطار تركيزه، ويمرّر `AdminFormListboxSelect` اختيار الارتفاع إلى الزر. يظل 44px هو الافتراضي. حافظ الرقمان في المحرر الحالي على عرض 80px، وأزيل النص النائب المقصوص من الحقل الاختياري ذي التسمية الظاهرة. بقيت القيمة الفارغة وعقد الحفظ كما هما. كان `outline-none` يجعل نمط إطار القائمة غير مرئي رغم وجود السماكة واللون. يستعيد الزر المشترك النمط الصلب عند التركيز بالكيبورد، مع توكنز اللون والسماكة والإزاحة القائمة. [مقارنة 44 و36px](../.tmp-qa/compact-controls-36-20261109/content108-comparison.json)
+
+نجح Chromium المعزول عند 1440 و390px في RTL باستخدام المصدر الحالي دون استبدال. ظهر إطار ذهبي صلب 2px بإزاحة 2px عند `Tab` في Content108 وFeatured ذي القائمة الافتراضية 44px. نجح الفتح والاختيار والإغلاق وعودة التركيز، والحفظ وإعادة القراءة في Content108 لحالتي الحد العددي والفارغ. نجح حارسا Form وPage Blocks المستهدفان وإثبات المصدر. [Content108](../.tmp-qa/minor-controls-20261109/content108/receipt.json) · [Featured](../.tmp-qa/minor-controls-20261109/default-listbox/receipt.json)
