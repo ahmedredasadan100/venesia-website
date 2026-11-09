@@ -369,6 +369,7 @@ export function ModuleEditorRepeaterCard({
   actions,
   children,
   className = "",
+  stretch = true,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -376,10 +377,11 @@ export function ModuleEditorRepeaterCard({
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  stretch?: boolean;
 }) {
 
   return (
-    <AdminCard presentation="premium" className={`h-full p-3 ${className}`.trim()}>
+    <AdminCard presentation="premium" className={`${stretch ? "h-full" : "self-start"} p-3 ${className}`.trim()}>
       <div data-module-editor-repeater-card="" className="space-y-3">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <AdminFormControlHeader presentation="leading-icon" title={<span role="heading" aria-level={3}>{title}</span>} description={description} icon={icon} />

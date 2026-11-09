@@ -191,10 +191,9 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     editorSections: {
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
-        sectionHeadingAr: null,
+        sectionHeadingAr: "نصوص قسم البطاقات",
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       cards: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.cards,
@@ -202,12 +201,6 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
         sectionDescriptionAr: null,
         icon: "section",
         sectionChrome: "implicit",
-      },
-      presentation: {
-        navigationLabelAr: "إعدادات العرض",
-        sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اضبط عدد أعمدة البطاقات في العرض العام.",
-        icon: "settings",
       },
       meta: {
         ...SETTINGS_SECTION,

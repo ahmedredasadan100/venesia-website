@@ -1,8 +1,9 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
 
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminFormListboxSelect, AdminLinkField } from "../ui";
 import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import {
   ModuleEditorFeedback,
@@ -17,6 +18,7 @@ import {
 } from "./ModuleEditorPresentation";
 import AdminCardsItemsField from "./editors/AdminCardsItemsField";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import { linkDefaultFromContainer } from "../../../lib/admin/links/link-defaults";
 import {
   resolvePageBlockTextFormat,
@@ -61,6 +63,7 @@ export default function CardsModuleEditClient({
   saved,
   updateAction,
 }: CardsModuleEditClientProps) {
+  const searchParams = useSearchParams();
   const eyebrowFormat = resolvePageBlockTextFormat(config, "eyebrow");
   const titleFormat = resolvePageBlockTextFormat(config, "title", { bold: true });
   const descriptionFormat = resolvePageBlockTextFormat(config, "description");
@@ -91,14 +94,16 @@ export default function CardsModuleEditClient({
 
             <ModuleEditorTabs
               moduleKind="cards"
+              initialTabId={searchParams.get("tab") === "presentation" ? "cards" : undefined}
               activePanelContext={<ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/cards" saved={saved} />}
               tabs={[
                 {
                   id: "content",
                   content: (
-                    <ModuleEditorFieldGrid>
+                    <ModuleEditorFieldGrid presentation="plain">
                       <ModuleEditorField nature="short-text" span={6}>
                         <ModuleEditorVisibilityAlignRow
+                          cardPresentation="field"
                           icon={<AdminModuleTabIcon name="content" />}
                           label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr}
                           showName="show_eyebrow"
@@ -113,6 +118,7 @@ export default function CardsModuleEditClient({
                       </ModuleEditorField>
                       <ModuleEditorField nature="short-text" span={6}>
                         <ModuleEditorVisibilityAlignRow
+                          cardPresentation="field"
                           icon={<AdminModuleTabIcon name="content" />}
                           label={MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr}
                           showName="show_title"
@@ -127,6 +133,7 @@ export default function CardsModuleEditClient({
                       </ModuleEditorField>
                       <ModuleEditorField nature="long-content" span={12}>
                         <ModuleEditorVisibilityAlignRow
+                          cardPresentation="field"
                           icon={<AdminModuleTabIcon name="content" />}
                           label={MODULE_EDITOR_TERMINOLOGY.shortDescription.labelAr}
                           showName="show_description"
@@ -150,27 +157,31 @@ export default function CardsModuleEditClient({
                 },
                 {
                   id: "cards",
-                  content: <AdminCardsItemsField items={config.items ?? []} minItems={1} showIcon renderHref={renderCardHref} />,
-                },
-                {
-                  id: "presentation",
-                  sectionHeaderPresentation: "control",
+                  contentSurface: "neutral",
                   content: (
-                    <AdminFormGrid columns={2}>
-                      <AdminCard presentation="premium" className="p-3">
-                        <AdminFormListboxSelect presentation="panel"
+                    <AdminCardsItemsField
+                      items={config.items ?? []}
+                      minItems={1}
+                      showIcon
+                      renderHref={renderCardHref}
+                      presentation="panel"
+                      toolbarActions={
+                        <AdminFormListboxSelect
                           name="columns"
                           label="عدد الأعمدة"
+                          labelClassName={adminFormLabelClassName()}
+                          layout="inline"
+                          controlSize="compact"
                           defaultValue={String(config.columns ?? 3)}
                           options={[
                             { value: "2", label: "2" },
                             { value: "3", label: "3" },
                             { value: "4", label: "4" },
                           ]}
-                          sizing="full"
+                          sizing="content"
                         />
-                      </AdminCard>
-                    </AdminFormGrid>
+                      }
+                    />
                   ),
                 },
                 {

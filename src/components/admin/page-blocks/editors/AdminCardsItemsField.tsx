@@ -13,12 +13,15 @@ import type { CardsBlockItem } from "../../../../lib/page-blocks/configs";
 import {
   ModuleEditorRepeaterCard,
   ModuleEditorRepeaterGrid,
+  ModuleEditorSection,
 } from "../ModuleEditorPresentation";
 import { MODULE_EDITOR_TERMINOLOGY } from "../../../../lib/page-blocks/module-editor-presentation-contract";
 
 type AdminCardsItemsFieldProps = {
   items: CardsBlockItem[];
   label?: string;
+  presentation?: "default" | "panel";
+  toolbarActions?: ReactNode;
 
   minItems?: number;
   maxItems?: number;
@@ -39,6 +42,8 @@ function padItems(items: CardsBlockItem[], minItems: number): CardsEditorItem[] 
 export default function AdminCardsItemsField({
   items,
   label = "البطاقات",
+  presentation = "default",
+  toolbarActions,
 
   minItems = 1,
   maxItems = 12,
@@ -78,24 +83,18 @@ export default function AdminCardsItemsField({
       { clientKey: `new-card-${Date.now()}-${current.length}` },
     ]);
   }
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <AdminFormControlHeader
-            presentation="leading-icon"
-            title={<span role="heading" aria-level={3}>{label}</span>}
-            icon={<AdminModuleTabIcon name="section" />}
-          />
-        <AdminActionButton variant="gold" onClick={addItem} disabled={rows.length >= maxItems}>
-            <PlusIcon className="size-5" />
-            إضافة بطاقة
-          </AdminActionButton>
-      </div>
-
+  const addButton = (
+    <AdminActionButton variant="gold" onClick={addItem} disabled={rows.length >= maxItems}>
+      <PlusIcon className="size-5" />
+      إضافة بطاقة
+    </AdminActionButton>
+  );
+  const grid = (
       <ModuleEditorRepeaterGrid columns={3}>
         {rows.map((item, index) => (
           <ModuleEditorRepeaterCard
             key={item.clientKey}
+            stretch={presentation !== "panel"}
             icon={<AdminModuleTabIcon name="section" />}
             title={`بطاقة ${index + 1}`}
             actions={(
@@ -128,6 +127,27 @@ export default function AdminCardsItemsField({
           </ModuleEditorRepeaterCard>
         ))}
       </ModuleEditorRepeaterGrid>
+  );
+
+  if (presentation === "panel") {
+    return (
+      <ModuleEditorSection presentation="panel" title={label} actions={<>{toolbarActions}{addButton}</>}>
+        {grid}
+      </ModuleEditorSection>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <AdminFormControlHeader
+          presentation="leading-icon"
+          title={<span role="heading" aria-level={3}>{label}</span>}
+          icon={<AdminModuleTabIcon name="section" />}
+        />
+        {addButton}
+      </div>
+      {grid}
     </div>
   );
 }

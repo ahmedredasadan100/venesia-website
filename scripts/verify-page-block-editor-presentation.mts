@@ -203,6 +203,19 @@ async function verifyAdminModuleBatchControls() {
   assert.ok(premiumRow.startsWith(premiumCard) && fieldRow.startsWith(fieldCard) && premiumCard !== fieldCard);
   assert.equal(premiumRow.slice(premiumCard.length), fieldRow.slice(fieldCard.length), "The field inset preserves all formatting controls and native fields");
   check("Actual formatting row SSR keeps the premium default and delegates only the opt-in field inset to the canonical Card", true);
+  const RepeaterCard = presentation.ModuleEditorRepeaterCard as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorRepeaterCard;
+  const repeaterProps = { title: "بطاقة الاختبار", children: createElement("input", { name: "original_card", defaultValue: "محفوظ" }) };
+  const defaultCard = renderToStaticMarkup(createElement(RepeaterCard, repeaterProps));
+  const stretchedCard = renderToStaticMarkup(createElement(RepeaterCard, { ...repeaterProps, stretch: true }));
+  const naturalCard = renderToStaticMarkup(createElement(RepeaterCard, { ...repeaterProps, stretch: false }));
+  const defaultOpeningEnd = defaultCard.indexOf(">"), naturalOpeningEnd = naturalCard.indexOf(">");
+  assert.equal(defaultCard, stretchedCard, "Omitted RepeaterCard height retains the shared stretch default");
+  assert.ok(defaultCard.slice(0, defaultOpeningEnd).includes("h-full p-3"));
+  assert.ok(naturalCard.slice(0, naturalOpeningEnd).includes("self-start p-3"));
+  assert.equal(defaultCard.slice(defaultOpeningEnd), naturalCard.slice(naturalOpeningEnd), "Natural height leaves the card content and native input unchanged");
+  const cardsSource = read("src/components/admin/page-blocks/editors/AdminCardsItemsField.tsx");
+  const universalNaturalHeight = cardsSource.replace('stretch={presentation !== "panel"}', 'stretch={false}');
+  check("Cards opts into natural height only inside its Panel while shared RepeaterCard defaults and native content remain intact", hasCardsScopedNaturalHeight(cardsSource) && universalNaturalHeight !== cardsSource && !hasCardsScopedNaturalHeight(universalNaturalHeight));
   const fieldGrid = exportParameter(presentationSource, "ModuleEditorFieldGrid");
   assert.ok(fieldGrid.parameter.type && ts.isTypeLiteralNode(fieldGrid.parameter.type));
   const widthPort = fieldGrid.parameter.type.members.find(member => ts.isPropertySignature(member) && member.name.getText(fieldGrid.tree) === "columnWidths");
@@ -871,6 +884,12 @@ function hasCardsRepeaterHeading(source: string) {
     ast.attr(headers[0]!, "title") === '{<span role="heading" aria-level={3}>{label}</span>}' &&
     ast.attr(headers[0]!, "presentation") === '"leading-icon"' &&
     ast.attr(headers[0]!, "icon") === '{<AdminModuleTabIcon name="section" />}';
+}
+
+function hasCardsScopedNaturalHeight(source: string) {
+  const ast = pageCompositionAst(source), cards = ast.owned("ModuleEditorRepeaterCard");
+  return ast.canonical("ModuleEditorRepeaterCard", "/ModuleEditorPresentation") && cards.length === 1 &&
+    ast.attr(cards[0]!, "stretch") === '{presentation !== "panel"}';
 }
 
 function hasControlHeaderTitleScale(source: string) {
@@ -3580,6 +3599,7 @@ check(
   "compact Block Editor content tabs do not repeat their tab title in a second heading card",
   ["breadcrumb", "cards", "cta"].every((moduleKind) => {
     const metadata = getModuleEditorSectionMetadata(moduleKind, "content");
+    if (moduleKind === "cards") return Boolean(metadata?.sectionHeadingAr && metadata.sectionHeadingAr !== metadata.navigationLabelAr && metadata.sectionDescriptionAr === null);
     return (
       metadata?.sectionChrome === "implicit" &&
       metadata.sectionHeadingAr === null &&
@@ -4153,8 +4173,11 @@ check(
 );
 
 check(
-  "Cards family adopts four flat premium tabs without losing fields, link ownership or inactive native FormData",
+  "Cards family consolidates columns into the Cards Panel across three flat tabs without losing native fields or link ownership",
   (() => {
+    const cards = pageCompositionAst(cardsEditor);
+    assert.ok(["ModuleEditorTabs", "ModuleEditorFieldGrid", "ModuleEditorVisibilityAlignRow"].every(name => cards.canonical(name, "/ModuleEditorPresentation")));
+    assert.ok(cards.canonical("AdminCardsItemsField", "/AdminCardsItemsField") && cards.canonical("AdminFormListboxSelect", "/ui"));
     const tree = ts.createSourceFile("CardsModuleEditClient.tsx", cardsEditor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const elements: (ts.JsxOpeningElement | ts.JsxSelfClosingElement)[] = [];
     const visit = (node: ts.Node) => {
@@ -4166,6 +4189,8 @@ check(
     const attr = (node: ts.JsxOpeningElement | ts.JsxSelfClosingElement, name: string) => node.attributes.properties.find((prop): prop is ts.JsxAttribute => ts.isJsxAttribute(prop) && prop.name.getText(tree) === name);
     const tabs = tagged("ModuleEditorTabs");
     assert.equal(tabs.length, 1);
+    assert.ok(cardsEditor.includes('import { useSearchParams } from "next/navigation"') && cardsEditor.includes("const searchParams = useSearchParams();"));
+    assert.equal(attr(tabs[0], "initialTabId")?.initializer?.getText(tree), '{searchParams.get("tab") === "presentation" ? "cards" : undefined}');
     const initializer = attr(tabs[0], "tabs")?.initializer;
     assert.ok(initializer && ts.isJsxExpression(initializer) && initializer.expression && ts.isArrayLiteralExpression(initializer.expression));
     const tabRows = initializer.expression.elements.map(node => {
@@ -4174,8 +4199,10 @@ check(
       assert.ok(id && ts.isStringLiteral(id.initializer));
       return { id: id.initializer.text, source: node.getText(tree) };
     });
-    assert.deepEqual(tabRows.map(row => row.id), ["content", "cards", "presentation", "pages"]);
+    assert.deepEqual(tabRows.map(row => row.id), ["content", "cards", "pages"]);
     const panel = (id: string) => tabRows.find(row => row.id === id)!.source;
+    assert.ok(panel("content").includes('<ModuleEditorFieldGrid presentation="plain">'));
+    assert.ok(panel("cards").includes('contentSurface: "neutral"'));
     for (const field of ["eyebrow", "title", "description"]) {
       assert.ok(panel("content").includes('name="' + field + '"'));
       assert.ok(panel("content").includes('showName="show_' + field + '"'));
@@ -4184,14 +4211,17 @@ check(
     }
     const textRows = tagged("ModuleEditorVisibilityAlignRow");
     assert.equal(textRows.length, 3);
-    for (const row of textRows) assert.equal(attr(row, "presentation"), undefined);
+    for (const row of textRows) {
+      assert.equal(attr(row, "presentation"), undefined);
+      assert.equal(attr(row, "cardPresentation")?.initializer?.getText(tree), '"field"');
+    }
     assert.equal(tagged("ModuleEditorField").filter(node => attr(node, "nature")?.initializer?.getText(tree) === '"short-text"' && attr(node, "span")?.initializer?.getText(tree) === "{6}").length, 2);
     assert.equal(tagged("ModuleEditorField").filter(node => attr(node, "nature")?.initializer?.getText(tree) === '"long-content"' && attr(node, "span")?.initializer?.getText(tree) === "{12}").length, 1);
     assert.equal(tagged("textarea").length, 1);
     assert.equal(attr(tagged("textarea")[0], "name")?.initializer?.getText(tree), '"description"');
     const repeaters = tagged("AdminCardsItemsField");
     assert.equal(repeaters.length, 1);
-    assert.equal(attr(repeaters[0], "presentation"), undefined);
+    assert.equal(attr(repeaters[0], "presentation")?.initializer?.getText(tree), '"panel"');
     assert.equal(attr(repeaters[0], "items")?.initializer?.getText(tree), "{config.items ?? []}");
     assert.equal(attr(repeaters[0], "minItems")?.initializer?.getText(tree), "{1}");
     assert.ok(attr(repeaters[0], "showIcon"));
@@ -4204,9 +4234,22 @@ check(
     assert.equal(attr(links[0], "presentation")?.initializer?.getText(tree), '"inline"');
     assert.equal(attr(links[0], "actionPresentation")?.initializer?.getText(tree), '"bare"');
     assert.ok(attr(links[0], "defaultValue")?.initializer?.getText(tree).includes("linkDefaultFromContainer(item"));
-    assert.ok(panel("presentation").includes('name="columns"') && panel("presentation").includes("String(config.columns ?? 3)"));
-    for (const columns of [2, 3, 4]) assert.ok(panel("presentation").includes('value: "' + columns + '"'));
-    for (const id of ["presentation", "pages"]) assert.ok(panel(id).includes('sectionHeaderPresentation: "control"'));
+    const [columns] = tagged("AdminFormListboxSelect");
+    assert.equal(tagged("AdminFormListboxSelect").length, 1);
+    assert.ok(attr(repeaters[0], "toolbarActions")?.initializer?.getText(tree).includes(columns.getText(tree)));
+    for (const [name, value] of Object.entries({ name: '"columns"', label: '"عدد الأعمدة"', layout: '"inline"', controlSize: '"compact"', sizing: '"content"', defaultValue: "{String(config.columns ?? 3)}" })) {
+      assert.equal(attr(columns, name)?.initializer?.getText(tree), value);
+    }
+    const options = attr(columns, "options")?.initializer;
+    assert.ok(options && ts.isJsxExpression(options) && options.expression && ts.isArrayLiteralExpression(options.expression));
+    assert.deepEqual(options.expression.elements.map(option => {
+      assert.ok(ts.isObjectLiteralExpression(option));
+      return option.properties.map(property => {
+        assert.ok(ts.isPropertyAssignment(property) && ts.isStringLiteral(property.initializer));
+        return [property.name.getText(tree), property.initializer.text];
+      });
+    }), ["2", "3", "4"].map(value => [["value", value], ["label", value]]));
+    assert.ok(panel("pages").includes('sectionHeaderPresentation: "control"'));
     const pages = tagged("ModuleEditorPagesTab");
     assert.equal(pages.length, 1);
     assert.equal(attr(pages[0], "presentation"), undefined);
@@ -4238,16 +4281,18 @@ check(
   "Cards metadata owns functional tab names and singular headers while preserving saved entity names",
   (() => {
     const metadata = MODULE_KIND_METADATA.cards.editorSections!;
-    for (const [id, label] of [["content", MODULE_EDITOR_TAB_LABELS.text], ["cards", MODULE_EDITOR_TAB_LABELS.cards], ["presentation", "إعدادات العرض"], ["pages", MODULE_EDITOR_TAB_LABELS.visibility]]) {
+    const tabIds = ["content", "cards", "pages"];
+    for (const [id, label] of [["content", MODULE_EDITOR_TAB_LABELS.text], ["cards", MODULE_EDITOR_TAB_LABELS.cards], ["pages", MODULE_EDITOR_TAB_LABELS.visibility]]) {
       assert.equal(metadata[id].navigationLabelAr, label);
-      assert.equal(resolveModuleEditorTabId(id, ["content", "cards", "presentation", "pages"]), id);
+      assert.equal(resolveModuleEditorTabId(id, tabIds), id);
     }
-    for (const id of ["content", "cards"]) {
-      assert.equal(metadata[id].sectionChrome, "implicit");
-      assert.equal(metadata[id].sectionHeadingAr, null);
-      assert.equal(metadata[id].sectionDescriptionAr, null);
-    }
-    assert.ok(metadata.presentation.sectionHeadingAr && metadata.presentation.sectionDescriptionAr);
+    assert.equal(resolveModuleEditorTabId("presentation", tabIds, "cards"), "cards");
+    assert.equal(getModuleEditorSectionMetadata("cards", "presentation"), null);
+    assert.equal(metadata.content.sectionHeadingAr, "نصوص قسم البطاقات");
+    assert.equal(metadata.content.sectionDescriptionAr, null);
+    assert.equal(metadata.cards.sectionChrome, "implicit");
+    assert.equal(metadata.cards.sectionHeadingAr, null);
+    assert.equal(metadata.cards.sectionDescriptionAr, null);
     const header = cardsEditor.slice(cardsEditor.indexOf("<ModuleEditorHeader"), cardsEditor.indexOf("<form"));
     assert.ok(header.includes("entityName={block.name}") && !header.includes("moduleSlug="));
     for (const name of ["بطاقات محفوظة", "اسم محدث"]) assert.equal(getModuleEditorHeaderMetadata("cards", undefined, name)?.titleAr, name);
@@ -4259,10 +4304,17 @@ check(
 check(
   "Cards unified repeater preserves default creation, stable rows, limits and canonical save owners",
   (() => {
-    assert.ok(!cardsRepeater.includes('presentation?:') && !cardsRepeater.includes('presentation ='));
-    assert.ok(!cardsRepeater.includes('presentation ==='));
+    assert.ok(cardsRepeater.includes('presentation?: "default" | "panel"') && cardsRepeater.includes('presentation = "default"'));
+    assert.ok(cardsRepeater.includes('if (presentation === "panel")'));
+    const repeater = pageCompositionAst(cardsRepeater), sections = repeater.owned("ModuleEditorSection");
+    assert.ok(repeater.canonical("ModuleEditorSection", "/ModuleEditorPresentation"));
+    assert.equal(sections.length, 1);
+    assert.equal(repeater.attr(sections[0]!, "presentation"), '"panel"');
+    assert.equal(repeater.attr(sections[0]!, "title"), "{label}");
+    assert.equal(repeater.attr(sections[0]!, "actions"), "{<>{toolbarActions}{addButton}</>}");
+    assert.ok(sections[0]!.parent.getText(repeater.tree).includes("{grid}"));
     assert.ok(cardsRepeater.includes("<ModuleEditorRepeaterGrid columns={3}>"));
-    assert.equal(pageCompositionAst(cardsRepeater).owned("ModuleEditorRepeaterCard").length, 1);
+    assert.ok(hasCardsScopedNaturalHeight(cardsRepeater));
     assert.ok(cardsRepeater.includes("<AdminFormControlHeader") && cardsRepeater.includes('presentation="leading-icon"') && cardsRepeater.includes("<AdminActionButton"));
     for (const token of ["minItems = 1", "maxItems = 12", "showIcon = true", "padItems(items, minItems).slice(0, maxItems)", "key={item.clientKey}", "function updateItem(", "function moveItem(", "function removeItem(", "function addItem(", "if (nextIndex < 0 || nextIndex >= rows.length) return;", "[next[index], next[nextIndex]] = [next[nextIndex], next[index]];", "if (rows.length <= minItems) return;", "if (rows.length >= maxItems) return;", "renderHref(item, index)"]) assert.ok(cardsRepeater.includes(token), token);
     for (const field of ["icon", "title", "body"]) assert.ok(cardsRepeater.includes("item_${index}_" + field));
