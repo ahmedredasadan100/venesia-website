@@ -47,6 +47,92 @@ function hasProjectsFeaturedCompactControls(source: string) {
     inputs.filter(usesCompactFieldClass).length === 2);
 }
 
+function hasProjectsListingAlignedPresentation(source: string) {
+  const ast = pageCompositionAst(source);
+  if (!ast.canonical("ModuleEditorSection", "/ModuleEditorPresentation") ||
+      !["AdminCard", "AdminFormGrid", "AdminFormField", "AdminFormListboxSelect", "AdminFormSwitch"].every(name => ast.canonical(name, "/ui")) ||
+      !["adminFormFieldClassName", "adminFormLabelClassName"].every(name => ast.canonical(name, "/admin-ui-styles")) ||
+      !["/AdminModuleTabs", "/ui"].some(suffix => ast.canonical("AdminModuleSectionHeader", suffix)) ||
+      /إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة فقط\./u.test(source) ||
+      !source.includes("يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات.")) return false;
+
+  const names = [
+    ["projects-listing-filters", "filters"],
+    ["projects-listing-visible-filters", "filters"],
+    ["projects-listing-presentation", "presentation"],
+    ["projects-listing-interface", "presentation"],
+  ] as const;
+  const sections = ast.owned("ModuleEditorSection");
+  const grids: ts.JsxOpeningLikeElement[] = [];
+  for (const [id, tab] of names) {
+    const matches = sections.filter(section => ast.attr(section, "id") === JSON.stringify(id));
+    const [section] = matches;
+    if (matches.length !== 1 || !section || ast.attr(section, "presentation") !== '"panel"' ||
+        ["actions", "className", "description"].some(name => ast.attr(section, name) !== undefined) ||
+        !ts.isJsxElement(section.parent) || !ts.isJsxFragment(section.parent.parent)) return false;
+    let gate: ts.Node | undefined = section.parent;
+    while (gate && !ts.isConditionalExpression(gate)) gate = gate.parent;
+    if (!gate || !ts.isConditionalExpression(gate) || gate.condition.getText(ast.tree) !== `section === "all" || section === "${tab}"` ||
+        !ast.inside(section, gate.whenTrue)) return false;
+
+    const header = ast.owned("AdminModuleSectionHeader").find(candidate => ast.inside(candidate, section.attributes));
+    if (id === "projects-listing-visible-filters" || id === "projects-listing-interface") {
+      if (!header || ast.attr(header, "id") !== JSON.stringify(id) || !ast.attr(header, "sectionHeading") ||
+          ast.attr(header, "icon") !== (tab === "filters" ? '"section"' : '"settings"') ||
+          ast.attr(header, "sectionHeaderPresentation") !== '"premium"' ||
+          ast.attr(section, "title") !== undefined) return false;
+    } else if (!ast.attr(section, "title") && !header) return false;
+
+    const sectionGrids = ast.owned("AdminFormGrid").filter(grid => ast.inside(grid, section.parent));
+    const [grid] = sectionGrids;
+    if (sectionGrids.length !== 1 || !grid || grid.parent.parent !== section.parent ||
+        ast.attr(grid, "columns") !== "{3}" || grid.attributes.properties.length !== 1) return false;
+    grids.push(grid);
+  }
+
+  const named = (tag: string, name: string, grid: ts.JsxOpeningLikeElement) =>
+    ast.owned(tag).filter(node => ast.attr(node, "name") === JSON.stringify(name) && ast.inside(node, grid.parent));
+  const [filters, visibleFilters, presentation, displayInterface] = grids as [ts.JsxOpeningLikeElement, ts.JsxOpeningLikeElement, ts.JsxOpeningLikeElement, ts.JsxOpeningLikeElement];
+  const isFieldCard = (node: ts.JsxOpeningLikeElement) => {
+    const card = ast.owned("AdminCard").find(candidate => ast.inside(node, candidate.parent));
+    return card && ast.attr(card, "presentation") === '"field"' && ast.attr(card, "className") === '"self-start"';
+  };
+  const selectIn = (name: string, grid: ts.JsxOpeningLikeElement, defaultValue: string, options: string) => {
+    const matches = named("AdminFormListboxSelect", name, grid), [choice] = matches;
+    return matches.length === 1 && choice && isFieldCard(choice) && ast.attr(choice, "layout") === '"inline"' &&
+      ast.attr(choice, "sizing") === '"full"' && ast.attr(choice, "controlSize") === '"compact"' &&
+      ast.attr(choice, "labelClassName") === "{adminFormLabelClassName()}" && ast.attr(choice, "defaultValue") === defaultValue &&
+      ast.attr(choice, "options")?.startsWith(options);
+  };
+  if (!selectIn("default_filter", filters, "{config.defaultFilter}", "{PROJECTS_HUB_FILTER_IDS.map(") ||
+      !selectIn("default_view", presentation, "{config.defaultView}", "{PROJECTS_HUB_VIEW_MODES.map(")) return false;
+
+  const [showFilterBar] = named("VisibilityToggle", "show_filter_bar", filters);
+  const [defaultFilter] = named("AdminFormListboxSelect", "default_filter", filters);
+  const [filterSwitch] = named("AdminFormSwitch", "visible_filters", visibleFilters);
+  if (!showFilterBar || !defaultFilter || showFilterBar.pos >= defaultFilter.pos ||
+      ast.attr(showFilterBar, "defaultChecked") !== "{config.showFilterBar !== false}" ||
+      !filterSwitch || !isFieldCard(filterSwitch) || !visibleFilters.parent.getText(ast.tree).includes("PROJECTS_HUB_FILTER_IDS.map(") ||
+      ast.attr(filterSwitch, "value") !== "{filter}" || ast.attr(filterSwitch, "defaultChecked") !== "{config.visibleFilters.includes(filter)}" ||
+      ast.attr(filterSwitch, "embeddedLayout") !== '"inline"') return false;
+
+  const [size] = named("input", "page_size", presentation);
+  const [defaultView] = named("AdminFormListboxSelect", "default_view", presentation);
+  const sizeField = size && ast.owned("AdminFormField").find(field => ast.inside(size, field.parent));
+  if (!size || !defaultView || size.pos >= defaultView.pos || !sizeField || !isFieldCard(size) ||
+      ast.attr(sizeField, "labelClassName") !== '{adminFormLabelClassName({ layout: "inline-compact-control" })}' ||
+      ast.attr(size, "type") !== '"number"' || ast.attr(size, "min") !== "{1}" || ast.attr(size, "max") !== "{48}" ||
+      ast.attr(size, "defaultValue") !== "{config.pageSize}" || ast.attr(size, "dir") !== '"ltr"' ||
+      ast.attr(size, "className") !== '{adminFormFieldClassName("", "compact")}') return false;
+
+  const switches = ast.owned("VisibilityToggle").filter(node => ast.inside(node, displayInterface.parent));
+  return switches.length === 3 && [
+    ["show_view_toggle", "{config.showViewToggle !== false}"],
+    ["show_pagination", "{config.showPagination !== false}"],
+    ["show_project_count", "{config.showProjectCount !== false}"],
+  ].every(([name, value], index) => ast.attr(switches[index]!, "name") === JSON.stringify(name) && ast.attr(switches[index]!, "defaultChecked") === value);
+}
+
 async function verifyAdminModuleBatchControls() {
   const [form, runtime, card, headers, styles, switches, listbox, config, textConfig, utils, contract, textControls] = await Promise.all([
     jiti.import<typeof import("../src/components/admin/ui/AdminForm.tsx")>("../src/components/admin/ui/AdminForm.tsx"),
@@ -89,7 +175,8 @@ async function verifyAdminModuleBatchControls() {
     React: { createElement, Fragment }, Children, useState, useCallback,
     ...form, ...runtime, ...styles, ...config, ...textConfig, ...utils, ...contract,
     AdminCard: card.default, AdminFormSwitch: switches.default, AdminFormListboxSelect: listbox.default,
-    AdminModuleTabIcon: headers.AdminModuleTabIcon, AdminFormControlHeader: headers.AdminFormControlHeader,
+    AdminModuleTabIcon: headers.AdminModuleTabIcon, AdminModuleSectionHeader: headers.AdminModuleSectionHeader,
+    AdminFormControlHeader: headers.AdminFormControlHeader,
     AdminTextFormatControls: textControls.default,
   };
   const presentationSource = read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx");
@@ -99,6 +186,23 @@ async function verifyAdminModuleBatchControls() {
   const widthPort = fieldGrid.parameter.type.members.find(member => ts.isPropertySignature(member) && member.name.getText(fieldGrid.tree) === "columnWidths");
   assert.equal(widthPort?.getText(fieldGrid.tree), 'columnWidths?: React.ComponentProps<typeof AdminFormGrid>["columnWidths"];');
   const listingSource = read("src/components/admin/page-blocks/editors/ProjectsHubListingModuleEditor.tsx");
+  assert.ok(hasProjectsListingAlignedPresentation(listingSource));
+  for (const mutant of [
+    listingSource.replace('id="projects-listing-visible-filters"', 'id="old-visible-filters"'),
+    listingSource.replace('id="projects-listing-filters"', 'id="projects-listing-filters" actions={<span>Legacy summary</span>}'),
+    listingSource.replace('sectionHeaderPresentation="premium"', 'sectionHeaderPresentation="default"'),
+    listingSource.replace('<AdminFormGrid columns={3}>', '<AdminFormGrid columns={3} className="mt-4">'),
+    listingSource.replace('controlSize="compact"', 'controlSize="default"'),
+    listingSource.replace(/(<AdminCard presentation=)"field"(?= className="self-start">\s*<AdminFormListboxSelect)/u, '$1"premium"'),
+    listingSource.replace('layout: "inline-compact-control"', 'layout: "stack"'),
+    listingSource.replace('name="show_view_toggle"', 'name="show_pagination"'),
+    listingSource.replace('name="visible_filters"', 'name="lost_visible_filters"'),
+    listingSource.replace('id="projects-listing-interface"', 'id="projects-listing-interface" description="إظهار أو إخفاء الحقول المعروضة حالياً داخل البطاقة فقط."'),
+  ]) {
+    assert.notEqual(mutant, listingSource);
+    assert.ok(!hasProjectsListingAlignedPresentation(mutant));
+  }
+  check("Projects Listing aligns Filters and List Display with shared titled sections, inline controls and the original native bindings; negatives reject header, grid, density, field and copy drift", true);
   const featuredSource = read("src/components/admin/page-blocks/editors/ProjectsHubFeaturedModuleEditor.tsx");
   check("Projects Featured opts only the three presentation controls into the shared compact size and leaves the labeled limit without a placeholder", hasProjectsFeaturedCompactControls(featuredSource));
   for (const mutant of [
@@ -138,7 +242,17 @@ async function verifyAdminModuleBatchControls() {
       const split = bySection.join("");
       assert.deepEqual(nativeValues(split), nativeValues(all), family + " split tabs retain every native value/options/boundary exactly once");
       assert.ok(!split.includes('name="config_schema"'), "The existing parent remains the sole schema input owner");
-      if (family === "listing") assert.equal((split.match(/data-admin-form-listbox-layout="inline"/gu) ?? []).length, 2);
+      if (family === "listing") {
+        assert.equal((split.match(/data-admin-form-listbox-layout="inline"/gu) ?? []).length, 2);
+        for (const [tab, panelIds] of [
+          ["filters", ["projects-listing-filters", "projects-listing-visible-filters"]],
+          ["presentation", ["projects-listing-presentation", "projects-listing-interface"]],
+        ] as const) {
+          const html = bySection[sections.indexOf(tab)]!;
+          assert.deepEqual(Array.from(html.matchAll(/data-admin-tab-section-heading="([^"]+)"/gu), match => match[1]), panelIds);
+          assert.equal((html.match(/data-admin-tab-section-accent="premium"/gu) ?? []).length, panelIds.length);
+        }
+      }
       const fields = family === "listing" ? ["title", "default_filter", "show_project_image", "page_size"] : ["title", "show_project_image", "limit"];
       for (const [index, field] of fields.entries()) {
         const actual = bySection.map(html => nativeValues(html).some(input => input.name === JSON.stringify(field)));
@@ -3591,7 +3705,7 @@ check(
     projectsHubFeaturedEditor.includes("actions={") &&
     /<AdminFormGrid\s+columns=\{[1-6]\}/u.test(projectsHubListingEditor) &&
     projectsHubListingEditor.includes('name="show_filter_bar"') &&
-    projectsHubListingEditor.includes("actions={") &&
+    hasProjectsListingAlignedPresentation(projectsHubListingEditor) &&
     !projectsHubListingEditor.includes(
       "لا تظهر شريحة لنوع لا توجد له مشروعات منشورة",
     ) &&

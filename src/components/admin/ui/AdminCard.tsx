@@ -1,13 +1,16 @@
 import type { ReactNode } from "react";
-import { ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME } from "../../../lib/admin/admin-ui-styles";
+import {
+  ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME,
+  ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES,
+} from "../../../lib/admin/admin-ui-styles";
 
 type AdminCardProps = {
   id?: string;
   children: ReactNode;
   className?: string;
   interactive?: boolean;
-  /** @deprecated Cards use the shared system surface; retained for existing callers. */
-  presentation?: "default" | "premium";
+  /** Ordinary field cards use the canonical field inset; section cards own their layout. */
+  presentation?: "default" | "premium" | "field";
 };
 
 export default function AdminCard({
@@ -15,6 +18,7 @@ export default function AdminCard({
   children,
   className = "",
   interactive = false,
+  presentation,
 }: AdminCardProps) {
   return (
     <section
@@ -23,7 +27,7 @@ export default function AdminCard({
         interactive
           ? "transition duration-300 hover:-translate-y-0.5 hover:border-[#D8B87A]/28 hover:bg-[#10131A]/82 hover:shadow-[0_24px_90px_rgba(0,0,0,0.3)]"
           : ""
-      } ${className}`}
+      } ${className}${presentation === "field" ? ` ${ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.self}` : ""}`}
     >
       {children}
     </section>

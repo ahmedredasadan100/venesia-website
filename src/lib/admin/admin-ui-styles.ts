@@ -51,6 +51,10 @@ export const ADMIN_MODAL_SIZES = {
 export const ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME =
   "rounded-2xl border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.02),0_12px_30px_rgba(0,0,0,0.12)]";
 
+export const ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES = {
+  self: "px-3 py-1.5",
+} as const;
+
 /** Cinematic Gold v1.1 is the official Admin presentation; prior names remain compatible aliases.
  * Reference raster: rich black #000810, warm button gold near #D8B068.
  * Semantic highlights compensate for raster antialiasing on the live dark surface.
@@ -292,9 +296,20 @@ export function adminFormFieldClassName(extra = "", controlSize: AdminFormContro
     .join(" ");
 }
 
+const ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME = "items-center gap-x-3 gap-y-2";
+
+const ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME =
+  `grid grid-cols-[minmax(0,1fr)_minmax(0,5rem)] ${ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME}`;
+
 /** Opt-in 12px logical inset for marked title rows only; control and card padding stay unchanged. */
-export function adminFormLabelClassName({ textInset = false }: { textInset?: boolean } = {}) {
-  const label = `${ADMIN_FORM.labelStack} text-right text-xs font-medium text-white/48`;
+export function adminFormLabelClassName({
+  textInset = false,
+  layout = "stack",
+}: { textInset?: boolean; layout?: "stack" | "inline-compact-control" } = {}) {
+  const fieldLayout = layout === "inline-compact-control"
+    ? `min-w-0 ${ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME}`
+    : ADMIN_FORM.labelStack;
+  const label = `${fieldLayout} text-right text-xs font-medium text-white/48`;
   return textInset
     ? `${label} [&>[data-admin-form-label-text]]:min-w-0 [&>[data-admin-form-label-text]]:ps-3`
     : label;
