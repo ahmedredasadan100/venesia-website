@@ -57,6 +57,7 @@ export type CollectionModuleEditorProps<
       supportedPresentations: readonly Presentation[];
     };
     itemLimit: {
+      label?: string;
       value: ItemLimit;
       options: readonly CollectionEditorNumberOption<ItemLimit>[];
     };
@@ -281,7 +282,7 @@ export default function CollectionModuleEditor<
             <AdminFormListboxSelect
               presentation="panel"
               name="item_limit"
-              label={fieldLabel("عدد العناصر التي يتم عرضها", "specifications")}
+              label={fieldLabel(display.itemLimit.label ?? "عدد العناصر التي يتم عرضها", "specifications")}
               defaultValue={String(display.itemLimit.value)}
               options={display.itemLimit.options.map((option) => ({
                 value: String(option.value),
