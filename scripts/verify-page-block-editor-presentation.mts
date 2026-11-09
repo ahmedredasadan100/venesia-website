@@ -299,6 +299,8 @@ async function verifyAdminModuleBatchControls() {
   assert.equal(contentEditor.attr(genericMounts[0]!, "compactTextCards"), '{block.slug === "track-intro"}');
   assert.equal(contentEditor.attr(genericMounts[0]!, "introPresentation"), "{isGenericIntro}");
   const genericSource = read("src/components/admin/page-blocks/editors/GenericContentModuleEditor.tsx");
+  const genericAst = pageCompositionAst(genericSource);
+  assert.ok(genericAst.canonical("ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES", "/admin-ui-styles") && genericAst.canonical("adminFormTextareaClassName", "/admin-ui-styles"));
   const GenericEditor = compile(genericSource, { ...owners, ...presentation }).default as typeof import("../src/components/admin/page-blocks/editors/GenericContentModuleEditor.tsx").default;
   const genericConfig = textConfig.asContentConfig({ eyebrow: "تمهيد", title: "عنوان", subtitle: "عنوان فرعي", body: "وصف محفوظ", showDescription: false, titleBold: false, subtitleAlignment: "left" });
   for (const introPresentation of [false, true]) {
@@ -312,9 +314,22 @@ async function verifyAdminModuleBatchControls() {
     assert.deepEqual(nativeValues(compact), nativeValues(legacy));
     const bodyControl = introPresentation ? /<input\b[^>]*name="body"[^>]*\/>/u : /<textarea\b[^>]*name="body"[^>]*>[\s\S]*?<\/textarea>/u;
     const savedBody = legacy.match(bodyControl)?.[0];
-    assert.ok(savedBody?.includes("وصف محفوظ") && compact.match(bodyControl)?.[0] === savedBody, "Track and Intro preserve their respective native body controls and value");
+    const compactBody = compact.match(bodyControl)?.[0];
+    assert.ok(savedBody?.includes("وصف محفوظ") && compactBody);
+    if (introPresentation) {
+      assert.equal(compactBody, savedBody, "The one-line Intro body keeps its exact native markup");
+    } else {
+      const classAttribute = / class="([^"]*)"/u;
+      assert.equal(compactBody.replace(classAttribute, ""), savedBody.replace(classAttribute, ""), "Track preserves its native multiline value, accessible label and rows");
+      assert.match(savedBody, /h-\[72px\] resize-none overflow-hidden leading-6/u);
+      const compactClasses = compactBody.match(classAttribute)?.[1].split(/\s+/u) ?? [];
+      const subtitleClasses = compact.match(/<input\b[^>]*name="subtitle"[^>]*\/>/u)?.[0].match(classAttribute)?.[1].split(/\s+/u) ?? [];
+      const height = styles.ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES.default;
+      assert.ok(subtitleClasses.includes(height) && [height, "field-sizing-fixed", "resize-y", "overflow-auto"].every(token => compactClasses.includes(token)));
+      assert.ok(!compactClasses.includes("resize-none") && !compactClasses.includes("overflow-hidden"));
+    }
   }
-  check("Track Intro alone adopts four plain compact Generic text cards while default and intro variants retain native body and formatting bindings", true);
+  check("Track Intro uses the subtitle height for its resizable multiline body while default and one-line Intro keep their native controls", true);
   for (const [family, source] of Object.entries(sources)) {
     const sections = family === "listing" ? ["content", "filters", "cards", "presentation"] : ["content", "cards", "presentation"];
     const cases = family === "listing"

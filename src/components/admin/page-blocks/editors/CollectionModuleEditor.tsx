@@ -228,7 +228,7 @@ export default function CollectionModuleEditor<
       <ModuleEditorSection surface={section === "all" ? "panel" : "neutral"} header={section === "all" ? <AdminModuleSectionHeader id="collection-configuration" sectionHeading="إعدادات القائمة" icon="section" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} /> : undefined}>
 
 
-        <AdminFormGrid columns={4}>
+        <AdminFormGrid columns={compact && !supportsItemsPerRow ? 3 : 4}>
           <AdminCard presentation={compact ? "field" : undefined} className={cardClassName}>
             <AdminFormListboxSelect
               presentation="panel"

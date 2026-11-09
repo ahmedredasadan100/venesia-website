@@ -394,14 +394,14 @@ check(
     !topicsEditor.includes('value: "topics"'),
 );
 check(
-  "Collection editor uses unified shared sections and the existing four-column control grid",
+  "Collection editor uses the shared full-width grid with three columns in compact List and four in Grid or legacy mode",
   !collectionEditor.includes("surfacePresentation") &&
     !topicsEditor.includes("surfacePresentation") &&
     collectionEditor.includes("<ModuleEditorSection") &&
     collectionEditor.includes("<AdminCard") &&
     collectionEditor.includes("<AdminModuleSectionHeader") &&
     collectionEditor.includes("className={ADMIN_FORM_STACK_CLASS_NAME}") &&
-    collectionEditor.includes("<AdminFormGrid columns={4}") &&
+    collectionEditor.includes("<AdminFormGrid columns={compact && !supportsItemsPerRow ? 3 : 4}>") &&
     !collectionEditor.includes("MODULE_EDITOR_CONTROL_CARD_CLASS_NAME") &&
     !collectionEditor.includes("ModuleEditorFieldGrid") &&
     !collectionEditor.includes("data-collection-editor-layer") &&
