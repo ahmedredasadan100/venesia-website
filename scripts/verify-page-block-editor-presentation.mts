@@ -293,6 +293,28 @@ async function verifyAdminModuleBatchControls() {
     })).filter(node => node.name && node.name !== '"config_schema"').sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   };
   const client = read("src/components/admin/page-blocks/ContentModuleEditClient.tsx");
+  const contentEditor = pageCompositionAst(client), genericMounts = contentEditor.owned("GenericContentModuleEditor");
+  assert.ok(contentEditor.canonical("GenericContentModuleEditor", "/editors/GenericContentModuleEditor"));
+  assert.equal(genericMounts.length, 1);
+  assert.equal(contentEditor.attr(genericMounts[0]!, "compactTextCards"), '{block.slug === "track-intro"}');
+  assert.equal(contentEditor.attr(genericMounts[0]!, "introPresentation"), "{isGenericIntro}");
+  const genericSource = read("src/components/admin/page-blocks/editors/GenericContentModuleEditor.tsx");
+  const GenericEditor = compile(genericSource, { ...owners, ...presentation }).default as typeof import("../src/components/admin/page-blocks/editors/GenericContentModuleEditor.tsx").default;
+  const genericConfig = textConfig.asContentConfig({ eyebrow: "تمهيد", title: "عنوان", subtitle: "عنوان فرعي", body: "وصف محفوظ", showDescription: false, titleBold: false, subtitleAlignment: "left" });
+  for (const introPresentation of [false, true]) {
+    const props = { config: genericConfig, introPresentation };
+    const legacy = renderToStaticMarkup(createElement(GenericEditor, props));
+    const compact = renderToStaticMarkup(createElement(GenericEditor, { ...props, compactTextCards: true }));
+    assert.equal(legacy, renderToStaticMarkup(createElement(GenericEditor, { ...props, compactTextCards: false })));
+    assert.ok(legacy.includes('data-admin-form-grid="aligned-fields"') && compact.includes('data-admin-form-grid="plain"'));
+    assert.equal((legacy.match(/self-start p-3 h-full/gu) ?? []).length, 4);
+    assert.equal((compact.match(/data-admin-form-switch-surface="embedded"/gu) ?? []).length, 4);
+    assert.deepEqual(nativeValues(compact), nativeValues(legacy));
+    const bodyControl = introPresentation ? /<input\b[^>]*name="body"[^>]*\/>/u : /<textarea\b[^>]*name="body"[^>]*>[\s\S]*?<\/textarea>/u;
+    const savedBody = legacy.match(bodyControl)?.[0];
+    assert.ok(savedBody?.includes("وصف محفوظ") && compact.match(bodyControl)?.[0] === savedBody, "Track and Intro preserve their respective native body controls and value");
+  }
+  check("Track Intro alone adopts four plain compact Generic text cards while default and intro variants retain native body and formatting bindings", true);
   for (const [family, source] of Object.entries(sources)) {
     const sections = family === "listing" ? ["content", "filters", "cards", "presentation"] : ["content", "cards", "presentation"];
     const cases = family === "listing"
@@ -2870,7 +2892,7 @@ check(
 
 const genericIntroAdminProof = {
   presentationClass: presentation.includes("className?: string"),
-  equalHeight: genericContentEditor.includes('className="h-full"'),
+  equalHeight: genericContentEditor.includes('className={compactTextCards ? undefined : "h-full"}'),
   body: genericContentEditor.includes('name="body"'),
   oneLine: genericContentEditor.includes('className={fieldClassName("h-11")}'),
   adoption: contentEditClient.includes("introPresentation={isGenericIntro}"),
@@ -5917,7 +5939,7 @@ check(
     assert.ok(collection.includes('section = "all"') && collection.includes('section === "all"'));
     assert.equal((collection.match(/<CollectionModuleDisplayFormattingFields/g) ?? []).length, 1);
     assert.ok(topics.includes('section={section}') && topics.includes('section = "all"'));
-    assert.ok(topics.includes('<CollectionModuleDisplayFormattingFields display={config.display} />'));
+    assert.ok(topics.includes('<CollectionModuleDisplayFormattingFields display={config.display} heading={CONTENT_ITEM_FORMATTING_LABEL_AR} compact />'));
     assert.ok(mediaHubEditor.includes('getSlotModuleSlugMetadata(block.slug)?.editorSections?.presentation'));
     assert.ok(mediaHubEditor.includes('moduleSlug={splitListingTabs ? block.slug : undefined}'));
     assert.ok(mediaHubEditor.includes('section={splitListingTabs ? "configuration" : "all"}'));

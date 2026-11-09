@@ -246,6 +246,7 @@ export default function ContentModuleEditClient({
         ...(["content", "formatting"] as const).map((section) => ({
           id: section,
           sectionHeaderPresentation: "control" as const,
+          contentSurface: section === "formatting" ? "neutral" as const : undefined,
           content: <TopicsListingModuleEditor config={config as ReturnType<typeof asTopicsListingConfig>} categoryOptions={topicCategoryOptions} section={section === "content" ? "configuration" : "display"} />,
         })),
         pagesTab,
@@ -806,6 +807,7 @@ export default function ContentModuleEditClient({
                     <GenericContentModuleEditor
                       config={config as ReturnType<typeof asContentConfig>}
                       introPresentation={isGenericIntro}
+                      compactTextCards={block.slug === "track-intro"}
                     />
                   ),
               },

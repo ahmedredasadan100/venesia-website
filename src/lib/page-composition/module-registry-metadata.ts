@@ -27,6 +27,8 @@ export const MODULE_EDITOR_TAB_LABELS = {
   cta: "الزر والرابط",
 } as const;
 
+export const CONTENT_ITEM_FORMATTING_LABEL_AR = "تنسيق عناصر المحتوى";
+
 export type ModuleEditorSectionMetadata = {
   navigationLabelAr: string;
   sectionHeadingAr: string | null;
@@ -646,6 +648,19 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: "مقدمة الموضوعات",
     descriptionAr: "تمهيد لصفحة topics.",
   },
+  "track-intro": {
+    slug: "track-intro",
+    labelAr: MODULE_KIND_METADATA.content.labelAr,
+    descriptionAr: MODULE_KIND_METADATA.content.descriptionAr,
+    editorSections: {
+      content: {
+        navigationLabelAr: "المحتوى",
+        sectionHeadingAr: "نصوص مقدمة متابعة المشروع",
+        sectionDescriptionAr: null,
+        icon: "content",
+      },
+    },
+  },
   "topics-listing": {
     slug: "topics-listing",
     labelAr: "قائمة الموضوعات",
@@ -653,14 +668,13 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
       "يعرض الموضوعات التي ترسلها الصفحة ويتحكم في طريقة عرضها فقط.",
     editorSections: {
       content: {
-        navigationLabelAr: "العرض",
-        sectionHeadingAr: null,
+        navigationLabelAr: "إعدادات القائمة",
+        sectionHeadingAr: "إعدادات القائمة",
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       meta: SETTINGS_SECTION,
-      formatting: { navigationLabelAr: "تنسيق العرض", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      formatting: { navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
       pages: PAGES_SECTION,
     },
   },

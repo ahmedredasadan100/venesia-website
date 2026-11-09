@@ -394,7 +394,7 @@ check(
     !topicsEditor.includes('value: "topics"'),
 );
 check(
-  "Collection editor uses unified shared sections and four-column controls without a visual opt-in",
+  "Collection editor uses unified shared sections and the existing four-column control grid",
   !collectionEditor.includes("surfacePresentation") &&
     !topicsEditor.includes("surfacePresentation") &&
     collectionEditor.includes("<ModuleEditorSection") &&
@@ -409,7 +409,8 @@ check(
 );
 check(
   "Collection is presented as Category without redundant helper copy",
-  collectionEditor.includes("label={selection.label}") &&
+  collectionEditor.includes('label={fieldLabel(selection.label, "categories")}') &&
+    collectionEditor.includes(") : label;") &&
     topicsEditor.includes('label: "التصنيف"') &&
     !collectionEditor.includes('label="المجموعة"') &&
     !topicsEditor.includes('label: "المجموعة"') &&
@@ -418,6 +419,29 @@ check(
     ) &&
     !collectionEditor.includes("hint={collection.hint}"),
 );
+function hasTopicsCompactPresentation(topics: string, collection: string) {
+  const listbox = collection.slice(collection.indexOf("const listboxPresentation = compact"), collection.indexOf("const fieldLabel ="));
+  return /<CollectionModuleEditor\s+compact\b/u.test(topics) &&
+    /<CollectionModuleDisplayFormattingFields\b[^>]*\bcompact\s*\/>/u.test(topics) &&
+    (collection.match(/compact = false/gu) ?? []).length === 2 &&
+    /const cardClassName = compact \? "self-start" : "h-full(?: p-3)?";/u.test(collection) &&
+    (collection.match(/<AdminCard\b[^>]*className=\{cardClassName\}/gu) ?? []).length === 4 &&
+    collection.includes('const cardPresentation = compact ? "field" : undefined;') &&
+    (collection.match(/cardPresentation=\{cardPresentation\}/gu) ?? []).length === 7 &&
+    collection.includes('compact={compact}') &&
+    ['layout: "inline"', 'controlSize: "compact"', 'sizing: "content"', ': { sizing: "full" }'].every(option => listbox.includes(option)) &&
+    (collection.match(/\{\.\.\.listboxPresentation\}/gu) ?? []).length === 4;
+}
+check("Topics adopts the compact shared collection cards for configuration and formatting while other consumers retain their defaults", hasTopicsCompactPresentation(topicsEditor, collectionEditor));
+for (const [topics, collection] of [
+  [topicsEditor.replace(/(<CollectionModuleEditor)\s+compact\b/u, "$1"), collectionEditor],
+  [topicsEditor.replace(/\bcompact\s*\/>/u, "/>"), collectionEditor],
+  [topicsEditor, collectionEditor.replace('const cardPresentation = compact ? "field" : undefined;', 'const cardPresentation = "field";')],
+  [topicsEditor, collectionEditor.replace('sizing: "content"', 'sizing: "full"')],
+]) {
+  assert.ok(topics !== topicsEditor || collection !== collectionEditor);
+  assert.ok(!hasTopicsCompactPresentation(topics, collection));
+}
 check(
   "Collection options adopt the shared Admin category-tree depth contract",
   collectionEditor.includes("depth?: number;"),
