@@ -1058,7 +1058,7 @@ assert.ok(
   const names = ["show_navigation_arrows", "show_navigation_dots", "navigation_autoplay"];
   assert.deepEqual(switches.map(node => featuredAttribute(node, "name", tree)), names);
   assert.deepEqual(hidden.map(node => featuredAttribute(node, "name", tree)), names);
-  for (const [index, node] of switches.entries()) for (const [name, value] of Object.entries({ value: "true", uncheckedValue: "false", embedded: "true", defaultChecked: ["navigation.showArrows", "navigation.showDots", "navigation.autoplay"][index] })) assert.equal(featuredAttribute(node, name, tree), value);
+  for (const [index, node] of switches.entries()) for (const [name, value] of Object.entries({ value: "true", uncheckedValue: "false", embedded: "true", embeddedLayout: "inline", defaultChecked: ["navigation.showArrows", "navigation.showDots", "navigation.autoplay"][index] })) assert.equal(featuredAttribute(node, name, tree), value);
   for (const node of hidden) { assert.equal(featuredAttribute(node, "type", tree), "hidden"); assert.equal(featuredAttribute(node, "value", tree), "false"); }
 }
 assertFeaturedPresentationSource(editor);
@@ -1073,6 +1073,7 @@ for (const [name, source] of [
   ["wrong native format name", editor.replace('boldName="display_category_bold"', 'boldName="title_bold"')],
   ["lost image visibility-only mode", editor.replace('controlMode="visibility-only"', 'controlMode="format-only"')],
   ["wrong navigation default", editor.replace("defaultChecked={navigation.showDots}", "defaultChecked={navigation.showArrows}")],
+  ["stacked navigation label", editor.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
   ["wrong unsupported navigation value", editor.replace('name="show_navigation_arrows"\n          value="false"', 'name="show_navigation_arrows"\n          value="true"')],
   ["disconnected items-per-view callback", editor.replace("onChange={setItemsPerView}", "onChange={setItemLimit}")],
 ] as const) { assert.notEqual(source, editor, "Effective negative " + name); assert.throws(() => assertFeaturedPresentationSource(source), name); check("Featured presentation source rejects " + name, true); }

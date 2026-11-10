@@ -215,6 +215,7 @@ export default function FeaturedModuleEditClient({
           uncheckedValue="false"
           defaultChecked={navigation.showArrows}
           embedded
+          embeddedLayout="inline"
         />
         <AdminFormSwitch
           name="show_navigation_dots"
@@ -223,6 +224,7 @@ export default function FeaturedModuleEditClient({
           uncheckedValue="false"
           defaultChecked={navigation.showDots}
           embedded
+          embeddedLayout="inline"
         />
         <AdminFormSwitch
           name="navigation_autoplay"
@@ -231,6 +233,7 @@ export default function FeaturedModuleEditClient({
           uncheckedValue="false"
           defaultChecked={navigation.autoplay}
           embedded
+          embeddedLayout="inline"
         />
       </>
     ) : (

@@ -74,6 +74,22 @@ const PAGES_SECTION: ModuleEditorSectionMetadata = {
   operationalRole: "visibility",
 };
 
+const MEDIA_HUB_LISTING_SETTINGS_LABEL_AR = "إعدادات العرض";
+const MEDIA_HUB_LISTING_SETTINGS_SECTION: ModuleEditorSectionMetadata = {
+  navigationLabelAr: MEDIA_HUB_LISTING_SETTINGS_LABEL_AR,
+  sectionHeadingAr: MEDIA_HUB_LISTING_SETTINGS_LABEL_AR,
+  sectionDescriptionAr: null,
+  icon: "settings",
+};
+
+const MEDIA_HUB_LISTING_FORMATTING_SECTION: ModuleEditorSectionMetadata = {
+  navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
+  sectionHeadingAr: null,
+  sectionDescriptionAr: null,
+  icon: "settings",
+  sectionChrome: "implicit",
+};
+
 const CONTENT_MODULE_SECTIONS: ModuleEditorSections = {
   content: {
     navigationLabelAr: "المحتوى",
@@ -232,7 +248,7 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
       presentation: {
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اضبط عدد النتائج ونمط العرض وخيارات التنقل المتاحة.",
+        sectionDescriptionAr: null,
         icon: "settings",
       },
       formatting: {
@@ -297,6 +313,8 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     labelAr: "موديولات المركز الإعلامي",
     descriptionAr: "أقسام Hub وإعدادات عرض قوائم المركز الإعلامي باستخدام مالك الموديولات الحالي.",
     editorSections: {
+      "listing-settings": MEDIA_HUB_LISTING_SETTINGS_SECTION,
+      formatting: MEDIA_HUB_LISTING_FORMATTING_SECTION,
       content: {
         navigationLabelAr: "المحتوى",
         sectionHeadingAr: "إعدادات موديول المركز الإعلامي",
@@ -335,14 +353,8 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: MODULE_KIND_METADATA["media-hub"].labelAr,
     descriptionAr: MODULE_KIND_METADATA["media-hub"].descriptionAr,
     editorSections: {
-      content: {
-        ...MODULE_KIND_METADATA["media-hub"].editorSections.content,
-        navigationLabelAr: "إعدادات القائمة",
-      },
-      presentation: {
-        ...MODULE_KIND_METADATA["media-hub"].editorSections.presentation,
-        navigationLabelAr: "إعدادات العرض",
-      },
+      content: MEDIA_HUB_LISTING_SETTINGS_SECTION,
+      presentation: MEDIA_HUB_LISTING_FORMATTING_SECTION,
     },
   },
   "home-story": {
@@ -622,7 +634,10 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     editorSections: {
       ...CONTENT_MODULE_SECTIONS,
       content: {
-        ...CONTENT_MODULE_SECTIONS.content,
+        navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
+        sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text,
+        sectionDescriptionAr: null,
+        icon: "content",
         composition: {
           functionalScope: "compact-inline-settings",
           role: "reference",

@@ -25,7 +25,7 @@ import {
 import CollectionModuleEditor, {
   CollectionModuleDisplayFormattingFields,
 } from "./editors/CollectionModuleEditor";
-import { getSlotModuleSlugMetadata } from "../../../lib/page-composition/module-registry-metadata";
+import { CONTENT_ITEM_FORMATTING_LABEL_AR } from "../../../lib/page-composition/module-registry-metadata";
 import type { Json } from "../../../lib/database.types";
 import { MEDIA_HUB_SECTION_LABELS } from "../../../lib/media-hub-modules/admin-present";
 import {
@@ -82,18 +82,16 @@ function readInitialSectionKey(value: string): MediaHubSectionKey {
 function ListingPresentationFields({
   config,
   mediaType,
-  section = "all",
 }: {
   config: MediaListingPresentationConfig;
   mediaType: MediaHubMediaType;
-  section?: "all" | "configuration";
 }) {
   return (
     <>
       <input type="hidden" name="placement" value="listing" />
 
       <CollectionModuleEditor
-        section={section}
+        section="configuration"
         columnsWithoutItemsPerRow={4}
         selection={{
           name: "content_type",
@@ -143,9 +141,6 @@ export default function MediaHubModuleEditClient({
   const initialSectionKey = readInitialSectionKey(block.section_key);
   const parsedInitial = parseMediaHubModuleConfig(block.config ?? {}, initialSectionKey);
   const isListing = parsedInitial.placement === "listing" && Boolean(parsedInitial.listing && parsedInitial.type);
-  const splitListingTabs = isListing && Boolean(
-    getSlotModuleSlugMetadata(block.slug)?.editorSections?.presentation,
-  );
 
   const [sectionKey, setSectionKey] = useState<MediaHubSectionKey>(initialSectionKey);
   const isActiveHub = !isListing && sectionKey !== "featured";
@@ -244,20 +239,20 @@ export default function MediaHubModuleEditClient({
 
             <ModuleEditorTabs
               moduleKind="media-hub"
-              moduleSlug={splitListingTabs ? block.slug : undefined}
+              moduleSlug={isListing ? block.slug : undefined}
               activePanelContext={
                 <ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/media-hub" saved={saved} />
               }
               tabs={[
                 {
                   id: "content",
+                  metadataId: isListing ? "listing-settings" : undefined,
                   sectionHeaderPresentation: isListing || isActiveHub ? "control" : undefined,
                   content: (
                     isListing && parsedInitial.listing && parsedInitial.type ? (
                       <ListingPresentationFields
                         config={parsedInitial.listing}
                         mediaType={parsedInitial.type}
-                        section={splitListingTabs ? "configuration" : "all"}
                       />
                     ) : (
                       <HubTextSection className={isActiveHub ? "space-y-4" : undefined}>
@@ -317,9 +312,11 @@ export default function MediaHubModuleEditClient({
                     )
                   ),
                 },
-                ...(splitListingTabs && parsedInitial.listing
+                ...(isListing && parsedInitial.listing
                   ? [{
                       id: "presentation",
+                      metadataId: "formatting",
+                      contentSurface: "neutral" as const,
                       content: (
                         <CollectionModuleDisplayFormattingFields
                           display={parsedInitial.listing.display}

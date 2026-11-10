@@ -10,7 +10,8 @@ import ts from "typescript";
 import { Children, Fragment, createElement, isValidElement, useCallback, useState, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { verifyAdminFormSectionContract, type AdminFormSectionObservation } from "./fixtures/admin-form-section-contract.mts";
-import { getModuleEditorHeaderMetadata, getModuleEditorSectionMetadata, resolveModuleEditorCompositionApplicability, SLOT_MODULE_SLUG_METADATA, MODULE_KIND_METADATA, MODULE_EDITOR_TAB_LABELS } from "../src/lib/page-composition/module-registry-metadata.ts";
+import { createRemainingContentOwnerHarness } from "./fixtures/remaining-content-owner-harness.mjs";
+import { CONTENT_ITEM_FORMATTING_LABEL_AR, getModuleEditorHeaderMetadata, getModuleEditorSectionMetadata, resolveModuleEditorCompositionApplicability, SLOT_MODULE_SLUG_METADATA, MODULE_KIND_METADATA, MODULE_EDITOR_TAB_LABELS } from "../src/lib/page-composition/module-registry-metadata.ts";
 import { collectExecutableSourceGraph, graphUsesExecutableBinding } from "./lib/typescript-executable-graph.mts";
 import type { AdminFormAdoptionEntry, AdminFormPresentationRequirement } from "../src/lib/admin/form-system/adoption-manifest.ts";
 
@@ -761,6 +762,17 @@ async function verifyFormAdoptionRows() {
         }
       }
     }
+    for (const [kind, target, owner, name, surfaces] of [
+      ["content", "aboutApproachCanonicalTextTab", presentation, "ModuleEditorTabs", ["content"]],
+      ["media-hub", "mediaHubListingCanonicalTabs", presentation, "ModuleEditorTabs", ["content", "presentation", "pages"]],
+      ["feed", "feedCanonicalInlinePresentationFields", "src/components/admin/page-blocks/FeedPresentationVariantFields.tsx", "default", ["presentation"]],
+    ] as const) {
+      const id = `block-template-${kind}-editor`;
+      const adopted = required(id, target, owner, name);
+      assert.deepEqual(adopted.conditions?.surfaces, surfaces);
+      assert.deepEqual(actual.filter(entry => entry.presentationContract?.requirements.some(row => row.target === target)).map(entry => entry.id), [id]);
+    }
+    required("block-template-featured-editor", "featuredSelectedStyleSwitchComposition", grid, "AdminFormGrid");
     for (const id of ["topic-category-create-edit", "topic-series-create-edit"]) {
       const edit = required(id, "headerIdentityFieldSizing", grid, "AdminFormGrid");
       assert.deepEqual(edit.presentation, { port: "columnWidths", value: "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus" });
@@ -1266,7 +1278,7 @@ function hasSelectedStyleComposition(source: string) {
   const inner = pageCompositionAst(`const controls = ${controls.initializer.getText(ast.tree)};`);
   const switches = inner.owned("AdminFormSwitch");
   const count = ast.owned("input").find(node => ast.attr(node, "name") === '"items_per_view"' && ast.attr(node, "type") === '"number"');
-  return switches.length === 3 && switches.every(node => node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(inner.tree) === "embedded") && inner.attr(node, "uncheckedValue") === '"false"') &&
+  return switches.length === 3 && switches.every(node => node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(inner.tree) === "embedded") && inner.attr(node, "embeddedLayout") === '"inline"' && inner.attr(node, "uncheckedValue") === '"false"') &&
     !inner.owned("AdminCard").length && Boolean(count && ast.attr(count, "className") === "{adminFormFieldClassName()}" && ast.owned("AdminFormField").some(node => ast.inside(count, node.parent))) &&
     ast.owned("input").some(node => ast.attr(node, "name") === '"items_per_view"' && ast.attr(node, "type") === '"hidden"') && !source.includes("h-9") && !source.includes("w-14");
 }
@@ -1356,9 +1368,11 @@ async function verifyFeaturedSwitchComposition() {
           if (profile.supportsNavigation) { assert.equal(dom.attr(native[1]!, "type"), '"checkbox"'); assert.equal(dom.attr(native[1]!, "role"), '"switch"'); assert.equal(dom.attr(native[1]!, "value"), '"true"'); assert.equal(dom.attr(native[1]!, "checked") !== undefined, checked); }
         }
         for (const label of embedded) {
+          assert.equal(dom.attr(label, "data-admin-form-switch-layout"), '"inline"');
+          assert.match(dom.attr(label, "class") ?? "", /\bitems-center justify-between\b/u);
           const children = dom.children(label.parent as ts.JsxElement);
           assert.equal(children.length, 2); assert.ok(children[0]!.getText(dom.tree).includes("data-admin-form-label-text"));
-          assert.ok(children[1]!.getText(dom.tree).includes("inline-flex min-h-11 items-center"));
+          assert.ok(children[1]!.getText(dom.tree).includes("inline-flex shrink-0 items-center") && !children[1]!.getText(dom.tree).includes("min-h-11"));
           assert.ok(children[1]!.getText(dom.tree).includes("h-5 w-9"), "Actual Switch glyph retains its intrinsic20x36 geometry; only the layout track changes");
         }
       }
@@ -1369,7 +1383,9 @@ async function verifyFeaturedSwitchComposition() {
     }
   };
   verify(source, true);
-  check("Actual Featured count, controls and meaningful Section render every derived profile with fixed/configurable bounds, intrinsic Switch composition, default/persisted navigation, pending and list false bindings preserved", true);
+  check("Actual Featured count and inline native Switches render every derived profile with fixed/configurable bounds, default/persisted navigation, pending and list false bindings preserved", true);
+  const stacked = source.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"');
+  assert.notEqual(stacked, source); assert.ok(rejects(() => verify(stacked)), "Selected Style rejects restoring a stacked navigation switch");
   for (const [from, to] of [["{variantControls}", "{null}"], ['name="navigation_autoplay"', 'name="detached_autoplay"'], ['uncheckedValue="false"', 'uncheckedValue="true"'], ['key={presentationVariant}', 'key="detached"'], ['onChange={setItemsPerView}', 'onChange={() => undefined}'], ["presentationProfile.supportsNavigation ?", "true ?"], ['type="hidden" name="items_per_view" value={value}', 'type="hidden" name="items_per_view" value="0"'], ["{variantControls}", "<AdminCard>{variantControls}</AdminCard>"]]) {
     const mutant = source.replace(from, to); assert.notEqual(mutant, source); assert.ok(rejects(() => verify(mutant)), "Actual descendant negatives reject detached controls, native/key/default drift or decorative panel nesting");
   }
@@ -2060,7 +2076,66 @@ async function verifyBlockFamilyPresentation() {
   check(`Actual Module Identity resolves the shared bounded Grid and preserves A/B native values (6 SSR cases, ${identityMutations.length} rejected mutations)`, true);
 }
 
+function verifyAboutApproachTextTab() {
+  const harness = createRemainingContentOwnerHarness(ROOT, { additionalPorts: new Map<string, unknown>([
+    ["next/navigation", { usePathname: () => "/admin/pages-blocks/blocks/content/4", useRouter: () => ({}), useSearchParams: () => new URLSearchParams("tab=content") }],
+    ["next/link", { __esModule: true, default: ({ href, children }: { href: string; children: ReactNode }) => createElement("a", { href }, children) }],
+    ["next/image", { __esModule: true, default: ({ src, alt }: { src: string; alt: string }) => createElement("img", { src, alt }) }],
+  ]) });
+  const Editor = harness.load(resolve(ROOT, "src/components/admin/page-blocks/ContentModuleEditClient.tsx"), undefined).default as
+    typeof import("../src/components/admin/page-blocks/ContentModuleEditClient.tsx").default;
+  const Feedback = harness.load(resolve(ROOT, "src/components/admin/AdminFeedbackProvider.tsx"), undefined).default as
+    typeof import("../src/components/admin/AdminFeedbackProvider.tsx").default;
+  const { asAboutApproachConfig } = harness.load(resolve(ROOT, "src/lib/page-blocks/configs.ts"), undefined) as
+    typeof import("../src/lib/page-blocks/configs.ts");
+  const eyebrowValue = "نص تمهيدي محفوظ", titleValue = "منهج — عمل";
+  const html = renderToStaticMarkup(createElement(Feedback, null, createElement(Editor, {
+    block: { id: 4, name: "منهج العمل", slug: "about-approach", variant: "about-approach", style_preset: null, description: null, status: "published", updated_at: "2026-11-10T00:00:00Z" },
+    config: asAboutApproachConfig({ title: titleValue, eyebrow: eyebrowValue }),
+    assignmentContext: { pages: [], assignments: [] },
+    projectDetailHeroEditorLinks: null,
+    topicCategoryOptions: [],
+    updateAction: () => { throw Error("SSR does not save"); },
+  })));
+  const inspect = (candidate: string) => {
+    const dom = pageCompositionAst(`<main>${candidate}</main>`);
+    const tab = dom.owned("button").find(node => dom.attr(node, "data-admin-tab-id") === '"content"');
+    const panel = dom.owned("div").find(node => dom.attr(node, "role") === '"tabpanel"' && dom.attr(node, "id")?.endsWith('-panel-content"'));
+    assert.ok(tab && tab.parent.getText(dom.tree).includes(MODULE_EDITOR_TAB_LABELS.text) && panel && ts.isJsxElement(panel.parent));
+    const headers = dom.owned("header").filter(node => dom.inside(node, panel.parent));
+    assert.equal(headers.length, 1, "About Approach text tab has exactly one Header");
+    assert.equal(dom.attr(headers[0], "data-admin-tab-section-heading"), '"content"');
+    assert.ok(headers[0].parent.getText(dom.tree).includes(MODULE_EDITOR_TAB_LABELS.text));
+    const controls = [...dom.owned("input"), ...dom.owned("textarea")].filter(node => dom.inside(node, panel.parent));
+    const unnamed = controls.filter(node => dom.attr(node, "name") === undefined);
+    assert.equal(unnamed.length, 2);
+    assert.ok(unnamed.every(node => dom.attr(node, "role") === '"switch"'), "Only the two visibility switches project separate named hidden values");
+    const fields = controls.filter(node => dom.attr(node, "name") !== undefined);
+    assert.deepEqual(fields.map(node => dom.attr(node, "name")).sort(), [
+      '"eyebrow"', '"eyebrow_alignment"', '"eyebrow_bold"', '"show_eyebrow"', '"show_title"', '"title"', '"title_alignment"', '"title_bold"',
+    ]);
+    const eyebrow = fields.find(node => dom.attr(node, "name") === '"eyebrow"');
+    const title = fields.find(node => dom.attr(node, "name") === '"title"');
+    assert.ok(eyebrow && title && eyebrow.tagName.getText(dom.tree) === "input" && title.tagName.getText(dom.tree) === "textarea");
+    assert.equal(dom.attr(eyebrow, "value"), JSON.stringify(eyebrowValue));
+    assert.ok(title.parent.getText(dom.tree).includes(titleValue), "The original title separator and native value are retained");
+    assert.ok(dom.attr(eyebrow, "class")?.includes("min-h-11"));
+    for (const token of ["h-11", "field-sizing-fixed", "resize-y", "overflow-auto"]) {
+      assert.ok((dom.attr(title, "class") ?? "").replace(/^"|"$/gu, "").split(/\s+/u).includes(token), `Title retains ${token}`);
+    }
+    assert.ok(!panel.parent.getText(dom.tree).includes("لفصل جزئي العنوان بصريًا"));
+    return headers[0].parent.getText(dom.tree);
+  };
+  const header = inspect(html);
+  for (const mutant of [html.replace(header, ""), html.replace(header, header + header), html.replace("resize-y", "resize-none"), html.replace('name="title"', 'name="lost_title"')]) {
+    assert.notEqual(mutant, html);
+    assert.throws(() => inspect(mutant));
+  }
+  check("Actual About Approach uses one titled Text tab, the matched resizable title, and its exact native bindings; four regressions are rejected", true);
+}
+
 async function verifyCompactInlineDefaults() {
+    verifyAboutApproachTextTab();
     const sourceFile = "src/components/admin/page-blocks/ModuleEditorPresentation.tsx";
     const tree = ts.createSourceFile(sourceFile, read(sourceFile), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const row = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ModuleEditorVisibilityAlignRow");
@@ -6299,20 +6374,22 @@ check(
 
 
 check(
-  "News Listing splits configuration and display through shared owners while preserving existing tab IDs and other consumers",
+  "Every Media Listing placement separates display settings and item formatting through shared owners while preserving existing tab IDs",
   (() => {
     const slug = "media-listing-presentation-news";
-    for (const [id, label] of [["content", "إعدادات القائمة"], ["presentation", "إعدادات العرض"], ["pages", "الظهور"]]) {
+    for (const [id, label] of [["content", "إعدادات العرض"], ["presentation", CONTENT_ITEM_FORMATTING_LABEL_AR], ["pages", "الظهور"]]) {
       assert.equal(getModuleEditorSectionMetadata("media-hub", id, slug)?.navigationLabelAr, label);
       assert.equal(resolveModuleEditorTabId(id, ["content", "presentation", "pages"]), id);
     }
     assert.equal(resolveModuleEditorTabId("unknown", ["content", "presentation", "pages"]), "content");
     const sections = SLOT_MODULE_SLUG_METADATA[slug].editorSections!;
-    assert.deepEqual({ ...sections.content, navigationLabelAr: "المحتوى" }, MODULE_KIND_METADATA["media-hub"].editorSections.content);
-    assert.deepEqual({ ...sections.presentation, navigationLabelAr: "العرض" }, MODULE_KIND_METADATA["media-hub"].editorSections.presentation);
+    assert.deepEqual(sections.content, MODULE_KIND_METADATA["media-hub"].editorSections["listing-settings"]);
+    assert.deepEqual(sections.presentation, MODULE_KIND_METADATA["media-hub"].editorSections.formatting);
     for (const otherSlug of ["media-listing-presentation-videos", "media-listing-presentation-gallery", "media-listing-presentation-press", "media-listing-presentation-site-updates"]) {
       assert.equal(SLOT_MODULE_SLUG_METADATA[otherSlug]?.editorSections, undefined);
       assert.equal(getModuleEditorSectionMetadata("media-hub", "content", otherSlug)?.navigationLabelAr, "المحتوى");
+      assert.equal(getModuleEditorSectionMetadata("media-hub", "listing-settings", otherSlug)?.navigationLabelAr, "إعدادات العرض");
+      assert.equal(getModuleEditorSectionMetadata("media-hub", "formatting", otherSlug)?.navigationLabelAr, CONTENT_ITEM_FORMATTING_LABEL_AR);
       assert.equal(getModuleEditorSectionMetadata("media-hub", "pages", otherSlug)?.navigationLabelAr, "الظهور");
     }
     const collection = read("src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx");
@@ -6322,9 +6399,11 @@ check(
     assert.equal((collection.match(/<CollectionModuleDisplayFormattingFields/g) ?? []).length, 1);
     assert.ok(topics.includes('section={section}') && topics.includes('section = "all"'));
     assert.ok(topics.includes('<CollectionModuleDisplayFormattingFields display={config.display} heading={CONTENT_ITEM_FORMATTING_LABEL_AR} />'));
-    assert.ok(mediaHubEditor.includes('getSlotModuleSlugMetadata(block.slug)?.editorSections?.presentation'));
-    assert.ok(mediaHubEditor.includes('moduleSlug={splitListingTabs ? block.slug : undefined}'));
-    assert.ok(mediaHubEditor.includes('section={splitListingTabs ? "configuration" : "all"}'));
+    assert.ok(!mediaHubEditor.includes('getSlotModuleSlugMetadata(block.slug)?.editorSections?.presentation'));
+    assert.ok(mediaHubEditor.includes('moduleSlug={isListing ? block.slug : undefined}'));
+    assert.ok(mediaHubEditor.includes('section="configuration"'));
+    assert.ok(mediaHubEditor.includes('metadataId: isListing ? "listing-settings" : undefined'));
+    assert.ok(mediaHubEditor.includes('metadataId: "formatting"'));
     assert.ok(mediaHubEditor.includes('display={parsedInitial.listing.display}'));
     assert.equal((mediaHubEditor.match(/<ModuleEditorTabs/g) ?? []).length, 1);
     // Split composition delegates the configuration header to ModuleEditorTabs.
@@ -6336,9 +6415,9 @@ check(
     assert.ok(collectionAst.attr(configurationSection!, "header")?.startsWith('{section === "all" ? <AdminModuleSectionHeader'));
     assert.ok(collection.includes('heading = "إعدادات العرض"'));
     assert.ok(collectionAst.owned("AdminModuleSectionHeader").some(node => collectionAst.attr(node, "id") === '"collection-display-formatting"' && collectionAst.attr(node, "sectionHeading") === "{heading}" && collectionAst.attr(node, "icon") === '"settings"'));
-    assert.equal(sections.content.sectionHeadingAr, MODULE_KIND_METADATA["media-hub"].editorSections.content.sectionHeadingAr);
-    assert.equal(sections.content.sectionDescriptionAr, MODULE_KIND_METADATA["media-hub"].editorSections.content.sectionDescriptionAr);
-    assert.equal(sections.content.icon, MODULE_KIND_METADATA["media-hub"].editorSections.content.icon);
+    assert.equal(sections.content.sectionHeadingAr, "إعدادات العرض");
+    assert.equal(sections.content.sectionDescriptionAr, null);
+    assert.equal(sections.content.icon, "settings");
     assert.equal(sections.presentation.sectionHeadingAr, null);
     assert.equal(sections.presentation.sectionChrome, "implicit");
     return true;

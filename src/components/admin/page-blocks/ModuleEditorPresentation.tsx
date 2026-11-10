@@ -133,6 +133,8 @@ type ModuleEditorTab = Omit<
   AdminModuleTab,
   "navigationLabel" | "label" | "sectionHeading" | "sectionDescription" | "icon"
 > & {
+  /** A tab can keep its navigation ID while using metadata for its current role. */
+  metadataId?: string;
   /** Use neutral when this tab already composes independently titled section panels. */
   contentSurface?: "panel" | "neutral";
 };
@@ -153,15 +155,15 @@ export function ModuleEditorTabs({
 }: ModuleEditorTabsProps) {
   const searchParams = useSearchParams();
   const resolvedTabs = tabs
-    .map((tab, sourceIndex) => {
+    .map(({ metadataId, ...tab }, sourceIndex) => {
       const metadata = getModuleEditorSectionMetadata(
         moduleKind,
-        tab.id,
+        metadataId ?? tab.id,
         moduleSlug,
       );
       if (!metadata) {
         throw new Error(
-          `Missing Module Editor section metadata for ${moduleKind}:${moduleSlug ?? "default"}:${tab.id}`,
+          `Missing Module Editor section metadata for ${moduleKind}:${moduleSlug ?? "default"}:${metadataId ?? tab.id}`,
         );
       }
 
