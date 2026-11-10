@@ -315,7 +315,7 @@ async function verifyAdminModuleBatchControls() {
     const bodyControl = introPresentation ? /<input\b[^>]*name="body"[^>]*\/>/u : /<textarea\b[^>]*name="body"[^>]*>[\s\S]*?<\/textarea>/u;
     const savedBody = legacy.match(bodyControl)?.[0];
     const compactBody = compact.match(bodyControl)?.[0];
-    assert.ok(savedBody?.includes("وصف محفوظ") && compactBody);
+    assert.ok(savedBody && savedBody.includes("وصف محفوظ") && compactBody);
     if (introPresentation) {
       assert.equal(compactBody, savedBody, "The one-line Intro body keeps its exact native markup");
     } else {
