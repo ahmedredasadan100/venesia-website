@@ -13,11 +13,15 @@ import {
   type ProjectTrackingUpdate,
 } from "../../lib/projects/tracking/contract";
 import { getProjectTrackHref } from "../../lib/projects/public-helpers";
+import { getPublicPageRoute } from "../../lib/admin/links/static-routes";
 import { formatAdminDateOnly, formatArabicContentDate } from "../../lib/content-dates";
 
 type ProjectTrackingExperienceProps = {
   detail: ProjectTrackingPublicDetail;
 };
+
+const PROJECTS_HREF = getPublicPageRoute("projects").href;
+const CONTACT_HREF = getPublicPageRoute("contact").href;
 
 const statusClasses = {
   completed: "border-emerald-400/25 bg-emerald-500/10 text-emerald-300",
@@ -213,7 +217,7 @@ function TrackingEmptyState({ projectName }: { projectName: string }) {
           ستظهر الرحلة هنا فور اعتماد أول مرحلة مرئية.
         </p>
         <Link
-          href="/projects"
+          href={PROJECTS_HREF}
           className="mt-7 inline-flex rounded-xl border border-[#D8A84E]/45 px-6 py-3 text-sm font-semibold text-[#E2B45C] hover:bg-[#D8A84E]/10"
         >
           العودة إلى جميع المشروعات
@@ -249,13 +253,13 @@ export function ProjectTrackingUnavailableState({
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
           <Link
-            href="/projects"
+            href={PROJECTS_HREF}
             className="inline-flex rounded-xl border border-[#D8A84E]/45 px-6 py-3 text-sm font-semibold text-[#E2B45C] hover:bg-[#D8A84E]/10"
           >
             العودة إلى جميع المشروعات
           </Link>
           <Link
-            href="/contact"
+            href={CONTACT_HREF}
             className="inline-flex rounded-xl bg-[#D8A84E] px-6 py-3 text-sm font-semibold text-[#161009] hover:bg-[#E2B45C]"
           >
             تواصل معنا
@@ -362,7 +366,7 @@ export default function ProjectTrackingExperience({
                 عرض كل التحديثات
               </a>
               <Link
-                href="/contact"
+                href={CONTACT_HREF}
                 className="rounded-xl border border-[#D8A84E]/55 bg-black/35 px-6 py-3 text-sm font-semibold text-white hover:bg-[#D8A84E]/10"
               >
                 طلب استفسار
@@ -437,7 +441,7 @@ export default function ProjectTrackingExperience({
                     data-project-tracking-timeline=""
                   >
                     <span
-                      className="absolute inset-y-0 left-6 w-px bg-gradient-to-b from-transparent via-[#D8A84E]/75 to-transparent shadow-[0_0_14px_rgba(216,168,78,.6)] lg:hidden"
+                      className="absolute inset-y-0 end-6 w-px bg-gradient-to-b from-transparent via-[#D8A84E]/75 to-transparent shadow-[0_0_14px_rgba(216,168,78,.6)] lg:hidden"
                       aria-hidden
                     />
                     {detail.stages.map((stage, index) => {
@@ -454,7 +458,7 @@ export default function ProjectTrackingExperience({
                           }}
                           scroll={false}
                           aria-current={active ? "step" : undefined}
-                          className={`group relative flex min-h-16 flex-1 items-center justify-between gap-4 py-4 pe-5 ps-12 text-right transition md:pe-6 ${
+                          className={`group relative flex min-h-16 flex-1 items-center justify-between gap-4 py-4 pe-12 ps-5 text-right transition md:ps-6 lg:pe-6 lg:ps-12 ${
                             active
                               ? "bg-[linear-gradient(90deg,rgba(216,168,78,.02),rgba(216,168,78,.13))]"
                               : "bg-transparent hover:bg-white/[0.025]"
@@ -462,7 +466,7 @@ export default function ProjectTrackingExperience({
                           data-project-tracking-timeline-node=""
                         >
                           <span
-                            className={`absolute left-[17px] z-10 grid size-[15px] place-items-center rounded-full border-2 bg-[#0B0E11] lg:hidden ${
+                            className={`absolute end-[17px] z-10 grid size-[15px] place-items-center rounded-full border-2 bg-[#0B0E11] lg:hidden ${
                               active
                                 ? "border-[#D8A84E] shadow-[0_0_16px_rgba(216,168,78,.65)]"
                                 : "border-white/45"
@@ -839,7 +843,7 @@ export default function ProjectTrackingExperience({
                 </dl>
               ) : null}
               <Link
-                href="/projects"
+                href={PROJECTS_HREF}
                 className="mt-6 flex justify-center rounded-xl border border-[#D8A84E]/45 px-5 py-3 text-sm font-semibold text-[#E2B45C] hover:bg-[#D8A84E]/10"
               >
                 العودة إلى جميع المشروعات
@@ -855,7 +859,7 @@ export default function ProjectTrackingExperience({
         </h2>
         <p className="mt-2 text-white/65">ننفذ بدقة، ونوافيك بكل جديد.</p>
         <Link
-          href="/contact"
+          href={CONTACT_HREF}
           className="mt-5 inline-flex rounded-xl bg-[#D8A84E] px-8 py-3 font-semibold text-black hover:bg-[#E2B45C]"
         >
           تواصل مع فريقنا

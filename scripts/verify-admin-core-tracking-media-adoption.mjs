@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {createJiti} from 'jiti';
+import ts from 'typescript';
 import {assertCoreTrackingMediaCompletion,coreTrackingMediaExpected,assertCoreTrackingPreservedFields,readCoreTrackingPreservedFields} from './fixtures/admin-core-tracking-media-adoption.mjs';
 import {PRESENTATION_CONTROL_ASSETS} from './fixtures/admin-core-presentation-controls-contract.mjs';
 const jiti=createJiti(import.meta.url,{fsCache:false,moduleCache:false});
@@ -15,6 +17,54 @@ function fixture(){
  return{browser:{status:'pass',driverCompleted:true,inventoryOnly:false,scope:'core-closure',cohort:'domain-forms',sourceSha256,errors:[],requiredCases:['form:'+consumer+':capability:media','collection:project-tracking-updates:capability:media'].map(key=>({key,axis:'media'})),evidence:[{id:'core-operational-update-form-roundtrip',status:'pass',consumer,surfaces:['update-create','update-edit'],ids:[51],mediaEvidence,permissionEvidence}]},native:{status:'pass',ownedRunId,records},sourceSha256,ownedRunId,actorId,formManifest,collectionManifest,fixtures:{commandClosure:{tracking:{projectId:30,item:{id:41}}}}};
 }
 const checks=[];function test(name,fn){fn();checks.push(name);}
+function assertTrackingVideoPresentation(source) {
+  const tree = ts.createSourceFile('TrackingVideoFields.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const owner = tree.statements.find(node => ts.isImportDeclaration(node) && node.moduleSpecifier.getText(tree) === '"../../ui"');
+  assert.ok(owner && owner.importClause?.namedBindings && ts.isNamedImports(owner.importClause.namedBindings));
+  const owners = owner.importClause.namedBindings.elements.map(node => node.name.text);
+  const elements = [];
+  function visit(node) {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) elements.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  const tags = (name) => elements.filter(node => node.tagName.getText(tree) === name);
+  const attr = (node, name) => node.attributes.properties.find(item => ts.isJsxAttribute(item) && item.name.getText(tree) === name);
+  const value = (node, name) => attr(node, name)?.initializer?.getText(tree);
+  for (const [name, count] of [['AdminFormSection', 1], ['AdminActionButton', 2], ['AdminCard', 1], ['AdminFormGrid', 1], ['AdminFormField', 2]]) {
+    assert.ok(owners.includes(name));
+    assert.equal(tags(name).length, count);
+  }
+  assert.equal(value(tags('AdminFormSection')[0], 'surface'), '"neutral"');
+  assert.ok(attr(tags('AdminFormSection')[0], 'actions'));
+  assert.deepEqual(tags('AdminActionButton').map(node => value(node, 'type')), ['"button"', '"button"']);
+  assert.equal(value(tags('AdminFormGrid')[0], 'columns'), '{2}');
+  assert.deepEqual(tags('AdminFormField').map(node => value(node, 'label')), ['"رابط الفيديو"', '"عنوان اختياري"']);
+  assert.ok(['h3', 'button', 'label'].every(name => tags(name).length === 0));
+  assert.ok(tags('div').some(node => attr(node, 'data-project-tracking-video-fields')));
+  const inputs = tags('input');
+  assert.deepEqual(inputs.map(node => value(node, 'name')), ['"videos_json"', undefined, undefined]);
+  assert.equal(value(inputs[0], 'type'), '"hidden"');
+  assert.equal(value(inputs[0], 'value'), '{JSON.stringify(videos)}');
+  assert.equal(value(inputs[1], 'type'), '"url"');
+  assert.equal(value(inputs[1], 'dir'), '"ltr"');
+  assert.ok(attr(inputs[1], 'required'));
+  assert.equal(value(tags('AdminMediaImageField')[0], 'name'), '{`poster_${video.client_key}`}');
+}
+
+const videoSource = readFileSync(new URL('../src/components/admin/projects/tracking/TrackingVideoFields.tsx', import.meta.url), 'utf8');
+test('Tracking Video uses canonical nested presentation and preserves native media binding', () => assertTrackingVideoPresentation(videoSource));
+for (const [name, original, replacement] of [
+  ['double panel', 'surface="neutral"', 'surface="panel"'],
+  ['local field', /<AdminFormField label="رابط الفيديو">([\s\S]*?)<\/AdminFormField>/u, '<label>رابط الفيديو$1</label>'],
+  ['submitting repeater action', 'type="button"', 'type="submit"'],
+  ['extra native field', 'type="url"', 'type="url" name="video_url"'],
+  ['missing URL validation', /\brequired\b(?=\r?\n)/u, ''],
+]) test('Tracking Video rejects ' + name, () => {
+  const mutant = videoSource.replace(original, replacement);
+  assert.notEqual(mutant, videoSource);
+  assert.throws(() => assertTrackingVideoPresentation(mutant));
+});
 const proof=x=>x.browser.evidence[0].mediaEvidence[1],write=x=>x.native.records[1].writes[0];
 test('Exact two accepted Tracking saves bind original native child identities, order, removals, catalog and actor audit',()=>{const result=assertCoreTrackingMediaCompletion(fixture());assert.equal(result.exactWrites,2);assert.equal(result.candidateRequiredCases.length,2);assert.deepEqual(result.automaticCoverage,[]);assert.equal(result.globalClosed,false);});
 test('Tracking media fixed-six selector retains exact original native joins',()=>{const value=fixture();value.browser.journeySelection='domain-forms-final-six-followup';const result=assertCoreTrackingMediaCompletion(value);assert.equal(result.exactWrites,2);assert.deepEqual(result.automaticCoverage,[]);assert.equal(result.globalClosed,false);});

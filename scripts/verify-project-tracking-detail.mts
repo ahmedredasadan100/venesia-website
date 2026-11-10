@@ -269,6 +269,15 @@ check(
     publicView.includes('pageParam="historyPage"'),
 );
 check(
+  "Tracking actions use registered public destinations in ready, empty, and unavailable views",
+  publicView.includes('import { getPublicPageRoute } from "../../lib/admin/links/static-routes";') &&
+    publicView.includes('const PROJECTS_HREF = getPublicPageRoute("projects").href;') &&
+    publicView.includes('const CONTACT_HREF = getPublicPageRoute("contact").href;') &&
+    (publicView.match(/href=\{PROJECTS_HREF\}/gu)?.length ?? 0) === 3 &&
+    (publicView.match(/href=\{CONTACT_HREF\}/gu)?.length ?? 0) === 3 &&
+    !/href="\/(?:projects|contact)"/u.test(publicView),
+);
+check(
   "Admin and Public use one Stage Status derivation owner",
   publicContract.includes("export function deriveProjectTrackingStageStatus") &&
     adminAdapter.includes("deriveProjectTrackingStageStatus") &&
