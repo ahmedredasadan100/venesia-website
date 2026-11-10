@@ -19,7 +19,7 @@ export type AdminFormSwitchProps = {
   disabled?: boolean;
   surface?: boolean;
   /** One shared Premium Card for an independent Boolean setting. */
-  presentation?: "default" | "premium" | "premium-inline";
+  presentation?: "default" | "premium" | "premium-inline" | "field";
   /** The containing card owns the surface; keep the native label and control. */
   embedded?: boolean;
   /** Inline settings keep the same native checkbox and label participation. */
@@ -73,7 +73,8 @@ export default function AdminFormSwitch({
       <span className="absolute start-0.5 top-0.5 size-4 rounded-full bg-white/80 shadow transition peer-checked:translate-x-4 peer-checked:bg-white rtl:peer-checked:-translate-x-4" />
     </span>
   );
-  const labelClassName = surface || presentation === "premium" ? "min-w-0 text-start leading-5" : undefined;
+  const fieldCard = presentation === "field";
+  const labelClassName = surface || presentation === "premium" || fieldCard ? "min-w-0 text-start leading-5" : undefined;
   const labelContent = (
     <span className={showLabel ? labelClassName : "sr-only"}>
       {label}
@@ -100,9 +101,9 @@ export default function AdminFormSwitch({
     );
   }
 
-  if (presentation === "premium") {
+  if (presentation === "premium" || fieldCard) {
     return (
-      <AdminCard presentation="premium" className="h-full p-3">
+      <AdminCard presentation={fieldCard ? "field" : "premium"} className={fieldCard ? "h-full" : "h-full p-3"}>
         <label
           id={id}
           data-admin-form-switch-surface="premium"

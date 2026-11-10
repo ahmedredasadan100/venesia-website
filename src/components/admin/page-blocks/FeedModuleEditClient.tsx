@@ -103,13 +103,12 @@ export default function FeedModuleEditClient({
               tabs={[
                 {
                   id: "content",
-                  sectionHeaderPresentation: "control",
                   content: (
                     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-                      <AdminCard presentation="premium" className="p-4">
-                        <ModuleEditorFieldGrid>
-                          <ModuleEditorField nature="standard" span={4}>
-                            <AdminFormListboxSelect presentation="panel"
+                      <ModuleEditorFieldGrid presentation="plain">
+                        <ModuleEditorField nature="standard" span={4}>
+                          <AdminCard presentation="field">
+                            <AdminFormListboxSelect
                               name="feed_type"
                               label="نوع موديول المحتوى"
                               value={feedType}
@@ -123,9 +122,9 @@ export default function FeedModuleEditClient({
                                 label: TOPICS_FEED_TYPE_LABELS_AR[feedType],
                               }))}
                             />
-                          </ModuleEditorField>
-                        </ModuleEditorFieldGrid>
-                      </AdminCard>
+                          </AdminCard>
+                        </ModuleEditorField>
+                      </ModuleEditorFieldGrid>
                       <FeedModuleFilterFields config={config} filterOptions={filterOptions} />
                     </div>
                   ),
@@ -133,7 +132,7 @@ export default function FeedModuleEditClient({
                 {
                   id: "text",
                   content: (
-                    <AdminFormGrid columns={2}>
+                    <AdminFormGrid columns={2} density="sections">
                       <ModuleEditorVisibilityAlignRow icon={<AdminModuleTabIcon name="content" />} label={MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr} showName="show_title" boldName="title_bold" alignmentName="title_alignment" showDefault={titleFormat.visible} boldDefault={titleFormat.bold} alignmentDefault={titleFormat.alignment}>
                         <input
                           name="widget_title"
@@ -146,13 +145,11 @@ export default function FeedModuleEditClient({
                       <ModuleEditorVisibilityAlignRow icon={<AdminModuleTabIcon name="content" />} label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr} showName="show_eyebrow" boldName="eyebrow_bold" alignmentName="eyebrow_alignment" showDefault={eyebrowFormat.visible} boldDefault={eyebrowFormat.bold} alignmentDefault={eyebrowFormat.alignment}>
                         <input name="eyebrow" aria-label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr} defaultValue={config.presentation.eyebrow ?? ""} className={fieldClassName()} />
                       </ModuleEditorVisibilityAlignRow>
-
                     </AdminFormGrid>
                   ),
                 },
                 {
                   id: "presentation",
-                  sectionHeaderPresentation: "control",
                   content: (
                     <FeedPresentationVariantFields
                       activeFeedType={feedType}
@@ -164,9 +161,8 @@ export default function FeedModuleEditClient({
                 },
                 {
                   id: "formatting",
-                  sectionHeaderPresentation: "control",
                   content: (
-                    <AdminFormGrid columns={2}>
+                    <AdminFormGrid columns={2} density="sections">
                       <ModuleEditorVisibilityAlignRow
                         icon={<AdminModuleTabIcon name="media" />}
                         label="الصورة"
@@ -247,7 +243,7 @@ export default function FeedModuleEditClient({
                       <ModuleEditorVisibilityAlignRow
                         icon={<AdminModuleTabIcon name="content" />}
                         label="الوصف"
-                        className={isSeriesVariant ? "self-start" : "hidden"}
+                        className={isSeriesVariant ? "" : "hidden"}
                         showName="show_description"
                         boldName="description_bold"
                         alignmentName="description_alignment"
@@ -281,7 +277,6 @@ export default function FeedModuleEditClient({
                 },
                 {
                   id: "pages",
-                  sectionHeaderPresentation: "control",
                   content: <ModuleEditorPagesTab moduleName={block.name} assignmentContext={assignmentContext} />,
                 },
               ]}

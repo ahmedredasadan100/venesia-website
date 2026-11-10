@@ -240,10 +240,9 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
       },
       text: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
-        sectionHeadingAr: null,
+        sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text,
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       presentation: {
         navigationLabelAr: "إعدادات العرض",
@@ -274,10 +273,9 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
       },
       text: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
-        sectionHeadingAr: null,
+        sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text,
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       presentation: {
         navigationLabelAr: "تنسيق عناصر المحتوى",
@@ -344,7 +342,7 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     descriptionAr: MODULE_KIND_METADATA.featured.descriptionAr,
     editorSections: {
       content: { ...MODULE_KIND_METADATA.featured.editorSections.content, navigationLabelAr: "مصدر المحتوى" },
-      text: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "content", sectionChrome: "implicit" },
+      text: MODULE_KIND_METADATA.featured.editorSections.text,
       presentation: { ...MODULE_KIND_METADATA.featured.editorSections.presentation, navigationLabelAr: "تنسيق عناصر المحتوى" },
     },
   },

@@ -44,6 +44,7 @@ import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
 import { adminFormFieldClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import { resolvePageBlockTextFormat } from "../../../lib/page-blocks/configs";
 import { MODULE_EDITOR_TERMINOLOGY } from "../../../lib/page-blocks/module-editor-presentation-contract";
+import { CONTENT_ITEM_FORMATTING_LABEL_AR } from "../../../lib/page-composition/module-registry-metadata";
 import {
   ModuleEditorFeedback,
   ModuleEditorField,
@@ -338,7 +339,7 @@ export default function FeaturedModuleEditClient({
         name="cta_text"
         aria-label="نص الإجراء"
         defaultValue={config.presentation.ctaText}
-        className={fieldClassName("h-10")}
+        className={fieldClassName()}
       />
     </ModuleEditorVisibilityAlignRow>
   </>);
@@ -623,8 +624,8 @@ export default function FeaturedModuleEditClient({
         <AdminFormGrid columns={4} presentation="aligned-fields">{variantControls}</AdminFormGrid>
       </div>
     </ModuleEditorSection></>);
-  const textFields = (<div className="space-y-4">
-    <AdminFormGrid columns={1} className="mt-4">
+  const textFields = (
+    <AdminFormGrid columns={1}>
       <ModuleEditorVisibilityAlignRow
         icon={<AdminModuleTabIcon name="content" />}
         description="نص قصير يقدم القسم ويظهر فوق العنوان."
@@ -640,13 +641,13 @@ export default function FeaturedModuleEditClient({
           name="eyebrow"
           aria-label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr}
           defaultValue={config.presentation.eyebrow ?? ""}
-          className={fieldClassName("h-10")}
+          className={fieldClassName()}
         />
       </ModuleEditorVisibilityAlignRow>
       <ModuleEditorVisibilityAlignRow
         icon={<AdminModuleTabIcon name="content" />}
         description="العنوان الرئيسي للقسم كما يظهر في الصفحة."
-        label="العنوان"
+        label={MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr}
         showName="show_title"
         boldName="title_bold"
         alignmentName="title_alignment"
@@ -660,7 +661,7 @@ export default function FeaturedModuleEditClient({
             MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr
           }
           defaultValue={config.presentation.title}
-          className={fieldClassName("h-10")}
+          className={fieldClassName()}
         />
       </ModuleEditorVisibilityAlignRow>
       <ModuleEditorVisibilityAlignRow
@@ -678,17 +679,21 @@ export default function FeaturedModuleEditClient({
           name="presentation_description"
           aria-label="الوصف"
           defaultValue={config.presentation.description}
-          className={fieldClassName("h-10")}
+          className={fieldClassName()}
         />
       </ModuleEditorVisibilityAlignRow>
     </AdminFormGrid>
-  </div>);
-  const displayFields = (<section>
-    <AdminModuleSectionHeader id="featured-display-formatting" sectionHeading="تنسيق عناصر المحتوى" icon="settings" />
-    <div
-      data-featured-display-settings=""
-    ><AdminFormGrid columns={3}>{displayControls}</AdminFormGrid></div>
-  </section>);
+  );
+  const displayFields = (
+    <ModuleEditorSection
+      id="featured-display-formatting-panel"
+      header={<AdminModuleSectionHeader id="featured-display-formatting" standalone={false} sectionHeading={CONTENT_ITEM_FORMATTING_LABEL_AR} icon="settings" />}
+    >
+      <div data-featured-display-settings="" data-featured-editor-presentation="">
+        <AdminFormGrid columns={3} density="sections">{displayControls}</AdminFormGrid>
+      </div>
+    </ModuleEditorSection>
+  );
   return (
     <div className={`${ADMIN_FORM_STACK_CLASS_NAME} pb-10`} dir="rtl">
       <ModuleEditorHeader
@@ -735,7 +740,8 @@ export default function FeaturedModuleEditClient({
                 { id: "text", content: textFields },
                 {
                   id: "presentation",
-                  content: (<div className="space-y-6" data-featured-editor-presentation="">{displayFields}</div>),
+                  contentSurface: "neutral",
+                  content: displayFields,
                 },
                 {
                   id: "pages",

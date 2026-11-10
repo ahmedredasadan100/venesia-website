@@ -766,6 +766,8 @@ async function verifyFormAdoptionRows() {
       ["content", "aboutApproachCanonicalTextTab", presentation, "ModuleEditorTabs", ["content"]],
       ["media-hub", "mediaHubListingCanonicalTabs", presentation, "ModuleEditorTabs", ["content", "presentation", "pages"]],
       ["feed", "feedCanonicalInlinePresentationFields", "src/components/admin/page-blocks/FeedPresentationVariantFields.tsx", "default", ["presentation"]],
+      ["featured", "featuredApplicableEditorPresentation", presentation, "ModuleEditorTabs", ["content", "text", "presentation", "pages"]],
+      ["feed", "feedApplicableEditorPresentation", presentation, "ModuleEditorTabs", ["content", "text", "presentation", "formatting", "pages"]],
     ] as const) {
       const id = `block-template-${kind}-editor`;
       const adopted = required(id, target, owner, name);
@@ -773,6 +775,15 @@ async function verifyFormAdoptionRows() {
       assert.deepEqual(actual.filter(entry => entry.presentationContract?.requirements.some(row => row.target === target)).map(entry => entry.id), [id]);
     }
     required("block-template-featured-editor", "featuredSelectedStyleSwitchComposition", grid, "AdminFormGrid");
+    for (const [kind, optional, excluded] of [
+      ["featured", "featuredManualSelectionPresentation", "featuredNavigationOnUnsupportedProfiles"],
+      ["feed", "feedCategoryDependentSeriesPresentation", "feedInactiveLayoutOptions"],
+    ] as const) {
+      const id = `block-template-${kind}-editor`;
+      assert.equal(row(id, optional).requirement, "optional");
+      assert.equal(row(id, excluded).requirement, "not_applicable");
+      assert.equal(row(id, excluded).owner, undefined);
+    }
     for (const id of ["topic-category-create-edit", "topic-series-create-edit"]) {
       const edit = required(id, "headerIdentityFieldSizing", grid, "AdminFormGrid");
       assert.deepEqual(edit.presentation, { port: "columnWidths", value: "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus" });
@@ -797,6 +808,8 @@ async function verifyFormAdoptionRows() {
     { id: heroId, target: visibilityFieldTarget, mutate: () => [], expected: /must remain confined to its applicable manifest consumers/u },
     { id: heroId, target: visibilityFieldTarget, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, presentation: { port: "cardPresentation", value: "premium" } }], expected: /must require the default Field port/u },
     { id: "block-template-media-hub-editor", target: collectionControlsTarget, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, owner: { sourceFile: collectionOwner, exportName: "CollectionModuleDisplayFormattingFields" } }], expected: /must retain its canonical owner/u },
+    { id: "block-template-featured-editor", target: "featuredApplicableEditorPresentation", mutate: () => [], expected: /must resolve one manifest requirement/u },
+    { id: "block-template-feed-editor", target: "feedApplicableEditorPresentation", mutate: (row: AdminFormPresentationRequirement) => [{ ...row, requirement: "optional" as const }], expected: /must remain required/u },
   ]) {
     const altered = entries.map(entry => entry.id === mutation.id && entry.presentationContract ? {
       ...entry,
@@ -874,9 +887,15 @@ if (process.argv.includes("--featured-switch-composition")) {
   console.log(`Featured Switch composition passed (${passed} affected source/SSR checks; computed geometry and Owner review remain separate).`);
   process.exit(0);
 }
+if (process.argv.includes("--featured-feed-adoption")) {
+  verifyFeaturedAndFeedTabPresentation();
+  console.log(`Featured and Feed adoption passed (${passed} affected source/SSR checks).`);
+  process.exit(0);
+}
 check("Premium acceptance fresh output retains default behavior and rejects malformed, linked or existing boundaries without historical writes", verifyPremiumAcceptanceOutputContract());
 await verifyAdminModuleBatchControls();
 await verifyFeaturedSwitchComposition();
+verifyFeaturedAndFeedTabPresentation();
 await verifyBlockPanelComposition();
 verifyHomeProjectsPresentationAdoption();
 const {
@@ -2074,6 +2093,126 @@ async function verifyBlockFamilyPresentation() {
     assert.throws(() => verifyIdentity(compilePresentation(mutant).ModuleEditorIdentitySection), error);
   }
   check(`Actual Module Identity resolves the shared bounded Grid and preserves A/B native values (6 SSR cases, ${identityMutations.length} rejected mutations)`, true);
+}
+
+function verifyFeaturedAndFeedTabPresentation() {
+  const harness = createRemainingContentOwnerHarness(ROOT, { additionalPorts: new Map<string, unknown>([
+    ["next/navigation", { usePathname: () => "/admin/pages-blocks/blocks", useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }],
+    ["next/link", { __esModule: true, default: ({ href, children }: { href: string; children: ReactNode }) => createElement("a", { href }, children) }],
+    ["next/image", { __esModule: true, default: ({ src, alt }: { src: string; alt: string }) => createElement("img", { src, alt }) }],
+  ]) });
+  const Feedback = harness.load(resolve(ROOT, "src/components/admin/AdminFeedbackProvider.tsx"), undefined).default as
+    typeof import("../src/components/admin/AdminFeedbackProvider.tsx").default;
+  const Featured = harness.load(resolve(ROOT, "src/components/admin/page-blocks/FeaturedModuleEditClient.tsx"), undefined).default as
+    typeof import("../src/components/admin/page-blocks/FeaturedModuleEditClient.tsx").default;
+  const Feed = harness.load(resolve(ROOT, "src/components/admin/page-blocks/FeedModuleEditClient.tsx"), undefined).default as
+    typeof import("../src/components/admin/page-blocks/FeedModuleEditClient.tsx").default;
+  const { parseFeaturedModuleConfig } = harness.load(resolve(ROOT, "src/lib/featured-modules/config.ts"), undefined) as
+    typeof import("../src/lib/featured-modules/config.ts");
+  const { parseFeedModuleConfig } = harness.load(resolve(ROOT, "src/lib/feed-modules/parse-feed-config.ts"), undefined) as
+    typeof import("../src/lib/feed-modules/parse-feed-config.ts");
+  const Switch = harness.load(resolve(ROOT, "src/components/admin/ui/AdminFormSwitch.tsx"), undefined).default as
+    typeof import("../src/components/admin/ui/AdminFormSwitch.tsx").default;
+  const { ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES: cardPadding } = harness.load(resolve(ROOT, "src/lib/admin/admin-ui-styles.ts"), undefined) as
+    typeof import("../src/lib/admin/admin-ui-styles.ts");
+  for (const [presentation, expectedSurface] of [[undefined, "card"], ["premium", "premium"], ["field", "premium"]] as const) {
+    const rendered = renderToStaticMarkup(createElement(Switch, { label: "تصنيف", presentation, name: "category_slugs", value: "fixture-category", defaultChecked: true }));
+    const dom = pageCompositionAst(`<main>${rendered}</main>`);
+    const labels = dom.owned("label"), cards = dom.owned("section"), inputs = dom.owned("input");
+    assert.equal(labels.length, 1);
+    assert.equal(dom.attr(labels[0], "data-admin-form-switch-surface"), JSON.stringify(expectedSurface));
+    assert.equal(cards.length, presentation ? 1 : 0);
+    if (presentation) {
+      const classes = dom.attr(cards[0], "class")?.slice(1, -1).split(" ") ?? [];
+      assert.equal(classes.includes("p-3"), presentation === "premium");
+      for (const token of cardPadding.self.split(" ")) assert.equal(classes.includes(token), presentation === "field");
+    }
+    assert.equal(inputs.length, 1);
+    assert.equal(dom.attr(inputs[0], "name"), '"category_slugs"');
+    assert.equal(dom.attr(inputs[0], "value"), '"fixture-category"');
+    assert.equal(dom.attr(inputs[0], "role"), '"switch"');
+    assert.equal(dom.attr(inputs[0], "checked"), '""');
+  }
+  const identity = { id: 1, name: "اسم محفوظ", slug: "fixture", description: null, status: "published" };
+  const fixture = { assignmentContext: { pages: [{ id: 1, title: "صفحة", slug: "fixture-page", path: "/fixture-page" }], assignments: [] }, updateAction: () => { throw Error("SSR does not save"); } };
+  const inspect = (html: string, tabs: readonly { id: string; label: string; headings: readonly string[]; fields?: readonly string[]; otherFunctionalHeadings?: boolean }[]) => {
+    const dom = pageCompositionAst(`<main>${html}</main>`);
+    const nav = dom.owned("button").filter(node => dom.attr(node, "role") === '"tab"');
+    assert.deepEqual(nav.map(node => dom.attr(node, "data-admin-tab-id")), tabs.map(tab => JSON.stringify(tab.id)));
+    const panels = dom.owned("div").filter(node => dom.attr(node, "role") === '"tabpanel"');
+    assert.equal(panels.length, tabs.length);
+    let textHeading = "";
+    for (const [index, tab] of tabs.entries()) {
+      assert.ok(nav[index].parent.getText(dom.tree).includes(tab.label), `Retain the navigation label for ${tab.id}`);
+      const panel = panels.find(node => dom.attr(node, "id")?.endsWith(`-panel-${tab.id}"`));
+      assert.ok(panel && ts.isJsxElement(panel.parent), `Missing ${tab.id} panel`);
+      const headers = dom.owned("header").filter(node => dom.inside(node, panel.parent) && dom.attr(node, "data-admin-tab-section-heading") !== undefined);
+      const ids = headers.map(header => dom.attr(header, "data-admin-tab-section-heading"));
+      assert.equal(new Set(ids).size, headers.length, `${tab.id} retains only distinct functional Headers`);
+      if (!tab.otherFunctionalHeadings) assert.equal(headers.length, tab.headings.length, `${tab.id} retains only distinct functional Headers`);
+      const titles = headers.map(header => {
+        const title = dom.owned("span").filter(node => dom.inside(node, header.parent) && dom.attr(node, "role") === '"heading"' && dom.attr(node, "aria-level") === '"2"');
+        assert.equal(title.length, 1, `${tab.id} Header has one level-two title`);
+        assert.ok(ts.isJsxElement(title[0].parent));
+        return title[0].parent.children.map(child => child.getText(dom.tree)).join("").trim();
+      });
+      for (const title of tab.headings) {
+        assert.equal(titles.filter(actual => actual === title).length, 1, `${tab.id} retains one expected Header ${title}`);
+      }
+      headers.forEach(header => {
+        assert.equal(dom.attr(header, "data-admin-tab-section-presentation"), '"premium"');
+      });
+      assert.ok(dom.owned("div").some(node => dom.inside(node, panel.parent) && dom.attr(node, "data-admin-form-grid") !== undefined), `${tab.id} retains its shared Grid`);
+      if (tab.id === "text") textHeading = headers[0].parent.getText(dom.tree);
+      const fields = [...dom.owned("input"), ...dom.owned("select"), ...dom.owned("textarea")]
+        .filter(node => dom.inside(node, panel.parent)).sort((a, b) => a.pos - b.pos).map(node => dom.attr(node, "name"));
+      if (tab.fields) {
+        const required = new Set(tab.fields.map(name => JSON.stringify(name)));
+        assert.deepEqual(fields.filter(name => name !== undefined && required.has(name)), tab.fields.map(name => JSON.stringify(name)));
+      }
+    }
+    assert.equal(dom.owned("button").filter(node => dom.attr(node, "type") === '"submit"').length, 1);
+    return textHeading;
+  };
+  const text = MODULE_EDITOR_TAB_LABELS.text, visibility = MODULE_EDITOR_TAB_LABELS.visibility;
+  const pages = { id: "pages", label: visibility, headings: ["الظهور في الصفحات"] };
+  const feedTabs = [
+    { id: "content", label: "مصدر المحتوى", headings: ["مصدر المحتوى", "التصنيفات", "السلاسل"], fields: ["feed_type", "category_slugs", "series_slugs"] },
+    { id: "text", label: text, headings: [text], fields: ["widget_title", "eyebrow"] },
+    { id: "presentation", label: "إعدادات العرض", headings: ["إعدادات العرض"], fields: ["limit", "latest_layout"] },
+    { id: "formatting", label: CONTENT_ITEM_FORMATTING_LABEL_AR, headings: [CONTENT_ITEM_FORMATTING_LABEL_AR] },
+    pages,
+  ];
+  const featuredConfig = parseFeaturedModuleConfig({ source: { kind: "categories", categorySlug: "fixture-category" }, presentation: { variant: "carousel" } });
+  for (const slug of ["fixture-featured", "media-featured-content-news"]) {
+    const contentMetadata = getModuleEditorSectionMetadata("featured", "content", slug);
+    assert.ok(contentMetadata?.navigationLabelAr);
+    const featuredTabs = [
+      // The dedicated Featured and switch guards own the exact Source/Selected Style composition.
+      { id: "content", label: contentMetadata.navigationLabelAr, headings: ["إعدادات النمط المختار"], otherFunctionalHeadings: true },
+      { id: "text", label: text, headings: [text], fields: ["eyebrow", "title", "presentation_description"] },
+      { id: "presentation", label: CONTENT_ITEM_FORMATTING_LABEL_AR, headings: [CONTENT_ITEM_FORMATTING_LABEL_AR] },
+      pages,
+    ];
+    const html = renderToStaticMarkup(createElement(Feedback, null, createElement(Featured, {
+      ...fixture, block: { ...identity, slug }, config: featuredConfig,
+      editorOptions: { categories: [{ id: 1, slug: "fixture-category", name: "تصنيف", parentId: null, depth: 0, scopeSlugs: ["fixture-category"] }], items: [] },
+    })));
+    const heading = inspect(html, featuredTabs);
+    assert.ok(heading);
+    assert.throws(() => inspect(html.replace(heading, heading + heading), featuredTabs), /distinct functional Headers/u);
+  }
+  const series = { id: 2, name: "سلسلة", slug: "fixture-series", categoryId: 1 };
+  const html = renderToStaticMarkup(createElement(Feedback, null, createElement(Feed, {
+    ...fixture, block: { ...identity, feed_type: "latest" },
+    config: parseFeedModuleConfig({ presentation: { title: "عنوان الخلاصة" }, query: { categorySlugs: ["fixture-category"], seriesSlugs: [series.slug] } }, "latest"),
+    filterOptions: { categories: [{ id: 1, slug: "fixture-category", name: "تصنيف", parentId: null, depth: 0 }], series: [series], seriesByCategorySlug: { "fixture-category": [series] } },
+  })));
+  const heading = inspect(html, feedTabs);
+  assert.ok(heading);
+  assert.throws(() => inspect(html.replace(heading, ""), feedTabs), /distinct functional Headers/u);
+  assert.throws(() => inspect(html.replace('name="feed_type"', 'name="detached_feed_type"'), feedTabs));
+  check("Actual Featured and Feed editors retain canonical tab Headers, Grids and native field order; missing and duplicate Headers or detached fields fail", true);
 }
 
 function verifyAboutApproachTextTab() {
@@ -6430,7 +6569,7 @@ check(
     const contracts = [
       { file: "src/components/admin/page-blocks/FeaturedModuleEditClient.tsx", groups: [
         { id: "featured-variant-settings", heading: '"إعدادات النمط المختار"', icon: "settings", body: "data-featured-variant-settings", root: "ModuleEditorSection", premium: false },
-        { id: "featured-display-formatting", heading: '"تنسيق عناصر المحتوى"', icon: "settings", body: "data-featured-display-settings", root: "section", premium: false },
+        { id: "featured-display-formatting", heading: "{CONTENT_ITEM_FORMATTING_LABEL_AR}", icon: "settings", body: "data-featured-display-settings", root: "ModuleEditorSection", premium: false },
       ] },
       { file: "src/components/admin/page-blocks/CollectionModuleFields.tsx", groups: [
         { id: "collection-variant-settings", heading: '"إعدادات النمط المختار"', icon: "settings", body: "data-collection-presentation-settings", root: "div", premium: false },
@@ -6594,7 +6733,7 @@ check(
         const visit = (n: ts.Node) => { if (ts.isJsxExpression(n) && n.expression && ts.isIdentifier(n.expression)) result.push(n.expression.text); ts.forEachChild(n, visit); };
         visit(node); return result;
       };
-      if (references(content).join(",") !== "sourceFields,variantFields" || text.getText(x.tree) !== "textFields" || references(display).join(",") !== "displayFields") return false;
+      if (references(content).join(",") !== "sourceFields,variantFields" || text.getText(x.tree) !== "textFields" || display.getText(x.tree) !== "displayFields") return false;
       const sourceGroup = x.variables.get("sourceFields"), variantGroup = x.variables.get("variantFields");
       if (!sourceGroup || !variantGroup) return false;
       const displayGroup = x.variables.get("displayFields");

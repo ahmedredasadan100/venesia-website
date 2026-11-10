@@ -305,7 +305,7 @@ export default function FeedPresentationVariantFields({
       data-feed-presentation-controls=""
       data-feed-presentation-active-type={activeFeedType}
     >
-      <AdminFormGrid columns={3}>
+      <AdminFormGrid columns={3} density="sections">
         <NumberField
           name="limit"
           label="عدد العناصر المعروضة"

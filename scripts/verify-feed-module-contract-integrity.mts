@@ -68,8 +68,14 @@ function verifyFeedEmptyMediaOutputContract() {
 if (process.argv.includes("--feed-output-contract")) { verifyFeedEmptyMediaOutputContract(); process.exit(0); }
 if (process.argv.includes("--system1-feed-fields")) {
   verifyFeedInlinePresentation(readFileSync("src/components/admin/page-blocks/FeedPresentationVariantFields.tsx", "utf8"));
-  assert.equal(getModuleEditorSectionMetadata("feed", "presentation")?.sectionDescriptionAr, null, "The shared Feed settings Header has no redundant description");
-  console.log("PASS Feed canonical inline Number, Listbox and Switch fields and four presentation negatives (source proof)");
+  const editor = readFileSync("src/components/admin/page-blocks/FeedModuleEditClient.tsx", "utf8");
+  const filters = readFileSync("src/components/admin/page-blocks/FeedModuleFilterFields.tsx", "utf8");
+  const presentationOwner = readFileSync("src/components/admin/page-blocks/ModuleEditorPresentation.tsx", "utf8");
+  verifyFeedEditorPresentation(editor);
+  verifyFeedFilterSections(filters, presentationOwner);
+  verifyFeedVisibilityRows(editor, presentationOwner);
+  assertFeedPagesDefault(editor, presentationOwner);
+  console.log("PASS Feed five canonical tabs, source field/filter cards, visibility and assignment owners, inline variants and 30 presentation negatives (source proof)");
   process.exit(0);
 }
 const feedEmptyMediaOutput = feedEmptyMediaOutputOption(process.argv.slice(2));
@@ -1490,11 +1496,8 @@ for (const [id, label] of [["content", "مصدر المحتوى"], ["text", feed
   const resolveTabId = adminUtils.resolveModuleEditorTabId as (value: string, ids: string[]) => string;
   assert.equal(resolveTabId(id, adoptedFeedTabIds), id);
 }
-for (const id of ["content", "presentation", "formatting", "pages"]) assert.ok(feedSections[id].sectionHeadingAr && feedSections[id].icon);
-for (const id of ["content", "presentation", "formatting"]) assert.ok(feedSections[id].sectionDescriptionAr);
-assert.equal(feedSections.text.sectionChrome, "implicit");
-assert.equal(feedSections.text.sectionHeadingAr, null);
-assert.equal(feedSections.text.sectionDescriptionAr, null);
+for (const id of adoptedFeedTabIds) assert.ok(feedSections[id].sectionHeadingAr && feedSections[id].icon);
+for (const id of ["content", "formatting"]) assert.ok(feedSections[id].sectionDescriptionAr);
 for (const name of ["Feed محفوظ", "اسم محدّث"]) assert.equal(feedMetadataOwner.getModuleEditorHeaderMetadata("feed", undefined, name)?.titleAr, name);
 
 function feedJsxSurface(source: string) {
@@ -1510,6 +1513,85 @@ function feedJsxSurface(source: string) {
   const value = (node: ts.JsxOpeningElement | ts.JsxSelfClosingElement, name: string) => attr(node, name)?.initializer?.getText(tree);
   return { tree, tagged, attr, value };
 }
+function assertFeedEditorPresentation(
+  source: string,
+  sectionMetadata = getModuleEditorSectionMetadata,
+) {
+  const sections = [
+    ["content", "مصدر المحتوى", "content"],
+    ["text", "النصوص", "content"],
+    ["presentation", "إعدادات العرض", "settings"],
+    ["formatting", "تنسيق عناصر المحتوى", "section"],
+    ["pages", "الظهور في الصفحات", "plans"],
+  ];
+  for (const [id, heading, icon] of sections) {
+    const metadata = sectionMetadata("feed", id);
+    assert.ok(metadata, `Feed ${id} resolves a section from metadata`);
+    assert.equal(metadata.sectionHeadingAr, heading, `Feed ${id} gets one visible heading from metadata`);
+    assert.equal(metadata.icon, icon);
+    assert.equal(metadata.sectionChrome, undefined);
+  }
+  for (const id of ["text", "presentation"]) assert.equal(sectionMetadata("feed", id)?.sectionDescriptionAr, null);
+
+  assertFeedNamedOwner(source, "ModuleEditorTabs", "./ModuleEditorPresentation");
+  for (const owner of ["AdminCard", "AdminFormGrid", "AdminFormListboxSelect"]) assertFeedNamedOwner(source, owner, "../ui");
+  const surface = feedJsxSurface(source);
+  const tabs = surface.tagged("ModuleEditorTabs");
+  assert.equal(tabs.length, 1);
+  const initializer = surface.attr(tabs[0], "tabs")?.initializer;
+  assert.ok(initializer && ts.isJsxExpression(initializer) && initializer.expression && ts.isArrayLiteralExpression(initializer.expression));
+  const tabNodes = initializer.expression.elements;
+  assert.equal(tabNodes.length, sections.length);
+  for (const [index, tab] of tabNodes.entries()) {
+    assert.ok(ts.isObjectLiteralExpression(tab));
+    const properties = new Map(tab.properties.filter(ts.isPropertyAssignment).map(property => [property.name.getText(surface.tree), property.initializer]));
+    const id = properties.get("id");
+    assert.ok(id && ts.isStringLiteral(id));
+    assert.equal(id.text, sections[index][0]);
+    for (const key of ["sectionHeading", "sectionHeaderPresentation"]) assert.equal(properties.has(key), false, `Feed ${id.text} delegates heading chrome to the tab owner`);
+  }
+  for (const tag of ["AdminModuleSectionHeader", "ModuleEditorSectionHeading", "h2", "h3"]) assert.equal(surface.tagged(tag).length, 0);
+
+  const cards = surface.tagged("AdminCard");
+  assert.equal(cards.length, 1, "Feed type is a single field card");
+  const [card] = cards;
+  assert.equal(surface.value(card, "presentation"), '"field"');
+  assert.equal(surface.attr(card, "className"), undefined, "Field Card owns the source field inset");
+  assert.ok(ts.isJsxElement(card.parent));
+  const [field] = surface.tagged("AdminFormListboxSelect");
+  assert.equal(surface.tagged("AdminFormListboxSelect").length, 1);
+  assert.equal(field.parent, card.parent);
+  assert.equal(surface.value(field, "name"), '"feed_type"');
+  assert.equal(surface.value(field, "value"), "{feedType}");
+  assert.equal(surface.attr(field, "controlSize"), undefined, "The source selection retains its existing trigger height");
+  const [fieldGrid] = surface.tagged("ModuleEditorFieldGrid");
+  const [gridSlot] = surface.tagged("ModuleEditorField");
+  assert.equal(surface.value(fieldGrid, "presentation"), '"plain"');
+  assert.equal(surface.value(gridSlot, "span"), "{4}");
+  for (const grid of surface.tagged("AdminFormGrid")) {
+    assert.equal(surface.value(grid, "columns"), "{2}");
+    assert.equal(surface.value(grid, "density"), '"sections"');
+  }
+  assert.equal(surface.tagged("AdminFormGrid").length, 2);
+}
+function verifyFeedEditorPresentation(source: string) {
+  assertFeedEditorPresentation(source);
+  for (const [from, to] of [
+    ['id: "text"', 'id: "text", sectionHeaderPresentation: "control"'],
+    ['<AdminCard presentation="field">', '<AdminCard presentation="premium" className="p-4">'],
+    ['name="feed_type"', 'name="variant"'],
+    ['density="sections"', 'density="default"'],
+  ]) {
+    const mutant = source.replace(from, to);
+    assert.notEqual(mutant, source);
+    assert.throws(() => assertFeedEditorPresentation(mutant), assert.AssertionError);
+  }
+  assert.throws(() => assertFeedEditorPresentation(source, (kind, section, slug) => {
+    const metadata = getModuleEditorSectionMetadata(kind, section, slug);
+    return section === "text" && metadata ? { ...metadata, sectionHeadingAr: null } : metadata;
+  }), assert.AssertionError, "The Feed text header cannot disappear");
+}
+verifyFeedEditorPresentation(editor);
 const feedEditorJsx = feedJsxSurface(editor);
 assert.equal(feedEditorJsx.tagged("ModuleEditorTabs").length, 1);
 const feedTabsInitializer = feedEditorJsx.attr(feedEditorJsx.tagged("ModuleEditorTabs")[0], "tabs")?.initializer;
@@ -1522,14 +1604,13 @@ const feedTabs = feedTabsInitializer.expression.elements.map(node => {
 });
 assert.deepEqual(feedTabs.map(tab => tab.id), adoptedFeedTabIds);
 const feedPanel = (id: string) => feedTabs.find(tab => tab.id === id)!.source;
-for (const id of ["content", "presentation", "formatting", "pages"]) assert.ok(feedPanel(id).includes('sectionHeaderPresentation: "control"'));
 assert.ok(feedPanel("content").includes('name="feed_type"') && feedPanel("content").includes("<FeedModuleFilterFields"));
 assert.equal(feedEditorJsx.tagged("FeedModuleFilterFields").length, 1);
 assert.equal(feedEditorJsx.tagged("FeedPresentationVariantFields").length, 1);
 assert.ok(feedPanel("presentation").includes("<FeedPresentationVariantFields") && feedPanel("presentation").includes("variants={config.presentation.variants}") && feedPanel("presentation").includes("limit={config.query.limit}") && feedPanel("presentation").includes("maxLimit={COLLECTION_ITEM_LIMIT_MAX}"));
 for (const field of ["widget_title", "eyebrow"]) assert.ok(feedPanel("text").includes('name="' + field + '"'));
-assert.ok(feedPanel("text").includes("<AdminFormGrid columns={2}>"));
-assert.ok(feedPanel("formatting").includes("<AdminFormGrid columns={2}>") && feedPanel("formatting").includes('name="link_text"'));
+assert.ok(feedPanel("text").includes("<AdminFormGrid"));
+assert.ok(feedPanel("formatting").includes("<AdminFormGrid") && feedPanel("formatting").includes('name="link_text"'));
 const feedFormatRows = feedEditorJsx.tagged("ModuleEditorVisibilityAlignRow");
 assert.equal(feedFormatRows.length, 11);
 assert.deepEqual(feedFormatRows.map(row => feedEditorJsx.value(row, "showName")), ["show_title", "show_eyebrow", "show_image", "show_article_title", "show_article_excerpt", "show_article_date", "show_category", "show_count", "show_series", "show_description", "show_details"].map(name => '"' + name + '"'));
@@ -1576,15 +1657,21 @@ function assertFeedVisibilityRowDefault(consumer: string, owner: string) {
   assertFeedNamedOwner(consumer, "ModuleEditorVisibilityAlignRow", "./ModuleEditorPresentation");
   for (const name of ["AdminCard", "AdminFormControlHeader"]) assertFeedNamedOwner(owner, name, "../ui");
   const rows = feedJsxSurface(consumer); assert.equal(rows.tagged("ModuleEditorVisibilityAlignRow").length, 11);
-  for (const row of rows.tagged("ModuleEditorVisibilityAlignRow")) assert.equal(rows.value(row, "presentation"), undefined);
+  for (const row of rows.tagged("ModuleEditorVisibilityAlignRow")) {
+    assert.equal(rows.attr(row, "presentation"), undefined);
+    assert.equal(rows.attr(row, "cardPresentation"), undefined);
+  }
   const tree = feedJsxSurface(owner).tree, declarations = tree.statements.filter((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ModuleEditorVisibilityAlignRow"); assert.equal(declarations.length, 1);
   const declaration = declarations[0], bindings = declaration.parameters[0]?.name; assert.ok(bindings && ts.isObjectBindingPattern(bindings));
   assert.equal(bindings.elements.some(binding => binding.name.getText(tree) === "presentation"), false);
+  const cardBinding = bindings.elements.find(binding => binding.name.getText(tree) === "cardPresentation");
+  assert.ok(cardBinding?.initializer && ts.isStringLiteral(cardBinding.initializer));
+  assert.equal(cardBinding.initializer.text, "field");
   const returns = declaration.body!.statements.filter(ts.isReturnStatement); assert.equal(returns.length, 1);
   let root = returns[0].expression; while (root && ts.isParenthesizedExpression(root)) root = root.expression;
   assert.ok(root && ts.isJsxElement(root) && root.openingElement.tagName.getText(tree) === "AdminCard");
   const active = feedJsxSurface(root.getText(tree)), cards = active.tagged("AdminCard"), headers = active.tagged("AdminFormControlHeader"); assert.equal(cards.length, 1); assert.equal(headers.length, 1);
-  assert.equal(active.value(cards[0], "presentation"), '"premium"');
+  assert.equal(active.value(cards[0], "presentation"), "{cardPresentation}");
   for (let ancestor = headers[0].parent; ancestor; ancestor = ancestor.parent) assert.equal(ts.isJsxExpression(ancestor), false, "Canonical control Header remains active in the returned Card");
   for (const [name, value] of Object.entries({ title: "{label}", description: "{description}", icon: "{icon}", presentation: '"compact-inline"' })) assert.equal(active.value(headers[0], name), value);
   assert.ok(root.getText(tree).includes("{submittedValues}"), "Returned Card keeps its actual native payload");
@@ -1594,15 +1681,27 @@ function assertFeedVisibilityRowDefault(consumer: string, owner: string) {
   for (const node of native) assert.equal(surface.value(node, "type"), '"hidden"');
   return declaration.getText(tree);
 }
-const feedVisibilityRowOwner = assertFeedVisibilityRowDefault(editor, feedSharedPresentation);
-for (const [consumer, owner] of [
-  [editor.replace("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow presentation="premium"'), feedSharedPresentation],
-  ...[['presentation="premium"', 'presentation="default"'], ['presentation="compact-inline"', 'presentation="default"'], ['name={showName}', 'name="lost_show"'], ['value={String(enableVisibility ? show : showDefault)}', 'value="false"'], ['    <AdminCard', '    false && <AdminCard'], ["{submittedValues}", "{null}"]].map(([from, to]) => [editor, feedSharedPresentation.replace(feedVisibilityRowOwner, feedVisibilityRowOwner.replace(from, to))]),
-]) {
-  assert.ok(consumer !== editor || owner !== feedSharedPresentation);
-  for (const source of [consumer, owner]) assert.equal((feedJsxSurface(source).tree as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length, 0);
-  assert.throws(() => assertFeedVisibilityRowDefault(consumer, owner));
+function verifyFeedVisibilityRows(editor: string, presentationOwner: string) {
+  const rowOwner = assertFeedVisibilityRowDefault(editor, presentationOwner);
+  for (const [consumer, owner] of [
+    [editor.replace("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow presentation="premium"'), presentationOwner],
+    [editor.replace("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow cardPresentation="premium"'), presentationOwner],
+    ...[
+      ['cardPresentation = "field"', 'cardPresentation = "premium"'],
+      ['presentation={cardPresentation}', 'presentation="default"'],
+      ['presentation="compact-inline"', 'presentation="default"'],
+      ['name={showName}', 'name="lost_show"'],
+      ['value={String(enableVisibility ? show : showDefault)}', 'value="false"'],
+      ['    <AdminCard', '    false && <AdminCard'],
+      ["{submittedValues}", "{null}"],
+    ].map(([from, to]) => [editor, presentationOwner.replace(rowOwner, rowOwner.replace(from, to))]),
+  ]) {
+    assert.ok(consumer !== editor || owner !== presentationOwner);
+    for (const source of [consumer, owner]) assert.equal((feedJsxSurface(source).tree as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length, 0);
+    assert.throws(() => assertFeedVisibilityRowDefault(consumer, owner), assert.AssertionError);
+  }
 }
+verifyFeedVisibilityRows(editor, feedSharedPresentation);
 function assertFeedPagesDefault(consumer: string, owner: string) {
   assertFeedNamedOwner(consumer, "ModuleEditorPagesTab", "./ModuleEditorPresentation");
   const surface = feedJsxSurface(consumer), pages = surface.tagged("ModuleEditorPagesTab"); assert.equal(pages.length, 1);
@@ -1652,10 +1751,18 @@ function assertFeedFilterSections(source: string, owner: string) {
   for (const [index, section] of sections.entries()) {
     const slot = surface.attr(section, "header")?.initializer; assert.ok(slot && ts.isJsxExpression(slot) && slot.expression === headers[index]);
     assert.equal(surface.value(headers[index], "icon"), '"section"'); assert.equal(surface.value(headers[index], "standalone"), "{false}");
-    const grids = feedJsxSurface(section.parent.getText(surface.tree)).tagged("AdminFormGrid"); assert.equal(grids.length, 1); assert.equal(grids[0].attributes.properties.length, 1); assert.equal(grids[0].attributes.properties[0].getText(), "columns={4}");
+    const content = feedJsxSurface(section.parent.getText(surface.tree));
+    const grids = content.tagged("AdminFormGrid");
+    assert.equal(grids.length, 1);
+    assert.equal(content.value(grids[0], "columns"), "{4}");
+    assert.equal(content.value(grids[0], "density"), '"sections"');
   }
   const categories = surface.tagged("AdminFormSwitch"), series = surface.tagged("AdminCheckbox"); assert.equal(categories.length, 1); assert.equal(series.length, 2);
   for (const [name, value] of Object.entries({ name: '"category_slugs"', label: "{category.name}", value: "{category.slug}", checked: "{categorySlugs.includes(category.slug)}", onChange: "{(event) => toggleCategory(category.slug, event.currentTarget.checked)}" })) assert.equal(surface.value(categories[0], name), value);
+  assertFeedNamedOwner(source, "AdminFormSwitch", "../ui");
+  assert.equal(surface.value(categories[0], "presentation"), '"field"');
+  assert.equal(surface.attr(categories[0], "uncheckedValue"), undefined, "Unchecked categories do not submit values");
+  for (const checkbox of series) assert.equal(surface.value(checkbox, "presentation"), '"native"', "The multi-select chips retain the native checkbox choice contract");
   assert.equal(surface.value(series[0], "checked"), "{seriesSlugs.length === 0}"); assert.equal(surface.attr(series[0], "name") === undefined, true);
   assert.equal(surface.value(series[0], "onChange"), "{() => setFilters((current) => ({ ...current, seriesSlugs: [] }))}");
   for (const [name, value] of Object.entries({ name: '"series_slugs"', label: "{series.name}", value: "{series.slug}", checked: "{selected}", onChange: "{(event) => toggleSeries(event.currentTarget.value)}" })) assert.equal(surface.value(series[1], name), value);
@@ -1663,23 +1770,27 @@ function assertFeedFilterSections(source: string, owner: string) {
   const Section = () => null, Delegate = loadFeedPresentationFunction(owner, "ModuleEditorSection", { AdminFormSection: Section }), child = createElement("input", { name: "original-filter", defaultValue: "same" }), header = createElement("span", null, "Original filter heading");
   const result = Delegate({ header, children: child, id: "original-filter-section" }); assert.equal(result.type, Section); assert.equal(result.props.header, header); assert.equal(result.props.children, child); assert.equal(result.props.id, "original-filter-section"); assert.equal(result.props.variant, "module");
 }
-assertFeedFilterSections(filters, feedSharedPresentation);
-for (const [source, owner] of [
-  [filters.replace('from "./ModuleEditorPresentation"', 'from "./ParallelPresentation"'), feedSharedPresentation],
-  [filters.replace('from "../ui/AdminModuleTabs"', 'from "../ui/ParallelTabs"'), feedSharedPresentation],
-  [filters.replace('header={<AdminModuleSectionHeader', 'title={<AdminModuleSectionHeader'), feedSharedPresentation],
-  [filters.replace('sectionHeading="التصنيفات"', 'sectionHeading="السلاسل"'), feedSharedPresentation],
-  [filters.replace('standalone={false}', 'standalone'), feedSharedPresentation],
-  [filters.replace('columns={4}', 'columns={2}'), feedSharedPresentation],
-  [filters.replace('name="category_slugs"', 'name="series_slugs"'), feedSharedPresentation],
-  [filters.replace('value={series.slug}', 'value={series.name}'), feedSharedPresentation],
-  [filters.replace('toggleCategory(category.slug, event.currentTarget.checked)', 'toggleCategory(category.slug, true)'), feedSharedPresentation],
-  [filters, feedSharedPresentation.replace('<AdminFormSection {...props} variant="module">', '<AdminFormSection variant="module">')],
-]) {
-  assert.ok(source !== filters || owner !== feedSharedPresentation);
-  for (const value of [source, owner]) assert.equal((feedJsxSurface(value).tree as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length, 0);
-  assert.throws(() => assertFeedFilterSections(source, owner));
+function verifyFeedFilterSections(filters: string, presentationOwner: string) {
+  assertFeedFilterSections(filters, presentationOwner);
+  for (const [source, owner] of [
+    [filters.replace('from "./ModuleEditorPresentation"', 'from "./ParallelPresentation"'), presentationOwner],
+    [filters.replace('from "../ui/AdminModuleTabs"', 'from "../ui/ParallelTabs"'), presentationOwner],
+    [filters.replace('header={<AdminModuleSectionHeader', 'title={<AdminModuleSectionHeader'), presentationOwner],
+    [filters.replace('sectionHeading="التصنيفات"', 'sectionHeading="السلاسل"'), presentationOwner],
+    [filters.replace('standalone={false}', 'standalone'), presentationOwner],
+    [filters.replace('columns={4}', 'columns={2}'), presentationOwner],
+    [filters.replace('presentation="field"', 'surface'), presentationOwner],
+    [filters.replace('name="category_slugs"', 'name="series_slugs"'), presentationOwner],
+    [filters.replace('value={series.slug}', 'value={series.name}'), presentationOwner],
+    [filters.replace('toggleCategory(category.slug, event.currentTarget.checked)', 'toggleCategory(category.slug, true)'), presentationOwner],
+    [filters, presentationOwner.replace('<AdminFormSection {...props} variant="module">', '<AdminFormSection variant="module">')],
+  ]) {
+    assert.ok(source !== filters || owner !== presentationOwner);
+    for (const value of [source, owner]) assert.equal((feedJsxSurface(value).tree as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length, 0);
+    assert.throws(() => assertFeedFilterSections(source, owner), assert.AssertionError);
+  }
 }
+verifyFeedFilterSections(filters, feedSharedPresentation);
 assert.equal(filterJsx.tagged("AdminFormGrid").length, 2);
 for (const grid of filterJsx.tagged("AdminFormGrid")) assert.equal(filterJsx.value(grid, "columns"), "{4}");
 assert.equal(filterJsx.tagged("AdminFormSwitch").length, 1);
@@ -1696,6 +1807,10 @@ function assertFeedInlinePresentation(source: string) {
   assert.ok(source.includes('const INLINE_LISTBOX_CLASS_NAME = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";'));
   assert.ok(!source.includes("إجمالي العناصر المسترجعة للعرض.") && !source.includes("اختر طريقة عرض عناصر المحتوى."));
   const variantJsx = feedJsxSurface(source);
+  const grids = variantJsx.tagged("AdminFormGrid");
+  assert.equal(grids.length, 1);
+  assert.equal(variantJsx.value(grids[0], "columns"), "{3}");
+  assert.equal(variantJsx.value(grids[0], "density"), '"sections"');
   assert.equal(variantJsx.tagged("AdminCard").length, 6, "Each existing setting template owns one canonical Field Card");
   assert.equal(variantJsx.tagged("AdminFormControlHeader").length, 6, "Every setting card delegates its sole title to the shared header owner");
   for (const card of variantJsx.tagged("AdminCard")) {
@@ -1781,6 +1896,7 @@ function verifyFeedInlinePresentation(source: string) {
     ["stacked layout or density selector", source.replace('layout="inline"', 'layout="stack"')],
     ["stacked navigation switch", source.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
     ["restored helper copy", source.replace('title={label}', 'title={label} description="إجمالي العناصر المسترجعة للعرض."')],
+    ["noncanonical grid spacing", source.replace('density="sections"', 'density="default"')],
   ] as const) {
     assert.notEqual(mutant, source, label);
     assert.throws(() => assertFeedInlinePresentation(mutant), assert.AssertionError, label);

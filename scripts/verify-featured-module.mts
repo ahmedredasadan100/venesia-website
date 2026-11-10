@@ -963,7 +963,6 @@ assert.ok(
     "طريقة العرض",
     "العدد المسموح به",
     "إعدادات النمط المختار",
-    "تنسيق عناصر المحتوى",
     'name="presentation_variant"',
     'data-featured-variant-settings={presentationVariant}',
     'data-featured-items-per-view-control={',
@@ -1026,8 +1025,9 @@ assert.ok(
   const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   for (const [owner, names] of [
     ["../ui", ["AdminFormField", "AdminFormGrid", "AdminFormSwitch"]],
-    ["./ModuleEditorPresentation", ["ModuleEditorSection", "ModuleEditorVisibilityAlignRow"]],
+    ["./ModuleEditorPresentation", ["ModuleEditorSection", "ModuleEditorTabs", "ModuleEditorVisibilityAlignRow"]],
     ["../ui/AdminModuleTabs", ["AdminModuleSectionHeader"]],
+    ["../../../lib/page-composition/module-registry-metadata", ["CONTENT_ITEM_FORMATTING_LABEL_AR"]],
   ] as const) for (const name of names) assert.ok(tree.statements.filter(ts.isImportDeclaration).some(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === owner && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding => !binding.isTypeOnly && !binding.propertyName && binding.name.text === name)), "Canonical Featured owner " + name);
   const variantFields = featuredVariable(tree, "variantFields"), displayFields = featuredVariable(tree, "displayFields");
   const sections = featuredElements(variantFields, "ModuleEditorSection").filter(node => featuredAttribute(node, "id", tree) === "featured-variant-settings-panel");
@@ -1035,7 +1035,37 @@ assert.ok(
   const headers = featuredElements(sections[0], "AdminModuleSectionHeader").filter(node => featuredAttribute(node, "sectionHeading", tree) === "إعدادات النمط المختار" && featuredAttribute(node, "id", tree) === "featured-variant-settings");
   assert.equal(headers.length, 1, "Actual selected-style Section owns its shared Header");
   assert.equal(featuredAttribute(featuredGrid(sections[0], "variantControls", "4", tree), "presentation", tree), "aligned-fields");
-  featuredGrid(displayFields, "displayControls", "3", tree);
+  const [formattingPanel, extraFormattingPanel] = featuredElements(displayFields, "ModuleEditorSection");
+  assert.ok(formattingPanel && ts.isJsxElement(formattingPanel) && !extraFormattingPanel);
+  assert.equal(featuredAttribute(formattingPanel, "id", tree), "featured-display-formatting-panel");
+  const [formattingHeader, extraFormattingHeader] = featuredElements(formattingPanel, "AdminModuleSectionHeader");
+  assert.ok(formattingHeader && !extraFormattingHeader && ts.isJsxExpression(formattingHeader.parent) &&
+    ts.isJsxAttribute(formattingHeader.parent.parent) && formattingHeader.parent.parent.name.getText(tree) === "header" &&
+    formattingHeader.parent.parent.parent === formattingPanel.openingElement.attributes);
+  for (const [name, value] of Object.entries({ id: "featured-display-formatting", sectionHeading: "CONTENT_ITEM_FORMATTING_LABEL_AR", icon: "settings", standalone: "false" })) {
+    assert.equal(featuredAttribute(formattingHeader, name, tree), value);
+  }
+  const displayGrid = featuredGrid(formattingPanel, "displayControls", "3", tree);
+  assert.equal(featuredAttribute(displayGrid, "density", tree), "sections");
+  const [tabs] = featuredElements(tree, "ModuleEditorTabs");
+  const formattingTab = featuredNodes(tabs, ts.isObjectLiteralExpression).find(node => node.properties.some(property =>
+    ts.isPropertyAssignment(property) && property.name.getText(tree) === "id" && ts.isStringLiteral(property.initializer) && property.initializer.text === "presentation"));
+  assert.ok(formattingTab);
+  const tabProperty = (name: string) => formattingTab.properties.find(property => ts.isPropertyAssignment(property) && property.name.getText(tree) === name);
+  const surface = tabProperty("contentSurface");
+  const content = tabProperty("content");
+  assert.ok(surface && ts.isPropertyAssignment(surface) && ts.isStringLiteral(surface.initializer) && surface.initializer.text === "neutral");
+  assert.ok(content && ts.isPropertyAssignment(content) && ts.isIdentifier(content.initializer) && content.initializer.text === "displayFields");
+
+  const textSection = featuredVariable(tree, "textFields");
+  const textGrids = featuredElements(textSection, "AdminFormGrid");
+  assert.equal(textGrids.length, 1);
+  const [textGrid] = textGrids;
+  assert.ok(ts.isJsxElement(textGrid));
+  assert.equal(featuredAttribute(textGrid, "className", tree), undefined, "Text grid uses only the shared section spacing");
+  const [titleField, extraTitleField] = featuredElements(textSection, "ModuleEditorVisibilityAlignRow").filter(row => featuredAttribute(row, "showName", tree) === "show_title");
+  assert.ok(titleField && !extraTitleField);
+  assert.equal(featuredAttribute(titleField, "label", tree), "MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr");
   const controls = featuredVariable(tree, "displayControls"), rows = featuredElements(controls, "ModuleEditorVisibilityAlignRow");
   const expected = [
     ["show_title_on_page", "عنوان العنصر", "config.display.title", "display_title_bold", "display_title_alignment", "config.displayFormatting.titleBold", "config.displayFormatting.titleAlignment"],
@@ -1068,6 +1098,9 @@ for (const [name, source] of [
   ["missing selected-style Section", editor.replace("<ModuleEditorSection", "<AdminCard").replace("</ModuleEditorSection>", "</AdminCard>")],
   ["disconnected variant controls", editor.replace("{variantControls}", "{null}")],
   ["lost aligned field presentation", editor.replace(' presentation="aligned-fields"', "")],
+  ["extra text grid inset", editor.replace(/(const textFields = \(\s*<AdminFormGrid)\b/u, '$1 className="mt-4"')],
+  ["duplicate formatting tab panel", editor.replace(/(id: "presentation",\s+contentSurface: )"neutral"/u, '$1"panel"')],
+  ["standalone formatting header", editor.replace('id="featured-display-formatting" standalone={false}', 'id="featured-display-formatting" standalone={true}')],
   ["wrong payload order", editor.replace('showName="show_title_on_page"', 'showName="temporary"').replace('showName="show_image_on_page"', 'showName="show_title_on_page"').replace('showName="temporary"', 'showName="show_image_on_page"')],
   ["wrong payload visibility default", editor.replace("showDefault={config.display.title}", "showDefault={config.display.image}")],
   ["wrong native format name", editor.replace('boldName="display_category_bold"', 'boldName="title_bold"')],
@@ -1077,11 +1110,17 @@ for (const [name, source] of [
   ["wrong unsupported navigation value", editor.replace('name="show_navigation_arrows"\n          value="false"', 'name="show_navigation_arrows"\n          value="true"')],
   ["disconnected items-per-view callback", editor.replace("onChange={setItemsPerView}", "onChange={setItemLimit}")],
 ] as const) { assert.notEqual(source, editor, "Effective negative " + name); assert.throws(() => assertFeaturedPresentationSource(source), name); check("Featured presentation source rejects " + name, true); }
+const { getModuleEditorSectionMetadata } = await jiti.import<typeof import("../src/lib/page-composition/module-registry-metadata.ts")>("../src/lib/page-composition/module-registry-metadata.ts");
 check(
-  "Featured presentation metadata removes the duplicate outer heading and internal terminology",
-  /featured:[\s\S]*?presentation:\s*\{[\s\S]*?sectionHeadingAr: null,[\s\S]*?sectionDescriptionAr: null,[\s\S]*?sectionChrome: "implicit"/u.test(
-    moduleEditorMetadata,
-  ) &&
+  "Featured generic and media-news metadata retain one canonical heading per applicable section",
+  [undefined, "media-featured-content-news"].every(slug => {
+    const text = getModuleEditorSectionMetadata("featured", "text", slug);
+    return text?.sectionHeadingAr === "النصوص" && text.navigationLabelAr === text.sectionHeadingAr && text.sectionChrome !== "implicit" &&
+      ["content", "presentation"].every(id => {
+        const metadata = getModuleEditorSectionMetadata("featured", id, slug);
+        return metadata?.sectionHeadingAr === null && metadata.sectionDescriptionAr === null && metadata.sectionChrome === "implicit";
+      });
+  }) &&
     !moduleEditorMetadata.includes('sectionHeadingAr: "Presentation"'),
 );
 check(
