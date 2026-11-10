@@ -430,10 +430,10 @@ function heroCompositionAst(source) {
 function hasCompactHeroSettings(source) {
   const row = source.slice(source.indexOf("export function ModuleEditorVisibilityAlignRow("), source.indexOf("export function ModuleEditorIdentitySection("));
   const ast = heroCompositionAst(row);
-  const root = ast.tags("AdminCard").find(node => ast.attr(node, "presentation") === '"premium"');
   const header = ast.tags("div").find(node => ast.attr(node, "data-module-editor-settings-header") === '""');
   const body = ast.tags("div").find(node => ast.attr(node, "data-module-editor-settings-body") === '""');
-  return Boolean(root && header && body && ast.inside(header, root) && ast.inside(body, root) && header.end < body.pos &&
+  const root = ast.tags("AdminCard").find(node => header && body && ast.inside(header, node) && ast.inside(body, node));
+  return Boolean(heroCompositionAst(source).canonical("AdminCard", "/ui") && root && header.end < body.pos &&
     ast.tags("AdminFormControlHeader").some(node => ast.inside(node, header) && ast.attr(node, "presentation") === '"compact-inline"') &&
     ast.attr(header, "className") === '"flex min-w-0 flex-wrap items-center gap-1"' &&
     row.includes('data-module-editor-settings-composition="compact-inline"') &&
@@ -925,26 +925,64 @@ const heroRowNode = heroRowTree.statements.find(node =>
 if (!heroRowNode || !heroRowNode.getText(heroRowTree).includes("<AdminCard")) {
   throw new Error("The actual shared Hero row must delegate its canonical surface to AdminCard.");
 }
-const compiledHeroRow = ts.transpileModule(heroRowNode.getText(heroRowTree).replace(/^export /u, ""), {
-  compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const HeroVisibilityAlignRow = new Function(
-  "React", "useState", "AdminCard", "AdminFormControlHeader", "AdminFormSwitch", "AdminTextFormatControls",
-  `${compiledHeroRow}\nreturn ModuleEditorVisibilityAlignRow;`,
-)({ createElement, Fragment }, useState, AdminCard, AdminFormControlHeader, AdminFormSwitch, AdminTextFormatControls);
+const heroRowSource = heroRowNode.getText(heroRowTree);
+function compileHeroVisibilityRow(source, Card) {
+  const compiled = ts.transpileModule(source.replace(/^export /u, ""), {
+    compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return new Function(
+    "React", "useState", "AdminCard", "AdminFormControlHeader", "AdminFormSwitch", "AdminTextFormatControls",
+    `${compiled}\nreturn ModuleEditorVisibilityAlignRow;`,
+  )({ createElement, Fragment }, useState, Card, AdminFormControlHeader, AdminFormSwitch, AdminTextFormatControls);
+}
+const HeroVisibilityAlignRow = compileHeroVisibilityRow(heroRowSource, AdminCard);
 assert(
   heroVisibilityAdapterSource.includes("ModuleEditorVisibilityAlignRow as default"),
   "Hero adapter retains the actual shared visibility and text-formatting owner",
 );
 
-const compactHeroMarkup = renderToStaticMarkup(createElement(HeroVisibilityAlignRow, {
+const compactHeroProps = {
   label: "عنوان الاختبار",
   showName: "show_title",
   alignmentName: "title_alignment",
   boldName: "title_bold",
   showDefault: true,
   alignmentDefault: "center",
-}, createElement("input", { name: "authored_title", defaultValue: "نص محفوظ" })));
+};
+const compactHeroMarkup = renderToStaticMarkup(createElement(HeroVisibilityAlignRow, compactHeroProps,
+  createElement("input", { name: "authored_title", defaultValue: "نص محفوظ" })));
+
+function hasHeroCardPresentationContract(source) {
+  const received = [];
+  const Row = compileHeroVisibilityRow(source, props => {
+    received.push(props.presentation);
+    return createElement(AdminCard, props);
+  });
+  return [[{}, "premium"], [{ cardPresentation: "premium" }, "premium"], [{ cardPresentation: "field" }, "field"]]
+    .every(([ports, expected]) => {
+      received.length = 0;
+      renderToStaticMarkup(createElement(Row, { ...compactHeroProps, ...ports }));
+      return received.length === 1 && received[0] === expected;
+    });
+}
+assert(hasHeroCardPresentationContract(heroRowSource),
+  "Actual Hero row forwards both cardPresentation variants to AdminCard and defaults to premium");
+
+// Mutate the delegated prop, not the expected observations or product files.
+const heroCardOpening = heroCompositionAst(heroRowSource).tags("AdminCard")[0];
+const cardPresentationAttribute = heroCardOpening.attributes.properties.find(node =>
+  ts.isJsxAttribute(node) && node.name.getText() === "presentation");
+const propStart = cardPresentationAttribute?.getStart() ?? heroCardOpening.attributes.end;
+const propEnd = cardPresentationAttribute?.end ?? propStart;
+for (const [value, regression] of [
+  ["{undefined}", "drops the presentation"],
+  ['"premium"', "hard-codes premium and ignores the field opt-in"],
+  ['"field"', "uses field instead of the premium default"],
+]) {
+  const mutant = `${heroRowSource.slice(0, propStart)} presentation=${value}${heroRowSource.slice(propEnd)}`;
+  assert(mutant !== heroRowSource && !hasHeroCardPresentationContract(mutant),
+    `Hero card presentation contract rejects a row that ${regression}`);
+}
 assert(
   compactHeroMarkup.includes('data-module-editor-settings-composition="compact-inline"') &&
     compactHeroMarkup.includes('aria-label="تنسيق عنوان الاختبار"') &&
