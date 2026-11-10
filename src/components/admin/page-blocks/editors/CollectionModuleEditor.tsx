@@ -200,6 +200,7 @@ export default function CollectionModuleEditor<
     display.itemsPerRow.supportedPresentations.includes(activePresentation);
   const listboxPresentation = {
     layout: "inline",
+    inlineControlWidth: "intrinsic",
     controlSize: "compact",
     sizing: "content",
     labelClassName: `${adminFormLabelClassName()} [&>[data-admin-form-label-text]]:flex [&>[data-admin-form-label-text]]:items-center [&>[data-admin-form-label-text]]:gap-1`,

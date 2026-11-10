@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, adminFormHintClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME, adminFormHintClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 
 import AdminListboxSelect, {
   type AdminListboxSelectOption,
@@ -20,6 +20,8 @@ export type AdminFormListboxSelectProps = {
   labelClassName?: string;
   /** Omit to inherit the ordinary field-card row, or choose an explicit composition. */
   layout?: "stack" | "inline";
+  /** Let a content-sized trigger take its natural space at the end of an inline row. */
+  inlineControlWidth?: "intrinsic";
   /** @deprecated Inline field rows wrap when space is limited. */
   inlineWrap?: boolean;
   /** @deprecated Both values resolve to the canonical field presentation. */
@@ -58,6 +60,7 @@ export default function AdminFormListboxSelect({
   label,
   labelClassName,
   layout,
+  inlineControlWidth,
   value: controlledValue,
   defaultValue = "",
   onChange,
@@ -114,6 +117,9 @@ export default function AdminFormListboxSelect({
   const titleClassName = labelClassName ?? adminFormLabelClassName({ textInset: true });
   const fieldLayout = layout ?? (label && !inline && !labelClassName?.split(/\s+/u).includes("sr-only") ? "auto" : undefined);
   const rowClassName = fieldLayout && fieldLayout !== "stack" ? ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME : "";
+  const controlWidthClassName = layout === "inline" && inlineControlWidth === "intrinsic" && sizing === "content" && label && !inline
+    ? ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME
+    : "";
 
   return (
     <div
@@ -125,7 +131,7 @@ export default function AdminFormListboxSelect({
       data-admin-form-listbox-state={
         loading ? "loading" : error ? "error" : unavailable ? "empty" : "ready"
       }
-      className={["min-w-0 space-y-2", rowClassName, className].filter(Boolean).join(" ")}
+      className={["min-w-0 space-y-2", rowClassName, controlWidthClassName, className].filter(Boolean).join(" ")}
     >
       {label ? (
         <span id={labelId} data-admin-form-field-label="" className={titleClassName}>
