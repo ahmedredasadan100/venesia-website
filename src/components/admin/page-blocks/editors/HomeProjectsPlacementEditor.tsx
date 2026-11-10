@@ -118,7 +118,8 @@ export default function HomeProjectsPlacementEditor({
         <AdminFormGrid columns={2}>
           <AdminCard presentation="field" className="self-start">
             <AdminFormField
-              labelClassName={adminFormLabelClassName({ layout: "inline-compact-control" })}
+              layout="inline-compact-control"
+              labelClassName={adminFormLabelClassName()}
               label={<AdminFormControlHeader presentation="compact-inline" title="عدد المشاريع المعروضة" icon={<AdminModuleTabIcon name="section" />} />}
             >
               <input
@@ -138,8 +139,8 @@ export default function HomeProjectsPlacementEditor({
           />
           <AdminCard presentation="field" className="self-start">
             <AdminFormField
+              layout="inline"
               labelClassName={adminFormLabelClassName()}
-              className="flex-wrap justify-between data-[admin-form-field]:flex-row items-center gap-x-3"
               label={<AdminFormControlHeader presentation="compact-inline" title="نص زر الكارت" icon={<AdminModuleTabIcon name="publish" />} />}
             >
               <input
@@ -231,7 +232,7 @@ export default function HomeProjectsPlacementEditor({
               <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-data" sectionHeading="بيانات الزر" icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
                 <AdminFormGrid columns={1}>
                   <AdminCard presentation="field">
-                    <AdminFormField label="نص الزر">
+                    <AdminFormField layout="inline" label="نص الزر">
                       <input
                         name="footer_cta_label"
                         defaultValue={config.footerCta?.label ?? ""}

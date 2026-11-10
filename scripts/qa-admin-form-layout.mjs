@@ -42,7 +42,8 @@ const settingsFamilyScope = process.env.ADMIN_FORM_LAYOUT_SCOPE === 'settings-fa
 const metaManagerScope = process.env.ADMIN_FORM_LAYOUT_SCOPE === 'meta-manager';
 let metaParserProof = null;
 const settingsLayoutRefinement = settingsFamilyScope && ['general-security-password','general-security-final'].includes(process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE);
-assert(!process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE || settingsLayoutRefinement,'The optional refinement filter belongs only to the affected General and Security layouts');
+const settingsInlineFields = settingsFamilyScope && process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE === 'canonical-inline-fields';
+assert(!process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE || settingsLayoutRefinement || settingsInlineFields,'The optional refinement filter belongs to the affected settings layouts');
 const settingsBefore = settingsFamilyScope && recoveryPhase === 'consistency-before';
 let settingsProgress = null;
 const settingsEvidenceRoot = path.join(root,'.tmp-qa/admin-development-batch-01/settings-family-adoption-20261025');
@@ -327,7 +328,7 @@ async function captureTaxonomyCreate(page) {
             const form=page.locator('[data-family="consistency-'+kind+'"]');
             const row=await form.evaluate(f=>{const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};};const grid=f.querySelector('[data-admin-form-grid]');return {overflow:f.scrollWidth>f.clientWidth+1,grid:rect(grid),children:[...grid.children].map(e=>({box:rect(e),label:rect(e.children[0]),control:rect(e.querySelector('input:not([type="hidden"]),[role="combobox"],[data-admin-form-switch-surface]'))})),toggle:rect(f.querySelector('[data-admin-form-switch-surface]'))};});
             assert.equal(row.overflow,false,JSON.stringify({kind,width,row}));assert(row.toggle.h<60);
-            if(width>=1280)assert(row.children.slice(0,3).every(f=>Math.abs(f.control.y-row.children[0].control.y)<2),JSON.stringify({kind,width,row}));
+            if(width>=1280)assert(row.children.every(f=>Math.abs(f.box.y-row.children[0].box.y)<2&&Math.abs(f.box.w-row.children[0].box.w)<2),JSON.stringify({kind,width,row}));
             rows.push({kind,width,...row,panel:await inspectTaxonomyPanel(form.locator('form'),kind,'create',width)});
             if([1440,390].includes(width))await form.screenshot({path:path.join(out,'consistency-'+kind+'-create-'+width+'.png')});
         }
@@ -359,6 +360,69 @@ async function scrollTaxonomyFixture(page, target) {
         if(host)host.scrollTo(0,top);else scrollTo(0,top);
     },target);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+}
+
+async function inspectCanonicalInlineFieldRows(scope, names, excluded = []) {
+    const evidence = await scope.evaluate((root, { names, excluded }) => {
+        const rowFor = name => {
+            const native = [...root.querySelectorAll('[name]')].find(node => node.name === name);
+            return native?.closest('[data-admin-form-field]') ?? native?.closest('label') ?? null;
+        };
+        const box = node => {
+            const { x, y, width, height, right, bottom } = node.getBoundingClientRect();
+            return { x, y, width, height, right, bottom };
+        };
+        const observe = name => {
+            const row = rowFor(name);
+            if (!row) return null;
+            const style = getComputedStyle(row);
+            const label = row.querySelector(':scope > [data-admin-form-field-label]');
+            const slot = row.querySelector(':scope > [data-admin-form-field-control]');
+            return {
+                name, display: style.display, wrap: style.flexWrap, align: style.alignItems,
+                direction: style.direction, gap: style.columnGap, box: box(row),
+                gapSetting: style.getPropertyValue('--admin-inline-field-gap').trim(), classes: row.className,
+                overflow: row.scrollWidth > row.clientWidth + 1,
+                label: label && { ...box(label), basis: getComputedStyle(label).flexBasis },
+                control: slot && { ...box(slot), basis: getComputedStyle(slot).flexBasis },
+            };
+        };
+        const documentStyle = root.ownerDocument.documentElement.style;
+        const previous = documentStyle.getPropertyValue('--admin-inline-field-gap');
+        const previousPriority = documentStyle.getPropertyPriority('--admin-inline-field-gap');
+        const orderedPayload = () => [...new FormData(root)].map(([name, value]) => [name, typeof value === 'string' ? value : value.name]);
+        const nativeBefore = JSON.stringify(orderedPayload());
+        const before = names.map(observe), untouched = excluded.map(observe);
+        try {
+            documentStyle.setProperty('--admin-inline-field-gap', '16px');
+            return { before, after: names.map(observe), untouched, afterUntouched: excluded.map(observe), nativePayloadPreserved: nativeBefore === JSON.stringify(orderedPayload()) };
+        } finally {
+            if (previous) documentStyle.setProperty('--admin-inline-field-gap', previous, previousPriority);
+            else documentStyle.removeProperty('--admin-inline-field-gap');
+        }
+    }, { names, excluded });
+    for (const [index, row] of evidence.before.entries()) {
+        assert(row?.label && row.control, names[index] + ' uses the canonical label and control slots');
+        assert.deepEqual([row.display, row.wrap, row.align, row.direction, row.gap], ['flex','wrap','center','rtl','12px'], JSON.stringify(row));
+        assert.equal(row.overflow, false, row.name + ' stays within the field row');
+        for (const box of [row.label, row.control]) {
+            assert(box.width > 0 && box.x >= row.box.x - 1 && box.right <= row.box.right + 1, row.name + ' slots fit within the original card');
+        }
+        const required = Number.parseFloat(row.label.basis) + Number.parseFloat(row.control.basis) + Number.parseFloat(row.gap);
+        assert(Number.isFinite(required), row.name + ' inherits the shared field basis');
+        if (row.box.width >= required + 1) {
+            assert(row.control.right <= row.label.x + 1, row.name + ' follows the title in RTL: ' + JSON.stringify(row));
+            assert(Math.abs(row.label.y + row.label.height / 2 - row.control.y - row.control.height / 2) <= 1, row.name + ' uses vertically centered slots: ' + JSON.stringify(row));
+        } else {
+            assert(row.control.y >= row.label.bottom - 1, row.name + ' wraps below the title when its column is narrow');
+        }
+        assert.equal(evidence.after[index]?.gap, '16px', row.name + ' follows a single shared owner change without altering its JSX');
+    }
+    for (const row of evidence.untouched) assert(row, 'The excluded control remains mounted');
+    const withoutSetting = row => ({ ...row, gapSetting: undefined });
+    assert.deepEqual(evidence.afterUntouched.map(withoutSetting), evidence.untouched.map(withoutSetting), 'Specialized controls keep their original geometry when the canonical gap changes');
+    assert.equal(evidence.nativePayloadPreserved, true, 'The presentation change does not change ordered native FormData');
+    return evidence;
 }
 
 async function measureTaxonomySpacing(form, actionSelector = '[data-admin-form-action="save"]') {
@@ -488,6 +552,9 @@ async function inspectTaxonomyPanel(form, kind, mode, width) {
     assert.equal(paint.charcoal,'rgba(8,13,22,0.82)');assert.equal(paint.title,kind==='series'?'بيانات السلسلة':'بيانات التصنيف');
     assert.equal(paint.titleSize,'14px');assert.equal(paint.titleWeight,'600');assert.equal(paint.frame.w,40);assert.equal(paint.frame.h,40);assert.equal(paint.glyph.w,20);assert.equal(paint.glyph.h,20);assert.equal(paint.accentCount,1);
     assert.equal(paint.gridPresentation,'aligned-fields');assert.equal(paint.columns,mode==='edit'?(paint.identityFields.grid.w>=768?3:1):(width>=1280?4:width>=640?2:1));
+    const relationName = kind === 'series' ? 'category_id' : 'parent_id';
+    const excluded = mode === 'create' ? ['slug','is_published'] : ['is_published'];
+    const inlineFields = await inspectCanonicalInlineFieldRows(form, ['name',relationName], excluded);
     if(mode==='edit'){
         const widths=[360,180,160],identity=paint.identityFields,wide=identity.grid.w>=768;
         assert.equal(identity.fields.length,3);assert.equal(identity.gap,'16px');assert.equal(identity.rowGap,'16px');
@@ -495,7 +562,8 @@ async function inspectTaxonomyPanel(form, kind, mode, width) {
         for(const [index,field]of identity.fields.entries()){
             const expected=Math.min(identity.grid.w,widths[index]);
             assert(Math.abs(field.field.w-expected)<1,kind+' complete identity field width '+index+JSON.stringify(field));
-            assert(Math.abs(field.control.w-expected)<1,kind+' native control width '+index);
+            assert(field.control.w>0 && field.control.x>=field.field.x-1 && field.control.right<=field.field.right+1,kind+' native control remains inside its capped field '+index);
+            if(index===2)assert(Math.abs(field.control.w-expected)<1,kind+' status control keeps its existing width');
             assert.equal(field.control.h,44,kind+' retains native control height');
             assert(field.label&&field.label.w>0&&field.label.h>0,kind+' visible complete label');
             assert(field.label.x>=field.field.x-1&&field.label.right<=field.field.right+1,kind+' label stays inside its capped field');
@@ -526,7 +594,7 @@ async function inspectTaxonomyPanel(form, kind, mode, width) {
         if(kind==='category'){assert.equal(roles.color.independent,true);assert.equal(roles.color.after,true);assert.equal(roles.color.containsPicker,true);assert.deepEqual(roles.color.surface,roles.header.card);assert.deepEqual(roles.color.header,roles.header.surface);assert.deepEqual(sharedIdentity(roles.color.identity),sharedIdentity(reference.paint.header.identity));assert.equal(roles.color.legend.w,1);assert.equal(roles.color.legend.h,1);assert.equal(roles.color.legend.position,'absolute');assert.equal(roles.color.legend.clipPath,'inset(50%)');assert.equal(roles.color.buttons,11);}
         else assert.equal(roles.color,null);
     }
-    return {kind,mode,width,...paint,roles};
+    return {kind,mode,width,...paint,roles,inlineFields};
 }
 
 async function exerciseTaxonomyPanels(page) {
@@ -896,7 +964,11 @@ async function runConsistency(page) {
                 const [data,appearance]=d.button.items;assert(data.box.x>appearance.box.x);assert(near(data.box.y,appearance.box.y));assert(near(appearance.box.w,2*data.box.w+16),JSON.stringify(d.button));
                 assert(d.button.controls.every((f,i,all)=>near(f.label.y,all[Math.floor(i/2)*2].label.y)&&near(f.control.y,all[Math.floor(i/2)*2].control.y)),JSON.stringify(d.button.controls));
                 for(const t of d.topics) for(const g of t.grids){assert(g.fields.every(f=>f.control.x>=f.box.x-1&&f.control.x+f.control.w<=f.box.x+f.box.w+1),JSON.stringify(t));assert(g.fields.every(f=>near(f.control.y,g.fields[0].control.y)),JSON.stringify(t));}
-                for(const t of d.taxonomy){assert(t.fields.every(f=>near(f.label.y,t.fields[0].label.y)),JSON.stringify(t));assert(near(t.fields[0].control.y,t.fields[1].control.y));}
+                for(const t of d.taxonomy){
+                    assert(t.fields.every(f=>near(f.box.y,t.fields[0].box.y)),JSON.stringify(t));
+                    const form=page.locator('[data-family="consistency-'+t.kind+'"] form');
+                    await inspectCanonicalInlineFieldRows(form,['name',t.kind==='series'?'category_id':'parent_id'],['is_published']);
+                }
                 assert(d.existing.every(f=>near(f.control.y,d.existing[0].control.y)),JSON.stringify(d.existing));
             }
             if(width<768){assert(d.button.items[1].box.y>=d.button.items[0].box.y+d.button.items[0].box.h+8);}
@@ -991,7 +1063,7 @@ async function runSettingsFamily(page) {
     const hashes=async()=>Object.fromEntries(await Promise.all(sourceFiles.map(async file=>[file,createHash('sha256').update(await fixtureSource(path.join(root,file))).digest('hex')])));
     const sourceHashes=await hashes(),references=await captureTaxonomyReference(page),matrix=[],journeys=[];
     settingsProgress={scope:'settings-family',sourceHashes,references,matrix,journeys,boundary:'Partial completed isolated cases only; an incomplete attempt remains FAIL and cannot imply live or family completion.'};
-    const surfaces=['general','security','media','integrations','connection','server-configuration','theme','appearance'];
+    const surfaces=settingsInlineFields ? ['general','media'] : ['general','security','media','integrations','connection','server-configuration','theme','appearance'];
     const navigate=async(surface,state)=>{await page.goto('http://127.0.0.1:48199/?scope=settings-family&surface='+surface+(state?'&state='+state:''));await page.locator('[data-settings-surface="'+surface+'"]').waitFor();await page.evaluate(()=>document.fonts.ready);await scrollTaxonomyFixture(page,0);};
     const saveShot=async(name)=>{await page.locator('[data-family="settings-family"]').screenshot({path:path.join(out,name+'.png')});return name+'.png';};
     const panelShots=async(prefix)=>{
@@ -1011,7 +1083,11 @@ async function runSettingsFamily(page) {
             for(const panel of panels){if(surface==='security')await page.locator('[data-admin-tab-id="'+panel+'"]').click();else if(panel)await navigate(surface,panel);await scrollTaxonomyFixture(page,0);const normal=await settingsPaint(page);assert.equal(normal.direction,'rtl');assert.equal(normal.overflow,false);
                 if(!settingsBefore){if(!['theme','appearance'].includes(surface))assert(normal.headers.length>0,'Applicable settings sections must be visibly mounted');for(const header of normal.headers){assert.equal(header.presentation,'premium','Every adopted settings Section uses the current approved panel header: '+header.id);assert.equal(header.charcoal,'rgba(8,13,22,0.82)');}const reference=taxonomyPresentationReference.get(width>=768?'desktop':'mobile').label;for(const label of normal.labels){for(const key of ['size','weight','lineHeight','color','inset'])assert.equal(label.paint[key],reference[key],'Applicable settings field title '+key+' matches the actual Topic panel');}}
                 const prefix=surface+(panel?'-'+panel:'')+'-'+width;
-                matrix.push({surface,panel,width,normal,screenshot:await saveShot(prefix),panelEvidence:await panelShots(prefix),liveStatus:'OWNER_REVIEW_PENDING'});
+                const inlineFields = settingsInlineFields ? surface==='general'
+                    ? await inspectCanonicalInlineFieldRows(page.locator('form[data-admin-form-entity="admin-company-identity"]'), ['key','name','adminLabel','cmsLabel','publicWebsiteUrl'], ['accentColor'])
+                    : await inspectCanonicalInlineFieldRows(page.locator('form[data-admin-form-entity="media-settings"]'), ['maxImageMb','maxDocumentMb'], ['mimeVerification'])
+                    : undefined;
+                matrix.push({surface,panel,width,normal,inlineFields,screenshot:await saveShot(prefix),panelEvidence:await panelShots(prefix),liveStatus:'OWNER_REVIEW_PENDING'});
                 if(!settingsBefore&&surface==='security'&&panel!=='sessions'){
                     const form=page.locator('form:visible').filter({has:page.locator('[data-admin-form-action="save"]')});await expect(form).toHaveCount(1);assert.equal(await form.locator('[data-admin-form-action="close"]').count(),0);
                     const measure=()=>form.evaluate(root=>{const save=root.querySelector('[data-admin-form-action="save"]'),bar=save.closest('.sticky'),previous=bar.previousElementSibling,box=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height};},header=bar.querySelector('[data-admin-form-control-header]'),frame=header.firstElementChild,glyph=frame.querySelector('svg');return{form:box(root),bar:box(bar),previous:box(previous),gap:box(bar).y-box(previous).y-box(previous).h,reserved:getComputedStyle(previous).marginBlockEnd,position:getComputedStyle(bar).position,bottom:getComputedStyle(bar).bottom,viewportBottom:innerHeight-box(bar).y-box(bar).h,identity:{frame:[box(frame).w,box(frame).h],glyph:[box(glyph).w,box(glyph).h],divider:[box(header.children[1]).w,box(header.children[1]).h]},save:box(save),hit:document.elementFromPoint(box(save).x+box(save).w/2,box(save).y+box(save).h/2)?.closest('button')===save};});
@@ -1037,7 +1113,14 @@ async function runSettingsFamily(page) {
                 await page.locator('[data-admin-tab-id="sessions"]').click();await fillPrivate(page.locator('form:visible').getByPlaceholder('كلمة المرور الحالية',{exact:true}),'local-private-value');const trigger=page.getByRole('button',{name:'إلغاء جميع الجلسات',exact:true});await trigger.click();await page.locator('[data-admin-confirm-cancel]').click();await expect(trigger).toBeFocused();await transport('throw',true);await trigger.click();await page.locator('[data-admin-confirm-submit]').click();await expect(page.locator('[data-admin-confirm-submit]')).toBeDisabled();await release();await expect(page.locator('[data-admin-confirm-submit]')).toBeEnabled();await expect(page.locator('[data-admin-feedback-entry][data-admin-feedback-channel="settings-security"][data-admin-feedback-variant="danger"]')).toBeVisible();await page.locator('[data-admin-confirm-cancel]').click();await expect(trigger).toBeFocused();journeys.push({surface,width,mismatchRejected:true,pendingSettles:true,rejectedPrivateInputRetained:true,passwordSuccessClears:true,accountValidationPendingDuplicateFailureSuccess:true,confirmationCancelFocus:true,revokePendingFailure:true,privateValuesRecorded:false});
             }else if(surface==='media'){
                 const form=page.locator('form[data-admin-form-entity="media-settings"]'),input=form.locator('[name="maxImageMb"]');assert.equal(await form.locator('[data-admin-form-action="close"]').count(),0,'Media settings remain Save only');await input.fill('3');await transport('error',true);await form.locator('button[type="submit"]').click();await expect(input).toBeDisabled();await release();await expect(input).toBeEnabled();await expect(input).toHaveValue('3');await transport('warning');await form.locator('button[type="submit"]').click();await expect(form).toHaveAttribute('data-admin-form-dirty','false');
-                await scrollTaxonomyFixture(page,0);const normal=await measureTaxonomySpacing(form);assert.equal(normal.preActionsGap,20);await page.setViewportSize({width,height:Math.max(250,Math.ceil(normal.form.h-80))});await scrollTaxonomyFixture(page,normal.form.y);const sticky=await measureTaxonomySpacing(form);assert(Math.abs(sticky.sticky.viewportBottomGap-20)<1);assert(sticky.visible.every(row=>row.hit&&row.visible));const stickyShot='media-sticky-'+width+'.png';await page.screenshot({path:path.join(out,stickyShot)});await page.setViewportSize({width,height:1600});await scrollTaxonomyFixture(page,0);
+                await scrollTaxonomyFixture(page,0);
+                const restingProbe=await measureTaxonomySpacing(form);
+                await page.setViewportSize({width,height:Math.max(1600,Math.ceil(restingProbe.form.y+restingProbe.form.h+80))});
+                await scrollTaxonomyFixture(page,0);
+                const normal=await measureTaxonomySpacing(form);assert.equal(normal.preActionsGap,20);
+                await page.setViewportSize({width,height:Math.max(250,Math.ceil(normal.form.h-80))});await scrollTaxonomyFixture(page,normal.form.y);
+                const sticky=await measureTaxonomySpacing(form);assert(Math.abs(sticky.sticky.viewportBottomGap-20)<1);assert(sticky.visible.every(row=>row.hit&&row.visible));
+                const stickyShot='media-sticky-'+width+'.png';await page.screenshot({path:path.join(out,stickyShot)});await page.setViewportSize({width,height:1600});await scrollTaxonomyFixture(page,0);
                 const recovery=page.getByRole('button',{name:'إلغاء حجز الحذف',exact:true});await recovery.click();await page.locator('[data-admin-confirm-cancel]').click();await expect(recovery).toBeFocused();await transport('error',true);await recovery.click();await page.locator('[data-admin-confirm-submit]').click();await expect(page.locator('[data-admin-confirm-submit]')).toBeDisabled();await release();await expect(page.locator('[data-admin-confirm-submit]')).toBeEnabled();await expect(page.locator('[data-admin-feedback-entry][data-admin-feedback-channel="media-settings-recovery"]')).toBeVisible();await page.locator('[data-admin-confirm-cancel]').click();
                 await navigate('media','unavailable');await expect(page.getByRole('button',{name:'تنفيذ الفحص والمزامنة',exact:true})).toBeDisabled();journeys.push({surface,width,saveOnly:true,pendingAndFailurePreserved:true,warningClean:true,normalGap:normal.preActionsGap,sticky,stickyShot,recoveryConfirmationCancelFocus:true,recoveryPendingFailure:true,reconciliationEligibility:true});
             }else if(surface==='integrations'){
@@ -1052,7 +1135,7 @@ async function runSettingsFamily(page) {
         }
     }
     assert.deepEqual(errors,[]);if(!settingsBefore)assert.deepEqual(await hashes(),sourceHashes,'Settings family sources remain stable during the targeted run');
-    await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:settingsBefore?'BASELINE_CAPTURED':'PASS',scope:'settings-family',phase:recoveryPhase,sourceHashes,snapshotSources:Object.fromEntries(settingsReadSources),references,matrix,journeys,errors,hostedDatabaseWrites:0,productionMutations:0,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false,boundary:'Actual eight-route settings consumer family and current shared owners; server loaders replaced by fixed safe props, deferred local Action/fetch transports, no external provider/Auth/SQL/readiness proof. Standards-mode controlled native root only; no authenticated live route or real document Sticky claim. Default fixture scopes unchanged.'},null,2));
+    await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:settingsBefore?'BASELINE_CAPTURED':'PASS',scope:settingsInlineFields?'settings-canonical-inline-fields':'settings-family',phase:recoveryPhase,sourceHashes,snapshotSources:Object.fromEntries(settingsReadSources),references,matrix,journeys,errors,hostedDatabaseWrites:0,productionMutations:0,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false,boundary:'Actual '+surfaces.length+' settings surfaces and current shared owners; server loaders replaced by fixed safe props and deferred local Action/fetch transports. Standards-mode controlled native root only; no authenticated live route, external provider/Auth/SQL/readiness proof or real document Sticky claim.'},null,2));
     console.log('PASS settings-family '+(settingsBefore?'immutable BEFORE snapshot':'targeted actual components, presentation and local journeys'));
 }
 

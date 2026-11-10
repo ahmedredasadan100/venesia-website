@@ -873,6 +873,7 @@ export function AdminFormGrid({
   columnWidths,
   presentation = "plain",
   fieldContainers = false,
+  fieldRows,
   density = "default",
   className = "",
 }: {
@@ -886,6 +887,8 @@ export function AdminFormGrid({
   presentation?: "plain" | "control-cards" | "aligned-fields" | "equal-height-columns";
   /** Reuse the existing control-card surface without replacing the selected grid layout. */
   fieldContainers?: boolean;
+  /** Existing grids can enable the shared row for their ordinary direct fields. */
+  fieldRows?: "inline";
   /** Sections retain the shared 20px rhythm; compact controls retain their existing row gaps. */
   density?: "default" | "compact" | "sections";
   className?: string;
@@ -935,7 +938,12 @@ export function AdminFormGrid({
     ? " [&>[data-admin-form-grid-item]]:col-span-1 [&>:nth-child(1)]:w-full [&>:nth-child(1)]:max-w-[min(100%,var(--admin-form-grid-column-1))] [&>:nth-child(2)]:w-full [&>:nth-child(2)]:max-w-[min(100%,var(--admin-form-grid-column-2))] [&>:nth-child(3)]:w-full [&>:nth-child(3)]:max-w-[min(100%,var(--admin-form-grid-column-3))]"
     : "";
   const grid = (
-    <div data-admin-form-grid={presentation} style={columnWidthStyle} className={`grid min-w-0 ${spacingClassName} [&>*]:min-w-0 ${columnsClassName} ${presentationClassName}${fieldContainerClassName}${fieldSizingClassName} ${className}`.trim()}>
+    <div
+      data-admin-form-grid={presentation}
+      data-admin-form-inline-frame={fieldRows === "inline" || fieldContainers === true || presentation === "control-cards" ? "" : undefined}
+      style={columnWidthStyle}
+      className={`grid min-w-0 ${spacingClassName} [&>*]:min-w-0 ${columnsClassName} ${presentationClassName}${fieldContainerClassName}${fieldSizingClassName} ${className}`.trim()}
+    >
       {children}
     </div>
   );
@@ -996,6 +1004,7 @@ export function AdminFormError({
   return (
     <p
       id={name ? `${name}-error` : undefined}
+      data-admin-form-field-support=""
       role="alert"
       className={`text-sm font-semibold leading-6 text-red-300 ${className}`.trim()}
     >

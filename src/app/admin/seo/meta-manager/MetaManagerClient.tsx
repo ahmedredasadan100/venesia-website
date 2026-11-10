@@ -99,7 +99,7 @@ function StringField({
     dir,
   } as const;
   return (
-    <AdminFormField label={label} presentation="panel">
+    <AdminFormField label={label} presentation="panel" layout={multiline ? "stack" : "inline"}>
       <AdminFormGrid columns={1} density="compact">
       {multiline ? <textarea {...shared} rows={4} /> : <input {...shared} />}
       <SourceNote contract={contract} field={field} />

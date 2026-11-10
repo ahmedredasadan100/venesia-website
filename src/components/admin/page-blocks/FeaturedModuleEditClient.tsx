@@ -90,7 +90,7 @@ function FeaturedItemsPerViewControl({
 
   if (policy.mode === "configurable") {
     return (
-      <AdminFormField label="العناصر الظاهرة" required>
+      <AdminFormField layout="inline" label="العناصر الظاهرة" required>
         <input
           name="items_per_view"
           type="number"
@@ -109,7 +109,7 @@ function FeaturedItemsPerViewControl({
   return (
     <>
       <input type="hidden" name="items_per_view" value={value} />
-      <AdminFormField label="العناصر الظاهرة">
+      <AdminFormField layout="inline" label="العناصر الظاهرة">
         <output className={adminFormFieldClassName("block")}>
           {value} عنصر
         </output>
@@ -351,6 +351,7 @@ export default function FeaturedModuleEditClient({
     <AdminFormGrid columns={2}>
       <AdminCard presentation="premium" className="h-full p-3">
         <AdminFormListboxSelect
+          layout="inline"
           name="source_kind"
           label="مصدر المحتوى"
           value={sourceKind}
@@ -367,6 +368,7 @@ export default function FeaturedModuleEditClient({
       <AdminCard presentation="premium" className="h-full p-3">
         {sourceKind === "categories" ? (
           <AdminFormListboxSelect
+            layout="inline"
             name="category_slug"
             label="التصنيف"
             value={categorySlug}
@@ -380,6 +382,7 @@ export default function FeaturedModuleEditClient({
           />
         ) : (
           <AdminFormListboxSelect
+            layout="inline"
             name="content_type"
             label="نوع محتوى المركز الإعلامي"
             value={contentType}
@@ -398,6 +401,7 @@ export default function FeaturedModuleEditClient({
       </AdminCard>
       <AdminCard presentation="premium" className="h-full p-3">
         <AdminFormListboxSelect
+          layout="inline"
           name="selection_mode"
           label="طريقة الاختيار"
           value={selectionMode}
@@ -412,7 +416,7 @@ export default function FeaturedModuleEditClient({
         />
       </AdminCard>
       <AdminCard presentation="premium" className="h-full p-3">
-        <AdminFormField label="العدد المسموح به" required>
+        <AdminFormField layout="inline" label="العدد المسموح به" required>
           <input
             name="item_limit"
             type="number"
@@ -584,6 +588,7 @@ export default function FeaturedModuleEditClient({
       <ModuleEditorField nature="standard" span={4}>
         <AdminCard presentation="premium" className="h-full p-3">
           <AdminFormListboxSelect
+            layout="inline"
             name="presentation_variant"
             label="طريقة العرض"
             value={presentationVariant}

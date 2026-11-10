@@ -17,6 +17,7 @@ import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
 import {
   AdminCard,
   AdminFormControlHeader,
+  AdminFormField,
   AdminFormListboxSelect,
 } from "../ui";
 import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../ui/AdminModuleTabs";
@@ -56,8 +57,10 @@ const LAYOUT_SUMMARIES: Record<CollectionLayout, string> = {
 
 export function CollectionItemLimitField({ value }: { value: number }) {
   const control = (
-      <label className="flex min-w-0 flex-col gap-3">
-        <AdminFormControlHeader title="عدد العناصر المعروضة" presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />
+      <AdminFormField
+        layout="inline"
+        label={<AdminFormControlHeader title="عدد العناصر المعروضة" presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />}
+      >
         <span className="flex min-w-0 items-center gap-1.5 text-sm text-[#E6C98D]">
           <input
             name="item_limit"
@@ -72,7 +75,7 @@ export function CollectionItemLimitField({ value }: { value: number }) {
           />
           <span>عنصر</span>
         </span>
-      </label>
+      </AdminFormField>
   );
   return (
     <ModuleEditorField
@@ -93,8 +96,10 @@ export function CollectionContentHierarchyFields({
   mode: CollectionContentHierarchyMode;
 }) {
   const control = (
-          <label className="flex min-w-0 flex-col gap-3">
-            <AdminFormControlHeader title="عدد العناصر الثانوية" presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />
+          <AdminFormField
+            layout="inline"
+            label={<AdminFormControlHeader title="عدد العناصر الثانوية" presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />}
+          >
             <span className="flex min-w-0 items-center gap-1.5 text-sm text-[#E6C98D]">
               <input
                 name="secondary_item_count"
@@ -109,7 +114,7 @@ export function CollectionContentHierarchyFields({
               />
               <span>عنصر</span>
             </span>
-          </label>
+          </AdminFormField>
   );
   return (
     <>
@@ -144,6 +149,7 @@ function CollectionLayoutField({
 }) {
   const control = (
         <AdminFormListboxSelect
+          layout="inline"
           name="collection_layout"
           label={<AdminFormControlHeader title="طريقة العرض" presentation="compact-inline" icon={<AdminModuleTabIcon name="section" />} />}
           value={activeLayout}
@@ -185,6 +191,7 @@ function CollectionViewVariantFields({
         >
           <AdminCard presentation="premium" className="h-full p-3">
             <AdminFormListboxSelect
+              layout="inline"
               name="items_per_row"
               label={<AdminFormControlHeader title="عدد العناصر في الصف" presentation="compact-inline" icon={<AdminModuleTabIcon name="overview" />} />}
               defaultValue={String(value.itemsPerRow)}
@@ -204,6 +211,7 @@ function CollectionViewVariantFields({
         >
           <AdminCard presentation="premium" className="h-full p-3">
             <AdminFormListboxSelect
+              layout="inline"
               name="collection_card_variant"
               label={<AdminFormControlHeader title="شكل الكروت" presentation="compact-inline" icon={<AdminModuleTabIcon name="section" />} />}
               defaultValue={value.cardVariant}

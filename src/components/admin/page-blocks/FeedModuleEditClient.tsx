@@ -109,6 +109,7 @@ export default function FeedModuleEditClient({
                         <ModuleEditorField nature="standard" span={4}>
                           <AdminCard presentation="field">
                             <AdminFormListboxSelect
+                              layout="inline"
                               name="feed_type"
                               label="نوع موديول المحتوى"
                               value={feedType}

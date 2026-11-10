@@ -796,7 +796,7 @@ export default function ContentBlocksTableClient({
           {({ fieldErrors, pending, requestClose }) => (
             <>
               <AdminFormError />
-              <AdminFormField presentation="panel" label="الاسم" required>
+              <AdminFormField layout="inline" presentation="panel" label="الاسم" required>
                 <input
                   name="name"
                   required
@@ -810,7 +810,7 @@ export default function ContentBlocksTableClient({
                 />
                 <AdminFormError name="name" />
               </AdminFormField>
-              <AdminFormField presentation="panel" label="المعرّف التقني">
+              <AdminFormField layout="inline" presentation="panel" label="المعرّف التقني">
                 <input
                   name="slug"
                   dir="ltr"
@@ -826,6 +826,7 @@ export default function ContentBlocksTableClient({
                 <AdminFormError name="slug" />
               </AdminFormField>
               <AdminFormListboxSelect
+                  layout="inline"
                   presentation="panel"
                 name="variant"
                 label="النمط"

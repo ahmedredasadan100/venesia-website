@@ -80,7 +80,7 @@ export default function SeriesForm({
                 sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME}
               />}
             >
-              <AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields" columnWidths={isEdit ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : undefined}>
+              <AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields" fieldRows="inline" columnWidths={isEdit ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : undefined}>
                 <AdminFormField label="اسم السلسلة" required presentation="panel">
                   <input
                     name="name"

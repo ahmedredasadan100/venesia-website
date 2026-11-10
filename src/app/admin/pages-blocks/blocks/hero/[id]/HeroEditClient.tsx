@@ -504,6 +504,7 @@ export default function HeroEditClient({
         inputClassName={fieldClassName("h-11")}
       >
         <AdminFormListboxSelect
+          layout="inline"
           name="variant"
           label="نمط العرض"
           sizing="full"
@@ -726,6 +727,7 @@ export default function HeroEditClient({
                     <AdminFormGrid columns={2}>
                       <AdminCard presentation="premium" className="h-full p-3">
                         <AdminFormListboxSelect
+                          layout="inline"
                           name="image_composition"
                           sizing="full"
                           label="تكوين الصورة"

@@ -15,7 +15,7 @@ import { useState } from "react";
 
 import AdminMediaImageField from "../../media/AdminMediaImageField";
 import { TrashIcon } from "../../AdminRowActions";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminCard, AdminFormControlHeader, AdminFormGrid } from "../../ui";
+import { AdminFormField, ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminCard, AdminFormControlHeader, AdminFormGrid } from "../../ui";
 import { ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
 import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
@@ -73,10 +73,9 @@ export default function ProjectsHubMapModuleEditor({ config }: ProjectsHubMapMod
           <input name="title" aria-label="العنوان" defaultValue={config.title} className={fieldClassName()} />
         </ModuleEditorVisibilityAlignRow></ModuleEditorField>
 
-        <ModuleEditorField nature="short-text" span={6}><AdminCard presentation="premium" className="self-start space-y-3 p-3"><label className={adminFormLabelClassName({ textInset: true })}>
-          <AdminFormControlHeader presentation="compact-inline" title="نص زر الاستكشاف" icon={<AdminModuleTabIcon name="section" />} />
+        <ModuleEditorField nature="short-text" span={6}><AdminCard presentation="premium" className="self-start space-y-3 p-3"><AdminFormField layout="inline" label={<AdminFormControlHeader presentation="compact-inline" title="نص زر الاستكشاف" icon={<AdminModuleTabIcon name="section" />} />}>
           <input name="explore_button_label" defaultValue={config.exploreButtonLabel} className={fieldClassName()} />
-        </label></AdminCard></ModuleEditorField>
+        </AdminFormField></AdminCard></ModuleEditorField>
 
         <ModuleEditorField nature="media">
         <AdminCard presentation="premium" className="space-y-3 p-3">

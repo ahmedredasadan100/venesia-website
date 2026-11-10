@@ -64,7 +64,8 @@ function NumberField({
   return (
     <AdminCard presentation="field" className="self-start">
       <AdminFormField
-        labelClassName={adminFormLabelClassName({ layout: "inline-compact-control" })}
+        layout="inline-compact-control"
+        labelClassName={adminFormLabelClassName()}
         label={
           <AdminFormControlHeader
             title={label}
@@ -101,7 +102,6 @@ function DensityField({
       <AdminFormListboxSelect
         sizing="content"
         layout="inline"
-        inlineWrap
         name={name}
         label={<AdminFormControlHeader title={label} icon={<AdminModuleTabIcon name="overview" />} presentation="compact-inline" />}
         defaultValue={String(value)}
@@ -190,7 +190,6 @@ function LatestFields({
           <AdminFormListboxSelect
             sizing="content"
             layout="inline"
-            inlineWrap
             name="latest_layout"
             label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
@@ -232,7 +231,6 @@ function StaticFields({
           <AdminFormListboxSelect
             sizing="content"
             layout="inline"
-            inlineWrap
             name={`${feedType}_layout`}
             label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
@@ -268,7 +266,6 @@ function SeriesFields({
           <AdminFormListboxSelect
             sizing="content"
             layout="inline"
-            inlineWrap
             name="series_layout"
             label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}

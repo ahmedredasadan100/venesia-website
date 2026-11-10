@@ -3,7 +3,6 @@
 import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
 
 import { ADMIN_FORM_STACK_CLASS_NAME, AdminFormField, AdminFormGrid, AdminFormListboxSelect, AdminFormSwitch } from "../ui";
-import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import {
   ModuleEditorFeedback,
   ModuleEditorHeader,
@@ -74,6 +73,7 @@ export default function BreadcrumbModuleEditClient({
                       <ModuleEditorSection surface="neutral">
                       <AdminFormGrid columns={3} presentation="aligned-fields">
                           <AdminFormListboxSelect
+                            layout="inline"
                             name="source"
                             label="مصدر الرابط"
                             presentation="panel"
@@ -84,7 +84,7 @@ export default function BreadcrumbModuleEditClient({
                             ]}
                             sizing="full"
                           />
-                          <AdminFormField presentation="panel" label="تسمية الرابط (اختياري)">
+                          <AdminFormField layout="inline" presentation="panel" label="تسمية الرابط (اختياري)">
                             <input
                               name="current_label_override"
                               defaultValue={config.currentLabelOverride ?? ""}
@@ -93,8 +93,10 @@ export default function BreadcrumbModuleEditClient({
                             />
                           </AdminFormField>
                             <AdminFormSwitch
+                              embeddedLayout="inline"
                               name="show_home"
-                              label={<span className={adminFormLabelClassName({ textInset: true })}><span data-admin-form-label-text>إظهار الرئيسية</span></span>}
+                              label="إظهار الرئيسية"
+                              labelTextInset
                               value="true"
                               defaultChecked={config.showHome !== false}
                               embedded

@@ -1567,6 +1567,8 @@ function assertFeedEditorPresentation(
   assert.equal(field.parent, card.parent);
   assert.equal(surface.value(field, "name"), '"feed_type"');
   assert.equal(surface.value(field, "value"), "{feedType}");
+  assert.equal(surface.value(field, "layout"), '"inline"');
+  assert.equal(surface.attr(field, "className"), undefined, "The shared Listbox owns the source row");
   assert.equal(surface.attr(field, "controlSize"), undefined, "The source selection retains its existing trigger height");
   const [fieldGrid] = surface.tagged("ModuleEditorFieldGrid");
   const [gridSlot] = surface.tagged("ModuleEditorField");
@@ -1584,6 +1586,7 @@ function verifyFeedEditorPresentation(source: string) {
     ['id: "text"', 'id: "text", sectionHeaderPresentation: "control"'],
     ['<AdminCard presentation="field">', '<AdminCard presentation="premium" className="p-4">'],
     ['name="feed_type"', 'name="variant"'],
+    ['layout="inline"', 'layout="stack"'],
     ['density="sections"', 'density="default"'],
     ['inputClassName={fieldClassName()}', 'inputClassName={fieldClassName("h-11")}'],
   ]) {
@@ -1862,8 +1865,7 @@ function assertFeedInlinePresentation(source: string) {
       else assert.ok(title === "{MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr}" || title === '"النمط"', "Layout retains its field label");
       assert.equal(template.value(controls[0], "layout"), '"inline"');
       assert.equal(template.value(controls[0], "sizing"), '"content"');
-      const wrap = template.attr(controls[0], "inlineWrap");
-      assert.ok(wrap && (!wrap.initializer || wrap.initializer.getText(template.tree) === "{true}"), "Responsive wrap belongs to the shared Listbox");
+      assert.equal(template.attr(controls[0], "inlineWrap"), undefined, "Responsive wrapping is part of the shared inline row");
       assert.equal(template.attr(controls[0], "className"), undefined, "No local Listbox layout override");
       assert.equal(template.attr(controls[0], "controlSize"), undefined, "Listbox retains the existing trigger height");
     } else if (controlTag === "AdminFormSwitch") {
@@ -1891,17 +1893,19 @@ function assertFeedInlinePresentation(source: string) {
       assert.equal(fields.length, 1);
       const fieldLabel = template.attr(fields[0], "label")?.initializer;
       assert.ok(fieldLabel && ts.isJsxExpression(fieldLabel) && fieldLabel.expression === headers[0]);
-      assert.equal(template.value(fields[0], "labelClassName"), '{adminFormLabelClassName({ layout: "inline-compact-control" })}');
+      assert.equal(template.value(fields[0], "layout"), '"inline-compact-control"');
+      assert.equal(template.value(fields[0], "labelClassName"), "{adminFormLabelClassName()}");
+      assert.equal(template.attr(fields[0], "className"), undefined);
     }
   }
 }
 function verifyFeedInlinePresentation(source: string) {
   assertFeedInlinePresentation(source);
   for (const [label, mutant] of [
-    ["stacked number field", source.replace('layout: "inline-compact-control"', 'layout: "stack"')],
+    ["stacked number field", source.replace('layout="inline-compact-control"', 'layout="stack"')],
     ["stacked layout or density selector", source.replace('layout="inline"', 'layout="stack"')],
-    ["shared Listbox wrapping disabled", source.replace(/\binlineWrap\b/u, "inlineWrap={false}")],
-    ["local Listbox layout override restored", source.replace(/\binlineWrap\b/u, 'inlineWrap className="flex-wrap justify-between"')],
+    ["deprecated wrapping override", source.replace('layout="inline"', 'layout="inline" inlineWrap={false}')],
+    ["local Listbox layout override restored", source.replace('layout="inline"', 'layout="inline" className="flex-wrap justify-between"')],
     ["stacked navigation switch", source.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
     ["restored helper copy", source.replace('title={label}', 'title={label} description="إجمالي العناصر المسترجعة للعرض."')],
     ["noncanonical grid spacing", source.replace('density="sections"', 'density="default"')],

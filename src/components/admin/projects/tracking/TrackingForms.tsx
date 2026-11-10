@@ -103,7 +103,7 @@ export function TrackingProfileFormModal({
                 <AdminFormError name="license_receipt_date" />
               </AdminFormField>
             </AdminFormGrid>
-            <AdminFormField label="المقاول المنفذ">
+            <AdminFormField layout="inline" label="المقاول المنفذ">
               <input
                 name="contractor_name"
                 defaultValue={profile?.contractor_name ?? ""}
@@ -198,7 +198,7 @@ export function TrackingStageFormModal({
             <>
               <input type="hidden" name="project_id" value={projectId} />
               {stage ? <input type="hidden" name="stage_id" value={stage.id} /> : null}
-              <AdminFormField label="اسم المرحلة" required>
+              <AdminFormField layout="inline" label="اسم المرحلة" required>
                 <input
                   name="name"
                   defaultValue={stage?.name ?? ""}
@@ -291,7 +291,7 @@ export function TrackingItemFormModal({
             <input type="hidden" name="project_id" value={projectId} />
             <input type="hidden" name="stage_id" value={stageId} />
             {item ? <input type="hidden" name="item_id" value={item.id} /> : null}
-            <AdminFormField label="اسم البند" required>
+            <AdminFormField layout="inline" label="اسم البند" required>
               <input
                 name="name"
                 defaultValue={item?.name ?? ""}
@@ -310,7 +310,7 @@ export function TrackingItemFormModal({
                 className={`${field} resize-y`}
               />
             </AdminFormField>
-            <AdminFormGrid columns={12}>
+            <AdminFormGrid fieldRows="inline" columns={12}>
               <AdminFormGridItem span={4}>
                 <AdminFormListboxSelect
                   name="status"
@@ -409,7 +409,7 @@ export function TrackingUpdateFormModal({
             <input type="hidden" name="project_id" value={projectId} />
             <input type="hidden" name="item_id" value={itemId} />
             {update ? <input type="hidden" name="update_id" value={update.id} /> : null}
-            <AdminFormGrid columns={12} presentation="aligned-fields">
+            <AdminFormGrid fieldRows="inline" columns={12} presentation="aligned-fields">
               <AdminFormGridItem span={6}>
                 <AdminFormField label="عنوان التحديث" required>
                   <input

@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 import * as ts from "typescript";
-import { Children, Fragment, createElement, isValidElement, useState, type ReactElement, type ReactNode } from "react";
+import { Children, Fragment, cloneElement, createElement, isValidElement, useState, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { verifyAdminFormSectionContract, type AdminFormSectionObservation } from "./fixtures/admin-form-section-contract.mts";
 
@@ -313,9 +313,9 @@ function loadUnifiedFormOwners(source: string, dependencies: Awaited<ReturnType<
     return node.getText(tree);
   });
   const exports: Partial<typeof import("../src/components/admin/ui/AdminForm.tsx")> = {};
-  new Function("React", "exports", "AdminCard", "AdminModuleSectionHeader", "adminFormLabelClassName", "adminFormHintClassName", "ADMIN_FORM_STACK_CLASS_NAME", ts.transpileModule(functions.join("\n"), {
+  new Function("React", "exports", "AdminCard", "AdminModuleSectionHeader", "adminFormLabelClassName", "adminFormHintClassName", "ADMIN_FORM_STACK_CLASS_NAME", "ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME", "ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME", ts.transpileModule(functions.join("\n"), {
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText)({ createElement, Fragment }, exports, dependencies.card.default, dependencies.headers.AdminModuleSectionHeader, dependencies.styles.adminFormLabelClassName, dependencies.styles.adminFormHintClassName, "space-y-5");
+  }).outputText)({ createElement, Fragment }, exports, dependencies.card.default, dependencies.headers.AdminModuleSectionHeader, dependencies.styles.adminFormLabelClassName, dependencies.styles.adminFormHintClassName, "space-y-5", dependencies.styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, dependencies.styles.ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME);
   assert.ok(exports.AdminFormLayout && exports.AdminFormSection && exports.AdminFormField);
   return exports as Required<Pick<typeof import("../src/components/admin/ui/AdminForm.tsx"), "AdminFormLayout" | "AdminFormSection" | "AdminFormField">>;
 }
@@ -343,7 +343,7 @@ async function verifyUnifiedCardAndHeader() {
     assert.equal(markup.includes("-mx-3"), !standalone);
   }
   const source = read("src/components/admin/ui/AdminCard.tsx"), header = read("src/components/admin/ui/AdminModuleTabs.tsx");
-  assert.doesNotMatch(source, /presentation\s*===/u);
+  assert.doesNotMatch(source.replaceAll('presentation === "field"', ""), /presentation\s*===/u, "Only the existing field card can select a distinct inset and row scope");
   assert.doesNotMatch(header, /from ["']\.\/AdminForm["']/u, "Header owner has no reverse Form import");
   assert.match(read("src/components/admin/ui/AdminForm.tsx"), /export\s*\{\s*AdminFormControlHeader\s*\}\s*from\s*["']\.\/AdminModuleTabs["']/u, "Existing ControlHeader import contract remains available");
   return true;
@@ -404,7 +404,16 @@ async function verifyUnifiedFormFields() {
       const props = { label: "Original label", required, hint, error, children: child, labelClassName };
       const normal = Field(props), markup = renderToStaticMarkup(normal);
       assert.equal(normal.type, "label");
-      assert.ok(markup.includes("data-admin-form-label-text") && markup.includes("data-admin-form-field-control"));
+      assert.equal(normal.props["data-admin-form-field-layout"], "auto");
+      const inline = Field({ ...props, layout: "inline" });
+      const stacked = Field({ ...props, layout: "stack" });
+      assert.equal(inline.props["data-admin-form-field-layout"], "inline");
+      assert.ok(inline.props.className.includes(dependencies.styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME));
+      assert.equal(stacked.props["data-admin-form-field-layout"], "stack");
+      assert.ok(!stacked.props.className.includes(dependencies.styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME));
+      assert.deepEqual(renderToStaticMarkup(inline).match(/<input\b[^>]*>/gu), markup.match(/<input\b[^>]*>/gu));
+      assert.match(markup, /<(?:span|label)\b[^>]* data-admin-form-label-text=/u);
+      assert.match(markup, /<div data-admin-form-field-control=""/u);
       assert.equal((markup.match(/name="native"/gu) ?? []).length, 1);
       assert.equal(markup.includes('class="text-red-400">*</span>'), required);
       if (labelClassName) assert.ok(markup.includes(labelClassName));
@@ -416,7 +425,7 @@ async function verifyUnifiedFormFields() {
   };
   verify(source);
   for (const [from, to] of [['data-admin-form-field-control="" className="min-w-0">{children}', 'data-admin-form-field-control="" className="min-w-0">{null}'], ['data-admin-form-field-control=""', 'data-lost-control=""'], ['className="text-red-400"', 'className="text-white"'], ['role="alert"', 'role="status"'], ['from "./AdminCard"', 'from "./ParallelCard"'], ["labelClassName ??", "undefined ??"]]) {
-    const mutant = source.replaceAll(from, to); assert.notEqual(mutant, source); assert.throws(() => verify(mutant));
+    const mutant = source.replaceAll(from, to); assert.notEqual(mutant, source); assert.throws(() => verify(mutant), from);
   }
   if (observationEnabled) {
     const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -2617,10 +2626,11 @@ function hasInlineListboxPresentationContract(source: string, formSource: string
     source.includes('{option.icon ? <span aria-hidden="true"') &&
     !/presentation\s*===/u.test(form?.getText(formTree) ?? "") &&
     formSource.includes('const titleClassName = labelClassName ?? adminFormLabelClassName({ textInset: true });') &&
-    formSource.includes('<span id={labelId} className={titleClassName}>') &&
+    formSource.includes('<span id={labelId} data-admin-form-field-label="" className={titleClassName}>') &&
     formSource.includes('<span data-admin-form-label-text>{label}{required ?') &&
-    formSource.includes('${adminFormHintClassName({ textInset: true })}') &&
-    formSource.includes('layout = "stack"') && formSource.includes('data-admin-form-listbox-layout={layout}'));
+    formSource.includes('className={adminFormHintClassName({ textInset: true })}') &&
+    !formBindings.elements.some(binding => binding.name.getText(formTree) === "layout" && binding.initializer) &&
+    formSource.includes('data-admin-form-listbox-layout={layout ?? "stack"}'));
 }
 async function verifyUnifiedFormListbox() {
 const adminListboxSelect = read("src/components/admin/ui/AdminListboxSelect.tsx"), adminFormListboxSelect = read("src/components/admin/ui/AdminFormListboxSelect.tsx");
@@ -2644,8 +2654,8 @@ check(
     [adminListboxSelect, adminFormListboxSelect.replace('<span data-admin-form-label-text>', '<span>')],
     [adminListboxSelect, adminFormListboxSelect.replace('presentation?: "default" | "panel"', 'presentation: "default" | "panel"')],
     [adminListboxSelect, adminFormListboxSelect.replace('  labelClassName,', '  labelClassName, presentation = "default",')],
-    [adminListboxSelect, adminFormListboxSelect.replace('layout = "stack"', 'layout = "inline"')],
-    [adminListboxSelect, adminFormListboxSelect.replace('data-admin-form-listbox-layout={layout}', '')],
+    [adminListboxSelect, adminFormListboxSelect.replace('  layout,', '  layout = "inline",')],
+    [adminListboxSelect, adminFormListboxSelect.replace('data-admin-form-listbox-layout={layout ?? "stack"}', '')],
     [adminListboxSelect, adminFormListboxSelect.replace('labelClassName ?? adminFormLabelClassName', 'undefined ?? adminFormLabelClassName')],
     [adminListboxSelect, adminFormListboxSelect.replace('adminFormHintClassName({ textInset: true })', 'adminFormHintClassName({ textInset: false })')],
     [adminListboxSelect, adminFormListboxSelect.replace('../../../lib/admin/admin-ui-styles', '../../../lib/admin/parallel-ui-styles')],
@@ -2660,14 +2670,16 @@ await verifyUnifiedFormListbox();
 
 async function verifyUnifiedFormListboxStates(source: string) {
   const { styles } = await unifiedPresentationDependencies();
+  const canonicalInlineLayout = styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME;
+  assert.match(canonicalInlineLayout, /admin-inline-field:flex-wrap/u);
   const inspect = (candidate: string) => {
     assert.ok(hasInlineListboxPresentationContract(read("src/components/admin/ui/AdminListboxSelect.tsx"), candidate));
     const tree = ts.createSourceFile("AdminFormListboxSelect.tsx", candidate, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormListboxSelect"); assert.ok(owner);
     const Stub = () => null, exports: { default?: (props: Record<string, unknown>) => ReactElement<Record<string, unknown>> } = {};
-    new Function("React", "exports", "useEffect", "useId", "useRef", "useState", "AdminListboxSelect", "adminFormHintClassName", "adminFormLabelClassName", ts.transpileModule(owner.getText(tree), {
+    new Function("React", "exports", "useEffect", "useId", "useRef", "useState", "AdminListboxSelect", "adminFormHintClassName", "adminFormLabelClassName", "ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME", ts.transpileModule(owner.getText(tree), {
       compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText)({ createElement, Fragment }, exports, () => undefined, () => "-controlled-", () => ({ current: null }), (value: unknown) => [value, () => undefined], Stub, styles.adminFormHintClassName, styles.adminFormLabelClassName);
+    }).outputText)({ createElement, Fragment }, exports, () => undefined, () => "-controlled-", () => ({ current: null }), (value: unknown) => [value, () => undefined], Stub, styles.adminFormHintClassName, styles.adminFormLabelClassName, styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME);
     assert.ok(exports.default); const Wrapper = exports.default;
     for (const layout of [undefined, "stack", "inline"]) for (const loading of [false, true]) for (const error of [undefined, "Original error"]) for (const empty of [false, true]) for (const hint of [undefined, "Original hint"]) for (const external of [undefined, "source-note"]) for (const labelClassName of [undefined, "custom-label"]) {
       const calls: string[] = [], props = { name: "original-choice", id: "original-choice", focusTargetId: "original-focus", label: "Original label", value: "one", options: empty ? [] : [{ value: "one", label: "One" }], required: true, disabled: true, loading, error, hint, ariaDescribedBy: external, labelClassName, layout, onChange: (value: string) => calls.push(value) };
@@ -2677,9 +2689,15 @@ async function verifyUnifiedFormListboxStates(source: string) {
       assert.ok(native && label && control && isValidElement(control.props.children));
       const choice = control.props.children as ReactElement<Record<string, unknown>>, status = elements.find(node => node.type === "p");
       assert.equal(normal.props["data-admin-form-listbox-layout"], layout ?? "stack");
-      assert.equal(String(normal.props.className).includes("grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"), layout === "inline");
-      assert.equal(String(normal.props.className).includes("space-y-2"), layout !== "inline");
-      if (layout === undefined) assert.equal(markup, renderToStaticMarkup(Wrapper({ ...props, layout: "stack" })));
+      assert.equal(normal.props["data-admin-form-field-layout"], layout ?? "auto");
+      assert.equal(String(normal.props.className).includes(canonicalInlineLayout), layout !== "stack");
+      if (layout === undefined) assert.equal(
+        renderToStaticMarkup(cloneElement(normal, {
+          "data-admin-form-field-layout": "stack",
+          className: String(normal.props.className).replace(` ${canonicalInlineLayout}`, ""),
+        })),
+        renderToStaticMarkup(Wrapper({ ...props, layout: "stack" })),
+      );
       assert.equal(choice.type, Stub); assert.equal(native.props.name, props.name); assert.equal(native.props.id, "original-choice-source");
       assert.equal(native.props.value, "one"); assert.equal(native.props.required, true); assert.equal(native.props.disabled, true); assert.equal(native.props.tabIndex, -1); assert.equal(native.props["aria-hidden"], "true");
       assert.equal(label.props.id, "original-choice-label"); assert.equal(label.props.className, labelClassName ?? styles.adminFormLabelClassName({ textInset: true }));
@@ -2690,8 +2708,8 @@ async function verifyUnifiedFormListboxStates(source: string) {
       const expected = loading ? "جارٍ تحميل الخيارات…" : error ?? (empty ? "لا توجد خيارات متاحة." : hint);
       assert.equal(status?.props.children, expected); if (expected) assert.equal(status?.props.id, "original-choice-status");
       assert.equal(status?.props.role, loading || empty && !error ? "status" : error ? "alert" : undefined);
-      if (expected) assert.equal(String(status?.props.className).includes("col-span-2"), layout === "inline");
-      if (!loading && !error && !empty && hint) assert.equal(status?.props.className, `${styles.adminFormHintClassName({ textInset: true })} ${layout === "inline" ? "col-span-2" : ""}`.trim());
+      if (expected) assert.equal(status?.props["data-admin-form-field-support"], "");
+      if (!loading && !error && !empty && hint) assert.equal(status?.props.className, styles.adminFormHintClassName({ textInset: true }));
       (native.props.onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "one" } }); assert.deepEqual(calls, []);
       (native.props.onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "other" } }); assert.deepEqual(calls, ["other"]);
       for (const presentation of ["default", "panel"]) assert.equal(renderToStaticMarkup(Wrapper({ ...props, presentation })), markup);

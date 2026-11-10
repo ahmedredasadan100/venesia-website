@@ -502,7 +502,7 @@ for (const mutant of [
 const premiumFormatting = collectionEditor.replaceAll("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow cardPresentation="premium"');
 assert.notEqual(premiumFormatting, collectionEditor);
 assert.ok(!hasTopicsCompactFormatting(createTopicsRenderer(new Map([[collectionEditorFile, premiumFormatting]]))("list", "display")));
-function hasTopicsInlineItemLimit(source: string) {
+function hasTopicsCanonicalInlineListboxes(source: string) {
   const tree = ts.createSourceFile("collection.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const listboxes: ts.JsxOpeningLikeElement[] = [];
   function visit(node: ts.Node) {
@@ -513,26 +513,23 @@ function hasTopicsInlineItemLimit(source: string) {
   const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === name);
   const itemLimit = listboxes.find(node => attribute(node, "name")?.initializer?.getText(tree) === '"item_limit"');
   if (!itemLimit) return false;
-  const attributes = itemLimit.attributes.properties;
-  const spread = attributes.findIndex(property => ts.isJsxSpreadAttribute(property) && property.expression.getText(tree) === "listboxPresentation");
-  const row = attribute(itemLimit, "className"), label = attribute(itemLimit, "labelClassName");
-  return source.includes('const COMPACT_LISTBOX_ROW_CLASS_NAME = "justify-between data-[admin-form-listbox-layout=inline]:flex";') &&
-    source.includes('className: `flex-wrap ${COMPACT_LISTBOX_ROW_CLASS_NAME}`') &&
-    spread >= 0 && row && label && attributes.indexOf(row) > spread && attributes.indexOf(label) > spread &&
-    row.initializer?.getText(tree) === "{COMPACT_LISTBOX_ROW_CLASS_NAME}" &&
-    label.initializer?.getText(tree) === '{`flex-1 ${listboxPresentation.labelClassName}`}' &&
-    listboxes.every(node => node === itemLimit || (!attribute(node, "className") && !attribute(node, "labelClassName")));
+  const sharedProps = source.match(/const listboxPresentation = \{([\s\S]*?)\} as const;/u)?.[1] ?? "";
+  return /\blayout: "inline"/u.test(sharedProps) && !/\b(?:className|inlineWrap):/u.test(sharedProps) &&
+    listboxes.every(node => node.attributes.properties.some(property =>
+      ts.isJsxSpreadAttribute(property) && property.expression.getText(tree) === "listboxPresentation") &&
+      ["className", "labelClassName", "inlineWrap", "layout"].every(name => !attribute(node, name)));
 }
-assert.ok(hasTopicsInlineItemLimit(collectionEditor));
+assert.ok(hasTopicsCanonicalInlineListboxes(collectionEditor));
 for (const mutant of [
-  collectionEditor.replace("className={COMPACT_LISTBOX_ROW_CLASS_NAME}", ""),
-  collectionEditor.replace('`flex-1 ${listboxPresentation.labelClassName}`', 'listboxPresentation.labelClassName'),
-  collectionEditor.replace('name="presentation"', 'name="presentation" className={COMPACT_LISTBOX_ROW_CLASS_NAME}'),
+  collectionEditor.replace('layout: "inline"', 'layout: "stack"'),
+  collectionEditor.replace('name="item_limit"', 'name="item_limit" labelClassName="flex-1"'),
+  collectionEditor.replace('name="presentation"', 'name="presentation" className="flex flex-col"'),
+  collectionEditor.replace('layout: "inline",', 'layout: "inline", className: "flex flex-col",'),
 ]) {
   assert.notEqual(mutant, collectionEditor);
-  assert.ok(!hasTopicsInlineItemLimit(mutant));
+  assert.ok(!hasTopicsCanonicalInlineListboxes(mutant));
 }
-check("Only the compact item limit keeps the control beside its wrapping label; the other listboxes retain their layout", true);
+check("All Collection listboxes including the item limit delegate inline alignment and wrapping to the shared owner", true);
 check(
   "Collection options adopt the shared Admin category-tree depth contract",
   collectionEditor.includes("depth?: number;"),

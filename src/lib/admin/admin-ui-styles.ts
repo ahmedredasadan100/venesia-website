@@ -278,6 +278,16 @@ export const ADMIN_LIST_PAGE = {
     "flex flex-col gap-4 rounded-[18px] border border-[#D8B87A]/14 bg-[#080B10]/92 px-4 py-4 shadow-[0_18px_70px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.035)] md:flex-row md:items-center md:justify-between",
 } as const;
 
+export const ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME = "gap-x-[var(--admin-inline-field-gap)]";
+
+export const ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME =
+  "admin-inline-field:flex admin-inline-field:flex-row admin-inline-field:flex-wrap admin-inline-field:items-center admin-inline-field:gap-x-[var(--admin-inline-field-gap)] admin-inline-field:gap-y-2 admin-inline-field:space-y-0 admin-inline-field:text-start " +
+  "admin-inline-field:[&>[data-admin-form-field-label]]:min-w-0 admin-inline-field:[&>[data-admin-form-field-label]]:flex-[1_1_5rem] admin-inline-field:[&>[data-admin-form-field-label]]:[overflow-wrap:anywhere] " +
+  "admin-inline-field:[&>[data-admin-form-field-control]]:flex-[var(--admin-inline-control-flex,1_1_7rem)] admin-inline-field:[&>[data-admin-form-field-support]]:basis-full";
+
+export const ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME =
+  "admin-inline-field:[--admin-inline-control-flex:0_1_5rem] admin-inline-field:[&>[data-admin-form-field-control]]:max-w-full";
+
 export const ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME =
   "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
 

@@ -322,7 +322,7 @@ export default function SecuritySettingsClient({
                   </p>
               </AdminFormField>
 
-              <AdminFormField label="الاسم الكامل" presentation="panel" error={accountFieldErrors.full_name}>
+              <AdminFormField layout="inline" label="الاسم الكامل" presentation="panel" error={accountFieldErrors.full_name}>
                   <input
                     type="text"
                     value={accountForm.full_name}
@@ -333,7 +333,7 @@ export default function SecuritySettingsClient({
                   />
               </AdminFormField>
 
-              <AdminFormField label="البريد الإلكتروني" presentation="panel" error={accountFieldErrors.email}>
+              <AdminFormField layout="inline" label="البريد الإلكتروني" presentation="panel" error={accountFieldErrors.email}>
                   <input
                     type="email"
                     value={accountForm.email}

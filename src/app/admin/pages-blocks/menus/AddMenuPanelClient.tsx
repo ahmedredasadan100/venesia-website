@@ -68,7 +68,7 @@ export default function AddMenuPanelClient() {
             <>
               <AdminFormError />
 
-              <AdminFormGrid>
+              <AdminFormGrid fieldRows="inline">
                 <AdminFormField label="الاسم العربي" required>
                   <input
                     name="name"
@@ -93,6 +93,7 @@ export default function AddMenuPanelClient() {
               </AdminFormGrid>
 
               <AdminFormListboxSelect
+                layout="inline"
                 name="location"
                 focusTargetId="location"
                 label="مكان الاستخدام"

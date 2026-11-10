@@ -16,7 +16,7 @@ import { useState, type ReactNode } from "react";
 import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import AdminMediaImageField from "../../media/AdminMediaImageField";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminCard, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
+import { AdminFormField, ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminCard, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
 import { linkDefaultFromContainer } from "../../../../lib/admin/links/link-defaults";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import { ADMIN_FORM, adminChoiceButtonClassName, adminFormLabelClassName, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
@@ -431,10 +431,9 @@ name="image_secondary"
                 {renderCtaPanel("data", (
                   <AdminFormGrid columns={1}>
                     <AdminCard presentation="premium" className="p-3">
-                      <label className={adminFormLabelClassName({ textInset: true })}>
-                        <span data-admin-form-label-text>{fieldLabels.buttonLabel}</span>
+                      <AdminFormField layout="inline" label={fieldLabels.buttonLabel}>
                         <input name="button_label" defaultValue={config.button?.label ?? ""} className={fieldClassName("h-11")} />
-                      </label>
+                      </AdminFormField>
                     </AdminCard>
                     <AdminCard presentation="premium" className="p-3">
                       <AdminLinkField
@@ -459,6 +458,7 @@ name="image_secondary"
                     <div data-home-story-button-card="target" className="min-w-0 h-full">
                       <AdminCard presentation="premium" className="flex h-full flex-col gap-2 p-3">
                         <AdminFormListboxSelect
+                          layout="inline"
                           name="button_open_target"
                           sizing="full"
                           label={<AdminFormControlHeader presentation="leading-icon" title="فتح الرابط" description="حدد كيف يتم فتح الرابط." icon={<StoryControlIcon icon="link" />} />}

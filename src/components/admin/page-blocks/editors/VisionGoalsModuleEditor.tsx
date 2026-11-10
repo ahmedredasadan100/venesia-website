@@ -14,7 +14,7 @@ import {
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import { plainTextToMarkdown } from "../../../../lib/rich-text/html-utils";
 import AdminMediaImageField from "../../media/AdminMediaImageField";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader } from "../../ui";
+import { AdminFormField, ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader } from "../../ui";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import {
   resolvePageBlockTextFormat,
@@ -113,10 +113,9 @@ export default function VisionGoalsModuleEditor({ config, section = "all" }: Vis
       {showVision ? (
       <div className={ADMIN_FORM_STACK_CLASS_NAME}>
         <AdminCard presentation="premium" className="p-3">
-        <label className={adminFormLabelClassName({ textInset: true })}>
-          <AdminFormControlHeader title="عنوان عمود رؤيتنا" />
+        <AdminFormField layout="inline" label={<AdminFormControlHeader title="عنوان عمود رؤيتنا" />}>
           <input name="vision_title" defaultValue={config.vision?.title ?? ""} className={fieldClassName()} />
-        </label>
+        </AdminFormField>
         </AdminCard>
         <ModuleEditorRepeaterGrid>
           {visionItems.map((item, index) => (
@@ -147,10 +146,9 @@ export default function VisionGoalsModuleEditor({ config, section = "all" }: Vis
       {showGoals ? (
       <div className={ADMIN_FORM_STACK_CLASS_NAME}>
         <AdminCard presentation="premium" className="p-3">
-        <label className={adminFormLabelClassName({ textInset: true })}>
-          <AdminFormControlHeader title="عنوان عمود أهدافنا" />
+        <AdminFormField layout="inline" label={<AdminFormControlHeader title="عنوان عمود أهدافنا" />}>
           <input name="goals_title" defaultValue={config.goals?.title ?? ""} className={fieldClassName()} />
-        </label>
+        </AdminFormField>
         </AdminCard>
         <ModuleEditorRepeaterGrid>
           {goalsItems.map((item, index) => (

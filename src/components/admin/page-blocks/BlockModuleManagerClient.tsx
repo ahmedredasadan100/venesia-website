@@ -740,7 +740,7 @@ export default function BlockModuleManagerClient({
           {({ fieldErrors, pending, requestClose }) => (
             <>
               <AdminFormError />
-              <AdminFormField presentation="panel" label="الاسم" required>
+              <AdminFormField layout="inline" presentation="panel" label="الاسم" required>
                 <input
                   name="name"
                   required
@@ -755,7 +755,7 @@ export default function BlockModuleManagerClient({
                 <AdminFormError name="name" />
               </AdminFormField>
               {technicalIdentityMode === "editable" ? (
-                <AdminFormField presentation="panel" label="المعرّف التقني">
+                <AdminFormField layout="inline" presentation="panel" label="المعرّف التقني">
                   <input
                     name="slug"
                     dir="ltr"
@@ -773,6 +773,7 @@ export default function BlockModuleManagerClient({
               ) : null}
               {variantFieldMode === "editable" ? (
                 <AdminFormListboxSelect
+                  layout="inline"
                   presentation="panel"
                   name={moduleKey === "feed" ? "feed_type" : "variant"}
                   label={moduleKey === "feed" ? "نوع موديول المحتوى" : "النمط"}
@@ -787,7 +788,7 @@ export default function BlockModuleManagerClient({
               )}
               {moduleKey === "feed" ? (
                 <>
-                  <AdminFormField presentation="panel" label={MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr} required>
+                  <AdminFormField layout="inline" presentation="panel" label={MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr} required>
                     <input
                       name="widget_title"
                       required
@@ -806,7 +807,7 @@ export default function BlockModuleManagerClient({
                     />
                     <AdminFormError name="widget_title" />
                   </AdminFormField>
-                  <AdminFormField presentation="panel" label="عدد النتائج">
+                  <AdminFormField layout="inline" presentation="panel" label="عدد النتائج">
                     <input
                       name="limit"
                       type="number"

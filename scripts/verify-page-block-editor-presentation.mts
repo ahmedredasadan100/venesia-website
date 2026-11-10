@@ -49,7 +49,7 @@ function verifyHomeProjectsPresentationAdoption() {
     };
     const inFieldCard = (node: ts.Node) => owned("AdminCard").some(card => attr(card, "presentation") === '"field"' && inside(node, card.parent));
     const number = named("input", "projects_limit"), caption = named("input", "card_cta_label"), ctaLabel = named("input", "footer_cta_label");
-    for (const [input, fieldProps] of [[number, { labelClassName: '{adminFormLabelClassName({ layout: "inline-compact-control" })}' }], [caption, { labelClassName: "{adminFormLabelClassName()}" }], [ctaLabel, { label: '"نص الزر"' }]] as const) {
+    for (const [input, fieldProps] of [[number, { layout: '"inline-compact-control"', labelClassName: "{adminFormLabelClassName()}" }], [caption, { layout: '"inline"', labelClassName: "{adminFormLabelClassName()}" }], [ctaLabel, { layout: '"inline"', label: '"نص الزر"' }]] as const) {
       const field = owned("AdminFormField").find(node => inside(input, node.parent));
       assert.ok(field && inFieldCard(field) && has(field, "label"));
       for (const [key, expected] of Object.entries(fieldProps)) assert.equal(attr(field, key), expected);
@@ -95,7 +95,7 @@ function verifyHomeProjectsPresentationAdoption() {
     ['<ModuleEditorVisibilityAlignRow', '<ModuleEditorVisibilityAlignRow cardPresentation="premium"'],
     ['embeddedLayout="inline"', 'embeddedLayout="stacked"'],
     ['controlSize="compact"', 'controlSize="default"'],
-    ['<AdminFormField label="نص الزر">', '<AdminFormField label="">'],
+    ['<AdminFormField layout="inline" label="نص الزر">', '<AdminFormField layout="inline" label="">'],
   ] as const) {
     const changed = source.replace(from, to);
     assert.notEqual(changed, source);
@@ -208,7 +208,7 @@ function hasProjectsListingAlignedPresentation(source: string) {
   const [defaultView] = named("AdminFormListboxSelect", "default_view", presentation);
   const sizeField = size && ast.owned("AdminFormField").find(field => ast.inside(size, field.parent));
   if (!size || !defaultView || size.pos >= defaultView.pos || !sizeField || !isFieldCard(size) ||
-      ast.attr(sizeField, "labelClassName") !== '{adminFormLabelClassName({ layout: "inline-compact-control" })}' ||
+      ast.attr(sizeField, "layout") !== '"inline-compact-control"' || ast.attr(sizeField, "labelClassName") !== "{adminFormLabelClassName()}" ||
       ast.attr(size, "type") !== '"number"' || ast.attr(size, "min") !== "{1}" || ast.attr(size, "max") !== "{48}" ||
       ast.attr(size, "defaultValue") !== "{config.pageSize}" || ast.attr(size, "dir") !== '"ltr"' ||
       ast.attr(size, "className") !== '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}') return false;
@@ -334,7 +334,7 @@ async function verifyAdminModuleBatchControls() {
     listingSource.replace('<AdminFormGrid columns={3}>', '<AdminFormGrid columns={3} className="mt-4">'),
     listingSource.replace('controlSize="compact"', 'controlSize="default"'),
     listingSource.replace(/(<AdminCard presentation=)"field"(?= className="self-start">\s*<AdminFormListboxSelect)/u, '$1"premium"'),
-    listingSource.replace('layout: "inline-compact-control"', 'layout: "stack"'),
+    listingSource.replace('layout="inline-compact-control"', 'layout="stack"'),
     listingSource.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName("", "compact")'),
     listingSource.replace('name="show_view_toggle"', 'name="show_pagination"'),
     listingSource.replace('name="visible_filters"', 'name="lost_visible_filters"'),
@@ -1243,13 +1243,14 @@ function hasProjectHeroFields(source: string) {
   const visibility = ast.owned("HeroVisibilityAlignRow");
   const empty = ast.owned("textarea").find(node => ast.attr(node, "name") === '"empty_state"');
   return !!listbox && ast.inside(listbox, sourceCards[0]!.parent) && ast.attr(listbox, "layout") === '"inline"' &&
+    ast.attr(listbox, "className") === undefined &&
     ast.attr(listbox, "sizing") === '"content"' && ast.attr(listbox, "controlSize") === '"compact"' && ast.attr(listbox, "defaultValue") === "{config.projectType}" &&
     [["limit", "{1}", "{12}", undefined, "{config.limit}"], ["autoplay_ms", "{1000}", "{60000}", "{500}", "{config.autoplayMs}"]].every(([name, min, max, step, value], index) => {
       const input = ast.owned("input").find(node => ast.attr(node, "name") === `"${name}"`);
       return Boolean(input && ast.inside(input, sourceCards[index + 1]!.parent) && ast.attr(input, "type") === '"number"' && ast.attr(input, "dir") === '"ltr"' &&
         ast.attr(input, "min") === min && ast.attr(input, "max") === max && ast.attr(input, "step") === step && ast.attr(input, "defaultValue") === value &&
         ast.attr(input, "className") === '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}' &&
-        ast.owned("AdminFormField").some(node => ast.inside(input, node.parent) && ast.attr(node, "labelClassName") === '{adminFormLabelClassName({ layout: "inline-compact-control" })}'));
+        ast.owned("AdminFormField").some(node => ast.inside(input, node.parent) && ast.attr(node, "layout") === '"inline-compact-control"' && ast.attr(node, "labelClassName") === "{adminFormLabelClassName()}"));
     }) && !!empty && ast.inside(empty, sourceCards[3]!.parent) && ast.attr(empty, "rows") === "{3}" && ast.attr(empty, "defaultValue") === '{config.emptyState ?? ""}' &&
     visibility.map(node => ast.attr(node, "showName")).join(",") === '"show_eyebrow","show_title","show_subtitle","show_description"' &&
     visibility.every(node => ast.attr(node, "cardPresentation") === undefined && ast.attr(node, "icon")) && !source.includes("col-span-2!");
@@ -2252,7 +2253,7 @@ function verifyFeaturedAndFeedTabPresentation() {
   check("Actual Featured and Feed editors retain canonical tab Headers, Grids and native field order; missing and duplicate Headers or detached fields fail", true);
   verifyFeaturedAndFeedCentralSwitchGeometry(editors);
   verifyFeaturedAndFeedCentralSectionSpacing(editors);
-  verifyFeaturedAndFeedCentralListboxWrap(editors);
+  verifyFeaturedAndFeedCentralInlineFields(editors);
 }
 
 type FeaturedAndFeedPresentationHarness = ReturnType<typeof createFeaturedAndFeedPresentationHarness>;
@@ -2332,34 +2333,46 @@ function verifyFeaturedAndFeedCentralSectionSpacing(original: FeaturedAndFeedPre
   check(`One isolated section-density gap change reaches ${count} Grids across Featured and Feed without changing other Grids, DOM or native form output`, true);
 }
 
-function verifyFeaturedAndFeedCentralListboxWrap(original: FeaturedAndFeedPresentationHarness) {
-  const wrap = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";
-  const noWrap = wrap.replace("flex-wrap", "flex-nowrap");
-  const changed = isolatedPresentationChange("src/components/admin/ui/AdminFormListboxSelect.tsx", wrap, noWrap);
-  const inlineNames = [
-    "latest_layout", "latest_density", "popular_layout", "popular_columns",
+function verifyFeaturedAndFeedCentralInlineFields(original: FeaturedAndFeedPresentationHarness) {
+  const owner = "src/lib/admin/admin-ui-styles.ts";
+  const gap = "admin-inline-field:gap-x-[var(--admin-inline-field-gap)]";
+  const largerGap = "admin-inline-field:gap-x-[calc(var(--admin-inline-field-gap)+0.25rem)]";
+  const changed = isolatedPresentationChange(owner, gap, largerGap);
+  const feedNames = [
+    "feed_type", "limit", "latest_layout", "latest_density", "popular_layout", "popular_columns",
     "categories_layout", "categories_columns", "series_layout", "series_columns",
   ];
-  const wrappingSelects = (html: string, wrap: string) => {
-    const dom = pageCompositionAst(`<main>${html}</main>`);
-    return dom.owned("select").filter(node => dom.attr(node, "data-admin-form-listbox-source") !== undefined).flatMap(node => {
-      const container = node.parent.parent;
-      assert.ok(ts.isJsxElement(container));
-      if (!dom.attr(container.openingElement, "class")?.includes(wrap)) return [];
-      assert.equal(dom.attr(container.openingElement, "data-admin-form-listbox-layout"), '"inline"');
-      return [dom.attr(node, "name")];
-    });
+  const featuredNames = ["source_kind", "category_slug", "selection_mode", "item_limit", "items_per_view"];
+  const inspect = (html: string, token: string, names: readonly string[]) => {
+    const dom = pageCompositionAst('<main>' + html + '</main>');
+    const fields = [...dom.owned("div"), ...dom.owned("label")].filter(node =>
+      dom.attr(node, "data-admin-form-field-layout") === '"inline"');
+    const native = [...dom.owned("input"), ...dom.owned("select")];
+    for (const name of names) {
+      const controls = native.filter(node => dom.attr(node, "name") === JSON.stringify(name) && dom.attr(node, "type") !== '"hidden"');
+      assert.equal(controls.length, 1, name + " retains one native control");
+      const ownerField = fields.find(node => dom.inside(controls[0], node.parent));
+      assert.ok(ownerField && dom.attr(ownerField, "class")?.includes(token), name + " resolves inline spacing from the shared field owner");
+    }
+    for (const field of fields) assert.ok(dom.attr(field, "class")?.includes(token), "Inline field uses shared row spacing");
+    return fields.length;
   };
-  const before = original.feed(), after = changed.feed();
-  assert.deepEqual(wrappingSelects(before, wrap), inlineNames.map(name => JSON.stringify(name)));
-  assert.deepEqual(wrappingSelects(after, noWrap), wrappingSelects(before, wrap));
-  assert.equal(after.replaceAll(noWrap, wrap), before, "Only the opted-in inline composition changes, with all native selections and order preserved");
-  const featured = original.featured("fixture-featured");
-  assert.deepEqual(wrappingSelects(featured, wrap), []);
-  assert.equal(changed.featured("fixture-featured"), featured, "Stacked Featured listboxes keep their functional composition");
-  check("One isolated AdminFormListboxSelect wrapping change reaches all eight Feed inline lists and densities while Featured stacked lists and native form output remain identical", true);
+  const compare = (before: string, after: string, names: readonly string[]) => {
+    const count = inspect(before, gap, names);
+    assert.equal(inspect(after, largerGap, names), count);
+    assert.equal(after.replaceAll(largerGap, gap), before, "Only the owner token changes; DOM and native form output remain identical");
+    return count;
+  };
+  const featuredCount = compare(original.featured("fixture-featured", "list"), changed.featured("fixture-featured", "list"), featuredNames);
+  const feedCount = compare(original.feed(), changed.feed(), feedNames);
+  const featuredSource = "src/components/admin/page-blocks/FeaturedModuleEditClient.tsx";
+  const source = read(featuredSource);
+  const stacked = source.replace(/(<AdminFormListboxSelect\b(?=[^>]*\bname="source_kind")[^>]*\blayout=)"inline"/u, '$1"stack"');
+  assert.notEqual(stacked, source);
+  const detached = createFeaturedAndFeedPresentationHarness(new Map([[featuredSource, stacked]]));
+  assert.throws(() => inspect(detached.featured("fixture-featured", "list"), gap, featuredNames), /source_kind resolves inline spacing/u);
+  check('One isolated Field row gap change reaches ' + (featuredCount + feedCount) + ' Featured and Feed rows and preserves native form output', true);
 }
-
 function verifyAboutApproachTextTab() {
   const harness = createRemainingContentOwnerHarness(ROOT, { additionalPorts: new Map<string, unknown>([
     ["next/navigation", { usePathname: () => "/admin/pages-blocks/blocks/content/4", useRouter: () => ({}), useSearchParams: () => new URLSearchParams("tab=content") }],

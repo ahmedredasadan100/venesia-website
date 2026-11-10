@@ -68,7 +68,7 @@ export default function CompanyIdentityPanel({
                 >
                   <AdminFormGrid columns={1}>
                     <AdminFormError />
-                    <AdminFormGrid columns={1}>
+                    <AdminFormGrid columns={1} fieldRows="inline">
                       {textFields.map(({ name, label, value, dir }) => (
                         <AdminFormField key={name} label={label} required presentation="panel">
                           <input

@@ -13,7 +13,7 @@ import {
 } from "../src/lib/admin/slug.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const { ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME, adminFormFieldClassName, adminFormHintClassName, adminFormLabelClassName } =
+const { ADMIN_FORM_IDENTITY_COLUMN_WIDTHS, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME, adminFormFieldClassName, adminFormHintClassName, adminFormLabelClassName } =
   await createJiti(import.meta.url).import<typeof import("../src/lib/admin/admin-ui-styles.ts")>("../src/lib/admin/admin-ui-styles.ts");
 const formPresentationOwner = ts.createSourceFile("AdminForm.tsx", read("src/components/admin/ui/AdminForm.tsx"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const stackTokenDeclaration = formPresentationOwner.statements.flatMap(node => ts.isVariableStatement(node) ? [...node.declarationList.declarations] : [])
@@ -158,11 +158,11 @@ function taxonomyFormUsesCompletePanel(source: string, entity: "category" | "ser
       "../../../../components/admin/ui/AdminFormSwitch": ["AdminFormSwitch"],
       "../../../../components/admin/ui/AdminFormListboxSelect": ["AdminFormListboxSelect"],
       "../../../../components/admin/content/CategoryColorPicker": ["CategoryColorPicker"],
-      "../../../../lib/admin/admin-ui-styles": ["ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME", "adminFormHintClassName", "adminFormLabelClassName"],
+      "../../../../lib/admin/admin-ui-styles": ["ADMIN_FORM_IDENTITY_COLUMN_WIDTHS", "ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME", "adminFormHintClassName", "adminFormLabelClassName"],
       "../TaxonomyExpectedRevisionInput": ["TaxonomyExpectedRevisionInput"],
       "../taxonomy-form-actions": ["createCategoryForm", "updateCategoryForm", "createSeriesForm", "updateSeriesForm"],
     };
-    const helpers: Record<string, unknown> = { ADMIN_FORM_STACK_CLASS_NAME, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
+    const helpers: Record<string, unknown> = { ADMIN_FORM_STACK_CLASS_NAME, ADMIN_FORM_IDENTITY_COLUMN_WIDTHS, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
       adminFormFieldClassName, adminFormHintClassName, adminFormLabelClassName };
     const markers: Record<string, (props: Record<string, unknown>) => null> = {};
     const locals: Record<string, unknown> = {};
@@ -257,6 +257,9 @@ function taxonomyFormUsesCompletePanel(source: string, entity: "category" | "ser
         assert.equal(grids.length, 1); assert.equal(only(basic, "AdminFormGrid"), grids[0]);
         assert.equal(basic.props.children, grids[0], "The primary fields remain the direct shared Grid content");
         assert.equal(grids[0].props.columns, mode === "edit" ? 3 : 4); assert.equal(grids[0].props.presentation, "aligned-fields");
+        assert.equal(grids[0].props.fieldRows, "inline", "The existing Grid supplies the canonical scalar row composition");
+        assert.equal(grids[0].props.columnWidths, mode === "edit" ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : undefined);
+        assert.equal(grids[0].props.className, undefined, "Taxonomy must not implement an independent field layout");
         assert.equal(Boolean(grids[0].props.fieldContainers), false);
         assert.equal(slug.length, Number(mode === "create"));
         assert.equal(owned(basic, "AdminFormError").filter(node => node.props.name === "name").length, 1);
@@ -272,6 +275,15 @@ function taxonomyFormUsesCompletePanel(source: string, entity: "category" | "ser
           assert.equal(section.props.className, undefined, "Shared Section owns surface and spacing without local patch classes");
         };
         const checks: Record<string, () => void> = {
+          canonicalInlineFieldRows: () => {
+            assert.equal(grids[0].props.fieldRows, "inline");
+            assert.equal(nameField.props.layout, undefined);
+            assert.equal(listbox.props.layout, undefined);
+          },
+          headerIdentityFieldSizing: () => {
+            assert.equal(mode, "edit");
+            assert.equal(grids[0].props.columnWidths, ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus);
+          },
           sectionActionSpacing: () => {
             assert.ok(stackClassBinding, "The canonical stack token must be imported from the shared UI owner");
             assert.equal(sourceStacks.length, 1, "The visible DOM stack must use the imported canonical token, not a copied class literal");
@@ -346,6 +358,10 @@ function taxonomyFormUsesCompletePanel(source: string, entity: "category" | "ser
           },
         };
         const views: Record<string, { sourceFile: string; exportName: string; ports: Record<string, unknown> }> = {
+          canonicalInlineFieldRows: { sourceFile: "src/components/admin/ui/AdminForm.tsx", exportName: "AdminFormField", ports: { layout: grids[0].props.fieldRows } },
+          headerIdentityFieldSizing: { sourceFile: "src/components/admin/ui/AdminFormRuntime.tsx", exportName: "AdminFormGrid", ports: {
+            columnWidths: grids[0].props.columnWidths === ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus ? "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus" : undefined,
+          } },
           sectionActionSpacing: { sourceFile: "src/components/admin/ui/AdminForm.tsx", exportName: "ADMIN_FORM_STACK_CLASS_NAME", ports: {
             className: stacks.length === 1 && sourceStacks.length === 1 ? "ADMIN_FORM_STACK_CLASS_NAME" : undefined,
           } },
@@ -622,7 +638,7 @@ check(
 check(
   "category-parity",
   "CategoryForm uses the shared grid owner for one responsive primary row",
-  categoryForm.includes('<AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields">') &&
+  categoryForm.includes('<AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields" fieldRows="inline"') &&
     !categoryForm.includes("AdminFormGridItem") &&
     categoryForm.includes('sizing="full"') &&
     !categoryForm.includes("xl:pt-8") &&
@@ -679,7 +695,7 @@ check(
 check(
   "series-parity",
   "SeriesForm uses the shared grid owner for one responsive primary row",
-  seriesForm.includes('<AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields">') &&
+  seriesForm.includes('<AdminFormGrid columns={isEdit ? 3 : 4} presentation="aligned-fields" fieldRows="inline"') &&
     !seriesForm.includes("AdminFormGridItem") &&
     seriesForm.includes('sizing="full"') &&
     !seriesForm.includes("xl:pt-8") &&
@@ -757,6 +773,9 @@ for (const [entity, source, manifestId] of [
     ["lost Actions icon", source.replace('icon={<AdminModuleTabIcon name="content" />}', '')],
     ["lost Actions reference description", source.replace('description={null}', '')],
     ["changed columns", source.replace("columns={isEdit ? 3 : 4}", "columns={2}")],
+    ["lost canonical inline rows", source.replace('fieldRows="inline"', '')],
+    ["local field row layout", source.replace('fieldRows="inline"', 'fieldRows="inline" className="grid-cols-4"')],
+    ["lost identity field widths", source.replace("columnWidths={isEdit ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : undefined}", "")],
     ["double grid surface", source.replace('presentation="aligned-fields"', 'presentation="control-cards"')],
     ["lost pending lock", source.replaceAll("disabled={pending}", "disabled={false}")],
     ["lost name error target", source.replace('<AdminFormError name="name"', '<AdminFormError name="other"')],

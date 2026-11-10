@@ -1203,9 +1203,7 @@ function assertFeaturedQuantitySource(editor: string) {
 assert.ok(
   editor.includes("العناصر الظاهرة") &&
     editor.includes("العدد المسموح به") &&
-    editor.includes('<AdminFormField label="العناصر الظاهرة"') &&
     editor.includes("[color-scheme:dark]") &&
-    editor.includes('<AdminFormField label="العدد المسموح به"') &&
     !editor.includes("العناصر الظاهرة في كل مرة") &&
     !editor.includes("يحدد حد الاختيار من المصدر") &&
     !editor.includes("هذه الحقول تخص حمولة الخبر أو المادة نفسها"),
@@ -1219,6 +1217,7 @@ assert.ok(
   assert.ok(native.parent && ts.isJsxElement(native.parent) && native.parent.openingElement.tagName.getText(tree) === "AdminFormField");
   assert.equal(featuredAttribute(native.parent, "label", tree), "العناصر الظاهرة");
   assert.equal(featuredAttribute(native.parent, "required", tree), "true");
+  assert.equal(featuredAttribute(native.parent, "layout", tree), "inline");
   for (const [name, value] of Object.entries({ required: "true", value: "value", min: "resolveFeaturedItemsPerView(variant,policy.min,itemLimit)", max: "resolveFeaturedItemsPerView(variant,policy.max,itemLimit)" })) assert.equal(featuredAttribute(native, name, tree), value);
   const hidden = featuredElements(quantity, "input").filter(node => featuredAttribute(node, "name", tree) === "items_per_view" && featuredAttribute(node, "type", tree) === "hidden");
   assert.equal(hidden.length, 1); assert.equal(featuredAttribute(hidden[0], "value", tree), "value");
@@ -1226,6 +1225,7 @@ assert.ok(
   assert.equal(staticOutputs.length, 1);
   assert.ok(staticOutputs[0].parent && ts.isJsxElement(staticOutputs[0].parent));
   assert.equal(featuredAttribute(staticOutputs[0].parent, "label", tree), "العناصر الظاهرة");
+  assert.equal(featuredAttribute(staticOutputs[0].parent, "layout", tree), "inline");
   const callback = (node: FeaturedJsx, bindings: Record<string, unknown>) => {
     const opening = ts.isJsxElement(node) ? node.openingElement : node;
     const attribute = opening.attributes.properties.find((value): value is ts.JsxAttribute => ts.isJsxAttribute(value) && value.name.getText(tree) === "onChange")?.initializer;
@@ -1242,6 +1242,7 @@ assert.ok(
   assert.ok(limit.parent && ts.isJsxElement(limit.parent) && limit.parent.openingElement.tagName.getText(tree) === "AdminFormField");
   assert.equal(featuredAttribute(limit.parent, "label", tree), "العدد المسموح به");
   assert.equal(featuredAttribute(limit.parent, "required", tree), "true");
+  assert.equal(featuredAttribute(limit.parent, "layout", tree), "inline");
   assert.equal(featuredAttribute(limit, "className", tree), 'fieldClassName("[color-scheme:dark]")');
   for (const [name, value] of Object.entries({ type: "number", min: "1", max: "12", required: "true", value: "itemLimit" })) assert.equal(featuredAttribute(limit, name, tree), value);
   const raw: unknown[] = [], counts: unknown[] = [];
@@ -1250,11 +1251,21 @@ assert.ok(
   assert.deepEqual(raw, ["4"]); assert.deepEqual(counts, [String(resolveFeaturedItemsPerView("three-cards", "7", 4))]);
   onLimit({ currentTarget: { value: "-", valueAsNumber: NaN, validity: { valid: false } } });
   assert.deepEqual(raw, ["4", "-"]); assert.equal(counts.length, 1, "Invalid native edits do not normalize the dependent quantity");
+  const sourceNames = ["source_kind", "category_slug", "content_type", "selection_mode"];
+  const sourceFields = featuredElements(tree, "AdminFormListboxSelect").filter(node => sourceNames.includes(featuredAttribute(node, "name", tree) ?? ""));
+  assert.deepEqual(sourceFields.map(node => featuredAttribute(node, "name", tree)), sourceNames);
+  for (const field of sourceFields) {
+    assert.equal(featuredAttribute(field, "layout", tree), "inline");
+    assert.equal(featuredAttribute(field, "className", tree), undefined, "The shared listbox owns the field layout");
+  }
 }
 assertFeaturedQuantitySource(editor);
-check("CMS editor keeps concise canonical Field labels, native quantity policies and controlled callbacks", true);
+check("CMS source and count fields adopt shared inline rows and retain native quantity policies and controlled callbacks", true);
 for (const [name, source] of [
-  ["missing numeric Field label", editor.replace('<AdminFormField label="العناصر الظاهرة" required>', "<AdminFormField required>")],
+  ["missing numeric Field label", editor.replace(/(<AdminFormField\b[^>]*?)\blabel="العناصر الظاهرة"(?=[^>]*\brequired\b)/u, "$1")],
+  ["stacked numeric field", editor.replace(/(<AdminFormField\b(?=[^>]*\blabel="العناصر الظاهرة")(?=[^>]*\brequired\b)[^>]*\blayout=)"inline"/u, '$1"stack"')],
+  ["stacked source field", editor.replace(/(<AdminFormListboxSelect\b(?=[^>]*\bname="source_kind")[^>]*\blayout=)"inline"/u, '$1"stack"')],
+  ["local source row override", editor.replace('name="source_kind"', 'name="source_kind" className="flex flex-col"')],
   ["wrong quantity callback", editor.replace("onChange(event.currentTarget.value)", 'onChange("wrong")')],
   ["wrong item-limit callback", editor.replace("setItemLimit(input.value)", 'setItemLimit("wrong")')],
   ["normalizing invalid native edits", editor.replace("if (input.validity.valid)", "if (true)")],

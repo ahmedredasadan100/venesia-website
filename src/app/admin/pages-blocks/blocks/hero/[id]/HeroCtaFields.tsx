@@ -59,7 +59,7 @@ export default function HeroCtaFields({
         showDefault={showDefault}
         icon={<AdminModuleTabIcon name="section" />}
       >
-        <AdminFormField label="نص زر فتح التفاصيل" presentation="panel">
+        <AdminFormField layout="inline" label="نص زر فتح التفاصيل" presentation="panel">
             {projectActionLabelField}
           </AdminFormField>
       </HeroVisibilityAlignRow>
@@ -82,7 +82,7 @@ export default function HeroCtaFields({
         <div data-hero-cta-row="primary">
           <ModuleEditorSection title="الزر الأساسي" className="h-full">
             <AdminFormGrid columns={1}>
-              <AdminFormField label="نص الزر الأساسي">
+              <AdminFormField layout="inline" label="نص الزر الأساسي">
                 <input
                   name="primary_cta_label"
                   defaultValue={primaryLabel}
@@ -108,7 +108,7 @@ export default function HeroCtaFields({
         <div data-hero-cta-row="secondary">
           <ModuleEditorSection title="الزر الثانوي" className="h-full">
             <AdminFormGrid columns={1}>
-              <AdminFormField label="نص الزر الثانوي">
+              <AdminFormField layout="inline" label="نص الزر الثانوي">
                 <input
                   name="secondary_cta_label"
                   defaultValue={secondaryLabel}

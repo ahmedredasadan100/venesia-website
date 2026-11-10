@@ -94,7 +94,7 @@ export default function ProjectLocationFormModal({
             <input type="hidden" name="level" value={level} />
             {location ? <input type="hidden" name="id" value={location.id} /> : null}
 
-            <AdminFormGrid>
+            <AdminFormGrid fieldRows="inline">
               <AdminFormField label="الاسم بالعربية" required>
                 <input
                   name="name_ar"
@@ -123,6 +123,7 @@ export default function ProjectLocationFormModal({
 
             {config.parentLevel ? (
               <AdminFormListboxSelect
+                layout="inline"
                 name="parent_id"
                 focusTargetId="parent_id"
                 label={config.parentLabel ?? "العنصر الأب"}
@@ -138,7 +139,7 @@ export default function ProjectLocationFormModal({
               />
             ) : null}
 
-            <AdminFormGrid presentation="aligned-fields">
+            <AdminFormGrid fieldRows="inline" presentation="aligned-fields">
               <AdminFormField label="الترتيب" required>
                 <input
                   name="sort_order"

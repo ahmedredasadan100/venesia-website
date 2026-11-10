@@ -184,7 +184,7 @@ export default function MediaSidebarModuleEditClient({
                                     presentation="premium"
                                     className="h-full p-3"
                                   >
-                                    <AdminFormListboxSelect presentation="panel"
+                                    <AdminFormListboxSelect layout="inline" presentation="panel"
                                       name="source_kind"
                                       label="مصدر المحتوى"
                                       value={sourceKind}
@@ -207,7 +207,7 @@ export default function MediaSidebarModuleEditClient({
                                     className="h-full p-3"
                                   >
                                     {sourceKind === "categories" ? (
-                                      <AdminFormListboxSelect presentation="panel"
+                                      <AdminFormListboxSelect layout="inline" presentation="panel"
                                         name="category_slug"
                                         label="التصنيف"
                                         value={categorySlug}
@@ -221,7 +221,7 @@ export default function MediaSidebarModuleEditClient({
                                         sizing="full"
                                       />
                                     ) : (
-                                      <AdminFormListboxSelect presentation="panel"
+                                      <AdminFormListboxSelect layout="inline" presentation="panel"
                                         name="content_type"
                                         label="نوع محتوى المركز الإعلامي"
                                         value={contentType}
@@ -254,7 +254,7 @@ export default function MediaSidebarModuleEditClient({
                                 presentation="premium"
                                 className="h-full p-3"
                               >
-                                <AdminFormListboxSelect presentation="panel"
+                                <AdminFormListboxSelect layout="inline" presentation="panel"
                                   name="widget_key"
                                   label="طريقة الاختيار"
                                   value={widgetKey}
@@ -276,7 +276,7 @@ export default function MediaSidebarModuleEditClient({
                                   presentation="premium"
                                   className="h-full p-3"
                                 >
-                                  <AdminFormField presentation="panel" label="عدد العناصر" required>
+                                  <AdminFormField layout="inline" presentation="panel" label="عدد العناصر" required>
                                     <input
                                       name="limit"
                                       type="number"
@@ -315,7 +315,7 @@ export default function MediaSidebarModuleEditClient({
                               presentation="premium"
                               className="h-full p-3"
                             >
-                              <AdminFormListboxSelect presentation="panel"
+                              <AdminFormListboxSelect layout="inline" presentation="panel"
                                 name="presentation"
                                 label="شكل العرض"
                                 value={presentation}

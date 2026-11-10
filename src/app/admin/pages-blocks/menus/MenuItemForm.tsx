@@ -5,11 +5,11 @@ import {
   AdminActionButton,
   AdminCard,
   AdminFormControlHeader,
+  AdminFormField,
   AdminFormGrid,
   AdminFormListboxSelect,
   AdminFormSwitch,
   adminFormFieldClassName,
-  adminFormLabelClassName,
 } from "../../../../components/admin/ui";
 import { AdminModuleTabIcon } from "../../../../components/admin/ui/AdminModuleTabs";
 import type { Menu, MenuItem } from "./menu-builder-shared";
@@ -41,19 +41,19 @@ export default function MenuItemForm({
         <AdminFormGrid columns={1}>
           <MenuItemLinkSection item={item}>
             <AdminCard presentation="premium" className="p-3">
-              <label className={adminFormLabelClassName()}>
-                <AdminFormControlHeader title="الاسم" icon={<AdminModuleTabIcon name="content" />} presentation="leading-icon" />
+              <AdminFormField layout="inline" label={<AdminFormControlHeader title="الاسم" icon={<AdminModuleTabIcon name="content" />} presentation="leading-icon" />}>
                 <input
                   name="label"
                   defaultValue={item?.label ?? ""}
                   placeholder="مثال: مشروعاتنا"
                   className={adminFormFieldClassName()}
                 />
-              </label>
+              </AdminFormField>
             </AdminCard>
 
             <AdminCard presentation="premium" className="p-3">
               <AdminFormListboxSelect
+                layout="inline"
                 name="parent_id"
                 label={<AdminFormControlHeader title="Parent" icon={<AdminModuleTabIcon name="section" />} presentation="leading-icon" />}
                 defaultValue={String(item?.parent_id ?? defaultParentId ?? "")}
@@ -74,20 +74,18 @@ export default function MenuItemForm({
 
           <AdminFormGrid columns={2}>
             <AdminCard presentation="premium" className="p-3">
-              <label className={adminFormLabelClassName()}>
-                <AdminFormControlHeader title="الترتيب" icon={<AdminModuleTabIcon name="section" />} presentation="leading-icon" />
+              <AdminFormField layout="inline" label={<AdminFormControlHeader title="الترتيب" icon={<AdminModuleTabIcon name="section" />} presentation="leading-icon" />}>
                 <input
                   name="sort_order"
                   type="number"
                   defaultValue={item?.sort_order ?? 0}
                   className={adminFormFieldClassName()}
                 />
-              </label>
+              </AdminFormField>
             </AdminCard>
 
             <AdminCard presentation="premium" className="p-3">
-              <label className={adminFormLabelClassName()}>
-                <AdminFormControlHeader title="CSS Class" icon={<AdminModuleTabIcon name="settings" />} presentation="leading-icon" />
+              <AdminFormField layout="inline" label={<AdminFormControlHeader title="CSS Class" icon={<AdminModuleTabIcon name="settings" />} presentation="leading-icon" />}>
                 <input
                   name="css_class"
                   defaultValue={item?.css_class ?? ""}
@@ -95,11 +93,12 @@ export default function MenuItemForm({
                   dir="ltr"
                   className={adminFormFieldClassName("text-left font-en")}
                 />
-              </label>
+              </AdminFormField>
             </AdminCard>
 
             <AdminCard presentation="premium" className="p-3">
               <AdminFormListboxSelect
+                layout="inline"
                 name="style_preset"
                 label={<AdminFormControlHeader title="Style Preset" icon={<AdminModuleTabIcon name="settings" />} presentation="leading-icon" />}
                 defaultValue={item?.style_preset ?? "default"}
@@ -121,6 +120,7 @@ export default function MenuItemForm({
                 label={<AdminFormControlHeader title="ظاهر" icon={<AdminModuleTabIcon name="publish" />} presentation="leading-icon" />}
                 defaultChecked={item?.is_visible ?? true}
                 embedded
+                embeddedLayout="inline"
               />
             </AdminCard>
           </AdminFormGrid>

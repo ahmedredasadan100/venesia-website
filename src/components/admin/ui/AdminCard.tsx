@@ -23,6 +23,7 @@ export default function AdminCard({
   return (
     <section
       id={id}
+      data-admin-form-inline-frame={presentation === "field" ? "" : undefined}
       className={`relative ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME} ${
         interactive
           ? "transition duration-300 hover:-translate-y-0.5 hover:border-[#D8B87A]/28 hover:bg-[#10131A]/82 hover:shadow-[0_24px_90px_rgba(0,0,0,0.3)]"

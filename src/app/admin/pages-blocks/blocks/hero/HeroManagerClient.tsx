@@ -741,7 +741,7 @@ export default function HeroManagerClient({
               <AdminFormError />
               <AdminFormSection presentation="panel" header={<AdminModuleSectionHeader id="hero-create-identity" sectionHeading="بيانات الهيرو" icon="overview" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />}>
               <AdminFormGrid columns={2}>
-              <AdminFormField label="اسم الهيرو" required presentation="panel">
+              <AdminFormField layout="inline" label="اسم الهيرو" required presentation="panel">
                 <input
                   name="name"
                   required
@@ -756,7 +756,7 @@ export default function HeroManagerClient({
                 />
                 <AdminFormError name="name" />
               </AdminFormField>
-              <AdminFormField label="المعرّف التقني" presentation="panel">
+              <AdminFormField layout="inline" label="المعرّف التقني" presentation="panel">
                 <input
                   name="slug"
                   placeholder="hero-about"
@@ -771,7 +771,7 @@ export default function HeroManagerClient({
                 />
                 <AdminFormError name="slug" />
               </AdminFormField>
-              <AdminFormField label="وصف داخلي" presentation="panel" className="md:col-span-2">
+              <AdminFormField layout="inline" label="وصف داخلي" presentation="panel" className="md:col-span-2">
                 <input
                   name="template_description"
                   placeholder="وصف مختصر يظهر في جدول الإدارة"
@@ -779,6 +779,7 @@ export default function HeroManagerClient({
                 />
               </AdminFormField>
               <AdminFormListboxSelect
+                layout="inline"
                 name="variant"
                 label="نمط العرض"
                 presentation="panel"

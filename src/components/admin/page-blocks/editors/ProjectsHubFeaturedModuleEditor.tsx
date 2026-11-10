@@ -7,7 +7,7 @@ import {
   ModuleEditorVisibilityAlignRow,
 } from "../ModuleEditorPresentation";
 
-import { ADMIN_FORM_STACK_CLASS_NAME,
+import { AdminFormField, ADMIN_FORM_STACK_CLASS_NAME,
   AdminCard,
   AdminFormControlHeader,
   AdminFormGrid,
@@ -15,7 +15,7 @@ import { ADMIN_FORM_STACK_CLASS_NAME,
   AdminFormSwitch,
 } from "../../ui";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import { adminFormFieldClassName, adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
+import { adminFormFieldClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import { resolvePageBlockTextFormat } from "../../../../lib/page-blocks/configs";
 import {
@@ -169,6 +169,7 @@ export default function ProjectsHubFeaturedModuleEditor({
         <AdminFormGrid columns={3} className="mt-4">
           <AdminCard presentation="premium" className="self-start p-3">
           <AdminFormListboxSelect
+            layout="inline"
             name="selection_mode"
             controlSize="compact"
             label={<AdminFormControlHeader title="قاعدة الاختيار" presentation="compact-inline" icon={<AdminModuleTabIcon name="section" />} />}
@@ -179,8 +180,7 @@ export default function ProjectsHubFeaturedModuleEditor({
           </AdminCard>
 
           <AdminCard presentation="premium" className="self-start p-3">
-          <label className={adminFormLabelClassName({ textInset: true })}>
-            <AdminFormControlHeader title="الحد الأقصى (اختياري)" presentation="compact-inline" icon={<AdminModuleTabIcon name="overview" />} />
+          <AdminFormField layout="inline-compact-control" label={<AdminFormControlHeader title="الحد الأقصى (اختياري)" presentation="compact-inline" icon={<AdminModuleTabIcon name="overview" />} />}>
             <input
               name="limit"
               type="number"
@@ -190,12 +190,11 @@ export default function ProjectsHubFeaturedModuleEditor({
               dir="ltr"
               className={adminFormFieldClassName("", "compact")}
             />
-          </label>
+          </AdminFormField>
           </AdminCard>
 
           <AdminCard presentation="premium" className="self-start p-3">
-          <label className={adminFormLabelClassName({ textInset: true })}>
-            <AdminFormControlHeader title="التشغيل التلقائي (مللي ثانية)" presentation="compact-inline" icon={<AdminModuleTabIcon name="settings" />} />
+          <AdminFormField layout="inline-compact-control" label={<AdminFormControlHeader title="التشغيل التلقائي (مللي ثانية)" presentation="compact-inline" icon={<AdminModuleTabIcon name="settings" />} />}>
             <input
               name="autoplay_ms"
               type="number"
@@ -206,7 +205,7 @@ export default function ProjectsHubFeaturedModuleEditor({
               dir="ltr"
               className={adminFormFieldClassName("", "compact")}
             />
-          </label>
+          </AdminFormField>
           </AdminCard>
         </AdminFormGrid>
       </ModuleEditorSection>

@@ -1,5 +1,5 @@
 import type { ChangeEventHandler, ReactNode } from "react";
-import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import AdminCard from "./AdminCard";
 
 export const ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME =
@@ -116,7 +116,7 @@ export default function AdminFormSwitch({
         <label
           id={id}
           data-admin-form-switch-surface="premium"
-          className={`flex h-full min-w-0 cursor-pointer items-center justify-between gap-2 text-xs leading-5 text-white/70 ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
+          className={`flex h-full min-w-0 cursor-pointer items-center justify-between text-xs leading-5 text-white/70 ${fieldCard ? ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME : "gap-2"} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
         >
           {labelContent}
           {switchControl}
@@ -131,7 +131,7 @@ export default function AdminFormSwitch({
         id={id}
         data-admin-form-switch-surface="embedded"
         data-admin-form-switch-layout={embeddedLayout === "inline" ? embeddedLayout : undefined}
-        className={`${embeddedLayout === "inline" ? "flex min-w-0 cursor-pointer items-center justify-between gap-2" : "flex h-full min-w-0 cursor-pointer flex-col items-start justify-between gap-3"} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
+        className={`${embeddedLayout === "inline" ? `flex min-w-0 cursor-pointer items-center justify-between ${ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME}` : "flex h-full min-w-0 cursor-pointer flex-col items-start justify-between gap-3"} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
       >
         {labelContent}
         <span className={embeddedLayout === "inline" ? "inline-flex shrink-0 items-center" : "inline-flex min-h-11 items-center"}>{switchControl}</span>

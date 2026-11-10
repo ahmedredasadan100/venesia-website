@@ -1,6 +1,20 @@
 @import "tailwindcss";
 @source not "../../.tmp-qa/**/*";
 
+/* Explicit rows or ordinary fields in the direct slots owned by a field card/grid. */
+@custom-variant admin-inline-field (&:is(
+  [data-admin-form-field-layout="inline"],
+  [data-admin-form-inline-frame] > [data-admin-form-field-layout="auto"],
+  [data-admin-form-inline-frame] > [data-admin-form-grid-item] > [data-admin-form-field-layout="auto"]
+):is(
+  [data-admin-form-field-layout="inline"],
+  [data-admin-form-listbox],
+  :has(> [data-admin-form-field-control] > input[name]:is(:not([type]), [type="text"], [type="search"], [type="email"], [type="url"], [type="tel"], [type="number"])):not(
+    :has(> [data-admin-form-field-control] > input:not([type="hidden"]) ~ input:not([type="hidden"])),
+    :has(> [data-admin-form-field-control] > :not(input, [data-admin-form-field-support]))
+  )
+));
+
 /* Visuals only; consumers continue to own overflow, dimensions and scrolling. */
 @utility venesia-scrollbar {
   @apply [scrollbar-width:thin] [scrollbar-color:rgba(216,184,122,0.38)_rgba(255,255,255,0.06)] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-white/[0.04] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#D8B87A]/35 hover:[&::-webkit-scrollbar-thumb]:bg-[#D8B87A]/55;
@@ -61,6 +75,7 @@ html:has([data-admin-shell]) body,
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --admin-inline-field-gap: 0.75rem;
 }
 
 @theme inline {

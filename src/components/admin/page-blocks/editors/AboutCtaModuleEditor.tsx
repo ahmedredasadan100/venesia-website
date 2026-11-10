@@ -15,7 +15,7 @@ import { useState } from "react";
 
 import AdminMediaImageField from "../../media/AdminMediaImageField";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
+import { AdminFormField, ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
 import { linkDefaultFromContainer } from "../../../../lib/admin/links/link-defaults";
 import type { AdminLinkValue } from "../../../../lib/admin/links/types";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
@@ -149,10 +149,9 @@ export default function AboutCtaModuleEditor({
   const ctaContent = (
       <>
       <AdminFormGrid>
-        <label className={adminFormLabelClassName({ textInset: true })}>
-          <span data-admin-form-label-text>{fieldLabels.buttonLabel}</span>
+        <AdminFormField layout="inline" label={fieldLabels.buttonLabel}>
           <input name="button_label" defaultValue={config.button?.label ?? ""} className={fieldClassName()} />
-        </label>
+        </AdminFormField>
         <AdminLinkField
           prefix="button"
           actionPresentation="bare"
@@ -163,10 +162,9 @@ export default function AboutCtaModuleEditor({
           showAnchor
         />
       </AdminFormGrid>
-      <label className={adminFormLabelClassName({ textInset: true })}>
-        <span data-admin-form-label-text>{fieldLabels.note}</span>
+      <AdminFormField layout="inline" label={fieldLabels.note}>
         <input name="note" defaultValue={config.note ?? ""} className={fieldClassName()} />
-      </label>
+      </AdminFormField>
       </>
   );
   const ctaFields = showCta ? (

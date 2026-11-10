@@ -719,13 +719,25 @@ function hasFaqCanonicalLabelInset(source: string, fieldSource: string) {
   ) : undefined;
   const owner = fieldTree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormField");
   const markup = owner?.body?.getText(fieldTree) ?? "";
+  let hintMarkup = false;
+  const inspectHint = (node: ts.Node) => {
+    if (ts.isConditionalExpression(node) && node.condition.getText(fieldTree) === "hint" && ts.isJsxElement(node.whenTrue) && node.whenFalse.kind === ts.SyntaxKind.NullKeyword) {
+      const hint = node.whenTrue;
+      hintMarkup = hint.openingElement.tagName.getText(fieldTree) === "span" &&
+        getJsxStringValue(getJsxAttribute(hint.openingElement, "data-admin-form-field-support")) === "" &&
+        getJsxAttribute(hint.openingElement, "className")?.initializer?.getText(fieldTree) === "{adminFormHintClassName({ textInset: true })}" &&
+        hint.children.length === 1 && ts.isJsxExpression(hint.children[0]) && hint.children[0].expression?.getText(fieldTree) === "hint";
+    }
+    ts.forEachChild(node, inspectHint);
+  };
+  if (owner?.body) inspectHint(owner.body);
   return Boolean(port?.questionToken && port.type?.getText(fieldTree) === "string" &&
     markup.includes('labelClassName ?? adminFormLabelClassName({ textInset: true })') &&
     markup.includes('<span data-admin-form-label-text>') &&
     markup.includes('{required ? <> <span className="text-red-400">*</span></> : null}') &&
     markup.includes('<label data-admin-form-field=""') &&
     markup.includes('<div data-admin-form-field-control="" className="min-w-0">{children}</div>') &&
-    markup.includes('{hint ? <span className={adminFormHintClassName({ textInset: true })}>{hint}</span> : null}') &&
+    hintMarkup &&
     !markup.includes('presentation ==='));
 }
 
@@ -738,7 +750,9 @@ check("negative FAQ label fixtures reject local alignment, missing opt-in, chang
   !hasFaqCanonicalLabelInset(faqEditorSource.replace('className={adminFormFieldClassName()}', 'className={adminFormFieldClassName("pr-3")}'), formFieldOwnerSource) &&
   !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace('labelClassName?: string;', 'labelClassName: string;')) &&
   !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace(' data-admin-form-label-text', '')) &&
-  !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace('<div data-admin-form-field-control="" className="min-w-0">{children}</div>', '<div>{children}</div>')));
+  !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace('<div data-admin-form-field-control="" className="min-w-0">{children}</div>', '<div>{children}</div>')) &&
+  !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace('<span data-admin-form-field-support="" className={adminFormHintClassName', '<span className={adminFormHintClassName')) &&
+  !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace('className={adminFormHintClassName({ textInset: true })}>{hint}</span>', 'className={adminFormHintClassName()}>Missing hint</span>')));
 
 function hasFaqPreviewWithoutDuplicateTitle(source: string) {
   const tree = ts.createSourceFile(faqEditorPath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -1672,6 +1686,8 @@ function hasSharedPremiumMenuPresentation(source: string, requiresGrid: boolean,
       }
       if (owner === "AdminFormControlHeader") headers++;
       if (owner === "AdminFormGrid") grids++;
+      if ((owner === "AdminFormField" || owner === "AdminFormListboxSelect") &&
+        (stringAttribute(node, "layout") !== "inline" || attribute(node, "className"))) valid = false;
       if (owner === "AdminActionButton" && stringAttribute(node, "type") === "submit") {
         submitActions++;
         if (stringAttribute(node, "variant") !== "primary") valid = false;
@@ -1845,6 +1861,11 @@ check(
     hasSharedPremiumMenuPresentation(menuItemLink, false) &&
     !read("src/app/admin/pages-blocks/menus/menu-builder-shared.ts").includes("menuFieldClassName") &&
     ![menu, menuItemForm].some((source) => /menu(?:Field|Label)ClassName/u.test(source)),
+);
+check(
+  "Menu field row guards reject restored local layout or a stacked ordinary field",
+  !hasSharedPremiumMenuPresentation(menuItemForm.replace('layout="inline"', 'layout="inline" className="flex flex-col"'), true) &&
+    !hasSharedPremiumMenuPresentation(menuItemForm.replace('layout="inline"', 'layout="stack"'), true),
 );
 check(
   "Menu item name, Parent and the single parent-only state owner share the existing three-column grid with standalone fallback preserved",

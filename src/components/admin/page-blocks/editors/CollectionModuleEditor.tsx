@@ -22,8 +22,6 @@ type CollectionEditorOption<Value extends string> = {
   depth?: number;
 };
 
-const COMPACT_LISTBOX_ROW_CLASS_NAME = "justify-between data-[admin-form-listbox-layout=inline]:flex";
-
 type CollectionEditorNumberOption<Value extends number> = {
   value: Value;
   label: string;
@@ -204,7 +202,6 @@ export default function CollectionModuleEditor<
     layout: "inline",
     controlSize: "compact",
     sizing: "content",
-    className: `flex-wrap ${COMPACT_LISTBOX_ROW_CLASS_NAME}`,
     labelClassName: `${adminFormLabelClassName()} [&>[data-admin-form-label-text]]:flex [&>[data-admin-form-label-text]]:items-center [&>[data-admin-form-label-text]]:gap-1`,
   } as const;
   const fieldLabel = (label: string, icon: AdminModuleTabIconName) => (
@@ -278,8 +275,6 @@ export default function CollectionModuleEditor<
               }))}
               required
               {...listboxPresentation}
-              className={COMPACT_LISTBOX_ROW_CLASS_NAME}
-              labelClassName={`flex-1 ${listboxPresentation.labelClassName}`}
             />
           </AdminCard>
         </AdminFormGrid>

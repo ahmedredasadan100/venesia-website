@@ -231,7 +231,8 @@ export default function ProjectsHubListingModuleEditor({
             <AdminFormGrid columns={3}>
               <AdminCard presentation="field" className="self-start">
                 <AdminFormField
-                  labelClassName={adminFormLabelClassName({ layout: "inline-compact-control" })}
+                  layout="inline-compact-control"
+                  labelClassName={adminFormLabelClassName()}
                   label={<AdminFormControlHeader title="عدد المشروعات في الصفحة" presentation="compact-inline" icon={<AdminModuleTabIcon name="overview" />} />}
                 >
                   <input

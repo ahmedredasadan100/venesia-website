@@ -38,7 +38,6 @@ export default function ProjectsHubHeroModuleEditor({
               labelClassName={adminFormLabelClassName()}
               defaultValue={config.projectType}
               layout="inline"
-              className="flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex"
               controlSize="compact"
               sizing="content"
               options={PROJECTS_HUB_HERO_PROJECT_TYPES.map((type) => ({
@@ -60,8 +59,9 @@ export default function ProjectsHubHeroModuleEditor({
         >
           <AdminCard presentation="field" className="self-start">
             <AdminFormField
+              layout="inline-compact-control"
               label={<AdminFormControlHeader title="الحد الأقصى للشرائح" icon={<AdminModuleTabIcon name="overview" />} presentation="compact-inline" />}
-              labelClassName={adminFormLabelClassName({ layout: "inline-compact-control" })}
+              labelClassName={adminFormLabelClassName()}
             >
               <input
                 name="limit"
@@ -82,8 +82,9 @@ export default function ProjectsHubHeroModuleEditor({
         >
           <AdminCard presentation="field" className="self-start">
             <AdminFormField
+              layout="inline-compact-control"
               label={<AdminFormControlHeader title="التشغيل التلقائي (مللي ثانية)" icon={<AdminModuleTabIcon name="settings" />} presentation="compact-inline" />}
-              labelClassName={adminFormLabelClassName({ layout: "inline-compact-control" })}
+              labelClassName={adminFormLabelClassName()}
             >
               <input
                 name="autoplay_ms"

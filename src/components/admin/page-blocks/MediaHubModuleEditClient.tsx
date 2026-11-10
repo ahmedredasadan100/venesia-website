@@ -224,6 +224,7 @@ export default function MediaHubModuleEditClient({
             >
               {isListing ? null : (
                 <AdminFormListboxSelect
+                  layout="inline"
                   name="section_key"
                   label="نوع السكشن"
                   sizing="full"

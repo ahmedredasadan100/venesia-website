@@ -258,7 +258,8 @@ function hasSidebarCanonicalSections(input: string) {
   ];
   for (const [name, label, state, setter] of rows) {
     const control = [...selectionControls, ...displayControls].find(node => value(node, "name") === name);
-    if (!control || value(control, "label") !== label || value(control, "value") !== state || value(control, "sizing") !== "full") return false;
+    if (!control || value(control, "label") !== label || value(control, "value") !== state || value(control, "sizing") !== "full" ||
+      value(control, "layout") !== "inline" || attribute(control, "className")) return false;
     const change = attribute(control, "onChange")?.initializer;
     const expression = change && ts.isJsxExpression(change) ? change.expression : undefined;
     if (!expression || !(ts.isIdentifier(expression) && expression.text === setter || find(expression, ts.isCallExpression).some(call => call.expression.getText(tree) === setter))) return false;
@@ -267,7 +268,7 @@ function hasSidebarCanonicalSections(input: string) {
   const limit = selectionControls.find(node => value(node, "name") === "limit");
   const limitField = elements.find(node => node.tagName.getText(tree) === "AdminFormField" && limit && inside(limit, node));
   const limitChange = limit && attribute(limit, "onChange")?.initializer;
-  return Boolean(limit && limitField && value(limitField, "label") === "عدد العناصر" && attribute(limitField, "required") &&
+  return Boolean(limit && limitField && value(limitField, "label") === "عدد العناصر" && value(limitField, "layout") === "inline" && !attribute(limitField, "className") && attribute(limitField, "required") &&
     value(limit, "type") === "number" && value(limit, "min") === "1" && value(limit, "max") === "60" && value(limit, "value") === "limit" && attribute(limit, "required") &&
     limitChange && find(limitChange, ts.isCallExpression).some(call => call.expression.getText(tree) === "setLimit") &&
     elements.some(node => node.tagName.getText(tree) === "AdminFormGrid" && inside(node, selection) && value(node, "columns") === "2") &&
@@ -306,6 +307,8 @@ const reorderedSidebar = editor.slice(0, sourceField.getStart(sidebarSyntax.tree
 check("Sidebar composition negatives reject removed Sections/Fields, lost or renamed labels, detached callbacks and reordered native controls", [
   editor.replaceAll("ModuleEditorSection", "UnownedSection"),
   editor.replaceAll("AdminFormField", "UnownedField"),
+  editor.replace('layout="inline"', 'layout="stack"'),
+  editor.replace('name="source_kind"', 'name="source_kind" className="flex flex-col"'),
   editor.replace('label="مصدر المحتوى"', 'aria-label="مصدر المحتوى"'),
   editor.replace('label="شكل العرض"', 'label="عنوان غير صحيح"'),
   editor.replace("onChange={setCategorySlug}", "onChange={unownedChange}"),

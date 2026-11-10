@@ -51,9 +51,6 @@ const FILTER_LABELS: Record<SearchPlatformFilter, string> = {
   series: "السلسلة",
 };
 
-const HORIZONTAL_FIELD_FLOW_CLASS_NAME = "flex-wrap justify-between";
-const PRESENTATION_FIELD_LAYOUT_CLASS_NAME = `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-listbox-layout=inline]:flex`;
-
 function TextField({
   label,
   name,
@@ -87,7 +84,7 @@ function TextField({
     <AdminCard presentation="field" className={horizontal ? "self-start" : "h-full"}>
       <AdminFormField
         labelClassName={adminFormLabelClassName()}
-        className={horizontal ? `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-field]:flex-row items-center gap-x-3` : undefined}
+        layout={horizontal ? "inline" : undefined}
         label={
           <AdminFormControlHeader
             title={label}
@@ -313,7 +310,6 @@ export default function SearchPlatformModuleEditor({
               <AdminFormListboxSelect
                 name="result_limit"
                 layout="inline"
-                className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}
                 controlSize="compact"
                 labelClassName={adminFormLabelClassName()}
                 label={
@@ -335,7 +331,6 @@ export default function SearchPlatformModuleEditor({
               <AdminFormListboxSelect
                 name="search_presentation"
                 layout="inline"
-                className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}
                 controlSize="compact"
                 labelClassName={adminFormLabelClassName()}
                 label={
@@ -357,7 +352,6 @@ export default function SearchPlatformModuleEditor({
               <AdminFormListboxSelect
                 name="default_sort"
                 layout="inline"
-                className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}
                 controlSize="compact"
                 labelClassName={adminFormLabelClassName()}
                 label={

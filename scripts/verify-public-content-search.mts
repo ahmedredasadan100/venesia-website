@@ -626,17 +626,14 @@ const originalSearchBindings: Record<string, string> = {
   empty_results_title: "{config.interfaceDisplay.emptyResults.title}", empty_results_description: "{config.interfaceDisplay.emptyResults.description}",
   result_limit: "{String(config.resultLimit)}", search_presentation: "{config.presentation}", default_sort: "{config.defaultSort}",
 };
-const searchLayoutConstants = searchEditorAst.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations]);
-const searchLayoutConstant = (name: string) => searchLayoutConstants.find(node => ts.isIdentifier(node.name) && node.name.text === name)?.initializer?.getText(searchEditorAst);
-assert.equal(searchLayoutConstant("HORIZONTAL_FIELD_FLOW_CLASS_NAME"), '"flex-wrap justify-between"');
-assert.equal(searchLayoutConstant("PRESENTATION_FIELD_LAYOUT_CLASS_NAME"), '`${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-listbox-layout=inline]:flex`', "Presentation controls retain the intrinsic wrapping row through the Listbox layout marker");
+assert.ok(!/data-\[admin-form-(?:listbox-layout|field)[^\]]*\]/u.test(searchEditor), "Search delegates field layout to shared owners");
 for (const node of searchControls) {
   const name = searchLiteral(node, "name");
   if (name && originalSearchBindings[name]) assert.equal(searchAttribute(node, "defaultValue")?.initializer?.getText(searchEditorAst), originalSearchBindings[name], `${name} retains its canonical initial value`);
   if (searchTag(node) === "TextField") {
     assert.ok(!searchAttribute(node, "description"), `${name} does not repeat its already explicit field label`);
     const horizontal = searchAttribute(node, "horizontal");
-    assert.ok(name === "placeholder" ? horizontal && !horizontal.initializer : !horizontal, "Only the placeholder field opts into the horizontal Text row");
+    assert.ok(name === "placeholder" ? horizontal && !horizontal.initializer : !horizontal, "Only the placeholder explicitly selects the horizontal Text row");
     assert.equal(searchAttribute(node, "controlSize")?.initializer?.getText(searchEditorAst), name === "placeholder" ? "{placeholderControlSize}" : undefined, "Only the placeholder consumes the optional Text field density");
   }
   if (searchTag(node) === "AdminFormListboxSelect") {
@@ -648,7 +645,8 @@ for (const node of searchControls) {
     assert.equal(searchLiteral(node, "sizing"), "content");
     assert.equal(searchLiteral(node, "controlSize"), "compact");
     assert.equal(searchAttribute(node, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
-    assert.equal(searchAttribute(node, "className")?.initializer?.getText(searchEditorAst), "{PRESENTATION_FIELD_LAYOUT_CLASS_NAME}", `${name} shares the wrapping row that preserves complete option text`);
+    assert.equal(searchAttribute(node, "className"), undefined, `${name} delegates wrapping to the shared Listbox`);
+    assert.equal(searchAttribute(node, "inlineWrap"), undefined);
     let ancestor: ts.Node | undefined = node.parent;
     while (ancestor && !(ts.isJsxElement(ancestor) && searchTag(ancestor.openingElement) === "AdminCard")) ancestor = ancestor.parent;
     assert.ok(ancestor && ts.isJsxElement(ancestor), `${name} retains its shared field card`);
@@ -727,7 +725,8 @@ assert.ok(textFieldParameters && ts.isObjectBindingPattern(textFieldParameters) 
 const [textFieldOwner, ...duplicateTextFieldOwners] = searchJsxNodes(textField).filter(node => searchTag(node) === "AdminFormField");
 assert.ok(textFieldOwner && duplicateTextFieldOwners.length === 0, "The ordinary text template uses one canonical field owner");
 assert.equal(searchAttribute(textFieldOwner, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
-assert.equal(searchAttribute(textFieldOwner, "className")?.initializer?.getText(searchEditorAst), '{horizontal ? `${HORIZONTAL_FIELD_FLOW_CLASS_NAME} data-[admin-form-field]:flex-row items-center gap-x-3` : undefined}');
+assert.equal(searchAttribute(textFieldOwner, "layout")?.initializer?.getText(searchEditorAst), '{horizontal ? "inline" : undefined}');
+assert.equal(searchAttribute(textFieldOwner, "className"), undefined, "The shared Field owns text row geometry");
 const textFieldLabel = searchAttribute(textFieldOwner, "label");
 assert.ok(textFieldLabel);
 const [textFieldHeader] = searchJsxNodes(textFieldLabel).filter(node => searchTag(node) === "AdminFormControlHeader");
@@ -1074,14 +1073,14 @@ const searchPresentationNegatives = [
   ["compact placeholder retains a 44px override", searchEditor.replace('controlSize === "compact" ? "" : "h-11"', '"h-11"'), contentEditor],
   ["horizontal Text row leaks to another field", searchEditor.replace('name="empty_results_title"', 'name="empty_results_title" horizontal'), contentEditor],
   ["horizontal Text row becomes default", searchEditor.replace('horizontal = false', 'horizontal = true'), contentEditor],
-  ["lost shared Field row composition", searchEditor.replace('data-[admin-form-field]:flex-row', ''), contentEditor],
-  ["restored placeholder height floor", searchEditor.replace('items-center gap-x-3`', 'items-center gap-x-3 xl:min-h-23`'), contentEditor],
+  ["lost shared Field row composition", searchEditor.replace('layout={horizontal ? "inline" : undefined}', 'layout="stack"'), contentEditor],
+  ["restored placeholder height floor", searchEditor.replace('layout={horizontal ? "inline" : undefined}', 'layout={horizontal ? "inline" : undefined} className="xl:min-h-23"'), contentEditor],
   ["lost compact text formatter card", searchEditor.replace('<ModuleEditorVisibilityAlignRow', '<ModuleEditorVisibilityAlignRow cardPresentation="premium"'), contentEditor],
   ["visibility-only row loses compact card", searchEditor.replace('label="أيقونة البحث"', 'label="أيقونة البحث" cardPresentation="premium"'), contentEditor],
   ["formatting row stretches to its grid track", searchEditor.replace('showName="show_search_action"', 'showName="show_search_action" className="h-full"'), contentEditor],
   ["lost compact Listbox", searchEditor.replace('controlSize="compact"', 'controlSize="default"'), contentEditor],
   ["stacked Listbox regression", searchEditor.replace(/(name="search_presentation"\s+layout=)"inline"/u, '$1"stack"'), contentEditor],
-  ["clipped equal-track Listbox", searchEditor.replace('className={PRESENTATION_FIELD_LAYOUT_CLASS_NAME}', ''), contentEditor],
+  ["local Listbox row override", searchEditor.replace('name="search_presentation"', 'name="search_presentation" className="grid-cols-2"'), contentEditor],
   ["lost intrinsic Listbox sizing", searchEditor.replace('sizing="content"', 'sizing="full"'), contentEditor],
   ["lost shared field Card", searchEditor.replace(/(<AdminCard presentation=)"field"(?= className="self-start">\s*<AdminFormListboxSelect)/u, '$1"premium"'), contentEditor],
   ["parallel assignment owner", searchEditor, contentEditor.replace('from "./ModuleEditorPresentation";', 'from "./ParallelPresentation";')],

@@ -198,7 +198,7 @@ export default function CtaModuleEditClient({
                       <AdminFormGrid columns={2}>
                         <ModuleEditorSection title="الزر الأساسي" className="h-full">
                           <AdminFormGrid columns={1}>
-                            <AdminFormField label="نص زر الإجراء الأساسي">
+                            <AdminFormField layout="inline" label="نص زر الإجراء الأساسي">
                               <input
                                 name="primary_cta_label"
                                 defaultValue={config.primaryCta?.label ?? ""}
@@ -220,7 +220,7 @@ export default function CtaModuleEditClient({
                           </ModuleEditorSection>
                           <ModuleEditorSection title="الزر الثانوي" className="h-full">
                             <AdminFormGrid columns={1}>
-                              <AdminFormField label="نص زر الإجراء الثانوي">
+                              <AdminFormField layout="inline" label="نص زر الإجراء الثانوي">
                                 <input
                                   name="secondary_cta_label"
                                   defaultValue={config.secondaryCta?.label ?? ""}
@@ -250,7 +250,7 @@ export default function CtaModuleEditClient({
                   content: (
                     <AdminFormGrid columns={2}>
                       <AdminCard presentation="premium" className="p-3">
-                        <AdminFormListboxSelect presentation="panel"
+                        <AdminFormListboxSelect layout="inline" presentation="panel"
                           name="background_style"
                           label="نمط الخلفية"
                           defaultValue={config.backgroundStyle ?? "dark"}
