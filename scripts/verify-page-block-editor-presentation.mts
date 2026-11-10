@@ -479,9 +479,25 @@ async function verifyAdminModuleBatchControls() {
   assert.equal(getModuleEditorSectionMetadata("hero", "content", "projects-hub-hero")?.sectionHeadingAr, "مصدر شرائح المشروعات");
   assert.equal(getModuleEditorSectionMetadata("hero", "content", "projects-hub-hero")?.sectionDescriptionAr, "التحكم في مصدر شرائح المشروعات والبيانات الظاهرة داخل كل شريحة.");
   for (const name of ["project_type", "limit", "autoplay_ms", "empty_state"]) assert.ok(heroSource.includes(`name="${name}"`));
-  const hero = client.slice(client.indexOf("const heroPlatformTabs"), client.indexOf("const projectsListingTabs"));
-  assert.ok(!hero.includes('contentSurface: "neutral"'));
-  check("Projects Hero source keeps one canonical tab Section Header and its existing selection, limit, autoplay, empty-state and visibility fields", true);
+  assert.ok(hasProjectsHeroSourceTab(client));
+  const neutralHeroTab = client.replace(/(const heroPlatformTabs[\s\S]*?id: "content",)/u, '$1 contentSurface: "neutral" as const,');
+  const widenedHeroTab = client.replace(/(const heroPlatformTabs[\s\S]*?id: "buttons",)/u, '$1 contentSurface: "neutral" as const,');
+  assert.notEqual(neutralHeroTab, client);
+  assert.notEqual(widenedHeroTab, client);
+  assert.ok(!hasProjectsHeroSourceTab(neutralHeroTab));
+  assert.ok(!hasProjectsHeroSourceTab(widenedHeroTab));
+  assert.ok(hasProjectHeroFields(heroSource));
+  for (const [original, replacement] of [
+    ['presentation="plain"', 'presentation="aligned-fields"'],
+    ['controlSize="compact"', 'controlSize="default"'],
+    ['cardPresentation="field"', 'cardPresentation="premium"'],
+    ['adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,', 'adminFormFieldClassName("",'],
+  ] as const) {
+    const mutant = heroSource.replace(original, replacement);
+    assert.notEqual(mutant, heroSource);
+    assert.ok(!hasProjectHeroFields(mutant));
+  }
+  check("Projects Hero retains one shared source header, compact source fields, full-width empty state and canonical visibility rows", true);
   for (const [slug, metadata] of Object.entries(SLOT_MODULE_SLUG_METADATA)) {
     for (const name of ["  Saved Admin Name  ", "Updated Admin Name"]) assert.equal(getModuleEditorHeaderMetadata("content", slug, name)?.titleAr, name.trim());
     for (const name of ["", "  ", undefined, null]) assert.equal(getModuleEditorHeaderMetadata("content", slug, name)?.titleAr, metadata.labelAr);
@@ -1018,15 +1034,45 @@ function alignedBreadcrumb(source: string) {
     ast.owned("AdminFormSwitch").some(node => ast.attr(node, "name") === '"show_home"' && ast.inside(node, grid.parent) && !ast.attr(node, "label")?.includes("AdminFormControlHeader"));
 }
 
+function hasProjectsHeroSourceTab(source: string) {
+  const ast = pageCompositionAst(source);
+  const client = ast.tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ContentModuleEditClient");
+  const initializer = client?.body?.statements.flatMap(node => ts.isVariableStatement(node) ? [...node.declarationList.declarations] : [])
+    .find(node => node.name.getText(ast.tree) === "heroPlatformTabs")?.initializer;
+  if (!initializer || !ts.isConditionalExpression(initializer) || initializer.condition.getText(ast.tree) !== "isProjectsHubHero" || !ts.isArrayLiteralExpression(initializer.whenTrue)) return false;
+  const prop = (node: ts.ObjectLiteralExpression, name: string) => node.properties.find((item): item is ts.PropertyAssignment => ts.isPropertyAssignment(item) && item.name.getText(ast.tree) === name)?.initializer;
+  const tabs = initializer.whenTrue.elements.filter(ts.isObjectLiteralExpression);
+  const sourceTab = tabs[0];
+  const editor = sourceTab && prop(sourceTab, "content");
+  return !!sourceTab && !!editor && ts.isJsxSelfClosingElement(editor) && editor.tagName.getText(ast.tree) === "ProjectsHubHeroModuleEditor" &&
+    ast.canonical("ProjectsHubHeroModuleEditor", "/editors/ProjectsHubHeroModuleEditor") && ast.canonical("ModuleEditorTabs", "/ModuleEditorPresentation") &&
+    ast.owned("ModuleEditorTabs").filter(node => ast.attr(node, "tabs") === "{heroPlatformTabs}").length === 1 &&
+    tabs.map(node => prop(node, "id")?.getText(ast.tree)).join(",") === '"content","buttons","order","details","display"' &&
+    tabs.every(node => !prop(node, "contentSurface"));
+}
+
 function hasProjectHeroFields(source: string) {
   const ast = pageCompositionAst(source), fields = ast.owned("ModuleEditorField");
   const group = ast.owned("ModuleEditorFieldGrid")[0];
-  return Boolean(group) && fields.filter(node => ast.attr(node, "span") === "{4}" && ast.inside(node, group!.parent)).length === 3 &&
-    ["limit", "autoplay_ms"].every(name => {
+  if (!group || !ast.canonical("ModuleEditorFieldGrid", "/ModuleEditorPresentation") || ast.attr(group, "presentation") !== '"plain"') return false;
+  const groupFields = fields.filter(node => ast.inside(node, group.parent));
+  const sourceCards = ast.owned("AdminCard").filter(node => ast.inside(node, group.parent));
+  if (!ast.canonical("AdminCard", "/ui") || groupFields.map(node => ast.attr(node, "span")).join(",") !== "{4},{4},{4},{12}" || sourceCards.length !== 4 ||
+    sourceCards.some(node => ast.attr(node, "presentation") !== '"field"' || ast.attr(node, "className") !== '"self-start"')) return false;
+  const listbox = ast.owned("AdminFormListboxSelect").find(node => ast.attr(node, "name") === '"project_type"');
+  const visibility = ast.owned("HeroVisibilityAlignRow");
+  const empty = ast.owned("textarea").find(node => ast.attr(node, "name") === '"empty_state"');
+  return !!listbox && ast.inside(listbox, sourceCards[0]!.parent) && ast.attr(listbox, "layout") === '"inline"' &&
+    ast.attr(listbox, "sizing") === '"content"' && ast.attr(listbox, "controlSize") === '"compact"' && ast.attr(listbox, "defaultValue") === "{config.projectType}" &&
+    [["limit", "{1}", "{12}", undefined, "{config.limit}"], ["autoplay_ms", "{1000}", "{60000}", "{500}", "{config.autoplayMs}"]].every(([name, min, max, step, value], index) => {
       const input = ast.owned("input").find(node => ast.attr(node, "name") === `"${name}"`);
-      return Boolean(input && ast.attr(input, "className") === "{adminFormFieldClassName()}" && ast.owned("AdminFormField").some(node => ast.inside(input, node.parent)));
-    }) && ast.owned("AdminFormListboxSelect").some(node => ast.attr(node, "name") === '"project_type"' && ast.attr(node, "sizing") === '"full"') &&
-    ast.owned("textarea").some(node => ast.attr(node, "name") === '"empty_state"' && ast.inside(node, group!.parent)) && !source.includes("col-span-2!");
+      return Boolean(input && ast.inside(input, sourceCards[index + 1]!.parent) && ast.attr(input, "type") === '"number"' && ast.attr(input, "dir") === '"ltr"' &&
+        ast.attr(input, "min") === min && ast.attr(input, "max") === max && ast.attr(input, "step") === step && ast.attr(input, "defaultValue") === value &&
+        ast.attr(input, "className") === '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}' &&
+        ast.owned("AdminFormField").some(node => ast.inside(input, node.parent) && ast.attr(node, "labelClassName") === '{adminFormLabelClassName({ layout: "inline-compact-control" })}'));
+    }) && !!empty && ast.inside(empty, sourceCards[3]!.parent) && ast.attr(empty, "rows") === "{3}" && ast.attr(empty, "defaultValue") === '{config.emptyState ?? ""}' &&
+    visibility.map(node => ast.attr(node, "showName")).join(",") === '"show_eyebrow","show_title","show_subtitle","show_description"' &&
+    visibility.every(node => ast.attr(node, "cardPresentation") === '"field"' && ast.attr(node, "icon")) && !source.includes("col-span-2!");
 }
 
 function hasCardsRepeaterHeading(source: string) {
@@ -1277,8 +1323,7 @@ async function verifyBlockPanelComposition() {
   const verifyConsumers = (sources: { content: string; intro: string; cta: string; collection: string; breadcrumb: string }) => {
     const root = pageCompositionAst(sources.content);
     assert.ok(root.canonical("ModuleEditorTabs", "/ModuleEditorPresentation"));
-    const hero = root.tree.statements.flatMap(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "ContentModuleEditClient" ? statement.body?.statements ?? [] : []).flatMap(statement => ts.isVariableStatement(statement) ? statement.declarationList.declarations : []).find(node => node.name.getText(root.tree) === "heroPlatformTabs");
-    assert.ok(hero && /id: "content",\s*content: <ProjectsHubHeroModuleEditor/u.test(hero.getText(root.tree)), "Known107 keeps its consolidated source at the canonical Tab Section");
+    assert.ok(hasProjectsHeroSourceTab(sources.content), "Known107 keeps its consolidated source at the canonical Tab Section");
     for (const name of ["projectsListingTabs", "projectsFeaturedTabs"]) {
       const declaration = root.tree.statements.flatMap(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "ContentModuleEditClient" ? statement.body?.statements ?? [] : []).flatMap(statement => ts.isVariableStatement(statement) ? statement.declarationList.declarations : []).find(node => node.name.getText(root.tree) === name);
       assert.ok(declaration, name + " retains its actual composition declaration");

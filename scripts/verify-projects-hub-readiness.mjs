@@ -160,17 +160,21 @@ function hasProjectHubSourceLayout(source) {
   const attr = (node, name) => node.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(tree) === name)?.initializer?.getText(tree);
   const inside = (node, parent) => { for (let current = node.parent; current; current = current.parent) if (current === parent) return true; return false; };
   const fields = named('ModuleEditorField'), grid = named('ModuleEditorFieldGrid');
-  if (grid.length !== 1) return false;
+  if (grid.length !== 1 || attr(grid[0], 'presentation') !== '"plain"') return false;
   for (const name of ['project_type', 'limit', 'autoplay_ms']) {
     const input = nodes.find(node => attr(node, 'name') === '"' + name + '"');
     if (!input || !inside(input, grid[0].parent) || !fields.some(field => inside(input, field.parent) && attr(field, 'span') === '{4}')) return false;
   }
   const empty = named('textarea').find(node => attr(node, 'name') === '"empty_state"');
+  const fieldCards = named('AdminCard').filter(card => inside(card, grid[0].parent));
+  const visibilityRows = named('HeroVisibilityAlignRow');
   return Boolean(empty && fields.some(field => inside(empty, field.parent) && attr(field, 'span') === '{12}') &&
-    named('AdminFormGrid').some(row => attr(row, 'columns') === '{2}' && named('HeroVisibilityAlignRow').filter(node => inside(node, row.parent)).length === 4));
+    fieldCards.length === 4 && fieldCards.every(card => attr(card, 'presentation') === '"field"') &&
+    visibilityRows.length === 4 && visibilityRows.every(row => attr(row, 'cardPresentation') === '"field"') &&
+    named('AdminFormGrid').some(row => attr(row, 'columns') === '{2}' && visibilityRows.every(node => inside(node, row.parent))));
 }
 assert(hasProjectHubSourceLayout(heroEditorSrc), 'Projects Hub source controls retain three canonical four-column tracks, full-width empty-state and two-card visibility rows');
-for (const [from, to] of [['span={4}', 'span={8}'], ['columns={2}', 'columns={1}'], ['name="project_type"', 'name="unrelated_type"'], ['span={12}', 'span={4}']]) {
+for (const [from, to] of [['span={4}', 'span={8}'], ['columns={2}', 'columns={1}'], ['name="project_type"', 'name="unrelated_type"'], ['span={12}', 'span={4}'], ['presentation="plain"', 'presentation="aligned-fields"'], ['presentation="field"', 'presentation="premium"'], ['cardPresentation="field"', 'cardPresentation="premium"']]) {
   const mutant = heroEditorSrc.replace(from, to); assert(mutant !== heroEditorSrc && !hasProjectHubSourceLayout(mutant), 'Projects Hub layout rejects lost field/row ownership: ' + from);
 }
 
@@ -271,15 +275,20 @@ function hasProjectDomainCtaOwnership(source) {
   const label = nodes.find(node => ts.isVariableDeclaration(node) && node.name.getText(tree) === 'projectActionLabelField')?.initializer;
   if (!label || !ts.isParenthesizedExpression(label) || !ts.isJsxSelfClosingElement(label.expression)) return false;
   const labelField = label.expression;
-  const labelAttr = name => labelField.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(tree) === name)?.initializer?.getText(tree);
+  const attr = (element, name) => element.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(tree) === name)?.initializer?.getText(tree);
+  const rows = nodes.filter(node => ts.isJsxOpeningElement(node) && node.tagName.getText(tree) === 'HeroVisibilityAlignRow');
+  const projectRow = rows.find(node => node.pos >= branch.thenStatement.pos && node.end <= branch.thenStatement.end);
+  const adminRow = rows.find(node => node.pos >= branch.end);
+  if (rows.length !== 2 || !projectRow || !adminRow || attr(projectRow, 'cardPresentation') !== '"field"' || attr(adminRow, 'cardPresentation') !== undefined) return false;
   const returned = branch.thenStatement.getText(tree);
   return returned.includes('<HeroVisibilityAlignRow') && returned.includes('label="زر فتح تفاصيل المشروع"') &&
     returned.includes('alignmentName="cta_alignment"') && returned.includes('showName="show_cta"') && returned.includes('boldName="cta_bold"') &&
     returned.includes('{projectActionLabelField}') && returned.includes('<AdminFormField label="نص زر فتح التفاصيل"') && !returned.includes('<AdminLinkField') &&
-    labelAttr('name') === '"primary_cta_label"' && labelAttr('aria-label') === '"نص زر فتح تفاصيل المشروع"' && labelAttr('maxLength') === '{100}' && labelAttr('defaultValue') === '{primaryLabel}';
+    attr(labelField, 'name') === '"primary_cta_label"' && attr(labelField, 'aria-label') === '"نص زر فتح تفاصيل المشروع"' && attr(labelField, 'maxLength') === '{100}' &&
+    attr(labelField, 'defaultValue') === '{primaryLabel}' && attr(labelField, 'className') === '{fieldClassName("h-11 min-w-0")}';
 }
-assert(hasProjectDomainCtaOwnership(ctaOwnerSrc), 'Project-domain CTA retains canonical formatting/default header and the sole native label without an editable link owner');
-for (const [from, to] of [['linkSource === "project-domain"', 'linkSource === "admin"'], ['{projectActionLabelField}', '<AdminLinkField prefix="primary_cta" />'], ['name="primary_cta_label"', 'name="lost_cta"'], ['showName="show_cta"', 'showName="lost_visibility"']]) {
+assert(hasProjectDomainCtaOwnership(ctaOwnerSrc), 'Only project-domain CTA opts into the shared field card, with its native label and no editable link owner');
+for (const [from, to] of [['linkSource === "project-domain"', 'linkSource === "admin"'], ['{projectActionLabelField}', '<AdminLinkField prefix="primary_cta" />'], ['name="primary_cta_label"', 'name="lost_cta"'], ['showName="show_cta"', 'showName="lost_visibility"'], ['cardPresentation="field"', ''], ['label="تنسيق الأزرار"', 'label="تنسيق الأزرار" cardPresentation="field"']]) {
   const mutant = ctaOwnerSrc.replace(from, to); assert(mutant !== ctaOwnerSrc && !hasProjectDomainCtaOwnership(mutant), 'Project-domain CTA rejects lost domain/native ownership: ' + from);
 }
 
