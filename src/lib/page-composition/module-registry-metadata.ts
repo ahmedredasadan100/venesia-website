@@ -411,8 +411,8 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: "مشاريع الرئيسية",
     descriptionAr: "يعرض مشاريع homepage من جدول projects.",
     editorSections: {
-      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "content", sectionChrome: "implicit" },
-      projects: { navigationLabelAr: "إعدادات المشاريع", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: "نصوص قسم المشاريع", sectionDescriptionAr: null, icon: "content" },
+      projects: { navigationLabelAr: "إعدادات المشاريع", sectionHeadingAr: "إعدادات المشاريع", sectionDescriptionAr: null, icon: "settings" },
       cta: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.cta,
         sectionHeadingAr: null,

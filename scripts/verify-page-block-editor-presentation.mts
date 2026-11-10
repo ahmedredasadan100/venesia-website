@@ -25,6 +25,82 @@ function check(label: string, condition: unknown) {
   console.log(`PASS ${label}`);
 }
 
+function verifyHomeProjectsPresentationAdoption() {
+  const source = read("src/components/admin/page-blocks/editors/HomeProjectsPlacementEditor.tsx");
+  const inspect = (text: string) => {
+    const ast = pageCompositionAst(text), { attr, owned, inside } = ast;
+    for (const name of ["AdminCard", "AdminFormControlHeader", "AdminFormField", "AdminFormGrid", "AdminFormListboxSelect", "AdminFormSwitch", "AdminTextFormatControls"]) assert.ok(ast.canonical(name, "/ui"));
+    for (const name of ["ModuleEditorField", "ModuleEditorFieldGrid", "ModuleEditorSection", "ModuleEditorVisibilityAlignRow"]) assert.ok(ast.canonical(name, "/ModuleEditorPresentation"));
+    assert.ok(ast.canonical("ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME", "/admin-ui-styles") && ast.canonical("adminFormFieldClassName", "/admin-ui-styles"));
+    const has = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.some(entry => ts.isJsxAttribute(entry) && entry.name.getText(ast.tree) === name);
+    const named = (tag: string, name: string) => {
+      const matches = owned(tag).filter(node => attr(node, "name") === JSON.stringify(name));
+      assert.equal(matches.length, 1, name + " keeps one native binding");
+      return matches[0]!;
+    };
+    const inFieldCard = (node: ts.Node) => owned("AdminCard").some(card => attr(card, "presentation") === '"field"' && inside(node, card.parent));
+    const number = named("input", "projects_limit"), caption = named("input", "card_cta_label"), ctaLabel = named("input", "footer_cta_label");
+    for (const [input, fieldProps] of [[number, { labelClassName: '{adminFormLabelClassName({ layout: "inline-compact-control" })}' }], [caption, { labelClassName: "{adminFormLabelClassName()}" }], [ctaLabel, { label: '"نص الزر"' }]] as const) {
+      const field = owned("AdminFormField").find(node => inside(input, node.parent));
+      assert.ok(field && inFieldCard(field) && has(field, "label"));
+      for (const [key, expected] of Object.entries(fieldProps)) assert.equal(attr(field, key), expected);
+      assert.ok(!owned("label").some(node => inside(input, node.parent)));
+    }
+    assert.deepEqual([attr(number, "type"), attr(number, "min"), attr(number, "dir"), attr(number, "defaultValue")], ['"number"', "{1}", '"ltr"', '{config.projectsLimit ?? ""}']);
+    assert.equal(attr(caption, "defaultValue"), '{config.cardCtaLabel ?? "استكشف المشروع"}');
+    assert.equal(attr(ctaLabel, "defaultValue"), '{config.footerCta?.label ?? ""}');
+    assert.equal(attr(number, "className"), '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}');
+    assert.equal(attr(number, "aria-describedby"), "{limitHintId}");
+    assert.ok(!has(number, "placeholder") && owned("p").some(node => attr(node, "id") === "{limitHintId}" && attr(node, "className") === "{adminFormHintClassName()}" && node.parent.getText(ast.tree).includes("اتركه فارغًا لعرض كل المشاريع")));
+    assert.ok(has(caption, "required") && attr(caption, "className") === '{adminFormFieldClassName("field-sizing-content min-w-20", "compact")}');
+    const [textGrid, ctaGrid, extraGrid] = owned("ModuleEditorFieldGrid");
+    assert.ok(textGrid && ctaGrid && !extraGrid);
+    for (const [grid, spans] of [[textGrid, ["{6}", "{6}", "{12}"]], [ctaGrid, ["{4}", "{8}"]]] as const) {
+      assert.equal(attr(grid, "presentation"), '"plain"');
+      assert.deepEqual(owned("ModuleEditorField").filter(node => inside(node, grid.parent)).map(node => attr(node, "span")), spans);
+    }
+    const textCards = owned("ModuleEditorVisibilityAlignRow");
+    assert.deepEqual(textCards.map(node => attr(node, "showName")), ['"show_eyebrow"', '"show_title"', '"show_intro"']);
+    assert.ok(textCards.every(node => inside(node, textGrid.parent) && attr(node, "cardPresentation") === '"field"'));
+    const rich = named("AdminRichTextEditor", "intro");
+    assert.ok(inside(rich, textCards[2]!.parent) && attr(rich, "toolbarMode") === '"none"' && attr(rich, "minHeight") === "{72}" && attr(rich, "defaultValue") === '{config.intro ?? ""}');
+    const switchControl = owned("AdminFormSwitch")[0], alignment = owned("AdminTextFormatControls")[0];
+    assert.ok(switchControl && inFieldCard(switchControl) && has(switchControl, "embedded") && attr(switchControl, "embeddedLayout") === '"inline"' && attr(switchControl, "value") === '"true"');
+    assert.ok(alignment && inFieldCard(alignment) && has(alignment, "embedded") && attr(alignment, "density") === '"compact"');
+    assert.deepEqual(owned("VisibilityToggle").map(node => [attr(node, "name"), attr(node, "defaultChecked")]), [['"show_project_location"', "{config.showProjectLocation !== false}"], ['"show_footer_cta"', "{config.showFooterCta !== false}"]]);
+    assert.deepEqual(owned("AlignmentChoice").map(node => [attr(node, "name"), attr(node, "defaultValue")]), [['"card_cta_alignment"', "{cardCtaAlignment}"], ['"footer_cta_alignment"', "{buttonAlignment}"]]);
+    const target = named("AdminFormListboxSelect", "footer_cta_open_target");
+    assert.ok(inFieldCard(target) && inside(target, ctaGrid.parent) && attr(target, "layout") === '"inline"' && attr(target, "controlSize") === '"compact"');
+    assert.match(attr(target, "defaultValue") ?? "", /config\.footerCta\?\.target === "_blank" \? "_blank" : "_self"/u);
+    assert.match(attr(target, "options") ?? "", /\{ value: "_self", label: "نفس النافذة" \},\s*\{ value: "_blank", label: "نافذة جديدة" \}/u);
+    const panels = owned("ModuleEditorSection").filter(node => inside(node, ctaGrid.parent));
+    assert.equal(panels.length, 2);
+    assert.ok(panels.every(node => attr(node, "presentation") === '"panel"'));
+  };
+  inspect(source);
+  for (const [from, to] of [
+    ["adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,", 'adminFormFieldClassName("",'],
+    ['aria-describedby={limitHintId}', ''],
+    ['presentation="plain"', 'presentation="aligned-fields"'],
+    ['presentation="plain" className="items-stretch"', 'presentation="aligned-fields" className="items-stretch"'],
+    ['cardPresentation="field"', 'cardPresentation="premium"'],
+    ['embeddedLayout="inline"', 'embeddedLayout="stacked"'],
+    ['controlSize="compact"', 'controlSize="default"'],
+    ['<AdminFormField label="نص الزر">', '<AdminFormField label="">'],
+  ] as const) {
+    const changed = source.replace(from, to);
+    assert.notEqual(changed, source);
+    assert.throws(() => inspect(changed));
+  }
+  for (const [tab, title, icon] of [["content", "نصوص قسم المشاريع", "content"], ["projects", "إعدادات المشاريع", "settings"]] as const) {
+    const metadata = getModuleEditorSectionMetadata("content", tab, "home-projects");
+    assert.equal(metadata?.sectionHeadingAr, title);
+    assert.equal(metadata?.icon, icon);
+  }
+  assert.equal(getModuleEditorSectionMetadata("content", "cta", "home-projects")?.sectionChrome, "implicit");
+  check("Home Projects keeps native Fields, Text formatting, compact project and CTA controls and canonical headers; presentation regressions fail", true);
+}
+
 function hasProjectsFeaturedCompactControls(source: string) {
   const ast = pageCompositionAst(source);
   const choices = ast.owned("AdminFormListboxSelect");
@@ -621,6 +697,11 @@ if (process.argv.includes("--panel-composition")) {
   await new Promise<void>((done, reject) => process.stdout.write("", error => error ? reject(error) : done()));
   process.exit(0);
 }
+if (process.argv.includes("--home-projects-presentation")) {
+  verifyHomeProjectsPresentationAdoption();
+  console.log(`Home Projects presentation passed (${passed} affected source checks; Browser and Owner review remain separate).`);
+  process.exit(0);
+}
 if (process.argv.includes("--featured-switch-composition")) {
   await verifyFeaturedSwitchComposition();
   console.log(`Featured Switch composition passed (${passed} affected source/SSR checks; computed geometry and Owner review remain separate).`);
@@ -630,6 +711,7 @@ check("Premium acceptance fresh output retains default behavior and rejects malf
 await verifyAdminModuleBatchControls();
 await verifyFeaturedSwitchComposition();
 await verifyBlockPanelComposition();
+verifyHomeProjectsPresentationAdoption();
 const {
   HERO_BULK_ACTIONS,
   MODULE_EDITOR_RETURN_PAGE_FORM_FIELD,

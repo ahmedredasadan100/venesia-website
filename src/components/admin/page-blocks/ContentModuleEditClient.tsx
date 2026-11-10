@@ -234,6 +234,7 @@ export default function ContentModuleEditClient({
     ? [
         ...(["content", "projects", "cta"] as const).map((section) => ({
           id: section,
+          contentSurface: section === "cta" ? "neutral" as const : undefined,
           sectionHeaderPresentation: "control" as const,
           content: <HomeProjectsPlacementEditor config={config as ReturnType<typeof asHomeProjectsConfig>} section={section === "content" ? "text" : section} />,
         })),
