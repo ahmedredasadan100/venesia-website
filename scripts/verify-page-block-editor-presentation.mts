@@ -611,6 +611,36 @@ async function verifyFormAdoptionRows() {
   assert.equal(sourceHeaderRequirement(read("src/lib/admin/form-system/adoption-manifest.ts")), 'target: "moduleContextHeaderLayout"');
 
   const entries: readonly AdminFormAdoptionEntry[] = manifest.ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST;
+  const assertUniquePresentationTargets = (actual: readonly AdminFormAdoptionEntry[]) => {
+    for (const { id, presentationContract } of actual) {
+      if (!presentationContract) continue;
+      const seen = new Set<string>();
+      for (const { target } of presentationContract.requirements) {
+        assert.ok(!seen.has(target), `${id}/${presentationContract.scope}: duplicate presentation target ${target}`);
+        seen.add(target);
+      }
+    }
+  };
+  assertUniquePresentationTargets(entries);
+  const contentEntry = entries.find(entry => entry.id === "block-template-content-editor");
+  assert.ok(contentEntry?.presentationContract);
+  const compactControls = contentEntry.presentationContract.requirements.find(row => row.target === "projectsFeaturedCompactControls");
+  assert.ok(compactControls, "Content retains the approved compact controls requirement");
+  const duplicate = {
+    ...contentEntry,
+    presentationContract: {
+      ...contentEntry.presentationContract,
+      requirements: [...contentEntry.presentationContract.requirements, { ...compactControls }],
+    },
+  };
+  assert.throws(() => assertUniquePresentationTargets(entries.map(entry => entry === contentEntry ? duplicate : entry)),
+    /block-template-content-editor\/[^:]+: duplicate presentation target projectsFeaturedCompactControls/u);
+  const sharedTarget = "moduleIdentity";
+  const independentContracts = entries.filter(entry => entry.presentationContract?.requirements.some(row => row.target === sharedTarget));
+  assert.ok(independentContracts.length > 1, "Independent editor contracts legitimately reuse the moduleIdentity target");
+  assert.doesNotThrow(() => assertUniquePresentationTargets(independentContracts));
+  check("Form presentation targets are unique per contract; duplicate Content controls are rejected and independent reuse is accepted", true);
+
   const presentation = "src/components/admin/page-blocks/ModuleEditorPresentation.tsx";
   const grid = "src/components/admin/ui/AdminFormRuntime.tsx";
   const assertRows = (actual: readonly AdminFormAdoptionEntry[]) => {
@@ -1762,17 +1792,26 @@ async function verifyBlockFamilyPresentation() {
   for (const node of ast.tree.statements.filter(ts.isImportDeclaration).reverse()) executable = executable.slice(0, node.getStart(ast.tree)) + executable.slice(node.end);
   let pending = false;
   const params = new URLSearchParams("returnPageId=2&return_to=%2Fadmin%2Fpages-blocks%2Fpages&tab=content");
+  const gridCalls: Parameters<typeof runtime.AdminFormGrid>[0][] = [];
+  const observeGrid: typeof runtime.AdminFormGrid = props => {
+    gridCalls.push(props);
+    return createElement(runtime.AdminFormGrid, props);
+  };
   const dependencies = { React: { createElement, Fragment }, Children, useState, useCallback,
     useFormStatus: () => ({ pending }), useSearchParams: () => params,
-    ...form, AdminFormGrid: runtime.AdminFormGrid, AdminFormGridItem: runtime.AdminFormGridItem,
+    ...form, AdminFormGrid: observeGrid, AdminFormGridItem: runtime.AdminFormGridItem,
     AdminCard: card.default, AdminActionButton: action.default, AdminFormSwitch: switches.default,
     AdminModuleTabs: headers.default, AdminModuleSectionHeader: headers.AdminModuleSectionHeader, AdminModuleTabIcon: headers.AdminModuleTabIcon,
     ...metadata, ...utils, ...contract, resolveAdminFormReturnPath: formContract.resolveAdminFormReturnPath,
     ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME: styles.ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
     ADMIN_FORM_IDENTITY_COLUMN_WIDTHS: styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS };
-  const exported = {} as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx");
-  const compile = ts.transpileModule(executable, { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  new Function("exports", ...Object.keys(dependencies), compile)(exported, ...Object.values(dependencies));
+  const compilePresentation = (code: string) => {
+    const exported = {} as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx");
+    const compiled = ts.transpileModule(code, { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    new Function("exports", ...Object.keys(dependencies), compiled)(exported, ...Object.values(dependencies));
+    return exported;
+  };
+  const exported = compilePresentation(executable);
   const renderSave = () => renderToStaticMarkup(createElement("form", { id: "existing-owner" }, createElement(exported.ModuleEditorSaveArea, { saveLabel: "حفظ اختبار" })));
   const canonical = renderSave();
   const dom = pageCompositionAst("<main>" + canonical + "</main>"), save = dom.owned("button");
@@ -1854,8 +1893,69 @@ async function verifyBlockFamilyPresentation() {
   assert.ok(styles.adminFormFieldClassName().includes("min-h-11") && styles.adminFormFieldClassName().includes("py-2.5") && !styles.adminFormFieldClassName().includes("py-3 "));
   const gridSource = read("src/components/admin/ui/AdminFormRuntime.tsx");
   assert.ok(hasAlignedFieldAndSwitchSlots(gridSource));
-  assert.ok(ast.owned("AdminFormGrid").some(node => ast.attr(node, "presentation") === '"aligned-fields"'), "Identity consumes the existing aligned-fields owner rather than fixed private columns");
   check("Standard17 mixed Input/Select/Switch/Checkbox uses shared field/control slots,44px native cadence and RTL alignment while preserving names/values/required/unchecked payloads", true);
+
+  const widthCases = { nameStatus: [360, 160], nameSelectionStatus: [360, 180, 160] } as const;
+  assert.deepEqual(styles.ADMIN_FORM_IDENTITY_COLUMN_WIDTHS, widthCases);
+  const verifyIdentity = (Identity: typeof exported.ModuleEditorIdentitySection) => {
+    for (const selection of [undefined, "variant", "section_key"] as const) {
+      const widths = selection ? widthCases.nameSelectionStatus : widthCases.nameStatus;
+      for (const status of ["published", "unpublished"] as const) {
+        const name = status === "published" ? "اسم الموديول المحفوظ" : "اسم إداري محدّث";
+        const child = selection ? createElement("select", { name: selection, defaultValue: "saved" },
+          createElement("option", { value: "other" }, "آخر"), createElement("option", { value: "saved" }, "محفوظ")) : undefined;
+        gridCalls.length = 0;
+        const html = renderToStaticMarkup(createElement(Identity, { name, status, inputClassName: "native-control" }, child));
+        assert.equal(gridCalls.length, 1, "Identity renders one shared Grid owner");
+        assert.equal(gridCalls[0].presentation, "aligned-fields", "Identity resolves the shared aligned-fields presentation");
+        assert.deepEqual(gridCalls[0].columnWidths, widths, "Identity sends the bounded widths for its native fields");
+        const identity = pageCompositionAst("<main>" + html + "</main>");
+        const grids = identity.owned("div").filter(node => identity.attr(node, "data-admin-form-grid") !== undefined);
+        assert.equal(grids.length, 1);
+        const grid = grids[0];
+        assert.equal(identity.attr(grid, "data-admin-form-grid"), '"aligned-fields"');
+        assert.equal(identity.attr(grid, "style"), JSON.stringify([
+          "--admin-form-grid-columns:" + widths.map(width => `minmax(0,${width}px)`).join(" "),
+          ...widths.map((width, index) => `--admin-form-grid-column-${index + 1}:${width}px`),
+        ].join(";")), "Identity renders the exact bounded tracks and field caps");
+        const container = grid.parent.parent;
+        assert.ok(ts.isJsxElement(container) && identity.attr(container.openingElement, "class")?.includes("@container/admin-form-grid"));
+        const classes = identity.attr(grid, "class") ?? "";
+        assert.ok(classes.includes("@min-[48rem]/admin-form-grid:grid-cols-[var(--admin-form-grid-columns)]") && classes.includes("grid-cols-1") && !classes.includes("1fr"));
+        const fields = [...identity.owned("input"), ...identity.owned("select")].sort((left, right) => left.pos - right.pos);
+        assert.deepEqual(fields.map(field => [
+          field.tagName.getText(identity.tree), identity.attr(field, "name"), identity.attr(field, "type"),
+          identity.attr(field, "value"), identity.attr(field, "required") !== undefined, identity.attr(field, "checked") !== undefined,
+        ]), [
+          ["input", '"name"', undefined, JSON.stringify(name), true, false],
+          ...(selection ? [["select", JSON.stringify(selection), undefined, undefined, false, false]] : []),
+          ["input", '"status"', '"hidden"', '"unpublished"', false, false],
+          ["input", '"status"', '"checkbox"', '"published"', false, status === "published"],
+        ], "Identity preserves the ordered native fields, saved name and both publication values");
+        assert.ok(fields.every(field => identity.inside(field, grid.parent)), "All native identity fields stay inside the shared Grid");
+        assert.deepEqual(identity.owned("option").filter(option => identity.attr(option, "selected") !== undefined)
+          .map(option => identity.attr(option, "value")), selection ? ['"saved"'] : [], "Identity preserves the native selected value");
+      }
+    }
+  };
+  verifyIdentity(exported.ModuleEditorIdentitySection);
+  const identityMutations = [
+    ["columnWidths={columnWidths}", "columnWidths={undefined}", /sends the bounded widths/u],
+    ["ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}", "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus}", /sends the bounded widths/u],
+    ["ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus :", "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus :", /sends the bounded widths/u],
+    ["presentation={presentation} columnWidths={columnWidths}", 'presentation="plain" columnWidths={columnWidths}', /resolves the shared aligned-fields/u],
+    ["name=\"name\" defaultValue={name}", 'name="name" defaultValue="عنوان عام"', /preserves the ordered native fields/u],
+    ["{nameControl}", "{null}", /preserves the ordered native fields/u],
+    [/(data-module-editor-identity-control=""\s+className="contents"\s*>\s*)\{children\}/u, "$1{null}", /preserves the ordered native fields/u],
+    ['uncheckedValue="unpublished"', "uncheckedValue={undefined}", /preserves the ordered native fields/u],
+    [/<ModuleEditorStatusSwitch\b[^>]*\/>/u, "{null}", /preserves the ordered native fields/u],
+  ] as const;
+  for (const [from, to, error] of identityMutations) {
+    const mutant = executable.replace(from, to);
+    assert.notEqual(mutant, executable, `Identity negative must mutate ${String(from)}`);
+    assert.throws(() => verifyIdentity(compilePresentation(mutant).ModuleEditorIdentitySection), error);
+  }
+  check(`Actual Module Identity resolves the shared bounded Grid and preserves A/B native values (6 SSR cases, ${identityMutations.length} rejected mutations)`, true);
 }
 
 async function verifyCompactInlineDefaults() {
