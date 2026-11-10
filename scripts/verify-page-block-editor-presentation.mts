@@ -27,6 +27,10 @@ function check(label: string, condition: unknown) {
 
 function verifyHomeProjectsPresentationAdoption() {
   const source = read("src/components/admin/page-blocks/editors/HomeProjectsPlacementEditor.tsx");
+  const removedHints = [
+    "اترك أي حقل نصي فارغًا لاستخدام النص الافتراضي الحالي على الموقع.",
+    "مثال: 1، 3، 4، 6، 10 — اتركه فارغًا لعرض كل المشاريع",
+  ];
   const inspect = (text: string) => {
     const ast = pageCompositionAst(text), { attr, owned, inside } = ast;
     for (const name of ["AdminCard", "AdminFormControlHeader", "AdminFormField", "AdminFormGrid", "AdminFormListboxSelect", "AdminFormSwitch", "AdminTextFormatControls"]) assert.ok(ast.canonical(name, "/ui"));
@@ -50,8 +54,8 @@ function verifyHomeProjectsPresentationAdoption() {
     assert.equal(attr(caption, "defaultValue"), '{config.cardCtaLabel ?? "استكشف المشروع"}');
     assert.equal(attr(ctaLabel, "defaultValue"), '{config.footerCta?.label ?? ""}');
     assert.equal(attr(number, "className"), '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}');
-    assert.equal(attr(number, "aria-describedby"), "{limitHintId}");
-    assert.ok(!has(number, "placeholder") && owned("p").some(node => attr(node, "id") === "{limitHintId}" && attr(node, "className") === "{adminFormHintClassName()}" && node.parent.getText(ast.tree).includes("اتركه فارغًا لعرض كل المشاريع")));
+    assert.ok(!has(number, "placeholder") && !has(number, "aria-describedby"));
+    assert.ok(removedHints.every(hint => !text.includes(hint)));
     assert.ok(has(caption, "required") && attr(caption, "className") === '{adminFormFieldClassName("field-sizing-content min-w-20", "compact")}');
     const [textGrid, ctaGrid, extraGrid] = owned("ModuleEditorFieldGrid");
     assert.ok(textGrid && ctaGrid && !extraGrid);
@@ -80,7 +84,7 @@ function verifyHomeProjectsPresentationAdoption() {
   inspect(source);
   for (const [from, to] of [
     ["adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,", 'adminFormFieldClassName("",'],
-    ['aria-describedby={limitHintId}', ''],
+    ...removedHints.map(hint => ['<ModuleEditorFieldGrid presentation="plain">', `<ModuleEditorFieldGrid presentation="plain"><p>${hint}</p>`] as const),
     ['presentation="plain"', 'presentation="aligned-fields"'],
     ['presentation="plain" className="items-stretch"', 'presentation="aligned-fields" className="items-stretch"'],
     ['cardPresentation="field"', 'cardPresentation="premium"'],

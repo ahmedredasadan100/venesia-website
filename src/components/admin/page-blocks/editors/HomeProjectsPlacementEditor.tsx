@@ -7,7 +7,7 @@ import {
   ModuleEditorVisibilityAlignRow,
 } from "../ModuleEditorPresentation";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import { ADMIN_FORM_STACK_CLASS_NAME,
@@ -27,7 +27,6 @@ import {
   ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,
   ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
   adminFormFieldClassName,
-  adminFormHintClassName,
   adminFormLabelClassName,
 } from "../../../../lib/admin/admin-ui-styles";
 import {
@@ -96,7 +95,6 @@ export default function HomeProjectsPlacementEditor({
   config,
   section = "all",
 }: HomeProjectsPlacementEditorProps) {
-  const limitHintId = useId();
   const buttonAlignment =
     config.footerCta?.alignment === "right" ||
     config.footerCta?.alignment === "left"
@@ -118,7 +116,7 @@ export default function HomeProjectsPlacementEditor({
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
       {section === "all" || section === "projects" ? (
         <AdminFormGrid columns={2}>
-          <AdminCard presentation="field" className="self-start space-y-2">
+          <AdminCard presentation="field" className="self-start">
             <AdminFormField
               labelClassName={adminFormLabelClassName({ layout: "inline-compact-control" })}
               label={<AdminFormControlHeader presentation="compact-inline" title="عدد المشاريع المعروضة" icon={<AdminModuleTabIcon name="section" />} />}
@@ -128,14 +126,10 @@ export default function HomeProjectsPlacementEditor({
                 type="number"
                 min={1}
                 defaultValue={config.projectsLimit ?? ""}
-                aria-describedby={limitHintId}
                 dir="ltr"
                 className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
               />
             </AdminFormField>
-            <p id={limitHintId} className={adminFormHintClassName()}>
-              مثال: 1، 3، 4، 6، 10 — اتركه فارغًا لعرض كل المشاريع
-            </p>
           </AdminCard>
           <VisibilityToggle
             name="show_project_location"
@@ -166,10 +160,6 @@ export default function HomeProjectsPlacementEditor({
 
       {section === "all" || section === "text" ? (
       <div className="space-y-4">
-        <p className={adminFormHintClassName({ textInset: true })}>
-          اترك أي حقل نصي فارغًا لاستخدام النص الافتراضي الحالي على الموقع.
-        </p>
-
         <ModuleEditorFieldGrid presentation="plain">
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
