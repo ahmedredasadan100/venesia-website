@@ -30,6 +30,9 @@ function verifyHomeProjectsPresentationAdoption() {
   const removedHints = [
     "اترك أي حقل نصي فارغًا لاستخدام النص الافتراضي الحالي على الموقع.",
     "مثال: 1، 3، 4، 6، 10 — اتركه فارغًا لعرض كل المشاريع",
+    "أدخل نص الزر ورابطه.",
+    "خصص ظهور الزر وطريقة فتح رابطه ومحاذاته في الصفحة.",
+    "حدد كيف يتم فتح الرابط.",
   ];
   const inspect = (text: string) => {
     const ast = pageCompositionAst(text), { attr, owned, inside } = ast;
@@ -4750,7 +4753,7 @@ check(
           const heading = one(owned.filter(node => tag(node) === "AdminModuleSectionHeader" && textAttribute(node, "sectionHeaderPresentation") === "premium"), "Each CTA panel has one canonical Premium heading");
           assert.ok(nearest(heading, ancestor => ancestor === surfaces[0]), "Panel heading belongs to its shared surface");
           assert.equal(attribute(heading, "sectionHeaderClassName")?.initializer?.getText(tree), "{ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME}");
-          assert.ok(textAttribute(heading, "sectionHeading") && textAttribute(heading, "sectionDescription"), "Each CTA panel retains its semantic title and explanation");
+          assert.ok(textAttribute(heading, "sectionHeading") && !attribute(heading, "sectionDescription"), "Each Home Projects CTA panel retains its semantic title without explanatory copy");
         }
         const label = one(nodes.filter(node => tag(node) === "input" && textAttribute(node, "name") === "footer_cta_label"), "One persisted CTA label");
         const link = one(nodes.filter(node => tag(node) === "AdminLinkField" && textAttribute(node, "prefix") === "footer_cta"), "One canonical CTA link field");

@@ -4355,7 +4355,7 @@ async function verifyPremiumAdoptionAcceptance() {
     const reference = { ...resolved.reference.source, slug: referenceSlug };
     const specs = [
       { id: 25, slug: referenceSlug, file: reference.sourceFile, exportName: reference.exportName, props: reference.mode, section: reference.section, prefix: 'button', data: ['button_label'], appearance: ['button_open_target', 'button_alignment', 'button_icon', 'button_icon_position'], sectionHeaderPrefix: 'home-story-cta-' },
-      { id: 28, slug: 'home-projects', file: resolved.applicability.source.sourceFile, exportName: resolved.applicability.source.exportName, props: resolved.applicability.source.mode, section: resolved.applicability.source.section, prefix: 'footer_cta', data: ['footer_cta_label'], appearance: ['show_footer_cta', 'footer_cta_open_target', 'footer_cta_alignment'], sectionHeaderPrefix: 'home-projects-cta-' },
+      { id: 28, slug: 'home-projects', file: resolved.applicability.source.sourceFile, exportName: resolved.applicability.source.exportName, props: resolved.applicability.source.mode, section: resolved.applicability.source.section, prefix: 'footer_cta', data: ['footer_cta_label'], appearance: ['show_footer_cta', 'footer_cta_open_target', 'footer_cta_alignment'], sectionHeaderPrefix: 'home-projects-cta-', titleOnlySectionHeaders: true },
     ];
     const link = { link_kind: 'static_route', linked_type: 'static_routes', href: '/about', anchor: 'retained-anchor', target: '_self', meta: { route_key: 'about' } };
     const inputs = {
@@ -4389,8 +4389,9 @@ async function verifyPremiumAdoptionAcceptance() {
           assert.equal(header.id, spec.sectionHeaderPrefix + group.group, 'The actual group retains its own canonical Header identity');
           assert.equal(header.presentation, 'premium'); assert.equal(header.identityCount, 1);
           assert.deepEqual(header.levels, ['2']); assert.ok(header.headings[0]?.trim(), 'The semantic group heading remains required');
-          assert.equal(header.descriptions.length, 1); assert.ok(header.descriptions[0]?.trim(), 'The direct shared Header helper remains required');
-          assert.ok(header.visible, 'The shared group heading and helper are mounted visibly');
+          if (spec.titleOnlySectionHeaders) assert.deepEqual(header.descriptions, [], 'The Home Projects Section Header renders its title without explanatory copy');
+          else { assert.equal(header.descriptions.length, 1); assert.ok(header.descriptions[0]?.trim(), 'The direct shared Header helper remains required'); }
+          assert.ok(header.visible, 'The shared group Header is mounted visibly');
         }
       } else assert.ok(observation.headings.every(group => group.headings.length && group.descriptions.some(value => value.trim())), 'Both functional groups have heading and helper');
     };
@@ -4422,9 +4423,16 @@ async function verifyPremiumAdoptionAcceptance() {
           reject(spec.id + ': hidden canonical group Header', () => assertGroups(premiumRenderedObservation(html.replace(sectionMarker, `hidden ${sectionMarker}`)), spec));
           reject(spec.id + ': missing semantic group heading', () => assertGroups(premiumRenderedObservation(html.replace('role="heading" aria-level="2"', 'role="presentation" aria-level="2"')), spec));
           reject(spec.id + ': missing shared group identity', () => assertGroups(premiumRenderedObservation(html.replace('data-admin-form-control-header=""', 'data-removed-control-header=""')), spec));
-          const description = observation.headings[0].sectionHeaders[0].descriptions[0], encodedDescription = description.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;');
-          assert.ok(encodedDescription && html.includes(encodedDescription), 'Helper mutation targets the real current Header payload');
-          reject(spec.id + ': missing direct Header helper', () => assertGroups(premiumRenderedObservation(html.replace(encodedDescription, '')), spec));
+          if (spec.titleOnlySectionHeaders) {
+            const restoredCopy = 'أدخل نص الزر ورابطه.';
+            const withHelper = premiumRenderedObservation(html.replace(/(<span role="heading" aria-level="2">[^<]+<\/span><\/span>)/u, `$1<span>${restoredCopy}</span>`));
+            assert.deepEqual(withHelper.headings[0].sectionHeaders[0].descriptions, [restoredCopy], 'The mutation restores the actual Home Projects Header helper slot');
+            reject(spec.id + ': restored direct Header helper', () => assertGroups(withHelper, spec));
+          } else {
+            const description = observation.headings[0].sectionHeaders[0].descriptions[0], encodedDescription = description.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;');
+            assert.ok(encodedDescription && html.includes(encodedDescription), 'Helper mutation targets the real current Header payload');
+            reject(spec.id + ': missing direct Header helper', () => assertGroups(premiumRenderedObservation(html.replace(encodedDescription, '')), spec));
+          }
           reject(spec.id + ': missing group', () => assertGroups(premiumRenderedObservation(html.replace(/data-(?:home-story-button|premium-cta)-panel="appearance"/, 'data-removed="appearance"')), spec));
           reject(spec.id + ': duplicate field', () => assertGroups(premiumRenderedObservation(html + '<input name="' + spec.data[0] + '" value="duplicate"/>'), spec));
           reject(spec.id + ': wrong section', () => assertGroups(premiumRenderedObservation(render(spec.file, { ...props, section: 'text' })), spec));

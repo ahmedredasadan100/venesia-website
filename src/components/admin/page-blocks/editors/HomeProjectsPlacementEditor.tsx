@@ -231,7 +231,7 @@ export default function HomeProjectsPlacementEditor({
         <ModuleEditorFieldGrid presentation="plain" className="items-stretch">
           <ModuleEditorField nature="link" span={4}>
             <div data-premium-cta-panel="data" className="h-full">
-              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-data" sectionHeading="بيانات الزر" sectionDescription="أدخل نص الزر ورابطه." icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
+              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-data" sectionHeading="بيانات الزر" icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
                 <AdminFormGrid columns={1}>
                   <AdminCard presentation="field">
                     <AdminFormField label="نص الزر">
@@ -261,7 +261,7 @@ export default function HomeProjectsPlacementEditor({
           </ModuleEditorField>
           <ModuleEditorField nature="standard" span={8}>
             <div data-premium-cta-panel="appearance" className="h-full">
-              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-appearance" sectionHeading="مظهر وسلوك الزر" sectionDescription="خصص ظهور الزر وطريقة فتح رابطه ومحاذاته في الصفحة." icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
+              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-appearance" sectionHeading="مظهر وسلوك الزر" icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
                 <AdminFormGrid columns={2}>
                   <div data-premium-cta-control="visibility" className="min-w-0">
                     <VisibilityToggle
@@ -274,7 +274,7 @@ export default function HomeProjectsPlacementEditor({
                     <AdminCard presentation="field">
                       <AdminFormListboxSelect
                         name="footer_cta_open_target"
-                        label={<AdminFormControlHeader presentation="compact-inline" title="فتح الرابط" description="حدد كيف يتم فتح الرابط." icon={<AdminModuleTabIcon name="publish" />} />}
+                        label={<AdminFormControlHeader presentation="compact-inline" title="فتح الرابط" icon={<AdminModuleTabIcon name="publish" />} />}
                         layout="inline"
                         controlSize="compact"
                         labelClassName={adminFormLabelClassName()}
