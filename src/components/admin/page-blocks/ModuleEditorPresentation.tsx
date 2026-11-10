@@ -190,7 +190,7 @@ export function ModuleEditorTabs({
                 sectionHeaderClassName={[ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME, tab.sectionHeaderClassName].filter(Boolean).join(" ")}
               />
             }>
-              <div className={ADMIN_FORM_STACK_CLASS_NAME}>{tab.content}</div>
+              <div className={ADMIN_FORM_STACK_CLASS_NAME} data-admin-field-geometry={metadata.fieldGeometry}>{tab.content}</div>
             </AdminFormSection>
           ),
         },

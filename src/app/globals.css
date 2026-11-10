@@ -15,6 +15,30 @@
   )
 ));
 
+/* Only ordinary framed controls adopt the opted-in compact field geometry. */
+[data-admin-field-geometry="compact"] {
+  --admin-field-card-block-inset: 0.25rem;
+}
+
+[data-admin-field-geometry="compact"] :is(
+  [data-admin-form-field-card-grid] > :is([data-admin-form-field-layout="inline"], [data-admin-form-listbox]:not([data-admin-form-field-layout="stack"]), [data-admin-form-switch-layout="inline"]),
+  [data-admin-form-card][data-admin-form-inline-frame]:has(> :is([data-admin-form-field-layout="inline"], [data-admin-form-listbox][data-admin-form-field-layout="auto"], [data-admin-form-switch-surface="premium"], [data-admin-form-switch-layout="inline"]):only-child),
+  [data-admin-form-card]:not([data-admin-form-inline-frame]):has(> [data-admin-form-field-layout="inline"]:only-child)
+) {
+  align-self: start;
+  block-size: auto;
+  padding-block: var(--admin-field-card-block-inset);
+}
+
+[data-admin-field-geometry="compact"] [data-admin-form-field-layout="inline"] > [data-admin-form-field-control]:has(> :is(input[type="number"], output)) {
+  max-inline-size: min(100%, 7rem);
+}
+
+[data-admin-field-geometry="compact"] [data-admin-form-listbox]:is([data-admin-form-field-layout="inline"], [data-admin-form-field-layout="auto"]) > [data-admin-form-field-control] > [data-admin-listbox-sizing],
+[data-admin-field-geometry="compact"] [data-admin-form-listbox]:is([data-admin-form-field-layout="inline"], [data-admin-form-field-layout="auto"]) > [data-admin-form-field-control] > [data-admin-listbox-sizing] > [role="combobox"] {
+  inline-size: 100%;
+}
+
 /* Visuals only; consumers continue to own overflow, dimensions and scrolling. */
 @utility venesia-scrollbar {
   @apply [scrollbar-width:thin] [scrollbar-color:rgba(216,184,122,0.38)_rgba(255,255,255,0.06)] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-white/[0.04] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#D8B87A]/35 hover:[&::-webkit-scrollbar-thumb]:bg-[#D8B87A]/55;

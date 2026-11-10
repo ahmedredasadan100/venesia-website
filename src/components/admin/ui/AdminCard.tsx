@@ -23,6 +23,7 @@ export default function AdminCard({
   return (
     <section
       id={id}
+      data-admin-form-card=""
       data-admin-form-inline-frame={presentation === "field" ? "" : undefined}
       className={`relative ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME} ${
         interactive

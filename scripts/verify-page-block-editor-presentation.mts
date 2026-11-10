@@ -728,6 +728,7 @@ async function verifyFormAdoptionRows() {
   const collectionControlsTarget = "collectionCanonicalCompactControls";
   const collectionOwner = "src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx";
   const canonicalPropagation = "canonicalFieldOwnerPropagation";
+  const compactGeometry = "compactCanonicalFieldGeometry";
   const assertRows = (actual: readonly AdminFormAdoptionEntry[]) => {
     const row = (id: string, target: string) => {
       const matches = actual.filter(entry => entry.id === id).flatMap(entry => entry.presentationContract?.requirements ?? []).filter(requirement => requirement.target === target);
@@ -789,6 +790,20 @@ async function verifyFormAdoptionRows() {
       const adopted = required(id, canonicalPropagation, "src/components/admin/ui/AdminFormSwitch.tsx", "default");
       assert.deepEqual(adopted.conditions?.surfaces, surfaces);
     }
+    const compactScope = [
+      ["block-template-featured-editor", ["content"]],
+      ["block-template-feed-editor", ["content", "presentation"]],
+    ] as const;
+    assert.deepEqual(
+      actual.filter(entry => entry.presentationContract?.requirements.some(row => row.target === compactGeometry)).map(entry => entry.id).sort(),
+      compactScope.map(([id]) => id).sort(),
+      "Compact geometry remains scoped to the two registered consumers",
+    );
+    for (const [id, surfaces] of compactScope) {
+      const adopted = required(id, compactGeometry, presentation, "ModuleEditorTabs");
+      assert.deepEqual(adopted.presentation, { port: "fieldGeometry", value: "compact" }, `${id} must opt into compact field geometry`);
+      assert.deepEqual(adopted.conditions?.surfaces, surfaces, `${id} must retain its exact compact geometry tab scope`);
+    }
     required("block-template-featured-editor", "featuredSelectedStyleSwitchComposition", grid, "AdminFormGrid");
     for (const [kind, optional, excluded] of [
       ["featured", "featuredManualSelectionPresentation", "featuredNavigationOnUnsupportedProfiles"],
@@ -827,6 +842,9 @@ async function verifyFormAdoptionRows() {
     { id: "block-template-feed-editor", target: "feedApplicableEditorPresentation", mutate: (row: AdminFormPresentationRequirement) => [{ ...row, requirement: "optional" as const }], expected: /must remain required/u },
     { id: "block-template-feed-editor", target: canonicalPropagation, mutate: () => [], expected: /Central propagation remains scoped/u },
     { id: "block-template-featured-editor", target: canonicalPropagation, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, owner: { sourceFile: presentation, exportName: "ModuleEditorVisibilityAlignRow" } }], expected: /must retain its canonical owner/u },
+    { id: "block-template-feed-editor", target: compactGeometry, mutate: () => [], expected: /Compact geometry remains scoped/u },
+    { id: "block-template-feed-editor", target: compactGeometry, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, conditions: { surfaces: ["content", "presentation", "formatting"] } }], expected: /must retain its exact compact geometry tab scope/u },
+    { id: "block-template-featured-editor", target: compactGeometry, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, presentation: { port: "fieldGeometry", value: "default" } }], expected: /must opt into compact field geometry/u },
   ]) {
     const altered = entries.map(entry => entry.id === mutation.id && entry.presentationContract ? {
       ...entry,
@@ -2254,6 +2272,7 @@ function verifyFeaturedAndFeedTabPresentation() {
   verifyFeaturedAndFeedCentralSwitchGeometry(editors);
   verifyFeaturedAndFeedCentralSectionSpacing(editors);
   verifyFeaturedAndFeedCentralInlineFields(editors);
+  verifyFeaturedAndFeedCompactFieldGeometry(editors);
 }
 
 type FeaturedAndFeedPresentationHarness = ReturnType<typeof createFeaturedAndFeedPresentationHarness>;
@@ -2373,6 +2392,75 @@ function verifyFeaturedAndFeedCentralInlineFields(original: FeaturedAndFeedPrese
   assert.throws(() => inspect(detached.featured("fixture-featured", "list"), gap, featuredNames), /source_kind resolves inline spacing/u);
   check('One isolated Field row gap change reaches ' + (featuredCount + feedCount) + ' Featured and Feed rows and preserves native form output', true);
 }
+
+function verifyFeaturedAndFeedCompactFieldGeometry(editors: FeaturedAndFeedPresentationHarness) {
+  const metadata = "src/lib/page-composition/module-registry-metadata.ts";
+  const presentation = "src/components/admin/page-blocks/ModuleEditorPresentation.tsx";
+  const declaration = '        fieldGeometry: "compact",\n';
+  const source = read(metadata);
+  assert.equal(source.split(declaration).length - 1, 3, "Only the three registered sections request compact field geometry");
+  const ordinary = createFeaturedAndFeedPresentationHarness(new Map([[metadata, source.replaceAll(declaration, "")]]));
+  const leaked = isolatedPresentationChange(presentation, "data-admin-field-geometry={metadata.fieldGeometry}", 'data-admin-field-geometry="compact"');
+
+  function inspect(html: string, expected: Readonly<Record<string, readonly string[]>>) {
+    const dom = pageCompositionAst(`<main>${html}</main>`);
+    const panels = dom.owned("div").filter(node => dom.attr(node, "role") === '"tabpanel"');
+    const scopes = dom.nodes.filter(node => dom.attr(node, "data-admin-field-geometry") !== undefined);
+    const controls = [...dom.owned("input"), ...dom.owned("select")];
+    assert.equal(scopes.length, Object.keys(expected).length, "Compact field geometry must stay within the registered tabs");
+    for (const [tab, names] of Object.entries(expected)) {
+      const panel = panels.find(node => dom.attr(node, "id")?.endsWith(`-panel-${tab}"`));
+      assert.ok(panel, `${tab} tab remains mounted`);
+      const ownScopes = scopes.filter(node => dom.inside(node, panel.parent));
+      assert.equal(ownScopes.length, 1, `${tab} must have exactly one compact field scope`);
+      const scope = ownScopes[0]!;
+      assert.equal(dom.attr(scope, "data-admin-field-geometry"), '"compact"');
+      for (const name of names) {
+        const boundControls = controls.filter(node => dom.attr(node, "name") === JSON.stringify(name));
+        assert.ok(boundControls.length && boundControls.every(node => dom.inside(node, scope.parent)), `${name} keeps its native binding within ${tab}`);
+      }
+    }
+  }
+
+  const featured = {
+    content: ["presentation_variant", "source_kind", "category_slug", "selection_mode", "item_limit", "items_per_view", "show_navigation_arrows", "show_navigation_dots", "navigation_autoplay"],
+  };
+  const feed = {
+    content: ["feed_type", "category_slugs", "series_slugs"],
+    presentation: ["limit", "latest_layout", "popular_layout", "categories_layout", "series_layout"],
+  };
+  const cases = [
+    [featured, (harness: FeaturedAndFeedPresentationHarness) => harness.featured("fixture-featured", "carousel")],
+    [featured, (harness: FeaturedAndFeedPresentationHarness) => harness.featured("media-featured-content-news", "list")],
+    [feed, (harness: FeaturedAndFeedPresentationHarness) => harness.feed()],
+  ] as const;
+  for (const [expected, render] of cases) {
+    const active = render(editors), omitted = render(ordinary);
+    inspect(active, expected);
+    inspect(omitted, {});
+    assert.equal(active.replaceAll(' data-admin-field-geometry="compact"', ""), omitted, "Omitting the shared profile changes only the geometry scope and preserves ordered native controls");
+    assert.throws(() => inspect(omitted, expected), /within the registered tabs/u);
+    assert.throws(() => inspect(render(leaked), expected), /within the registered tabs/u);
+  }
+
+  const { harness } = editors;
+  const { AdminFormGrid: Grid } = harness.load(resolve(ROOT, "src/components/admin/ui/AdminFormRuntime.tsx"), undefined) as
+    typeof import("../src/components/admin/ui/AdminFormRuntime.tsx");
+  const Card = harness.load(resolve(ROOT, "src/components/admin/ui/AdminCard.tsx"), undefined).default as
+    typeof import("../src/components/admin/ui/AdminCard.tsx").default;
+  const child = createElement("input", { name: "example", defaultValue: "same" });
+  const baseProps = { children: null };
+  assert.match(renderToStaticMarkup(createElement(Grid, { ...baseProps, fieldContainers: true }, child)), /data-admin-form-field-card-grid=""/u);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(Grid, { ...baseProps, fieldContainers: true, presentation: "control-cards" }, child)), /data-admin-form-field-card-grid=/u);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(Grid, baseProps, child)), /data-admin-form-field-card-grid=/u);
+  for (const surface of ["field", "premium", undefined] as const) {
+    const html = renderToStaticMarkup(createElement(Card, { ...baseProps, presentation: surface }, child));
+    assert.match(html, /data-admin-form-card=""/u);
+    assert.equal(html.includes('data-admin-form-inline-frame=""'), surface === "field", "Only the field surface opts in to the field frame");
+  }
+  check("The shared compact profile reaches only Featured Source/Style and Feed Source/Display, with canonical Grid/Card markers and unchanged native output", true);
+}
+
 function verifyAboutApproachTextTab() {
   const harness = createRemainingContentOwnerHarness(ROOT, { additionalPorts: new Map<string, unknown>([
     ["next/navigation", { usePathname: () => "/admin/pages-blocks/blocks/content/4", useRouter: () => ({}), useSearchParams: () => new URLSearchParams("tab=content") }],

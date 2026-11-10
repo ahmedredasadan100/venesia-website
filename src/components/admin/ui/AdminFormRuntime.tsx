@@ -940,6 +940,7 @@ export function AdminFormGrid({
   const grid = (
     <div
       data-admin-form-grid={presentation}
+      data-admin-form-field-card-grid={fieldContainers === true && presentation !== "control-cards" ? "" : undefined}
       data-admin-form-inline-frame={fieldRows === "inline" || fieldContainers === true || presentation === "control-cards" ? "" : undefined}
       style={columnWidthStyle}
       className={`grid min-w-0 ${spacingClassName} [&>*]:min-w-0 ${columnsClassName} ${presentationClassName}${fieldContainerClassName}${fieldSizingClassName} ${className}`.trim()}

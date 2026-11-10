@@ -321,17 +321,30 @@ function loadUnifiedFormOwners(source: string, dependencies: Awaited<ReturnType<
 }
 
 async function verifyUnifiedCardAndHeader() {
-  const { card, headers, styles } = await unifiedPresentationDependencies();
+  const [{ card, headers, styles }, { AdminFormGrid: Grid }] = await Promise.all([
+    unifiedPresentationDependencies(),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")>("../src/components/admin/ui/AdminFormRuntime.tsx"),
+  ]);
   const child = createElement("input", { name: "original_name", defaultValue: "original_value", required: true, disabled: true });
   for (const interactive of [false, true]) {
     const props = { id: "original-card", children: child, className: "original-class", interactive };
     const normal = renderToStaticMarkup(createElement(card.default, props));
     for (const presentation of ["default", "premium"] as const) assert.equal(renderToStaticMarkup(createElement(card.default, { ...props, presentation })), normal);
+    assert.match(normal, /<section\b[^>]* data-admin-form-card=""/u);
+    const field = renderToStaticMarkup(createElement(card.default, { ...props, presentation: "field" }));
+    assert.match(field, /<section\b[^>]* data-admin-form-card=""/u);
     assert.ok(normal.includes(styles.ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME));
     assert.equal((normal.match(/name="original_name"/gu) ?? []).length, 1);
     assert.ok(normal.includes('id="original-card"') && normal.includes("original-class"));
     assert.equal(normal.includes("hover:-translate-y-0.5"), interactive);
     assert.equal(normal.includes("overflow-hidden"), false);
+  }
+  for (const presentation of ["plain", "aligned-fields", "equal-height-columns", "control-cards"] as const) {
+    const props = { children: child, presentation };
+    assert.equal(Grid(props).props["data-admin-form-field-card-grid"], undefined);
+    assert.equal(Grid({ ...props, fieldRows: "inline" }).props["data-admin-form-field-card-grid"], undefined);
+    assert.equal(Grid({ ...props, fieldContainers: false }).props["data-admin-form-field-card-grid"], undefined);
+    assert.equal(Grid({ ...props, fieldContainers: true }).props["data-admin-form-field-card-grid"], presentation === "control-cards" ? undefined : "");
   }
   const props = { id: "original-section", sectionHeading: "Original heading", sectionDescription: "Original hint", sectionSummary: child, icon: "content" as const };
   for (const standalone of [false, true]) for (const sectionHeaderPresentation of [undefined, "default", "control", "panel", "premium"] as const) {

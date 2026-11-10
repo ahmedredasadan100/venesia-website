@@ -36,6 +36,8 @@ export type ModuleEditorSectionMetadata = {
   icon: ModuleEditorIconToken;
   operationalRole?: "settings" | "visibility";
   sectionChrome?: "implicit";
+  /** Selects the shared geometry for ordinary field cards in this section. */
+  fieldGeometry?: "compact";
   /** Explicit reference applicability only; absence is not approval or an exception. */
   composition?: ModuleEditorCompositionApplicability;
 };
@@ -233,6 +235,7 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     descriptionAr: "ودجت يجلب موضوعات أو تصنيفات منشورة من Supabase.",
     editorSections: {
       content: {
+        fieldGeometry: "compact",
         navigationLabelAr: "مصدر المحتوى",
         sectionHeadingAr: "مصدر المحتوى",
         sectionDescriptionAr: "حدّد نوع المحتوى والتصنيفات والسلاسل المستخدمة.",
@@ -245,6 +248,7 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
         icon: "content",
       },
       presentation: {
+        fieldGeometry: "compact",
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
         sectionDescriptionAr: null,
@@ -266,6 +270,7 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     descriptionAr: "قسم محتوى مميز مستقل يقرأ من المحتوى العام ويُرتّب عبر Page Composition.",
     editorSections: {
       content: {
+        fieldGeometry: "compact",
         navigationLabelAr: "مصدر المحتوى",
         sectionHeadingAr: "مصدر المحتوى المميز",
         sectionDescriptionAr: "حدّد المصدر وطريقة الاختيار دون ربطها بطريقة العرض.",
