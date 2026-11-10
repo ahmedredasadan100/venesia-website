@@ -94,6 +94,7 @@ function ListingPresentationFields({
 
       <CollectionModuleEditor
         section={section}
+        columnsWithoutItemsPerRow={4}
         selection={{
           name: "content_type",
           label: "نوع المحتوى",

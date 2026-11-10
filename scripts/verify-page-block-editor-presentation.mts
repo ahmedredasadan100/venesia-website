@@ -68,7 +68,7 @@ function verifyHomeProjectsPresentationAdoption() {
     }
     const textCards = owned("ModuleEditorVisibilityAlignRow");
     assert.deepEqual(textCards.map(node => attr(node, "showName")), ['"show_eyebrow"', '"show_title"', '"show_intro"']);
-    assert.ok(textCards.every(node => inside(node, textGrid.parent) && attr(node, "cardPresentation") === '"field"'));
+    assert.ok(textCards.every(node => inside(node, textGrid.parent) && attr(node, "cardPresentation") === undefined));
     const rich = named("AdminRichTextEditor", "intro");
     assert.ok(inside(rich, textCards[2]!.parent) && attr(rich, "toolbarMode") === '"none"' && attr(rich, "minHeight") === "{72}" && attr(rich, "defaultValue") === '{config.intro ?? ""}');
     const switchControl = owned("AdminFormSwitch")[0], alignment = owned("AdminTextFormatControls")[0];
@@ -90,7 +90,7 @@ function verifyHomeProjectsPresentationAdoption() {
     ...removedHints.map(hint => ['<ModuleEditorFieldGrid presentation="plain">', `<ModuleEditorFieldGrid presentation="plain"><p>${hint}</p>`] as const),
     ['presentation="plain"', 'presentation="aligned-fields"'],
     ['presentation="plain" className="items-stretch"', 'presentation="aligned-fields" className="items-stretch"'],
-    ['cardPresentation="field"', 'cardPresentation="premium"'],
+    ['<ModuleEditorVisibilityAlignRow', '<ModuleEditorVisibilityAlignRow cardPresentation="premium"'],
     ['embeddedLayout="inline"', 'embeddedLayout="stacked"'],
     ['controlSize="compact"', 'controlSize="default"'],
     ['<AdminFormField label="نص الزر">', '<AdminFormField label="">'],
@@ -282,7 +282,7 @@ async function verifyAdminModuleBatchControls() {
   };
   const premiumCard = openingCard("premium", "self-start p-3 min-w-0");
   const fieldCard = openingCard("field", "self-start min-w-0");
-  assert.equal(defaultRow, premiumRow, "Omitted card presentation remains exactly premium");
+  assert.equal(defaultRow, fieldRow, "Omitted card presentation is exactly the explicit Field presentation");
   assert.ok(premiumRow.startsWith(premiumCard) && fieldRow.startsWith(fieldCard) && premiumCard !== fieldCard);
   const nativeInputs = (html: string) => {
     const rendered = pageCompositionAst(`<main>${html}</main>`);
@@ -292,6 +292,11 @@ async function verifyAdminModuleBatchControls() {
   assert.ok(premiumRow.includes('data-admin-form-switch-surface="compact"') && premiumRow.includes(">ظاهر</span>") && premiumRow.includes('class="space-y-2.5"'));
   assert.ok(fieldRow.includes('data-admin-form-switch-surface="embedded"') && fieldRow.includes('data-admin-form-switch-layout="inline"') && fieldRow.includes('class="space-y-2"'));
   assert.match(fieldRow, /<span class="sr-only">إظهار نص الاختبار<\/span>/u);
+  const legacyDefault = presentationSource.replace('cardPresentation = "field"', 'cardPresentation = "premium"');
+  assert.notEqual(legacyDefault, presentationSource);
+  const LegacyRow = compile(legacyDefault, owners).ModuleEditorVisibilityAlignRow as typeof VisibilityAlignRow;
+  assert.equal(renderToStaticMarkup(createElement(LegacyRow, rowProps, rowInput)), premiumRow);
+  assert.notEqual(renderToStaticMarkup(createElement(LegacyRow, rowProps, rowInput)), defaultRow, "Restoring the former default changes the actual Field markup");
   for (const defaultChecked of [true, false]) {
     const switchProps = { name: "visibility", label: "اسم التبديل", embedded: true, embeddedLayout: "inline", defaultChecked, value: "true", uncheckedValue: "false" } as const;
     const visibleLabel = renderToStaticMarkup(createElement(switches.default, switchProps));
@@ -300,7 +305,7 @@ async function verifyAdminModuleBatchControls() {
     assert.match(hiddenLabel, /<span class="sr-only">اسم التبديل<\/span>/u);
     assert.deepEqual(nativeInputs(hiddenLabel), nativeInputs(visibleLabel), "Hiding the label visually preserves the native checked/unchecked tuple");
   }
-  check("Actual formatting row SSR preserves the premium default and uses an accessible inline Switch in compact field cards with native payload parity", true);
+  check("Actual formatting row SSR defaults to Field, preserves the explicit Premium opt-out and keeps native payload parity", true);
   const RepeaterCard = presentation.ModuleEditorRepeaterCard as typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorRepeaterCard;
   const repeaterProps = { title: "بطاقة الاختبار", children: createElement("input", { name: "original_card", defaultValue: "محفوظ" }) };
   const defaultCard = renderToStaticMarkup(createElement(RepeaterCard, repeaterProps));
@@ -344,9 +349,9 @@ async function verifyAdminModuleBatchControls() {
     const usesTextFieldCards = (candidate: string) => {
       const ast = pageCompositionAst(candidate), rows = ast.owned("ModuleEditorVisibilityAlignRow");
       return ast.canonical("ModuleEditorVisibilityAlignRow", "/ModuleEditorPresentation") && rows.length === names.length &&
-        rows.every((row, index) => ast.attr(row, "showName") === JSON.stringify(names[index]) && ast.attr(row, "cardPresentation") === '"field"' && ast.attr(row, "className") === undefined);
+        rows.every((row, index) => ast.attr(row, "showName") === JSON.stringify(names[index]) && ast.attr(row, "cardPresentation") === undefined && ast.attr(row, "className") === undefined);
     };
-    const legacy = source.replace('cardPresentation="field"', "");
+    const legacy = source.replace("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow cardPresentation="premium"');
     assert.ok(usesTextFieldCards(source) && legacy !== source && !usesTextFieldCards(legacy));
   }
   check("Projects Listing and Featured Text use the shared compact card presentation without local geometry", true);
@@ -375,6 +380,78 @@ async function verifyAdminModuleBatchControls() {
       type: ast.attr(node, "type"), options: node.tagName.getText(ast.tree) === "select" ? node.parent.getText(ast.tree).match(/<option[^>]*>[\s\S]*?<\/option>/gu) : undefined,
     })).filter(node => node.name && node.name !== '"config_schema"').sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   };
+  const collectionSource = read("src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx");
+  const collection = compile(collectionSource, { ...owners, ...presentation });
+  const CollectionEditor = collection.default as React.ComponentType<import("../src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx").CollectionModuleEditorProps<string, string, number, number>>;
+  const CollectionFormatting = collection.CollectionModuleDisplayFormattingFields as typeof import("../src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx").CollectionModuleDisplayFormattingFields;
+  const display = textConfig.resolveCollectionModuleDisplayFormatting({ details: { visible: true, text: "النص المحفوظ", bold: true, alignment: "left" } });
+  const collectionProps = {
+    section: "configuration",
+    selection: { name: "collection_type", label: "المجموعة", value: "news", options: [{ value: "news", label: "الأخبار" }, { value: "videos", label: "الفيديو" }] },
+    presentation: { value: "list", options: [{ value: "list", label: "قائمة" }, { value: "grid", label: "شبكة" }] },
+    display: {
+      itemsPerRow: { value: 3, options: [{ value: 3, label: "3" }, { value: 4, label: "4" }], supportedPresentations: ["grid"] },
+      itemLimit: { value: 12, options: [{ value: 6, label: "6" }, { value: 12, label: "12" }] },
+      overrides: display,
+    },
+  } satisfies React.ComponentProps<typeof CollectionEditor>;
+  const inspectCollection = (html: string, columns: 3 | 4, grid: boolean) => {
+    const ast = pageCompositionAst("<main>" + html + "</main>");
+    const grids = ast.owned("div").filter(node => ast.attr(node, "data-admin-form-grid") === '"plain"');
+    assert.equal(grids.length, 1);
+    assert.ok(ast.attr(grids[0]!, "class")?.includes(`xl:grid-cols-${columns}`));
+    const names = ["collection_type", "presentation", ...(grid ? ["items_per_row"] : []), "item_limit"];
+    const selects = ast.owned("select");
+    assert.deepEqual(selects.map(node => ast.attr(node, "name")), names.map(name => JSON.stringify(name)));
+    assert.deepEqual(selects.map(node => node.parent.getText(ast.tree).match(/<option value="([^"]+)" selected="">/u)?.[1]), ["news", grid ? "grid" : "list", ...(grid ? ["3"] : []), "12"]);
+    const fallback = ast.owned("input").filter(node => ast.attr(node, "name") === '"items_per_row"');
+    assert.equal(fallback.length, grid ? 0 : 1);
+    if (!grid) assert.deepEqual([ast.attr(fallback[0]!, "type"), ast.attr(fallback[0]!, "value")], ['"hidden"', '"3"']);
+    const triggers = ast.owned("button").filter(node => ast.attr(node, "role") === '"combobox"');
+    assert.equal(triggers.length, names.length);
+    assert.ok(triggers.every(node => ast.attr(node, "class")?.split(/\s+/u).includes(styles.ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES.compact) && ast.attr(node, "aria-labelledby")));
+    assert.equal(html.split(openingCard("field", "self-start")).length - 1, names.length);
+    assert.equal(html.split('data-admin-form-listbox-layout="inline"').length - 1, names.length);
+  };
+  const list = renderToStaticMarkup(createElement(CollectionEditor, collectionProps));
+  inspectCollection(list, 3, false);
+  const mediaList = renderToStaticMarkup(createElement(CollectionEditor, { ...collectionProps, columnsWithoutItemsPerRow: 4 }));
+  inspectCollection(mediaList, 4, false);
+  assert.deepEqual(nativeValues(mediaList), nativeValues(list), "The consumer's retained tracks cannot change the native List payload");
+  const gridProps = { ...collectionProps, presentation: { ...collectionProps.presentation, value: "grid" } };
+  for (const columnsWithoutItemsPerRow of [undefined, 4] as const) {
+    inspectCollection(renderToStaticMarkup(createElement(CollectionEditor, { ...gridProps, columnsWithoutItemsPerRow })), 4, true);
+  }
+  for (const mutant of [list.replace('xl:grid-cols-3', 'xl:grid-cols-4'), list.replace('data-admin-form-listbox-layout="inline"', 'data-admin-form-listbox-layout="stack"'), list.replace('name="items_per_row"', 'name="lost_row_count"')]) {
+    assert.notEqual(mutant, list);
+    assert.throws(() => inspectCollection(mutant, 3, false));
+  }
+  const formatting = renderToStaticMarkup(createElement(CollectionFormatting, { display }));
+  assert.equal(formatting.split(openingCard("field", "self-start")).length - 1, 7);
+  assert.equal(formatting.split('data-module-editor-control-mode="visibility-only"').length - 1, 1);
+  assert.equal(formatting.split('data-admin-form-switch-layout="inline"').length - 1, 7);
+  assert.deepEqual(nativeValues(formatting).filter(node => ['"details_text"', '"details_alignment"', '"details_bold"', '"show_details"'].includes(node.name ?? "")).map(node => [node.name, node.value]), [['"details_alignment"', '"left"'], ['"details_bold"', '"true"'], ['"details_text"', '"النص المحفوظ"'], ['"show_details"', '"true"']]);
+  const formattingAst = pageCompositionAst(collectionSource);
+  const imageRow = formattingAst.owned("ModuleEditorVisibilityAlignRow").filter(node => formattingAst.attr(node, "controlMode") === '"visibility-only"');
+  assert.deepEqual(imageRow.map(node => formattingAst.attr(node, "showName")), ['"show_image_on_page"']);
+  for (const [file, owner, tracks, formatterCount] of [
+    ["src/components/admin/page-blocks/editors/TopicsListingModuleEditor.tsx", "/CollectionModuleEditor", undefined, 1],
+    ["src/components/admin/page-blocks/MediaHubModuleEditClient.tsx", "/editors/CollectionModuleEditor", "{4}", 2],
+  ] as const) {
+    const source = read(file);
+    const usesCollection = (candidate: string) => {
+      const ast = pageCompositionAst(candidate);
+      const editor = ast.owned("CollectionModuleEditor"), formatters = ast.owned("CollectionModuleDisplayFormattingFields");
+      return ast.canonical("CollectionModuleEditor", owner) && ast.canonical("CollectionModuleDisplayFormattingFields", owner) &&
+        editor.length === 1 && ast.attr(editor[0]!, "columnsWithoutItemsPerRow") === tracks && formatters.length === formatterCount &&
+        [...editor, ...formatters].every(node => !node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(ast.tree) === "compact"));
+    };
+    assert.ok(usesCollection(source), `${file}: domain tracks are separate from the shared Compact presentation`);
+    assert.ok(!usesCollection(source.replace("<CollectionModuleDisplayFormattingFields", "<CollectionModuleDisplayFormattingFields compact")));
+    const wrongTracks = tracks ? source.replace("columnsWithoutItemsPerRow={4}", "") : source.replace("<CollectionModuleEditor", "<CollectionModuleEditor columnsWithoutItemsPerRow={4}");
+    assert.ok(!usesCollection(wrongTracks));
+  }
+  check("Collection configuration and formatting render the canonical compact controls, preserve Topics/Media Grid and List tracks, and retain native selections and fallbacks", true);
   const client = read("src/components/admin/page-blocks/ContentModuleEditClient.tsx");
   const contentEditor = pageCompositionAst(client), genericMounts = contentEditor.owned("GenericContentModuleEditor");
   assert.ok(contentEditor.canonical("GenericContentModuleEditor", "/editors/GenericContentModuleEditor"));
@@ -384,19 +461,21 @@ async function verifyAdminModuleBatchControls() {
   const genericSource = read("src/components/admin/page-blocks/editors/GenericContentModuleEditor.tsx");
   const genericAst = pageCompositionAst(genericSource);
   assert.ok(genericAst.canonical("ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES", "/admin-ui-styles") && genericAst.canonical("adminFormTextareaClassName", "/admin-ui-styles"));
+  assert.ok(genericAst.owned("ModuleEditorVisibilityAlignRow").every(node => genericAst.attr(node, "cardPresentation") === undefined));
   const GenericEditor = compile(genericSource, { ...owners, ...presentation }).default as typeof import("../src/components/admin/page-blocks/editors/GenericContentModuleEditor.tsx").default;
   const genericConfig = textConfig.asContentConfig({ eyebrow: "تمهيد", title: "عنوان", subtitle: "عنوان فرعي", body: "وصف محفوظ", showDescription: false, titleBold: false, subtitleAlignment: "left" });
   for (const introPresentation of [false, true]) {
     const props = { config: genericConfig, introPresentation };
-    const legacy = renderToStaticMarkup(createElement(GenericEditor, props));
+    const standard = renderToStaticMarkup(createElement(GenericEditor, props));
     const compact = renderToStaticMarkup(createElement(GenericEditor, { ...props, compactTextCards: true }));
-    assert.equal(legacy, renderToStaticMarkup(createElement(GenericEditor, { ...props, compactTextCards: false })));
-    assert.ok(legacy.includes('data-admin-form-grid="aligned-fields"') && compact.includes('data-admin-form-grid="plain"'));
-    assert.equal((legacy.match(/self-start p-3 h-full/gu) ?? []).length, 4);
+    assert.equal(standard, renderToStaticMarkup(createElement(GenericEditor, { ...props, compactTextCards: false })));
+    assert.ok(standard.includes('data-admin-form-grid="aligned-fields"') && compact.includes('data-admin-form-grid="plain"'));
+    assert.equal((standard.match(/self-start h-full/gu) ?? []).length, 4);
+    assert.equal((standard.match(/data-admin-form-switch-surface="embedded"/gu) ?? []).length, 4);
     assert.equal((compact.match(/data-admin-form-switch-surface="embedded"/gu) ?? []).length, 4);
-    assert.deepEqual(nativeValues(compact), nativeValues(legacy));
+    assert.deepEqual(nativeValues(compact), nativeValues(standard));
     const bodyControl = introPresentation ? /<input\b[^>]*name="body"[^>]*\/>/u : /<textarea\b[^>]*name="body"[^>]*>[\s\S]*?<\/textarea>/u;
-    const savedBody = legacy.match(bodyControl)?.[0];
+    const savedBody = standard.match(bodyControl)?.[0];
     const compactBody = compact.match(bodyControl)?.[0];
     assert.ok(savedBody && savedBody.includes("وصف محفوظ") && compactBody);
     if (introPresentation) {
@@ -490,7 +569,7 @@ async function verifyAdminModuleBatchControls() {
   for (const [original, replacement] of [
     ['presentation="plain"', 'presentation="aligned-fields"'],
     ['controlSize="compact"', 'controlSize="default"'],
-    ['cardPresentation="field"', 'cardPresentation="premium"'],
+    ['<HeroVisibilityAlignRow', '<HeroVisibilityAlignRow cardPresentation="premium"'],
     ['adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,', 'adminFormFieldClassName("",'],
   ] as const) {
     const mutant = heroSource.replace(original, replacement);
@@ -643,6 +722,9 @@ async function verifyFormAdoptionRows() {
 
   const presentation = "src/components/admin/page-blocks/ModuleEditorPresentation.tsx";
   const grid = "src/components/admin/ui/AdminFormRuntime.tsx";
+  const visibilityFieldTarget = "moduleVisibilityFieldCardDefault";
+  const collectionControlsTarget = "collectionCanonicalCompactControls";
+  const collectionOwner = "src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx";
   const assertRows = (actual: readonly AdminFormAdoptionEntry[]) => {
     const row = (id: string, target: string) => {
       const matches = actual.filter(entry => entry.id === id).flatMap(entry => entry.presentationContract?.requirements ?? []).filter(requirement => requirement.target === target);
@@ -661,6 +743,23 @@ async function verifyFormAdoptionRows() {
       required(id, "moduleIdentity", presentation, "ModuleEditorIdentitySection");
       required(id, "moduleTabsAndHeaders", presentation, "ModuleEditorTabs");
       required(id, "fieldRowAlignmentAndComposition", grid, "AdminFormGrid");
+    }
+    for (const [target, kinds] of [
+      [visibilityFieldTarget, ["hero", "content", "cta", "cards", "feed", "featured", "media-hub"]],
+      [collectionControlsTarget, ["content", "media-hub"]],
+    ] as const) {
+      const consumers = actual.filter(entry => entry.presentationContract?.requirements.some(requirement => requirement.target === target)).map(entry => entry.id).sort();
+      const expected = kinds.map(kind => `block-template-${kind}-editor`).sort();
+      assert.deepEqual(consumers, expected, `${target} must remain confined to its applicable manifest consumers`);
+      for (const id of expected) {
+        if (target === visibilityFieldTarget) {
+          const fieldCard = required(id, target, presentation, "ModuleEditorVisibilityAlignRow");
+          assert.deepEqual(fieldCard.presentation, { port: "cardPresentation", value: "field" }, `${id} must require the default Field port`);
+        } else {
+          const compact = required(id, target, collectionOwner, "default");
+          assert.deepEqual(compact.conditions?.surfaces, ["content", id === "block-template-content-editor" ? "formatting" : "presentation"]);
+        }
+      }
     }
     for (const id of ["topic-category-create-edit", "topic-series-create-edit"]) {
       const edit = required(id, "headerIdentityFieldSizing", grid, "AdminFormGrid");
@@ -683,6 +782,9 @@ async function verifyFormAdoptionRows() {
     { id: heroId, target: header, mutate: () => [], expected: /must resolve one manifest requirement/u },
     { id: heroId, target: header, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, requirement: "not_applicable" as const }], expected: /must remain required/u },
     { id: "project-tracking-create-edit", target: "trackingCreateDateFieldWidth", mutate: (row: AdminFormPresentationRequirement) => [{ ...row, owner: { sourceFile: presentation, exportName: "ModuleEditorFieldGrid" } }], expected: /must retain its canonical owner/u },
+    { id: heroId, target: visibilityFieldTarget, mutate: () => [], expected: /must remain confined to its applicable manifest consumers/u },
+    { id: heroId, target: visibilityFieldTarget, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, presentation: { port: "cardPresentation", value: "premium" } }], expected: /must require the default Field port/u },
+    { id: "block-template-media-hub-editor", target: collectionControlsTarget, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, owner: { sourceFile: collectionOwner, exportName: "CollectionModuleDisplayFormattingFields" } }], expected: /must retain its canonical owner/u },
   ]) {
     const altered = entries.map(entry => entry.id === mutation.id && entry.presentationContract ? {
       ...entry,
@@ -690,7 +792,7 @@ async function verifyFormAdoptionRows() {
     } : entry);
     assert.throws(() => assertRows(altered), mutation.expected);
   }
-  check("Actual generated Header, Taxonomy, Tracking, Visual Map and Create adoption rows retain their scoped owners and reject missing, foreign and downgraded requirements", true);
+  check("Actual generated Header, Taxonomy, Tracking, Visual Map, Create and Compact Field/Collection adoption rows retain their scoped owners and reject missing, foreign and downgraded requirements", true);
 }
 if (process.argv.includes("--premium-output-contract")) {
   check("Premium acceptance fresh output retains default behavior and rejects malformed, linked or existing boundaries without historical writes", verifyPremiumAcceptanceOutputContract());
@@ -1102,7 +1204,7 @@ function hasProjectHeroFields(source: string) {
         ast.owned("AdminFormField").some(node => ast.inside(input, node.parent) && ast.attr(node, "labelClassName") === '{adminFormLabelClassName({ layout: "inline-compact-control" })}'));
     }) && !!empty && ast.inside(empty, sourceCards[3]!.parent) && ast.attr(empty, "rows") === "{3}" && ast.attr(empty, "defaultValue") === '{config.emptyState ?? ""}' &&
     visibility.map(node => ast.attr(node, "showName")).join(",") === '"show_eyebrow","show_title","show_subtitle","show_description"' &&
-    visibility.every(node => ast.attr(node, "cardPresentation") === '"field"' && ast.attr(node, "icon")) && !source.includes("col-span-2!");
+    visibility.every(node => ast.attr(node, "cardPresentation") === undefined && ast.attr(node, "icon")) && !source.includes("col-span-2!");
 }
 
 function hasCardsRepeaterHeading(source: string) {
@@ -2011,24 +2113,24 @@ async function verifyCompactInlineDefaults() {
       const canonical = (node: ts.JsxElement) => names.get(node.openingElement.tagName.getText(consumer)) ?? node.openingElement.tagName.getText(consumer);
       const isSurface = (node: ts.Node): node is ts.JsxElement => ts.isJsxElement(node) && ["ModuleEditorSection", "AdminFormSection", "AdminCard"].includes(canonical(node));
       const inside = (outer: ts.Node, inner: ts.Node) => outer.pos <= inner.pos && inner.end <= outer.end;
-      const isPremiumRow = (node: ts.JsxElement) => canonical(node) === "ModuleEditorVisibilityAlignRow" && !node.openingElement.attributes.properties.some(attribute =>
+      const isTextRow = (node: ts.JsxElement) => canonical(node) === "ModuleEditorVisibilityAlignRow" && !node.openingElement.attributes.properties.some(attribute =>
         ts.isJsxAttribute(attribute) && attribute.name.getText(consumer) === "presentation");
-      const premiumRows = elements.filter(isPremiumRow);
-      assert.ok(premiumRows.length, `${file}: actual Premium text rows are present`);
+      const textRows = elements.filter(isTextRow);
+      assert.ok(textRows.length, `${file}: actual shared text rows are present`);
       const ownsHeading = (surface: ts.JsxElement) => {
         const title = surface.openingElement.attributes.properties.find((attribute): attribute is ts.JsxAttribute => ts.isJsxAttribute(attribute) && attribute.name.getText(consumer) === "title");
         if (title?.initializer && ts.isStringLiteral(title.initializer) && title.initializer.text.trim()) return true;
         return elements.some(heading => {
           if (!inside(surface, heading) || !["ModuleEditorSectionHeading", "h2", "h3", "legend"].includes(canonical(heading))) return false;
           for (let ancestor = heading.parent; ancestor && ancestor !== surface; ancestor = ancestor.parent) {
-            if (isSurface(ancestor) || (ts.isJsxElement(ancestor) && isPremiumRow(ancestor))) return false;
+            if (isSurface(ancestor) || (ts.isJsxElement(ancestor) && isTextRow(ancestor))) return false;
           }
           return true;
         }) || (() => {
           // AdminFormControlHeader is self-closing in the actual repeater group.
           let found = false;
           const visit = (node: ts.Node) => {
-            if (node !== surface && (isSurface(node) || (ts.isJsxElement(node) && isPremiumRow(node)))) return;
+            if (node !== surface && (isSurface(node) || (ts.isJsxElement(node) && isTextRow(node)))) return;
             if (ts.isJsxSelfClosingElement(node) && names.get(node.tagName.getText(consumer)) === "AdminFormControlHeader") found = true;
             ts.forEachChild(node, visit);
           };
@@ -2036,10 +2138,10 @@ async function verifyCompactInlineDefaults() {
           return found;
         })();
       };
-      for (const row of premiumRows) for (let ancestor = row.parent; ancestor; ancestor = ancestor.parent) {
-        if (isSurface(ancestor)) assert.ok(ownsHeading(ancestor), `${file}: an unheaded enclosing surface cannot repeat the Premium text cards' surface`);
+      for (const row of textRows) for (let ancestor = row.parent; ancestor; ancestor = ancestor.parent) {
+        if (isSurface(ancestor)) assert.ok(ownsHeading(ancestor), `${file}: an unheaded enclosing surface cannot repeat the text cards' surface`);
       }
-      const grid = elements.find(node => canonical(node) === "ModuleEditorFieldGrid" && premiumRows.some(row => inside(node, row)));
+      const grid = elements.find(node => canonical(node) === "ModuleEditorFieldGrid" && textRows.some(row => inside(node, row)));
       assert.ok(grid);
       return { consumer, grid };
     };
@@ -2050,6 +2152,30 @@ async function verifyCompactInlineDefaults() {
       const canonicalImport = 'import { ModuleEditorSection as __CompactRedundantSurface } from "../ModuleEditorPresentation";\n';
       assert.ok(rejects(() => inspectTextSurfaces(file, canonicalImport + wrapped)), `${file}: restoring the unheaded actual text wrapper fails while every field/tool and other heading remains`);
       inspectTextSurfaces(file, source.slice(0, grid.getStart(consumer)) + `<div>${text}</div>` + source.slice(grid.end));
+    }
+    const editors = "src/components/admin/page-blocks/editors";
+    for (const [file, name, count] of [
+      ["src/app/admin/pages-blocks/blocks/hero/[id]/HeroCtaFields.tsx", "HeroVisibilityAlignRow", 2],
+      ["src/components/admin/page-blocks/CardsModuleEditClient.tsx", "ModuleEditorVisibilityAlignRow", 3],
+      [`${editors}/ProjectsHubHeroModuleEditor.tsx`, "HeroVisibilityAlignRow", 4],
+      [`${editors}/SearchPlatformModuleEditor.tsx`, "ModuleEditorVisibilityAlignRow", 5],
+      [`${editors}/ProjectsHubListingModuleEditor.tsx`, "ModuleEditorVisibilityAlignRow", 2],
+      [`${editors}/ProjectsHubFeaturedModuleEditor.tsx`, "ModuleEditorVisibilityAlignRow", 2],
+      [`${editors}/HomeProjectsPlacementEditor.tsx`, "ModuleEditorVisibilityAlignRow", 3],
+      [`${editors}/GenericContentModuleEditor.tsx`, "ModuleEditorVisibilityAlignRow", 2],
+      [`${editors}/CollectionModuleEditor.tsx`, "ModuleEditorVisibilityAlignRow", 7],
+    ] as const) {
+      const source = read(file);
+      const inheritsCard = (candidate: string) => {
+        const ast = pageCompositionAst(candidate);
+        const rows = ast.owned(name);
+        const owner = name === "HeroVisibilityAlignRow" ? "/HeroVisibilityAlignRow" : "/ModuleEditorPresentation";
+        return ast.canonical(name, owner) && rows.length === count && rows.every(node =>
+          !node.attributes.properties.some(property => ts.isJsxSpreadAttribute(property) || property.name.getText(ast.tree) === "cardPresentation"));
+      };
+      assert.ok(inheritsCard(source), `${file}: equivalent settings inherit the Field default`);
+      assert.ok(!inheritsCard(source.replace(`<${name}`, `<${name} cardPresentation="field"`)), `${file}: duplicated opt-in is rejected`);
+      assert.ok(!inheritsCard(source.replace(`<${name}`, `<${name} cardPresentation="premium"`)), `${file}: accidental Premium opt-out is rejected`);
     }
     // Extract the actual function as the existing Header guard does. This avoids
     // loading unrelated server actions from the UI barrel, without reimplementing it.
@@ -2136,6 +2262,10 @@ async function verifyCompactInlineDefaults() {
       const child = expected.child === "none" ? undefined : expected.child === "native" ? createElement("input", { name: "compact_text", defaultValue: "نص أصلي", "aria-label": "النص" }) : createElement("div", { "data-specialized-child": "" }, createElement("textarea", { name: "special_content", defaultValue: "نص متخصص" }));
       const actual = { ...props, ...changes, children: child };
       const html = renderToStaticMarkup(createElement(Row, actual));
+      assert.equal(html, renderToStaticMarkup(createElement(Row, { ...actual, cardPresentation: "field" })));
+      const premium = renderToStaticMarkup(createElement(Row, { ...actual, cardPresentation: "premium" }));
+      assert.notEqual(html, premium);
+      assert.deepEqual(native(html), native(premium), "The explicit Premium opt-out keeps the original native bindings");
       inspect(html, expected);
       assert.deepEqual(native(html), [
         { name: "show_compact", value: "false", type: "hidden" },
@@ -2162,9 +2292,12 @@ async function verifyCompactInlineDefaults() {
       ["missing supported bold", html.replace(bold, "")],
       ["missing supported alignment", html.replace(alignment, "")],
       ["body nested under header", html.replace(body, "").replace(header, header.replace(/<\/div>$/u, `${body}</div>`))],
-      ["reserved input spacer", html.replace(body, body.replace(/<div\b[^>]*>/u, 'async function verifyUnifiedSectionHeaderDefaults() {<span aria-hidden="true"></span>'))],
+      ["reserved input spacer", html.replace(body, body.replace(/<div\b[^>]*>/u, '$&<span aria-hidden="true"></span>'))],
     ];
-    for (const [label, changed] of mutations) assert.ok(rejects(() => inspect(changed, expected)), `Compact Inline rejects ${label}`);
+    for (const [label, changed] of mutations) {
+      assert.notEqual(changed, html, label);
+      assert.ok(rejects(() => inspect(changed, expected)), `Compact Inline rejects ${label}`);
+    }
     const visibilityDom = parse(visibilityHtml);
     const visibilityHeader = visibilityDom.elements.find(node => visibilityDom.has(node, "data-module-editor-settings-header"))!.getText(visibilityDom.rendered);
     const unsupported = visibilityHtml.replace(visibilityHeader, visibilityHeader.replace(/<\/div>$/u, `${format}</div>`));
@@ -2175,7 +2308,7 @@ async function verifyCompactInlineDefaults() {
     }
     const formatProps = { ariaLabel: "تنسيق", alignment: "right", onAlignmentChange: () => {}, bold: false, onBoldChange: () => {} } as const;
     assert.equal(renderToStaticMarkup(createElement(Format, formatProps)), renderToStaticMarkup(createElement(Format, { ...formatProps, density: "default" })), "Compact tool geometry is explicit");
-    console.log("Compact Inline scoped SSR: 7 capability states; 6 structural/tool negatives; 4 actual-consumer unheaded-surface rejection probes. Physical geometry and Owner approval require current Browser evidence.");
+    console.log("Compact Inline scoped SSR: 7 capability states, Field default and explicit Premium native parity, 6 structural/tool negatives, 4 unheaded-surface probes, and 9 consumer inheritance checks. Physical geometry and Owner approval require current Browser evidence.");
     return true;
 }
 
@@ -4509,7 +4642,7 @@ check(
     assert.equal(textRows.length, 3);
     for (const row of textRows) {
       assert.equal(attr(row, "presentation"), undefined);
-      assert.equal(attr(row, "cardPresentation")?.initializer?.getText(tree), '"field"');
+      assert.equal(attr(row, "cardPresentation"), undefined);
     }
     assert.equal(tagged("ModuleEditorField").filter(node => attr(node, "nature")?.initializer?.getText(tree) === '"short-text"' && attr(node, "span")?.initializer?.getText(tree) === "{6}").length, 2);
     assert.equal(tagged("ModuleEditorField").filter(node => attr(node, "nature")?.initializer?.getText(tree) === '"long-content"' && attr(node, "span")?.initializer?.getText(tree) === "{12}").length, 1);
@@ -6188,7 +6321,7 @@ check(
     assert.ok(collection.includes('section = "all"') && collection.includes('section === "all"'));
     assert.equal((collection.match(/<CollectionModuleDisplayFormattingFields/g) ?? []).length, 1);
     assert.ok(topics.includes('section={section}') && topics.includes('section = "all"'));
-    assert.ok(topics.includes('<CollectionModuleDisplayFormattingFields display={config.display} heading={CONTENT_ITEM_FORMATTING_LABEL_AR} compact />'));
+    assert.ok(topics.includes('<CollectionModuleDisplayFormattingFields display={config.display} heading={CONTENT_ITEM_FORMATTING_LABEL_AR} />'));
     assert.ok(mediaHubEditor.includes('getSlotModuleSlugMetadata(block.slug)?.editorSections?.presentation'));
     assert.ok(mediaHubEditor.includes('moduleSlug={splitListingTabs ? block.slug : undefined}'));
     assert.ok(mediaHubEditor.includes('section={splitListingTabs ? "configuration" : "all"}'));

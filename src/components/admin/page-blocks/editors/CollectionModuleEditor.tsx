@@ -44,7 +44,8 @@ export type CollectionModuleEditorProps<
 > = {
   /** Configuration-only composition delegates its header to the parent tab and display fields to a sibling panel. */
   section?: "all" | "configuration";
-  compact?: boolean;
+  /** Preserve the section's grid tracks when the selected presentation hides the row-count field. */
+  columnsWithoutItemsPerRow?: 3 | 4;
   selection: CollectionSelectionField<Collection>;
   presentation: {
     value: Presentation;
@@ -68,19 +69,15 @@ export type CollectionModuleEditorProps<
 export function CollectionModuleDisplayFormattingFields({
   display,
   heading = "إعدادات العرض",
-  compact = false,
 }: {
   display: CollectionDisplayOverrides;
   heading?: string;
-  compact?: boolean;
 }) {
   const textFormatting = resolveCollectionDisplayTextFormatting(display);
-  const cardPresentation = compact ? "field" : undefined;
 
   const cards = (
     <>
       <ModuleEditorVisibilityAlignRow
-        cardPresentation={cardPresentation}
         label="العنوان"
         icon={<AdminModuleTabIcon name="content" />}
         showName="show_title_on_page"
@@ -91,7 +88,6 @@ export function CollectionModuleDisplayFormattingFields({
         alignmentDefault={textFormatting.titleAlignment}
       />
       <ModuleEditorVisibilityAlignRow
-        cardPresentation={cardPresentation}
         label="الصورة"
         icon={<AdminModuleTabIcon name="media" />}
         showName="show_image_on_page"
@@ -99,7 +95,6 @@ export function CollectionModuleDisplayFormattingFields({
         controlMode="visibility-only"
       />
       <ModuleEditorVisibilityAlignRow
-        cardPresentation={cardPresentation}
         label="التصنيف"
         icon={<AdminModuleTabIcon name="section" />}
         showName="show_category_on_page"
@@ -110,7 +105,6 @@ export function CollectionModuleDisplayFormattingFields({
         alignmentDefault={textFormatting.categoryAlignment}
       />
       <ModuleEditorVisibilityAlignRow
-        cardPresentation={cardPresentation}
         label="السلسلة"
         icon={<AdminModuleTabIcon name="plans" />}
         showName="show_series_on_page"
@@ -121,7 +115,6 @@ export function CollectionModuleDisplayFormattingFields({
         alignmentDefault={textFormatting.seriesAlignment}
       />
       <ModuleEditorVisibilityAlignRow
-        cardPresentation={cardPresentation}
         label="المقتطف"
         icon={<AdminModuleTabIcon name="content" />}
         showName="show_excerpt_on_page"
@@ -132,7 +125,6 @@ export function CollectionModuleDisplayFormattingFields({
         alignmentDefault={textFormatting.excerptAlignment}
       />
       <ModuleEditorVisibilityAlignRow
-        cardPresentation={cardPresentation}
         label="التاريخ"
         icon={<AdminModuleTabIcon name="overview" />}
         showName="show_date_on_page"
@@ -143,7 +135,6 @@ export function CollectionModuleDisplayFormattingFields({
         alignmentDefault={textFormatting.dateAlignment}
       />
       <ModuleEditorVisibilityAlignRow
-        cardPresentation={cardPresentation}
         label="زر التفاصيل"
         icon={<AdminModuleTabIcon name="publish" />}
         showName="show_details"
@@ -196,7 +187,7 @@ export default function CollectionModuleEditor<
   presentation,
   display,
   section = "all",
-  compact = false,
+  columnsWithoutItemsPerRow = 3,
 }: CollectionModuleEditorProps<
   Collection,
   Presentation,
@@ -209,27 +200,24 @@ export default function CollectionModuleEditor<
     useState<ItemsPerRow>(display.itemsPerRow.value);
   const supportsItemsPerRow =
     display.itemsPerRow.supportedPresentations.includes(activePresentation);
-  const cardClassName = compact ? "self-start" : "h-full p-3";
-  const listboxPresentation = compact
-    ? {
-        layout: "inline",
-        controlSize: "compact",
-        sizing: "content",
-        className: `flex-wrap ${COMPACT_LISTBOX_ROW_CLASS_NAME}`,
-        labelClassName: `${adminFormLabelClassName()} [&>[data-admin-form-label-text]]:flex [&>[data-admin-form-label-text]]:items-center [&>[data-admin-form-label-text]]:gap-1`,
-      } as const
-    : { sizing: "full" } as const;
-  const fieldLabel = (label: string, icon: AdminModuleTabIconName) => compact ? (
+  const listboxPresentation = {
+    layout: "inline",
+    controlSize: "compact",
+    sizing: "content",
+    className: `flex-wrap ${COMPACT_LISTBOX_ROW_CLASS_NAME}`,
+    labelClassName: `${adminFormLabelClassName()} [&>[data-admin-form-label-text]]:flex [&>[data-admin-form-label-text]]:items-center [&>[data-admin-form-label-text]]:gap-1`,
+  } as const;
+  const fieldLabel = (label: string, icon: AdminModuleTabIconName) => (
     <AdminFormControlHeader title={label} icon={<AdminModuleTabIcon name={icon} />} presentation="compact-inline" />
-  ) : label;
+  );
 
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME} data-collection-module-editor="">
       <ModuleEditorSection surface={section === "all" ? "panel" : "neutral"} header={section === "all" ? <AdminModuleSectionHeader id="collection-configuration" sectionHeading="إعدادات القائمة" icon="section" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} /> : undefined}>
 
 
-        <AdminFormGrid columns={compact && !supportsItemsPerRow ? 3 : 4}>
-          <AdminCard presentation={compact ? "field" : undefined} className={cardClassName}>
+        <AdminFormGrid columns={supportsItemsPerRow ? 4 : columnsWithoutItemsPerRow}>
+          <AdminCard presentation="field" className="self-start">
             <AdminFormListboxSelect
               presentation="panel"
               name={selection.name}
@@ -241,7 +229,7 @@ export default function CollectionModuleEditor<
             />
           </AdminCard>
 
-          <AdminCard presentation={compact ? "field" : undefined} className={cardClassName}>
+          <AdminCard presentation="field" className="self-start">
             <AdminFormListboxSelect
               presentation="panel"
               name="presentation"
@@ -257,7 +245,7 @@ export default function CollectionModuleEditor<
           </AdminCard>
 
           {supportsItemsPerRow ? (
-            <AdminCard presentation={compact ? "field" : undefined} className={cardClassName}>
+            <AdminCard presentation="field" className="self-start">
               <AdminFormListboxSelect
               presentation="panel"
                 name="items_per_row"
@@ -278,7 +266,7 @@ export default function CollectionModuleEditor<
             <input type="hidden" name="items_per_row" value={itemsPerRow} />
           )}
 
-          <AdminCard presentation={compact ? "field" : undefined} className={cardClassName}>
+          <AdminCard presentation="field" className="self-start">
             <AdminFormListboxSelect
               presentation="panel"
               name="item_limit"
@@ -290,15 +278,15 @@ export default function CollectionModuleEditor<
               }))}
               required
               {...listboxPresentation}
-              className={compact ? COMPACT_LISTBOX_ROW_CLASS_NAME : undefined}
-              labelClassName={compact ? `flex-1 ${listboxPresentation.labelClassName}` : undefined}
+              className={COMPACT_LISTBOX_ROW_CLASS_NAME}
+              labelClassName={`flex-1 ${listboxPresentation.labelClassName}`}
             />
           </AdminCard>
         </AdminFormGrid>
       </ModuleEditorSection>
 
       {section === "all" ? (
-        <CollectionModuleDisplayFormattingFields display={display.overrides} compact={compact} />
+        <CollectionModuleDisplayFormattingFields display={display.overrides} />
       ) : null}
     </div>
   );

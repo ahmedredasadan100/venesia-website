@@ -62,7 +62,6 @@ export default function GenericContentModuleEditor({
               showDefault={format.visible}
               boldDefault={format.bold}
               alignmentDefault={format.alignment}
-              cardPresentation={compactTextCards ? "field" : undefined}
               className={compactTextCards ? undefined : "h-full"}
             >
               <input
@@ -85,7 +84,6 @@ export default function GenericContentModuleEditor({
           showDefault={descriptionFormat.visible}
           boldDefault={descriptionFormat.bold}
           alignmentDefault={descriptionFormat.alignment}
-          cardPresentation={compactTextCards ? "field" : undefined}
           className={compactTextCards ? undefined : "h-full"}
         >
           {introPresentation ? (

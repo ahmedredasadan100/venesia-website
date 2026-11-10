@@ -163,7 +163,6 @@ export default function HomeProjectsPlacementEditor({
         <ModuleEditorFieldGrid presentation="plain">
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
-              cardPresentation="field"
               label="النص التمهيدي"
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_eyebrow"
@@ -183,7 +182,6 @@ export default function HomeProjectsPlacementEditor({
           </ModuleEditorField>
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
-              cardPresentation="field"
               label="العنوان"
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_title"
@@ -203,7 +201,6 @@ export default function HomeProjectsPlacementEditor({
           </ModuleEditorField>
           <ModuleEditorField nature="long-content" span={12}>
             <ModuleEditorVisibilityAlignRow
-              cardPresentation="field"
               label="النص التعريفي"
               icon={<AdminModuleTabIcon name="content" />}
               showName="show_intro"

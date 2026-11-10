@@ -49,7 +49,6 @@ export default function HeroCtaFields({
   if (linkSource === "project-domain") {
     return (
       <HeroVisibilityAlignRow
-        cardPresentation="field"
         label="زر فتح تفاصيل المشروع"
         alignmentName="cta_alignment"
         showName="show_cta"

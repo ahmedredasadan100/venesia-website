@@ -958,7 +958,7 @@ function hasHeroCardPresentationContract(source) {
     received.push(props.presentation);
     return createElement(AdminCard, props);
   });
-  return [[{}, "premium"], [{ cardPresentation: "premium" }, "premium"], [{ cardPresentation: "field" }, "field"]]
+  return [[{}, "field"], [{ cardPresentation: "premium" }, "premium"], [{ cardPresentation: "field" }, "field"]]
     .every(([ports, expected]) => {
       received.length = 0;
       renderToStaticMarkup(createElement(Row, { ...compactHeroProps, ...ports }));
@@ -966,7 +966,10 @@ function hasHeroCardPresentationContract(source) {
     });
 }
 assert(hasHeroCardPresentationContract(heroRowSource),
-  "Actual Hero row forwards both cardPresentation variants to AdminCard and defaults to premium");
+  "Actual Hero row defaults to field and forwards both explicit cardPresentation variants to AdminCard");
+const oldHeroDefault = heroRowSource.replace('cardPresentation = "field"', 'cardPresentation = "premium"');
+assert(oldHeroDefault !== heroRowSource && !hasHeroCardPresentationContract(oldHeroDefault),
+  "Hero card presentation contract rejects restoring the old premium default");
 
 // Mutate the delegated prop, not the expected observations or product files.
 const heroCardOpening = heroCompositionAst(heroRowSource).tags("AdminCard")[0];
@@ -977,7 +980,7 @@ const propEnd = cardPresentationAttribute?.end ?? propStart;
 for (const [value, regression] of [
   ["{undefined}", "drops the presentation"],
   ['"premium"', "hard-codes premium and ignores the field opt-in"],
-  ['"field"', "uses field instead of the premium default"],
+  ['"field"', "ignores the explicit premium override"],
 ]) {
   const mutant = `${heroRowSource.slice(0, propStart)} presentation=${value}${heroRowSource.slice(propEnd)}`;
   assert(mutant !== heroRowSource && !hasHeroCardPresentationContract(mutant),

@@ -140,7 +140,6 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.title.visible}
               boldDefault={config.interfaceDisplay.title.bold}
               alignmentDefault={config.interfaceDisplay.title.alignment}
-              cardPresentation="field"
             >
               <TextField
                 label="نص العنوان"
@@ -158,7 +157,6 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.description.visible}
               boldDefault={config.interfaceDisplay.description.bold}
               alignmentDefault={config.interfaceDisplay.description.alignment}
-              cardPresentation="field"
             >
               <TextField
                 label="نص الوصف"
@@ -176,7 +174,6 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.helpText.visible}
               boldDefault={config.interfaceDisplay.helpText.bold}
               alignmentDefault={config.interfaceDisplay.helpText.alignment}
-              cardPresentation="field"
             >
               <TextField
                 label="نص المساعدة"
@@ -193,7 +190,6 @@ export default function SearchPlatformModuleEditor({
               controlSize={placeholderControlSize}
             />
             <ModuleEditorVisibilityAlignRow
-              cardPresentation="field"
               label="أيقونة البحث"
               icon={<AdminModuleTabIcon name="seo" />}
               showName="show_search_action"
@@ -201,7 +197,6 @@ export default function SearchPlatformModuleEditor({
               showDefault={config.interfaceDisplay.searchAction.visible}
             />
             <ModuleEditorVisibilityAlignRow
-              cardPresentation="field"
               label="عنوان النتائج"
               icon={<AdminModuleTabIcon name="overview" />}
               showName="show_search_results_title"

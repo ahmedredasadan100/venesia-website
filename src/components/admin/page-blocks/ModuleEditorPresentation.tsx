@@ -502,7 +502,7 @@ export function ModuleEditorVisibilityAlignRow({
   description,
   icon,
   className = "",
-  cardPresentation = "premium",
+  cardPresentation = "field",
   children,
 }: ModuleEditorVisibilityAlignRowProps) {
   const [alignment, setAlignment] =

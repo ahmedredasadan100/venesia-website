@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { createJiti } from "jiti";
+import { createRemainingContentOwnerHarness } from "./fixtures/remaining-content-owner-harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) =>
@@ -42,12 +45,10 @@ function check(label: string, condition: unknown) {
   console.log(`PASS ${label}`);
 }
 
-const topicsEditor = read(
-  "src/components/admin/page-blocks/editors/TopicsListingModuleEditor.tsx",
-);
-const collectionEditor = read(
-  "src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx",
-);
+const topicsEditorFile = "src/components/admin/page-blocks/editors/TopicsListingModuleEditor.tsx";
+const collectionEditorFile = "src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx";
+const topicsEditor = read(topicsEditorFile);
+const collectionEditor = read(collectionEditorFile);
 const editorClient = read(
   "src/components/admin/page-blocks/ContentModuleEditClient.tsx",
 );
@@ -393,24 +394,71 @@ check(
     !collectionEditor.includes('name="content_type"') &&
     !topicsEditor.includes('value: "topics"'),
 );
+function createTopicsRenderer(sourceOverrides = new Map<string, string>()) {
+  const additionalPorts = new Map<string, unknown>([
+    ["next/navigation", {
+      usePathname: () => "/admin/pages-blocks/blocks/content/174",
+      useRouter: () => ({}),
+      useSearchParams: () => new URLSearchParams(),
+    }],
+    ["next/link", {
+      __esModule: true,
+      default: ({ href, children }: { href: string; children: ReactNode }) => createElement("a", { href }, children),
+    }],
+    ["next/image", {
+      __esModule: true,
+      default: ({ src, alt }: { src: string; alt: string }) => createElement("img", { src, alt }),
+    }],
+  ]);
+  const harness = createRemainingContentOwnerHarness(ROOT, { sourceOverrides, additionalPorts });
+  const { default: Editor } = harness.load(resolve(ROOT, topicsEditorFile)) as typeof import("../src/components/admin/page-blocks/editors/TopicsListingModuleEditor");
+  return (presentation: "grid" | "list", section: "all" | "configuration" | "display") => {
+    const config = asTopicsListingConfig({
+      presentation,
+      itemsPerRow: 3,
+      itemLimit: 9,
+      collection: { type: "category", categorySlug: "retired-category" },
+      display: { title: false, image: true, details: { visible: false, text: "نص محفوظ", bold: true, alignment: "left" } },
+    });
+    return renderToStaticMarkup(createElement(Editor, { config, categoryOptions: [], section }));
+  };
+}
+
+const renderTopics = createTopicsRenderer();
+const listingConfiguration = renderTopics("list", "configuration");
+const gridConfiguration = renderTopics("grid", "configuration");
+const listingFormatting = renderTopics("list", "display");
+const completeListing = renderTopics("list", "all");
+const namedSelects = (html: string) => [...html.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gu)];
+const renderedSelection = (html: string) => namedSelects(html).map(([, attributes, options]) => [
+  attributes.match(/\bname="([^"]+)"/u)?.[1],
+  options.match(/<option\b[^>]*\bvalue="([^"]*)"[^>]*\bselected=""[^>]*>/u)?.[1],
+]);
 check(
-  "Collection editor uses the shared full-width grid with three columns in compact List and four in Grid or legacy mode",
+  "The shared full-width configuration grid renders three Topics List tracks and four Grid tracks with the same native values",
   !collectionEditor.includes("surfacePresentation") &&
     !topicsEditor.includes("surfacePresentation") &&
     collectionEditor.includes("<ModuleEditorSection") &&
     collectionEditor.includes("<AdminCard") &&
     collectionEditor.includes("<AdminModuleSectionHeader") &&
     collectionEditor.includes("className={ADMIN_FORM_STACK_CLASS_NAME}") &&
-    collectionEditor.includes("<AdminFormGrid columns={compact && !supportsItemsPerRow ? 3 : 4}>") &&
     !collectionEditor.includes("MODULE_EDITOR_CONTROL_CARD_CLASS_NAME") &&
     !collectionEditor.includes("ModuleEditorFieldGrid") &&
     !collectionEditor.includes("data-collection-editor-layer") &&
-    !collectionEditor.includes("eyebrow="),
+    !collectionEditor.includes("eyebrow=") &&
+    /<div data-admin-form-grid="plain" class="[^"]*xl:grid-cols-3\b/u.test(listingConfiguration) &&
+    /<div data-admin-form-grid="plain" class="[^"]*xl:grid-cols-4\b/u.test(gridConfiguration) &&
+    listingConfiguration.includes('<input type="hidden" name="items_per_row" value="3"/>') &&
+    !gridConfiguration.includes('<input type="hidden" name="items_per_row"') &&
+    JSON.stringify(renderedSelection(listingConfiguration)) === JSON.stringify([["collection", "category:retired-category"], ["presentation", "list"], ["item_limit", "9"]]) &&
+    JSON.stringify(renderedSelection(gridConfiguration)) === JSON.stringify([["collection", "category:retired-category"], ["presentation", "grid"], ["items_per_row", "3"], ["item_limit", "9"]]) &&
+    [listingConfiguration, gridConfiguration].every(html => namedSelects(html).every(([, attributes]) =>
+      attributes.includes('required=""') && attributes.includes('data-admin-form-listbox-source=""'))),
 );
 check(
   "Collection is presented as Category without redundant helper copy",
   collectionEditor.includes('label={fieldLabel(selection.label, "categories")}') &&
-    collectionEditor.includes(") : label;") &&
+    listingConfiguration.includes(">التصنيف</span>") &&
     topicsEditor.includes('label: "التصنيف"') &&
     !collectionEditor.includes('label="المجموعة"') &&
     !topicsEditor.includes('label: "المجموعة"') &&
@@ -419,29 +467,41 @@ check(
     ) &&
     !collectionEditor.includes("hint={collection.hint}"),
 );
-function hasTopicsCompactPresentation(topics: string, collection: string) {
-  const listbox = collection.slice(collection.indexOf("const listboxPresentation = compact"), collection.indexOf("const fieldLabel ="));
-  return /<CollectionModuleEditor\s+compact\b/u.test(topics) &&
-    /<CollectionModuleDisplayFormattingFields\b[^>]*\bcompact\s*\/>/u.test(topics) &&
-    (collection.match(/compact = false/gu) ?? []).length === 2 &&
-    /const cardClassName = compact \? "self-start" : "h-full(?: p-3)?";/u.test(collection) &&
-    (collection.match(/<AdminCard\b[^>]*className=\{cardClassName\}/gu) ?? []).length === 4 &&
-    collection.includes('const cardPresentation = compact ? "field" : undefined;') &&
-    (collection.match(/cardPresentation=\{cardPresentation\}/gu) ?? []).length === 7 &&
-    collection.includes('compact={compact}') &&
-    ['layout: "inline"', 'controlSize: "compact"', 'sizing: "content"', ': { sizing: "full" }'].every(option => listbox.includes(option)) &&
-    (collection.match(/\{\.\.\.listboxPresentation\}/gu) ?? []).length === 4;
+const renderedFieldCards = (html: string) => html.match(/<section\b[^>]*class="[^"]*\bself-start px-3 py-1\.5\b[^"]*"/gu)?.length ?? 0;
+function hasTopicsCompactConfiguration(html: string, count: number) {
+  const listboxes = html.match(/<button\b[^>]*\brole="combobox"[^>]*>/gu) ?? [];
+  return renderedFieldCards(html) === count &&
+    (html.match(/data-admin-form-listbox-layout="inline"/gu)?.length ?? 0) === count &&
+    listboxes.length === count &&
+    listboxes.every(button => /class="[^"]*\bh-9\b[^"]*\bw-fit\b/u.test(button) && button.includes("focus-visible:outline-solid"));
 }
-check("Topics adopts the compact shared collection cards for configuration and formatting while other consumers retain their defaults", hasTopicsCompactPresentation(topicsEditor, collectionEditor));
-for (const [topics, collection] of [
-  [topicsEditor.replace(/(<CollectionModuleEditor)\s+compact\b/u, "$1"), collectionEditor],
-  [topicsEditor.replace(/\bcompact\s*\/>/u, "/>"), collectionEditor],
-  [topicsEditor, collectionEditor.replace('const cardPresentation = compact ? "field" : undefined;', 'const cardPresentation = "field";')],
-  [topicsEditor, collectionEditor.replace('sizing: "content"', 'sizing: "full"')],
+function hasTopicsCompactFormatting(html: string) {
+  return renderedFieldCards(html) === 7 &&
+    (html.match(/data-admin-form-switch-surface="embedded" data-admin-form-switch-layout="inline"/gu)?.length ?? 0) === 7 &&
+    (html.match(/data-module-editor-control-mode="visibility-only"/gu)?.length ?? 0) === 1 &&
+    html.includes('<input type="hidden" name="show_title_on_page" value="false"/>') &&
+    html.includes('<input type="hidden" name="show_image_on_page" value="true"/>') &&
+    html.includes('<input type="hidden" name="show_details" value="false"/>') &&
+    /<input[^>]*\brequired=""[^>]*\bname="details_text" value="نص محفوظ"/u.test(html);
+}
+check("Topics inherits compact field cards, controls, and formatting from the shared Collection owners",
+  hasTopicsCompactConfiguration(listingConfiguration, 3) &&
+  hasTopicsCompactConfiguration(gridConfiguration, 4) &&
+  hasTopicsCompactFormatting(listingFormatting) &&
+  renderedFieldCards(completeListing) === 10 &&
+  !listingConfiguration.includes('data-collection-display-settings=""') &&
+  completeListing.includes('data-collection-display-settings=""'));
+for (const mutant of [
+  collectionEditor.replace('layout: "inline"', 'layout: "stack"'),
+  collectionEditor.replace('controlSize: "compact"', 'controlSize: "default"'),
+  collectionEditor.replace('sizing: "content"', 'sizing: "full"'),
 ]) {
-  assert.ok(topics !== topicsEditor || collection !== collectionEditor);
-  assert.ok(!hasTopicsCompactPresentation(topics, collection));
+  assert.notEqual(mutant, collectionEditor);
+  assert.ok(!hasTopicsCompactConfiguration(createTopicsRenderer(new Map([[collectionEditorFile, mutant]]))("list", "configuration"), 3));
 }
+const premiumFormatting = collectionEditor.replaceAll("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow cardPresentation="premium"');
+assert.notEqual(premiumFormatting, collectionEditor);
+assert.ok(!hasTopicsCompactFormatting(createTopicsRenderer(new Map([[collectionEditorFile, premiumFormatting]]))("list", "display")));
 function hasTopicsInlineItemLimit(source: string) {
   const tree = ts.createSourceFile("collection.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const listboxes: ts.JsxOpeningLikeElement[] = [];
@@ -459,13 +519,13 @@ function hasTopicsInlineItemLimit(source: string) {
   return source.includes('const COMPACT_LISTBOX_ROW_CLASS_NAME = "justify-between data-[admin-form-listbox-layout=inline]:flex";') &&
     source.includes('className: `flex-wrap ${COMPACT_LISTBOX_ROW_CLASS_NAME}`') &&
     spread >= 0 && row && label && attributes.indexOf(row) > spread && attributes.indexOf(label) > spread &&
-    row.initializer?.getText(tree) === '{compact ? COMPACT_LISTBOX_ROW_CLASS_NAME : undefined}' &&
-    label.initializer?.getText(tree) === '{compact ? `flex-1 ${listboxPresentation.labelClassName}` : undefined}' &&
+    row.initializer?.getText(tree) === "{COMPACT_LISTBOX_ROW_CLASS_NAME}" &&
+    label.initializer?.getText(tree) === '{`flex-1 ${listboxPresentation.labelClassName}`}' &&
     listboxes.every(node => node === itemLimit || (!attribute(node, "className") && !attribute(node, "labelClassName")));
 }
 assert.ok(hasTopicsInlineItemLimit(collectionEditor));
 for (const mutant of [
-  collectionEditor.replace('className={compact ? COMPACT_LISTBOX_ROW_CLASS_NAME : undefined}', ''),
+  collectionEditor.replace("className={COMPACT_LISTBOX_ROW_CLASS_NAME}", ""),
   collectionEditor.replace('`flex-1 ${listboxPresentation.labelClassName}`', 'listboxPresentation.labelClassName'),
   collectionEditor.replace('name="presentation"', 'name="presentation" className={COMPACT_LISTBOX_ROW_CLASS_NAME}'),
 ]) {

@@ -103,7 +103,6 @@ export default function CardsModuleEditClient({
                     <ModuleEditorFieldGrid presentation="plain">
                       <ModuleEditorField nature="short-text" span={6}>
                         <ModuleEditorVisibilityAlignRow
-                          cardPresentation="field"
                           icon={<AdminModuleTabIcon name="content" />}
                           label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr}
                           showName="show_eyebrow"
@@ -118,7 +117,6 @@ export default function CardsModuleEditClient({
                       </ModuleEditorField>
                       <ModuleEditorField nature="short-text" span={6}>
                         <ModuleEditorVisibilityAlignRow
-                          cardPresentation="field"
                           icon={<AdminModuleTabIcon name="content" />}
                           label={MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr}
                           showName="show_title"
@@ -133,7 +131,6 @@ export default function CardsModuleEditClient({
                       </ModuleEditorField>
                       <ModuleEditorField nature="long-content" span={12}>
                         <ModuleEditorVisibilityAlignRow
-                          cardPresentation="field"
                           icon={<AdminModuleTabIcon name="content" />}
                           label={MODULE_EDITOR_TERMINOLOGY.shortDescription.labelAr}
                           showName="show_description"

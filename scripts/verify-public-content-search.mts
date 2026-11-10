@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 
 import { createJiti } from "jiti";
 import ts from "typescript";
-import { isValidElement, type ReactElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import * as jsxRuntime from "react/jsx-runtime";
+import { createRemainingContentOwnerHarness } from "./fixtures/remaining-content-owner-harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => normalizeVerificationText(readFileSync(resolve(ROOT, path), "utf8"));
@@ -660,7 +662,8 @@ for (const row of searchControls.filter(node => searchTag(node) === "ModuleEdito
   const showName = searchLiteral(row, "showName")!;
   assert.ok(!searchAttribute(row, "description"), `${showName} avoids the explanatory hints explicitly removed by the Owner`);
   const key = ({ show_search_title: "title", show_search_description: "description", show_search_help_text: "helpText", show_search_results_title: "resultsTitle", show_search_action: "searchAction" } as Record<string, string>)[showName];
-  assert.equal(searchLiteral(row, "cardPresentation"), "field", `${showName} uses the shared compact Text card`);
+  assert.ok(!searchAttribute(row, "cardPresentation") || searchLiteral(row, "cardPresentation") === "field",
+    `${showName} inherits the shared field card without overriding it`);
   assert.ok(!searchAttribute(row, "className"), `${showName} uses the shared natural card height`);
   assert.equal(searchAttribute(row, "showDefault")?.initializer?.getText(searchEditorAst), `{config.interfaceDisplay.${key}.visible}`);
   if (key === "searchAction") {
@@ -985,11 +988,11 @@ function assertSearchSharedPresentationSource(presentation: string, card: string
   const row = declaration(tree, "ModuleEditorVisibilityAlignRow");
   const rowParameters = row.parameters[0]?.name;
   assert.ok(rowParameters && ts.isObjectBindingPattern(rowParameters));
-  assert.equal(rowParameters.elements.find(binding => binding.name.getText(tree) === "cardPresentation")?.initializer?.getText(tree), '"premium"', "Omitted card presentation preserves the shared premium default");
+  assert.equal(rowParameters.elements.find(binding => binding.name.getText(tree) === "cardPresentation")?.initializer?.getText(tree), '"field"', "Omitted card presentation uses the shared compact field default");
   const rowBindings = row.body!.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]);
   const rowInitializer = (name: string) => rowBindings.find(binding => binding.name.getText(tree) === name)?.initializer?.getText(tree);
   assert.equal(rowInitializer("compactCard"), 'cardPresentation === "field"');
-  assert.equal(rowInitializer("cardClassName"), 'compactCard ? "self-start" : "self-start p-3"', "Only the field opt-in delegates its compact inset to AdminCard");
+  assert.equal(rowInitializer("cardClassName"), 'compactCard ? "self-start" : "self-start p-3"', "The field surface delegates its compact inset to AdminCard while explicit premium keeps its inset");
   assert.ok(row.body!.statements.every(node => ts.isVariableStatement(node) || ts.isReturnStatement(node) || ts.isEmptyStatement(node)), "No alternate row return path precedes the shared surface");
   const rowReturns = row.body!.statements.filter(ts.isReturnStatement);
   assert.equal(rowReturns.length, 1);
@@ -1046,6 +1049,18 @@ const searchPresentationSource = read("src/components/admin/page-blocks/ModuleEd
 const searchCardSource = read("src/components/admin/ui/AdminCard.tsx");
 const searchUiSource = read("src/components/admin/ui/index.ts");
 assertSearchSharedPresentationSource(searchPresentationSource, searchCardSource, searchUiSource);
+const searchEditorHarness = createRemainingContentOwnerHarness(ROOT, { additionalPorts: new Map<string, unknown>([
+  ["next/navigation", { usePathname: () => "/admin/pages-blocks/blocks/content/183", useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }],
+  ["next/link", { __esModule: true, default: ({ href, children }: { href: string; children: ReactNode }) => createElement("a", { href }, children) }],
+  ["next/image", { __esModule: true, default: ({ src, alt }: { src: string; alt: string }) => createElement("img", { src, alt }) }],
+]) });
+const SearchTextEditor = searchEditorHarness.load(resolve(ROOT, "src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx"), undefined).default as
+  typeof import("../src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx").default;
+const searchTextMarkup = renderToStaticMarkup(createElement(SearchTextEditor, { config: asSearchPlatformConfig({}), section: "text" }));
+assert.equal((searchTextMarkup.match(/data-admin-form-switch-layout="inline"/gu) ?? []).length, 5,
+  "The actual Search formatting and visibility-only consumers render five embedded inline switches");
+assert.equal((searchTextMarkup.match(/data-module-editor-control-mode="visibility-only"/gu) ?? []).length, 1);
+assert.ok(!searchTextMarkup.includes('data-admin-form-switch-surface="compact"'), "No Search row falls back to the former framed default");
 const searchPresentationNegatives = [
   ["parallel visibility owner", searchEditor.replace('from "../ModuleEditorPresentation";', 'from "../ParallelPresentation";'), contentEditor],
   ["lost visibility setting", searchEditor.replace('showName="show_search_title"', 'showName="missing_search_title"'), contentEditor],
@@ -1061,8 +1076,8 @@ const searchPresentationNegatives = [
   ["horizontal Text row becomes default", searchEditor.replace('horizontal = false', 'horizontal = true'), contentEditor],
   ["lost shared Field row composition", searchEditor.replace('data-[admin-form-field]:flex-row', ''), contentEditor],
   ["restored placeholder height floor", searchEditor.replace('items-center gap-x-3`', 'items-center gap-x-3 xl:min-h-23`'), contentEditor],
-  ["lost compact text formatter card", searchEditor.replace('cardPresentation="field"', ''), contentEditor],
-  ["visibility-only row loses compact card", searchEditor.replace(/(cardPresentation=)"field"(?=\s+label="أيقونة البحث")/u, '$1"premium"'), contentEditor],
+  ["lost compact text formatter card", searchEditor.replace('<ModuleEditorVisibilityAlignRow', '<ModuleEditorVisibilityAlignRow cardPresentation="premium"'), contentEditor],
+  ["visibility-only row loses compact card", searchEditor.replace('label="أيقونة البحث"', 'label="أيقونة البحث" cardPresentation="premium"'), contentEditor],
   ["formatting row stretches to its grid track", searchEditor.replace('showName="show_search_action"', 'showName="show_search_action" className="h-full"'), contentEditor],
   ["lost compact Listbox", searchEditor.replace('controlSize="compact"', 'controlSize="default"'), contentEditor],
   ["stacked Listbox regression", searchEditor.replace(/(name="search_presentation"\s+layout=)"inline"/u, '$1"stack"'), contentEditor],
@@ -1080,7 +1095,7 @@ for (const [name, editor, parent] of searchPresentationNegatives) {
 const searchOwnerNegatives = [
   ["parallel shared Card", searchPresentationSource.replace('from "../ui";', 'from "../ParallelUi";'), searchCardSource, searchUiSource],
   ["lost row surface", searchPresentationSource.replace('<AdminCard presentation={cardPresentation}', '<section'), searchCardSource, searchUiSource],
-  ["changed shared row default", searchPresentationSource.replace('cardPresentation = "premium"', 'cardPresentation = "field"'), searchCardSource, searchUiSource],
+  ["restored old shared row default", searchPresentationSource.replace('cardPresentation = "field"', 'cardPresentation = "premium"'), searchCardSource, searchUiSource],
   ["detached card presentation", searchPresentationSource.replace('presentation={cardPresentation}', 'presentation="premium"'), searchCardSource, searchUiSource],
   ["lost premium inset", searchPresentationSource.replace('compactCard ? "self-start" : "self-start p-3"', 'compactCard ? "self-start" : "self-start"'), searchCardSource, searchUiSource],
   ["restored compact Switch badge", searchPresentationSource.replace('showLabel={!compactCard}', 'showLabel={true}'), searchCardSource, searchUiSource],

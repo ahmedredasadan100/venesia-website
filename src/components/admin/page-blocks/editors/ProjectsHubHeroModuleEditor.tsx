@@ -117,7 +117,6 @@ export default function ProjectsHubHeroModuleEditor({
 
         <AdminFormGrid columns={2}>
           <HeroVisibilityAlignRow
-            cardPresentation="field"
             icon={<AdminModuleTabIcon name="content" />}
             label="موقع المشروع"
             alignmentName="eyebrow_alignment"
@@ -128,7 +127,6 @@ export default function ProjectsHubHeroModuleEditor({
             boldDefault={config.eyebrowBold}
           />
           <HeroVisibilityAlignRow
-            cardPresentation="field"
             icon={<AdminModuleTabIcon name="content" />}
             label="الاسم الإنجليزي"
             alignmentName="title_alignment"
@@ -139,7 +137,6 @@ export default function ProjectsHubHeroModuleEditor({
             boldDefault={config.titleBold}
           />
           <HeroVisibilityAlignRow
-            cardPresentation="field"
             icon={<AdminModuleTabIcon name="content" />}
             label="الاسم العربي"
             alignmentName="subtitle_alignment"
@@ -150,7 +147,6 @@ export default function ProjectsHubHeroModuleEditor({
             boldDefault={config.subtitleBold}
           />
           <HeroVisibilityAlignRow
-            cardPresentation="field"
             icon={<AdminModuleTabIcon name="content" />}
             label="وصف المشروع"
             alignmentName="description_alignment"

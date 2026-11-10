@@ -62,12 +62,11 @@ export default function TopicsListingModuleEditor({
   }
 
   if (section === "display") {
-    return <CollectionModuleDisplayFormattingFields display={config.display} heading={CONTENT_ITEM_FORMATTING_LABEL_AR} compact />;
+    return <CollectionModuleDisplayFormattingFields display={config.display} heading={CONTENT_ITEM_FORMATTING_LABEL_AR} />;
   }
 
   return (
     <CollectionModuleEditor
-      compact
       section={section}
       selection={{
         name: "collection",
