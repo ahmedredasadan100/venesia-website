@@ -75,7 +75,7 @@ if (process.argv.includes("--system1-feed-fields")) {
   verifyFeedFilterSections(filters, presentationOwner);
   verifyFeedVisibilityRows(editor, presentationOwner);
   assertFeedPagesDefault(editor, presentationOwner);
-  console.log("PASS Feed five canonical tabs, source field/filter cards, visibility and assignment owners, inline variants and 30 presentation negatives (source proof)");
+  console.log("PASS Feed five canonical tabs, source field/filter cards, shared identity sizing, visibility and assignment owners, inline variants and 33 presentation negatives (source proof)");
   process.exit(0);
 }
 const feedEmptyMediaOutput = feedEmptyMediaOutputOption(process.argv.slice(2));
@@ -1534,8 +1534,12 @@ function assertFeedEditorPresentation(
   for (const id of ["text", "presentation"]) assert.equal(sectionMetadata("feed", id)?.sectionDescriptionAr, null);
 
   assertFeedNamedOwner(source, "ModuleEditorTabs", "./ModuleEditorPresentation");
+  assertFeedNamedOwner(source, "ModuleEditorIdentitySection", "./ModuleEditorPresentation");
   for (const owner of ["AdminCard", "AdminFormGrid", "AdminFormListboxSelect"]) assertFeedNamedOwner(source, owner, "../ui");
   const surface = feedJsxSurface(source);
+  const identities = surface.tagged("ModuleEditorIdentitySection");
+  assert.equal(identities.length, 1);
+  assert.equal(surface.value(identities[0], "inputClassName"), "{fieldClassName()}", "Feed inherits the shared identity input height");
   const tabs = surface.tagged("ModuleEditorTabs");
   assert.equal(tabs.length, 1);
   const initializer = surface.attr(tabs[0], "tabs")?.initializer;
@@ -1581,6 +1585,7 @@ function verifyFeedEditorPresentation(source: string) {
     ['<AdminCard presentation="field">', '<AdminCard presentation="premium" className="p-4">'],
     ['name="feed_type"', 'name="variant"'],
     ['density="sections"', 'density="default"'],
+    ['inputClassName={fieldClassName()}', 'inputClassName={fieldClassName("h-11")}'],
   ]) {
     const mutant = source.replace(from, to);
     assert.notEqual(mutant, source);
@@ -1804,7 +1809,6 @@ function assertFeedInlinePresentation(source: string) {
   assertFeedNamedOwner(source, "AdminFormField", "../ui");
   assertFeedNamedOwner(source, "AdminFormListboxSelect", "../ui");
   assertFeedNamedOwner(source, "adminFormLabelClassName", "../../../lib/admin/admin-ui-styles");
-  assert.ok(source.includes('const INLINE_LISTBOX_CLASS_NAME = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";'));
   assert.ok(!source.includes("إجمالي العناصر المسترجعة للعرض.") && !source.includes("اختر طريقة عرض عناصر المحتوى."));
   const variantJsx = feedJsxSurface(source);
   const grids = variantJsx.tagged("AdminFormGrid");
@@ -1858,7 +1862,9 @@ function assertFeedInlinePresentation(source: string) {
       else assert.ok(title === "{MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr}" || title === '"النمط"', "Layout retains its field label");
       assert.equal(template.value(controls[0], "layout"), '"inline"');
       assert.equal(template.value(controls[0], "sizing"), '"content"');
-      assert.equal(template.value(controls[0], "className"), "{INLINE_LISTBOX_CLASS_NAME}");
+      const wrap = template.attr(controls[0], "inlineWrap");
+      assert.ok(wrap && (!wrap.initializer || wrap.initializer.getText(template.tree) === "{true}"), "Responsive wrap belongs to the shared Listbox");
+      assert.equal(template.attr(controls[0], "className"), undefined, "No local Listbox layout override");
       assert.equal(template.attr(controls[0], "controlSize"), undefined, "Listbox retains the existing trigger height");
     } else if (controlTag === "AdminFormSwitch") {
       const label = template.attr(controls[0], "label")?.initializer;
@@ -1894,6 +1900,8 @@ function verifyFeedInlinePresentation(source: string) {
   for (const [label, mutant] of [
     ["stacked number field", source.replace('layout: "inline-compact-control"', 'layout: "stack"')],
     ["stacked layout or density selector", source.replace('layout="inline"', 'layout="stack"')],
+    ["shared Listbox wrapping disabled", source.replace(/\binlineWrap\b/u, "inlineWrap={false}")],
+    ["local Listbox layout override restored", source.replace(/\binlineWrap\b/u, 'inlineWrap className="flex-wrap justify-between"')],
     ["stacked navigation switch", source.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
     ["restored helper copy", source.replace('title={label}', 'title={label} description="إجمالي العناصر المسترجعة للعرض."')],
     ["noncanonical grid spacing", source.replace('density="sections"', 'density="default"')],

@@ -20,6 +20,8 @@ export type AdminFormListboxSelectProps = {
   labelClassName?: string;
   /** Optional label/control row; native selection and the default stack are unchanged. */
   layout?: "stack" | "inline";
+  /** Let an inline label and control wrap when the row is too narrow. */
+  inlineWrap?: boolean;
   /** @deprecated Both values resolve to the canonical field presentation. */
   presentation?: "default" | "panel";
   value?: string;
@@ -56,6 +58,7 @@ export default function AdminFormListboxSelect({
   label,
   labelClassName,
   layout = "stack",
+  inlineWrap = false,
   value: controlledValue,
   defaultValue = "",
   onChange,
@@ -110,6 +113,8 @@ export default function AdminFormListboxSelect({
   ].filter(Boolean).join(" ") || undefined;
   const labelText = typeof label === "string" ? label : placeholder;
   const titleClassName = labelClassName ?? adminFormLabelClassName({ textInset: true });
+  const INLINE_WRAP_CLASS_NAME = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";
+  const wrapClassName = layout === "inline" && inlineWrap ? INLINE_WRAP_CLASS_NAME : "";
 
   return (
     <div
@@ -120,7 +125,7 @@ export default function AdminFormListboxSelect({
       data-admin-form-listbox-state={
         loading ? "loading" : error ? "error" : unavailable ? "empty" : "ready"
       }
-      className={`min-w-0 ${layout === "inline" ? "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-2" : "space-y-2"} ${className}`.trim()}
+      className={[`min-w-0 ${layout === "inline" ? "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-2" : "space-y-2"}`, wrapClassName, className].filter(Boolean).join(" ")}
     >
       {label ? (
         <span id={labelId} className={titleClassName}>

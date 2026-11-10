@@ -1086,9 +1086,16 @@ assert.ok(
   assert.equal(navigation.length, 1);
   const switches = featuredElements(navigation[0].whenTrue, "AdminFormSwitch"), hidden = featuredElements(navigation[0].whenFalse, "input");
   const names = ["show_navigation_arrows", "show_navigation_dots", "navigation_autoplay"];
+  const labels = ["إظهار أسهم التنقل", "إظهار نقاط التنقل", "تشغيل التنقل تلقائيًا"];
   assert.deepEqual(switches.map(node => featuredAttribute(node, "name", tree)), names);
   assert.deepEqual(hidden.map(node => featuredAttribute(node, "name", tree)), names);
-  for (const [index, node] of switches.entries()) for (const [name, value] of Object.entries({ value: "true", uncheckedValue: "false", embedded: "true", embeddedLayout: "inline", defaultChecked: ["navigation.showArrows", "navigation.showDots", "navigation.autoplay"][index] })) assert.equal(featuredAttribute(node, name, tree), value);
+  for (const [index, node] of switches.entries()) {
+    assert.equal(featuredAttribute(node, "label", tree), labels[index]);
+    assert.equal(featuredAttribute(node, "labelTextInset", tree), "true");
+    for (const [name, value] of Object.entries({ value: "true", uncheckedValue: "false", embedded: "true", embeddedLayout: "inline", defaultChecked: ["navigation.showArrows", "navigation.showDots", "navigation.autoplay"][index] })) {
+      assert.equal(featuredAttribute(node, name, tree), value);
+    }
+  }
   for (const node of hidden) { assert.equal(featuredAttribute(node, "type", tree), "hidden"); assert.equal(featuredAttribute(node, "value", tree), "false"); }
 }
 assertFeaturedPresentationSource(editor);
@@ -1107,6 +1114,7 @@ for (const [name, source] of [
   ["lost image visibility-only mode", editor.replace('controlMode="visibility-only"', 'controlMode="format-only"')],
   ["wrong navigation default", editor.replace("defaultChecked={navigation.showDots}", "defaultChecked={navigation.showArrows}")],
   ["stacked navigation label", editor.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
+  ["lost navigation label inset owner", editor.replace("labelTextInset", "")],
   ["wrong unsupported navigation value", editor.replace('name="show_navigation_arrows"\n          value="false"', 'name="show_navigation_arrows"\n          value="true"')],
   ["disconnected items-per-view callback", editor.replace("onChange={setItemsPerView}", "onChange={setItemLimit}")],
 ] as const) { assert.notEqual(source, editor, "Effective negative " + name); assert.throws(() => assertFeaturedPresentationSource(source), name); check("Featured presentation source rejects " + name, true); }
@@ -1234,6 +1242,7 @@ assert.ok(
   assert.ok(limit.parent && ts.isJsxElement(limit.parent) && limit.parent.openingElement.tagName.getText(tree) === "AdminFormField");
   assert.equal(featuredAttribute(limit.parent, "label", tree), "العدد المسموح به");
   assert.equal(featuredAttribute(limit.parent, "required", tree), "true");
+  assert.equal(featuredAttribute(limit, "className", tree), 'fieldClassName("[color-scheme:dark]")');
   for (const [name, value] of Object.entries({ type: "number", min: "1", max: "12", required: "true", value: "itemLimit" })) assert.equal(featuredAttribute(limit, name, tree), value);
   const raw: unknown[] = [], counts: unknown[] = [];
   const onLimit = callback(limit, { setItemLimit: (value: unknown) => raw.push(value), setItemsPerView: (update: (current: string) => string) => counts.push(update("7")), resolveFeaturedItemsPerView, presentationVariant: "three-cards" });
@@ -1250,6 +1259,7 @@ for (const [name, source] of [
   ["wrong item-limit callback", editor.replace("setItemLimit(input.value)", 'setItemLimit("wrong")')],
   ["normalizing invalid native edits", editor.replace("if (input.validity.valid)", "if (true)")],
   ["lost native item-limit name", editor.replace('name="item_limit"', 'name="parallel_item_limit"')],
+  ["local item-limit height", editor.replace('fieldClassName("[color-scheme:dark]")', 'fieldClassName("h-11 [color-scheme:dark]")')],
 ] as const) { assert.notEqual(source, editor, "Effective negative " + name); assert.throws(() => assertFeaturedQuantitySource(source), name); check("Featured quantity source rejects " + name, true); }
 check(
   "Cards and list expose a real per-view count while list remains intentionally static",

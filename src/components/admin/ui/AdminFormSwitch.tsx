@@ -1,4 +1,5 @@
 import type { ChangeEventHandler, ReactNode } from "react";
+import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import AdminCard from "./AdminCard";
 
 export const ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME =
@@ -10,6 +11,8 @@ export type AdminFormSwitchProps = {
   id?: string;
   name?: string;
   label: ReactNode;
+  /** Apply the shared inset to the visible field title. */
+  labelTextInset?: boolean;
   /** Keep the accessible label when the parent already supplies the visible caption. */
   showLabel?: boolean;
   icon?: ReactNode;
@@ -36,6 +39,7 @@ export default function AdminFormSwitch({
   id,
   name,
   label,
+  labelTextInset = false,
   showLabel = true,
   icon,
   defaultChecked = false,
@@ -75,9 +79,14 @@ export default function AdminFormSwitch({
   );
   const fieldCard = presentation === "field";
   const labelClassName = surface || presentation === "premium" || fieldCard ? "min-w-0 text-start leading-5" : undefined;
+  const title = labelTextInset && showLabel ? (
+    <span className={adminFormLabelClassName({ textInset: true })}>
+      <span data-admin-form-label-text>{label}</span>
+    </span>
+  ) : label;
   const labelContent = (
     <span className={showLabel ? labelClassName : "sr-only"}>
-      {label}
+      {title}
     </span>
   );
 
@@ -94,7 +103,7 @@ export default function AdminFormSwitch({
               {icon}
             </span>
           ) : null}
-          <span className={showLabel ? "min-w-0 flex-1 text-start leading-5" : "sr-only"}>{label}</span>
+          <span className={showLabel ? "min-w-0 flex-1 text-start leading-5" : "sr-only"}>{title}</span>
           {switchControl}
         </label>
       </AdminCard>

@@ -94,7 +94,7 @@ export default function FeedModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
             />
 
             <ModuleEditorTabs

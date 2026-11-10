@@ -3092,6 +3092,36 @@ const moduleEditorGridConsumers = moduleEditorSources.filter(
     source.includes("ModuleEditorRepeaterGrid"),
 );
 
+function hasFeaturedTextGrid(source: string) {
+  const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const usesSharedGrid = tree.statements.some(statement =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
+    statement.moduleSpecifier.text === "../ui" && statement.importClause?.namedBindings &&
+    ts.isNamedImports(statement.importClause.namedBindings) && statement.importClause.namedBindings.elements.some(
+      binding => binding.name.text === "AdminFormGrid" && !binding.propertyName,
+    ),
+  );
+  function findTextGrid(node: ts.Node): ts.JsxElement | undefined {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "textFields") {
+      const initializer = node.initializer;
+      const body = initializer && ts.isParenthesizedExpression(initializer) ? initializer.expression : initializer;
+      if (body && ts.isJsxElement(body) && body.openingElement.tagName.getText(tree) === "AdminFormGrid") return body;
+    }
+    return ts.forEachChild(node, findTextGrid);
+  }
+  const grid = findTextGrid(tree);
+  if (!usesSharedGrid || !grid || getJsxAttribute(grid.openingElement, "className")) return false;
+  const rows = grid.children.filter(ts.isJsxElement);
+  return rows.length === 3 && rows.every((row, index) =>
+    row.openingElement.tagName.getText(tree) === "ModuleEditorVisibilityAlignRow" &&
+    getJsxStringValue(getJsxAttribute(row.openingElement, "showName")) === ["show_eyebrow", "show_title", "show_description"][index],
+  );
+}
+const featuredEditor = read("src/components/admin/page-blocks/FeaturedModuleEditClient.tsx");
+check("Featured Text uses the shared Grid and original text rows without local spacing overrides", hasFeaturedTextGrid(featuredEditor));
+const featuredTextWithLocalSpacing = featuredEditor.replace(/(const textFields = \(\s*<AdminFormGrid) /u, '$1 className="mt-4" ');
+check("Featured Text guard rejects restored local Grid spacing", featuredTextWithLocalSpacing !== featuredEditor && !hasFeaturedTextGrid(featuredTextWithLocalSpacing));
+
 check(
   "shared listboxes, switches, and grids own standard Module Editor controls",
   moduleEditorListboxConsumers.length > 0 &&
@@ -3110,7 +3140,6 @@ check(
     [
       "ModuleEditorVisibilityAlignRow",
       'controlMode="visibility-only"',
-      '<AdminFormGrid columns={1} className="mt-4">',
     ].every((token) =>
       read(
         "src/components/admin/page-blocks/FeaturedModuleEditClient.tsx",

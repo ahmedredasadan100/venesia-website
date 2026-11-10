@@ -26,7 +26,6 @@ const DENSITY_OPTIONS = [1, 2, 3].map((value) => ({
   value: String(value),
   label: String(value),
 }));
-const INLINE_LISTBOX_CLASS_NAME = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";
 
 function VariantPanel({
   feedType,
@@ -102,9 +101,9 @@ function DensityField({
       <AdminFormListboxSelect
         sizing="content"
         layout="inline"
+        inlineWrap
         name={name}
         label={<AdminFormControlHeader title={label} icon={<AdminModuleTabIcon name="overview" />} presentation="compact-inline" />}
-        className={INLINE_LISTBOX_CLASS_NAME}
         defaultValue={String(value)}
         options={DENSITY_OPTIONS}
       />
@@ -191,9 +190,9 @@ function LatestFields({
           <AdminFormListboxSelect
             sizing="content"
             layout="inline"
+            inlineWrap
             name="latest_layout"
             label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
-            className={INLINE_LISTBOX_CLASS_NAME}
             value={layout}
             onChange={(value) => setLayout(value as FeedPresentationLayout)}
             options={ALL_LAYOUT_OPTIONS}
@@ -233,9 +232,9 @@ function StaticFields({
           <AdminFormListboxSelect
             sizing="content"
             layout="inline"
+            inlineWrap
             name={`${feedType}_layout`}
             label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
-            className={INLINE_LISTBOX_CLASS_NAME}
             value={layout}
             onChange={(value) => setLayout(value as "list" | "grid")}
             options={STATIC_LAYOUT_OPTIONS}
@@ -269,9 +268,9 @@ function SeriesFields({
           <AdminFormListboxSelect
             sizing="content"
             layout="inline"
+            inlineWrap
             name="series_layout"
             label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
-            className={INLINE_LISTBOX_CLASS_NAME}
             value={layout}
             onChange={(value) => setLayout(value as FeedPresentationLayout)}
             options={ALL_LAYOUT_OPTIONS}

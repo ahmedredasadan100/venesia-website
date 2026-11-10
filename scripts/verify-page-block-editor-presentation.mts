@@ -14,6 +14,7 @@ import { createRemainingContentOwnerHarness } from "./fixtures/remaining-content
 import { CONTENT_ITEM_FORMATTING_LABEL_AR, getModuleEditorHeaderMetadata, getModuleEditorSectionMetadata, resolveModuleEditorCompositionApplicability, SLOT_MODULE_SLUG_METADATA, MODULE_KIND_METADATA, MODULE_EDITOR_TAB_LABELS } from "../src/lib/page-composition/module-registry-metadata.ts";
 import { collectExecutableSourceGraph, graphUsesExecutableBinding } from "./lib/typescript-executable-graph.mts";
 import type { AdminFormAdoptionEntry, AdminFormPresentationRequirement } from "../src/lib/admin/form-system/adoption-manifest.ts";
+import type { TopicsFeedType } from "../src/lib/feed-modules/types.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) =>
@@ -726,6 +727,7 @@ async function verifyFormAdoptionRows() {
   const visibilityFieldTarget = "moduleVisibilityFieldCardDefault";
   const collectionControlsTarget = "collectionCanonicalCompactControls";
   const collectionOwner = "src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx";
+  const canonicalPropagation = "canonicalFieldOwnerPropagation";
   const assertRows = (actual: readonly AdminFormAdoptionEntry[]) => {
     const row = (id: string, target: string) => {
       const matches = actual.filter(entry => entry.id === id).flatMap(entry => entry.presentationContract?.requirements ?? []).filter(requirement => requirement.target === target);
@@ -774,6 +776,19 @@ async function verifyFormAdoptionRows() {
       assert.deepEqual(adopted.conditions?.surfaces, surfaces);
       assert.deepEqual(actual.filter(entry => entry.presentationContract?.requirements.some(row => row.target === target)).map(entry => entry.id), [id]);
     }
+    const propagationScope = [
+      ["block-template-featured-editor", ["content", "text", "presentation"]],
+      ["block-template-feed-editor", ["content", "text", "presentation", "formatting"]],
+    ] as const;
+    assert.deepEqual(
+      actual.filter(entry => entry.presentationContract?.requirements.some(row => row.target === canonicalPropagation)).map(entry => entry.id).sort(),
+      propagationScope.map(([id]) => id).sort(),
+      "Central propagation remains scoped to the evidenced consumers",
+    );
+    for (const [id, surfaces] of propagationScope) {
+      const adopted = required(id, canonicalPropagation, "src/components/admin/ui/AdminFormSwitch.tsx", "default");
+      assert.deepEqual(adopted.conditions?.surfaces, surfaces);
+    }
     required("block-template-featured-editor", "featuredSelectedStyleSwitchComposition", grid, "AdminFormGrid");
     for (const [kind, optional, excluded] of [
       ["featured", "featuredManualSelectionPresentation", "featuredNavigationOnUnsupportedProfiles"],
@@ -810,6 +825,8 @@ async function verifyFormAdoptionRows() {
     { id: "block-template-media-hub-editor", target: collectionControlsTarget, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, owner: { sourceFile: collectionOwner, exportName: "CollectionModuleDisplayFormattingFields" } }], expected: /must retain its canonical owner/u },
     { id: "block-template-featured-editor", target: "featuredApplicableEditorPresentation", mutate: () => [], expected: /must resolve one manifest requirement/u },
     { id: "block-template-feed-editor", target: "feedApplicableEditorPresentation", mutate: (row: AdminFormPresentationRequirement) => [{ ...row, requirement: "optional" as const }], expected: /must remain required/u },
+    { id: "block-template-feed-editor", target: canonicalPropagation, mutate: () => [], expected: /Central propagation remains scoped/u },
+    { id: "block-template-featured-editor", target: canonicalPropagation, mutate: (row: AdminFormPresentationRequirement) => [{ ...row, owner: { sourceFile: presentation, exportName: "ModuleEditorVisibilityAlignRow" } }], expected: /must retain its canonical owner/u },
   ]) {
     const altered = entries.map(entry => entry.id === mutation.id && entry.presentationContract ? {
       ...entry,
@@ -1297,8 +1314,11 @@ function hasSelectedStyleComposition(source: string) {
   const inner = pageCompositionAst(`const controls = ${controls.initializer.getText(ast.tree)};`);
   const switches = inner.owned("AdminFormSwitch");
   const count = ast.owned("input").find(node => ast.attr(node, "name") === '"items_per_view"' && ast.attr(node, "type") === '"number"');
-  return switches.length === 3 && switches.every(node => node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(inner.tree) === "embedded") && inner.attr(node, "embeddedLayout") === '"inline"' && inner.attr(node, "uncheckedValue") === '"false"') &&
-    !inner.owned("AdminCard").length && Boolean(count && ast.attr(count, "className") === "{adminFormFieldClassName()}" && ast.owned("AdminFormField").some(node => ast.inside(count, node.parent))) &&
+  const usesCanonicalSwitchCaption = (node: ts.JsxOpeningLikeElement) => ["embedded", "labelTextInset"].every(name =>
+    node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(inner.tree) === name &&
+      (!property.initializer || inner.attr(node, name) === "{true}")));
+  return switches.length === 3 && switches.every(node => usesCanonicalSwitchCaption(node) && inner.attr(node, "embeddedLayout") === '"inline"' && inner.attr(node, "uncheckedValue") === '"false"') &&
+    !inner.owned("span").length && !inner.owned("AdminCard").length && Boolean(count && ast.attr(count, "className") === "{adminFormFieldClassName()}" && ast.owned("AdminFormField").some(node => ast.inside(count, node.parent))) &&
     ast.owned("input").some(node => ast.attr(node, "name") === '"items_per_view"' && ast.attr(node, "type") === '"hidden"') && !source.includes("h-9") && !source.includes("w-14");
 }
 
@@ -1405,6 +1425,8 @@ async function verifyFeaturedSwitchComposition() {
   check("Actual Featured count and inline native Switches render every derived profile with fixed/configurable bounds, default/persisted navigation, pending and list false bindings preserved", true);
   const stacked = source.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"');
   assert.notEqual(stacked, source); assert.ok(rejects(() => verify(stacked)), "Selected Style rejects restoring a stacked navigation switch");
+  const noCaptionPort = source.replace("labelTextInset", "labelTextInset={false}");
+  assert.notEqual(noCaptionPort, source); assert.ok(rejects(() => verify(noCaptionPort)), "Selected Style rejects losing the canonical caption inset");
   for (const [from, to] of [["{variantControls}", "{null}"], ['name="navigation_autoplay"', 'name="detached_autoplay"'], ['uncheckedValue="false"', 'uncheckedValue="true"'], ['key={presentationVariant}', 'key="detached"'], ['onChange={setItemsPerView}', 'onChange={() => undefined}'], ["presentationProfile.supportsNavigation ?", "true ?"], ['type="hidden" name="items_per_view" value={value}', 'type="hidden" name="items_per_view" value="0"'], ["{variantControls}", "<AdminCard>{variantControls}</AdminCard>"]]) {
     const mutant = source.replace(from, to); assert.notEqual(mutant, source); assert.ok(rejects(() => verify(mutant)), "Actual descendant negatives reject detached controls, native/key/default drift or decorative panel nesting");
   }
@@ -2095,8 +2117,8 @@ async function verifyBlockFamilyPresentation() {
   check(`Actual Module Identity resolves the shared bounded Grid and preserves A/B native values (6 SSR cases, ${identityMutations.length} rejected mutations)`, true);
 }
 
-function verifyFeaturedAndFeedTabPresentation() {
-  const harness = createRemainingContentOwnerHarness(ROOT, { additionalPorts: new Map<string, unknown>([
+function createFeaturedAndFeedPresentationHarness(sourceOverrides = new Map<string, string>()) {
+  const harness = createRemainingContentOwnerHarness(ROOT, { sourceOverrides, additionalPorts: new Map<string, unknown>([
     ["next/navigation", { usePathname: () => "/admin/pages-blocks/blocks", useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }],
     ["next/link", { __esModule: true, default: ({ href, children }: { href: string; children: ReactNode }) => createElement("a", { href }, children) }],
     ["next/image", { __esModule: true, default: ({ src, alt }: { src: string; alt: string }) => createElement("img", { src, alt }) }],
@@ -2111,6 +2133,32 @@ function verifyFeaturedAndFeedTabPresentation() {
     typeof import("../src/lib/featured-modules/config.ts");
   const { parseFeedModuleConfig } = harness.load(resolve(ROOT, "src/lib/feed-modules/parse-feed-config.ts"), undefined) as
     typeof import("../src/lib/feed-modules/parse-feed-config.ts");
+  const identity = { id: 1, name: "اسم محفوظ", slug: "fixture", description: null, status: "published" };
+  const fixture = { assignmentContext: { pages: [{ id: 1, title: "صفحة", slug: "fixture-page", path: "/fixture-page" }], assignments: [] }, updateAction: () => { throw Error("SSR does not save"); } };
+  const category = { id: 1, slug: "fixture-category", name: "تصنيف", parentId: null, depth: 0 };
+  const series = { id: 2, name: "سلسلة", slug: "fixture-series", categoryId: 1 };
+  return {
+    harness,
+    featured(slug: string, variant: "carousel" | "list" = "carousel") {
+      const config = parseFeaturedModuleConfig({ source: { kind: "categories", categorySlug: category.slug }, presentation: { variant } });
+      return renderToStaticMarkup(createElement(Feedback, null, createElement(Featured, {
+        ...fixture, block: { ...identity, slug }, config,
+        editorOptions: { categories: [{ ...category, scopeSlugs: [category.slug] }], items: [] },
+      })));
+    },
+    feed(feedType: TopicsFeedType = "latest") {
+      const config = parseFeedModuleConfig({ presentation: { title: "عنوان الخلاصة" }, query: { categorySlugs: [category.slug], seriesSlugs: [series.slug] } }, feedType);
+      return renderToStaticMarkup(createElement(Feedback, null, createElement(Feed, {
+        ...fixture, block: { ...identity, feed_type: feedType }, config,
+        filterOptions: { categories: [category], series: [series], seriesByCategorySlug: { [category.slug]: [series] } },
+      })));
+    },
+  };
+}
+
+function verifyFeaturedAndFeedTabPresentation() {
+  const editors = createFeaturedAndFeedPresentationHarness();
+  const { harness } = editors;
   const Switch = harness.load(resolve(ROOT, "src/components/admin/ui/AdminFormSwitch.tsx"), undefined).default as
     typeof import("../src/components/admin/ui/AdminFormSwitch.tsx").default;
   const { ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES: cardPadding } = harness.load(resolve(ROOT, "src/lib/admin/admin-ui-styles.ts"), undefined) as
@@ -2133,8 +2181,6 @@ function verifyFeaturedAndFeedTabPresentation() {
     assert.equal(dom.attr(inputs[0], "role"), '"switch"');
     assert.equal(dom.attr(inputs[0], "checked"), '""');
   }
-  const identity = { id: 1, name: "اسم محفوظ", slug: "fixture", description: null, status: "published" };
-  const fixture = { assignmentContext: { pages: [{ id: 1, title: "صفحة", slug: "fixture-page", path: "/fixture-page" }], assignments: [] }, updateAction: () => { throw Error("SSR does not save"); } };
   const inspect = (html: string, tabs: readonly { id: string; label: string; headings: readonly string[]; fields?: readonly string[]; otherFunctionalHeadings?: boolean }[]) => {
     const dom = pageCompositionAst(`<main>${html}</main>`);
     const nav = dom.owned("button").filter(node => dom.attr(node, "role") === '"tab"');
@@ -2183,7 +2229,6 @@ function verifyFeaturedAndFeedTabPresentation() {
     { id: "formatting", label: CONTENT_ITEM_FORMATTING_LABEL_AR, headings: [CONTENT_ITEM_FORMATTING_LABEL_AR] },
     pages,
   ];
-  const featuredConfig = parseFeaturedModuleConfig({ source: { kind: "categories", categorySlug: "fixture-category" }, presentation: { variant: "carousel" } });
   for (const slug of ["fixture-featured", "media-featured-content-news"]) {
     const contentMetadata = getModuleEditorSectionMetadata("featured", "content", slug);
     assert.ok(contentMetadata?.navigationLabelAr);
@@ -2194,25 +2239,125 @@ function verifyFeaturedAndFeedTabPresentation() {
       { id: "presentation", label: CONTENT_ITEM_FORMATTING_LABEL_AR, headings: [CONTENT_ITEM_FORMATTING_LABEL_AR] },
       pages,
     ];
-    const html = renderToStaticMarkup(createElement(Feedback, null, createElement(Featured, {
-      ...fixture, block: { ...identity, slug }, config: featuredConfig,
-      editorOptions: { categories: [{ id: 1, slug: "fixture-category", name: "تصنيف", parentId: null, depth: 0, scopeSlugs: ["fixture-category"] }], items: [] },
-    })));
+    const html = editors.featured(slug);
     const heading = inspect(html, featuredTabs);
     assert.ok(heading);
     assert.throws(() => inspect(html.replace(heading, heading + heading), featuredTabs), /distinct functional Headers/u);
   }
-  const series = { id: 2, name: "سلسلة", slug: "fixture-series", categoryId: 1 };
-  const html = renderToStaticMarkup(createElement(Feedback, null, createElement(Feed, {
-    ...fixture, block: { ...identity, feed_type: "latest" },
-    config: parseFeedModuleConfig({ presentation: { title: "عنوان الخلاصة" }, query: { categorySlugs: ["fixture-category"], seriesSlugs: [series.slug] } }, "latest"),
-    filterOptions: { categories: [{ id: 1, slug: "fixture-category", name: "تصنيف", parentId: null, depth: 0 }], series: [series], seriesByCategorySlug: { "fixture-category": [series] } },
-  })));
+  const html = editors.feed();
   const heading = inspect(html, feedTabs);
   assert.ok(heading);
   assert.throws(() => inspect(html.replace(heading, ""), feedTabs), /distinct functional Headers/u);
   assert.throws(() => inspect(html.replace('name="feed_type"', 'name="detached_feed_type"'), feedTabs));
   check("Actual Featured and Feed editors retain canonical tab Headers, Grids and native field order; missing and duplicate Headers or detached fields fail", true);
+  verifyFeaturedAndFeedCentralSwitchGeometry(editors);
+  verifyFeaturedAndFeedCentralSectionSpacing(editors);
+  verifyFeaturedAndFeedCentralListboxWrap(editors);
+}
+
+type FeaturedAndFeedPresentationHarness = ReturnType<typeof createFeaturedAndFeedPresentationHarness>;
+
+function isolatedPresentationChange(owner: string, originalValue: string, changedValue: string) {
+  const source = read(owner);
+  assert.equal(source.split(originalValue).length, 2, `${owner} must expose exactly one presentation setting to override`);
+  return createFeaturedAndFeedPresentationHarness(new Map([[owner, source.replace(originalValue, changedValue)]]));
+}
+
+function verifyFeaturedAndFeedCentralSwitchGeometry(original: FeaturedAndFeedPresentationHarness) {
+  const track = "relative inline-flex h-5 w-9 shrink-0";
+  const changedTrack = "relative inline-flex h-6 w-10 shrink-0";
+  const changed = isolatedPresentationChange("src/components/admin/ui/AdminFormSwitch.tsx", track, changedTrack);
+
+  function switchNames(html: string, expectedTrack: string) {
+    const dom = pageCompositionAst(`<main>${html}</main>`);
+    return dom.owned("input").filter(node => dom.attr(node, "role") === '"switch"').map(node => {
+      assert.ok(ts.isJsxElement(node.parent) && node.parent.openingElement.tagName.getText(dom.tree) === "span");
+      assert.equal(dom.attr(node.parent.openingElement, "class"), JSON.stringify(expectedTrack), "Every switch must resolve its geometry from the same owner");
+      return dom.attr(node, "name");
+    });
+  }
+  function compare(before: string, after: string, required: readonly string[], excluded: readonly string[] = []) {
+    const beforeNames = switchNames(before, track);
+    assert.deepEqual(switchNames(after, changedTrack), beforeNames);
+    for (const name of required) assert.ok(beforeNames.includes(JSON.stringify(name)), `Fixture must exercise the shared ${name} switch`);
+    for (const name of excluded) assert.ok(!beforeNames.includes(JSON.stringify(name)), `Fixture must retain the ${name} hidden fallback`);
+    assert.equal(after.replaceAll(`class="${changedTrack}"`, `class="${track}"`), before, "The isolated geometry change must preserve the remaining rendered DOM and every native field, value, option and order");
+    return beforeNames.length;
+  }
+
+  const navigation = ["show_navigation_arrows", "show_navigation_dots", "navigation_autoplay"];
+  let switchCount = compare(original.featured("fixture-featured"), changed.featured("fixture-featured"), navigation);
+  switchCount += compare(original.featured("media-featured-content-news", "list"), changed.featured("media-featured-content-news", "list"), [], navigation);
+  for (const type of ["latest", "popular", "categories", "series"] as const) {
+    switchCount += compare(original.feed(type), changed.feed(type), ["category_slugs", "latest_show_arrows", "latest_show_dots", "series_show_arrows"]);
+  }
+  check(`One isolated AdminFormSwitch track change reaches ${switchCount} rendered switches across Featured Carousel/List and all four Feed types; all other DOM and native form output is identical`, true);
+}
+
+function verifyFeaturedAndFeedCentralSectionSpacing(original: FeaturedAndFeedPresentationHarness) {
+  const changed = isolatedPresentationChange(
+    "src/components/admin/ui/AdminFormRuntime.tsx",
+    'density === "sections" ? "gap-5"',
+    'density === "sections" ? "gap-6"',
+  );
+  const grids = (html: string) => {
+    const dom = pageCompositionAst(`<main>${html}</main>`);
+    const panels = dom.owned("div").filter(node => dom.attr(node, "role") === '"tabpanel"');
+    return dom.owned("div").filter(node => dom.attr(node, "data-admin-form-grid") !== undefined).map(node => {
+      const panel = panels.find(panel => dom.inside(node, panel.parent));
+      return { tab: panel && dom.attr(panel, "id")?.match(/-panel-([^"]+)"/u)?.[1], classes: dom.attr(node, "class") ?? "" };
+    });
+  };
+  function compare(before: string, after: string, requiredGridsByTab: Record<string, number>) {
+    const originalGrids = grids(before);
+    const applicable = originalGrids.filter(grid => grid.classes.split(" ").includes("gap-5"));
+    for (const { classes } of applicable) {
+      assert.deepEqual(classes.split(" ").filter(token => /^!?gap(?:-[xy])?-/u.test(token)), ["gap-5"], "Section-density Grids cannot override their shared spacing locally");
+    }
+    for (const [tab, count] of Object.entries(requiredGridsByTab)) {
+      assert.equal(applicable.filter(grid => grid.tab === tab).length, count, `${tab} must keep its section-density Grid consumers`);
+    }
+    assert.ok(originalGrids.some(grid => grid.tab === "pages"), "Assignment Grids remain present");
+    assert.ok(!applicable.some(grid => grid.tab === "pages"), "The assignment Grid retains its independent spacing");
+    const changedGrids = originalGrids.map(grid => ({ ...grid, classes: grid.classes.replace(/(?<= )gap-5(?= )/u, "gap-6") }));
+    assert.deepEqual(grids(after), changedGrids);
+    const normalized = changedGrids.reduce((html, grid, index) =>
+      grid.classes === originalGrids[index].classes ? html : html.replace(`class=${grid.classes}`, `class=${originalGrids[index].classes}`), after);
+    assert.equal(normalized, before, "Grid spacing alone changes, with all native fields and their DOM order preserved");
+    return applicable.length;
+  }
+  const count =
+    compare(original.featured("fixture-featured"), changed.featured("fixture-featured"), { presentation: 1 }) +
+    compare(original.feed(), changed.feed(), { content: 2, text: 1, presentation: 1, formatting: 1 });
+  check(`One isolated section-density gap change reaches ${count} Grids across Featured and Feed without changing other Grids, DOM or native form output`, true);
+}
+
+function verifyFeaturedAndFeedCentralListboxWrap(original: FeaturedAndFeedPresentationHarness) {
+  const wrap = "flex-wrap justify-between data-[admin-form-listbox-layout=inline]:flex";
+  const noWrap = wrap.replace("flex-wrap", "flex-nowrap");
+  const changed = isolatedPresentationChange("src/components/admin/ui/AdminFormListboxSelect.tsx", wrap, noWrap);
+  const inlineNames = [
+    "latest_layout", "latest_density", "popular_layout", "popular_columns",
+    "categories_layout", "categories_columns", "series_layout", "series_columns",
+  ];
+  const wrappingSelects = (html: string, wrap: string) => {
+    const dom = pageCompositionAst(`<main>${html}</main>`);
+    return dom.owned("select").filter(node => dom.attr(node, "data-admin-form-listbox-source") !== undefined).flatMap(node => {
+      const container = node.parent.parent;
+      assert.ok(ts.isJsxElement(container));
+      if (!dom.attr(container.openingElement, "class")?.includes(wrap)) return [];
+      assert.equal(dom.attr(container.openingElement, "data-admin-form-listbox-layout"), '"inline"');
+      return [dom.attr(node, "name")];
+    });
+  };
+  const before = original.feed(), after = changed.feed();
+  assert.deepEqual(wrappingSelects(before, wrap), inlineNames.map(name => JSON.stringify(name)));
+  assert.deepEqual(wrappingSelects(after, noWrap), wrappingSelects(before, wrap));
+  assert.equal(after.replaceAll(noWrap, wrap), before, "Only the opted-in inline composition changes, with all native selections and order preserved");
+  const featured = original.featured("fixture-featured");
+  assert.deepEqual(wrappingSelects(featured, wrap), []);
+  assert.equal(changed.featured("fixture-featured"), featured, "Stacked Featured listboxes keep their functional composition");
+  check("One isolated AdminFormListboxSelect wrapping change reaches all eight Feed inline lists and densities while Featured stacked lists and native form output remain identical", true);
 }
 
 function verifyAboutApproachTextTab() {

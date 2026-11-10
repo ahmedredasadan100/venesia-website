@@ -41,7 +41,7 @@ import {
 } from "../../../lib/featured-modules/contract";
 import type { ModuleAssignmentContext } from "../../../lib/page-blocks/module-assignments-query";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
-import { adminFormFieldClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { adminFormFieldClassName } from "../../../lib/admin/admin-ui-styles";
 import { resolvePageBlockTextFormat } from "../../../lib/page-blocks/configs";
 import { MODULE_EDITOR_TERMINOLOGY } from "../../../lib/page-blocks/module-editor-presentation-contract";
 import { CONTENT_ITEM_FORMATTING_LABEL_AR } from "../../../lib/page-composition/module-registry-metadata";
@@ -211,7 +211,8 @@ export default function FeaturedModuleEditClient({
       <>
         <AdminFormSwitch
           name="show_navigation_arrows"
-          label={<span className={adminFormLabelClassName({ textInset: true })}><span data-admin-form-label-text>إظهار أسهم التنقل</span></span>}
+          label="إظهار أسهم التنقل"
+          labelTextInset
           value="true"
           uncheckedValue="false"
           defaultChecked={navigation.showArrows}
@@ -220,7 +221,8 @@ export default function FeaturedModuleEditClient({
         />
         <AdminFormSwitch
           name="show_navigation_dots"
-          label={<span className={adminFormLabelClassName({ textInset: true })}><span data-admin-form-label-text>إظهار نقاط التنقل</span></span>}
+          label="إظهار نقاط التنقل"
+          labelTextInset
           value="true"
           uncheckedValue="false"
           defaultChecked={navigation.showDots}
@@ -229,7 +231,8 @@ export default function FeaturedModuleEditClient({
         />
         <AdminFormSwitch
           name="navigation_autoplay"
-          label={<span className={adminFormLabelClassName({ textInset: true })}><span data-admin-form-label-text>تشغيل التنقل تلقائيًا</span></span>}
+          label="تشغيل التنقل تلقائيًا"
+          labelTextInset
           value="true"
           uncheckedValue="false"
           defaultChecked={navigation.autoplay}
@@ -427,9 +430,7 @@ export default function FeaturedModuleEditClient({
                 ));
               }
             }}
-            className={fieldClassName(
-              "h-11 [color-scheme:dark]",
-            )}
+            className={fieldClassName("[color-scheme:dark]")}
             dir="ltr"
           />
         </AdminFormField>
@@ -719,7 +720,7 @@ export default function FeaturedModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
             />
 
             <ModuleEditorTabs
