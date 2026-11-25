@@ -1,3 +1,4 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {createRequire} from "node:module";
@@ -9,12 +10,12 @@ import {chromium} from "playwright";
 import {createSharedAtomicActionHarness} from "./fixtures/shared-atomic-action-harness.mjs";
 // The standalone HTTP harness initializes the same Node primitive Next boots.
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
-const root=process.cwd(),out=path.join(root,".tmp-qa/shared-corrections-adoption/atomic/browser");await mkdir(out,{recursive:true});
+const root=process.cwd(),out=allocateEvidenceRun('shared-atomic-persistence-browser',{root}).directory;await mkdir(out,{recursive:true});
 const resume=process.env.SHARED_ATOMIC_BROWSER_RESUME?JSON.parse(await readFile(process.env.SHARED_ATOMIC_BROWSER_RESUME,"utf8")):null;
 const dbUrl=new URL(process.env.SHARED_ATOMIC_DATABASE_URL);assert.equal(dbUrl.hostname,"127.0.0.1");assert.equal(dbUrl.pathname,"/shared_atomic_test");assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL,"http://127.0.0.1:55436");
 const db=new pg.Client({connectionString:dbUrl.toString(),application_name:"shared-atomic-mounted-proof"});await db.connect();
 const identity=(await db.query("select current_database() database,current_user as role,version() version")).rows[0];assert.equal(identity.database,"shared_atomic_test");assert.equal(identity.role,"supabase_admin");
-await writeFile(path.join(out,"before-write-isolation.json"),JSON.stringify({identity,target:"127.0.0.1:55435",originalEnvironmentLoaded:false},null,2));
+await writeEvidenceFile(path.join(out,"before-write-isolation.json"),JSON.stringify({identity,target:"127.0.0.1:55435",originalEnvironmentLoaded:false},null,2));
 const originalFetch=globalThis.fetch;globalThis.fetch=(input,init)=>{const url=new URL(typeof input==="string"?input:input.url??String(input));assert.equal(url.origin,"http://127.0.0.1:55436","Server request blocked before external network");url.pathname=url.pathname.replace(/^\/rest\/v1(?=\/|$)/,"");return originalFetch(url,init);};
 const {actions,state}=await createSharedAtomicActionHarness(path.join(out,"action-harness"));
 const passwordHash=await actions.hashPassword(process.env.SHARED_ATOMIC_PASSWORD);
@@ -64,8 +65,9 @@ try{
  const consumer=await page.locator('#result').textContent();assert.equal(JSON.parse(consumer).feedbackStatus,'warning');assert.match(consumer,/أعد تحديث القائمة/);assert.equal(await page.locator('#rows').textContent(),'852');
  assert.deepEqual((await db.query('select id::int from pages where id in(850,851,852) order by id')).rows.map(x=>x.id),[852]);const history=await page.evaluate(()=>window.rowHistory);assert.ok(!history.some(ids=>ids.includes(850)||ids.includes(851)));assert.equal(await page.evaluate(()=>window.requests),resume?1:2);
  proof.push({name:'committed-warning-no-false-snapshot-rollback',ok:true,consumer:JSON.parse(consumer),rowHistory:history,dbIds:[852],boundedCacheFailure:true,queryRefetchFailure:true});
- await page.screenshot({path:path.join(out,'committed-warning.png')});
+ await captureEvidenceScreenshot(page, {path:path.join(out,'committed-warning.png')});
  await page.evaluate(()=>window.mountFeedback('/fixture?saved=1&cache_warning=1&notice=saved_with_media_sync_warning'));
  await page.waitForFunction(()=>document.querySelectorAll('[data-admin-feedback-entry]').length===1);const message=await page.locator('[data-admin-feedback-entry]').textContent();assert.match(message,/الميديا/);assert.match(message,/الكاش/);await page.locator('[data-admin-feedback-entry] button').click();const params=new URL(page.url()).searchParams;for(const key of ['saved','notice','cache_warning'])assert.equal(params.has(key),false);
- proof.push({name:'one-save-warning-and-dismissal',ok:true,combinedMediaCacheWarning:true});assert.deepEqual(errors,[]);console.log('PASS mounted authenticated Action/PostgreSQL/consumer: '+proof.length+' cases');
-}catch(error){console.error('BROWSER STATE',await page.evaluate(()=>({result:document.querySelector('#result')?.textContent,rows:document.querySelector('#rows')?.textContent,requests:window.requests,history:window.rowHistory})));await page.screenshot({path:path.join(out,'failure.png')});throw error;}finally{await writeFile(path.join(out,'results.json'),JSON.stringify({at:new Date().toISOString(),proof,blocked,errors,actionResults,limits:'Actual current Auth/session, Actions, Domain RPC, PostgreSQL, SDK reread and mounted Instant Mutation/Feedback owners. Next HTTP/headers/cache and Media side-service adapters isolated. The full Pages screen is tied by source adoption; this is the shared mutation consumer fixture, not a full-screen claim. No external service writes.',globalClosed:false},null,2));await context.close();await browser.close();await new Promise(resolve=>server.close(resolve));globalThis.fetch=originalFetch;await db.end();}
+ proof.push({name:'one-save-warning-and-dismissal',ok:true,combinedMediaCacheWarning:true});assert.deepEqual(errors,[]);
+}catch(error){console.error('BROWSER STATE',await page.evaluate(()=>({result:document.querySelector('#result')?.textContent,rows:document.querySelector('#rows')?.textContent,requests:window.requests,history:window.rowHistory})));await captureEvidenceScreenshot(page, {path:path.join(out,'failure.png')});throw error;}finally{await context.close();await browser.close();await new Promise(resolve=>server.close(resolve));globalThis.fetch=originalFetch;await db.end();await writeEvidenceFile(path.join(out,'results.json'),JSON.stringify({at:new Date().toISOString(),proof,blocked,errors,actionResults,limits:'Actual current Auth/session, Actions, Domain RPC, PostgreSQL, SDK reread and mounted Instant Mutation/Feedback owners. Next HTTP/headers/cache and Media side-service adapters isolated. The full Pages screen is tied by source adoption; this is the shared mutation consumer fixture, not a full-screen claim. No external service writes.',globalClosed:false},null,2));}
+console.log('PASS mounted authenticated Action/PostgreSQL/consumer: '+proof.length+' cases');

@@ -133,7 +133,7 @@ export default function MediaVideoFields({
               sectionHeaderPresentation="premium"
               sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME}
             />
-            <AdminFormGrid columns={1} fieldContainers>
+            <AdminFormGrid columns={1} fieldContainers="mixed">
               {!nativeBinding ? <AdminFormListboxSelect
                 id="video-provider"
                 name="video_provider"
@@ -356,7 +356,7 @@ export default function MediaVideoFields({
           </AdminFormField>
         </AdminFormGrid>
 
-        <AdminFormGrid columns={2} fieldContainers>
+        <AdminFormGrid columns={2} fieldContainers="mixed">
           <AdminFormField label="المدة (اختياري)" labelClassName={labelClassName}>
             <input
               id="video_duration"

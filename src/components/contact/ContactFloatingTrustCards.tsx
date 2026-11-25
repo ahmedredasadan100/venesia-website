@@ -57,6 +57,8 @@ export default function ContactFloatingTrustCards({
             <a
               key={`${item.type}-${item.label}`}
               href={item.href}
+              target={item.target === "_blank" ? "_blank" : undefined}
+              rel={item.target === "_blank" ? "noreferrer" : undefined}
               className="group min-w-0 rounded-[28px] border border-white/10 bg-[#070d12]/95 p-6 backdrop-blur transition duration-300 hover:-translate-y-1 hover:border-[#d2a75a]/35 hover:shadow-[0_18px_45px_rgba(0,0,0,0.28)]"
             >
               <div className="flex items-center gap-3">

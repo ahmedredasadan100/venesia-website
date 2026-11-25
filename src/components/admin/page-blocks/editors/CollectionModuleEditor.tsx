@@ -10,6 +10,7 @@ import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader, AdminFo
 import { AdminModuleSectionHeader, AdminModuleTabIcon, type AdminModuleTabIconName } from "../../ui/AdminModuleTabs";
 import { ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME, adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
+import { MODULE_EDITOR_TERMINOLOGY } from "../../../../lib/page-blocks/module-editor-presentation-contract";
 import {
   resolveCollectionDisplayTextFormatting,
   type CollectionDisplayOverrides,
@@ -148,7 +149,7 @@ export function CollectionModuleDisplayFormattingFields({
           defaultValue={display.details.text}
           placeholder="اقرأ المزيد"
           required
-          className={fieldClassName("h-10")}
+          className={fieldClassName()}
         />
       </ModuleEditorVisibilityAlignRow>
     </>
@@ -268,7 +269,7 @@ export default function CollectionModuleEditor<
             <AdminFormListboxSelect
               presentation="panel"
               name="item_limit"
-              label={fieldLabel(display.itemLimit.label ?? "عدد العناصر التي يتم عرضها", "specifications")}
+              label={fieldLabel(display.itemLimit.label ?? MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr, "specifications")}
               defaultValue={String(display.itemLimit.value)}
               options={display.itemLimit.options.map((option) => ({
                 value: String(option.value),

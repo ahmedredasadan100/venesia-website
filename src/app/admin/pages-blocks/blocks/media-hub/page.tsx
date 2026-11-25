@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from "../../../../../lib/supabase-admin";
 import { readAdminColumnPreferences } from "../../../../../lib/admin/preferences/admin-column-preferences";
 import { getPageCompositionColumnPreferenceConfig } from "../../../../../lib/page-blocks/admin-collection-columns";
+import { resolveAdminEntityPreviewActions } from "../../../../../lib/admin/interaction-system/entity-preview-capability";
 import BlockTemplateSummaryListClient from "../BlockTemplateSummaryListClient";
 import {
   bulkMediaHubModuleStatuses,
@@ -16,7 +17,7 @@ export default async function MediaHubModulesPage({ searchParams }: PageProps) {
   const [templatesResult, preference] = await Promise.all([
     getSupabaseAdmin()
       .from("media_hub_module_templates")
-      .select("id,name,slug,section_key,status,sort_order")
+      .select("id,name,slug,section_key,status,sort_order,page_media_hub_module_assignments(is_visible,pages(id,path,status))")
       .order("sort_order"),
     readAdminColumnPreferences(
       getPageCompositionColumnPreferenceConfig("mediaHubTemplates").viewKey,
@@ -38,6 +39,16 @@ export default async function MediaHubModulesPage({ searchParams }: PageProps) {
         slug: String(template.slug),
         detail: String(template.section_key),
         status: String(template.status),
+        previewHref: template.page_media_hub_module_assignments.flatMap((assignment) => {
+          if (!assignment.is_visible || !assignment.pages) return [];
+          return resolveAdminEntityPreviewActions({
+            entityType: "page",
+            entityId: assignment.pages.id,
+            publicationStatus: assignment.pages.status,
+            routes: { publicView: assignment.pages.path },
+            access: { "internal-preview": "hidden", "public-view": "allowed" },
+          });
+        }).find((action) => action.kind === "public-view" && !action.disabled)?.href ?? null,
       }))}
       errorMessage={error?.message}
       mediaSynchronizationWarning={query.notice === "saved_with_media_sync_warning"}

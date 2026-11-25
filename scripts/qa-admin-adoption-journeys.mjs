@@ -1,3 +1,4 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import {coreControlFollowupJourneyIds} from './fixtures/admin-core-domain-form-journeys.mjs';
 import {isCoreMediaSelection,coreSelectedMediaIds,assertCoreMediaSelectionReceipt} from "./fixtures/admin-core-media-journeys.mjs";
 import {CORE_MEDIA_RECOVERY_FOLLOWUP_SELECTION,coreSelectedMediaRecoveryIds,assertCoreMediaRecoverySelectionReceipt} from './fixtures/admin-core-media-recovery-journeys.mjs';
@@ -21,7 +22,7 @@ import { assertCoreDashboardEntry } from "./fixtures/admin-core-auth-entry-journ
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
@@ -30,8 +31,23 @@ import { chromium, expect } from "playwright/test";
 // This is a fixed verifier consumed by the existing owned Supabase lifecycle.
 // It has no database key, custom auth route, reusable session artifact or product hook.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const output = resolve(process.env.QA_ADMIN_OUTPUT || join(root, ".tmp-qa/admin-adoption-inventory"));
-mkdirSync(output, { recursive: true });
+function adminAdoptionOutputPlan(sourceRoot, environment) {
+  const requested = environment.QA_ADMIN_OUTPUT, controlDirectory = environment.QA_ADMIN_CONTROL_OUTPUT;
+  if (controlDirectory === undefined) return { requested, controlDirectory: undefined };
+  assert.equal(typeof controlDirectory, "string");
+  assert.equal(resolve(controlDirectory), controlDirectory);
+  assert.equal(realpathSync(controlDirectory), controlDirectory);
+  const stat = lstatSync(controlDirectory); assert.ok(stat.isDirectory() && !stat.isSymbolicLink());
+  assert.equal(sourceRoot, join(controlDirectory, "public-build-source"));
+  assert.equal(realpathSync(sourceRoot), sourceRoot);
+  assert.equal(requested, join(sourceRoot, ".tmp-qa/admin-adoption-output"));
+  return { requested, controlDirectory };
+}
+const outputPlan = adminAdoptionOutputPlan(root, process.env);
+const evidenceOutput = allocateEvidenceRun('admin-adoption-inventory', { root, requested: outputPlan.requested }).directory;
+// Existing native request/response and draft owners keep the lifecycle's control root.
+const output = outputPlan.controlDirectory ?? evidenceOutput;
+mkdirSync(evidenceOutput, { recursive: true });
 const jiti = createJiti(import.meta.url, { fsCache: false, moduleCache: false });
 const forms = await jiti.import(join(root, "src/lib/admin/form-system/adoption-manifest.ts"));
 const collections = await jiti.import(join(root, "src/lib/admin/interaction-system/adoption-manifest.ts"));
@@ -95,7 +111,8 @@ const previewNonApplicability = [
 ];
 const sourceFiles = ["src/lib/admin/form-system/adoption-manifest.ts", "src/lib/admin/interaction-system/adoption-manifest.ts", "scripts/verify-admin-row-actions-capability.mts"];
 const sourceHashes = Object.fromEntries(sourceFiles.map(file => [file, createHash("sha256").update(readFileSync(join(root, file))).digest("hex")]));
-const write = (file, value) => writeFileSync(join(output, file), JSON.stringify(value, null, 2) + "\n");
+let evidenceSequence = 0;
+const write = (file, value) => writeEvidenceFile(join(evidenceOutput, `checkpoint-${++evidenceSequence}-${file}`), JSON.stringify(value, null, 2) + "\n");
 const errors = [];
 function checkpoint(step, phase, details = {}) {
   progress.push({ case: activeCase, step, phase, at: new Date().toISOString(), ...details });
@@ -126,15 +143,33 @@ function assertHistoricalCoreCaseIdentity(cases) {
   "form:block-template-feed-editor:capability:scrollbar","form:block-template-media-sidebar-editor:capability:scrollbar","form:block-template-media-hub-editor:capability:scrollbar","form:global-seo-settings:capability:media","form:security-settings:capability:scrollbar","form:integrations-server-configuration:capability:scrollbar","form:activity-sitemap-media-commands:capability:scrollbar",
   "collection:project-locations-hub:capability:scrollbar","collection:projects-hub:capability:scrollbar","collection:blocks-library-hub:capability:scrollbar","collection:media-recovery-queue:capability:scrollbar","collection:construction-updates-hub:capability:scrollbar","collection:settings-pages:capability:scrollbar","collection:reports-hub:capability:scrollbar","collection:seo-meta-manager:capability:scrollbar","collection:seo-meta-manager:capability:media"
  ];
- const additions=cases.filter(row=>additionKeys.includes(row.key));
- for(const key of additionKeys){
-  const matching=additions.filter(row=>row.key===key);
-  assert.equal(matching.length,1,"Retain exactly one newly applicable capability case: "+key);
-  const [boundary,consumer,kind,axis]=key.split(":");
-  assert.equal(kind,"capability");
-  for(const [field,value] of Object.entries({boundary,consumer,axis,scenario:"complete_applicable_capability_behavior",declaration:"adopted"}))assert.equal(matching[0][field],value,"Exact post-historical capability identity: "+key+" "+field);
+ const additionCases=additionKeys.map(key=>{
+  const [boundary,consumer,kind,axis]=key.split(":");assert.equal(kind,"capability");
+  return {key,boundary,consumer,axis,scenario:"complete_applicable_capability_behavior",declaration:"adopted"};
+ });
+ // Reviewed current adoptions add obligations; they do not rewrite the retained 959 ledger.
+ // Exact source/identity provenance: native-readiness-qualification-recovery-20261115/ledger-source-delta.
+ for(const family of ["cta","cards","breadcrumb","feed","featured","media-sidebar","media-hub"]){
+  const consumer="block-template-"+family+"-editor",boundary="form";
+  for(const surface of [family+":template-edit",family+":template-command"])
+   for(const scenario of ["save_reload","failure_preserves_input","retry","rollback","permission_denied"])
+    additionCases.push({key:[boundary,consumer,surface,scenario].join(":"),boundary,consumer,surface,scenario});
+  for(const axis of ["busy_state","confirmation"])
+   additionCases.push({key:[boundary,consumer,"capability",axis].join(":"),boundary,consumer,axis,scenario:"complete_applicable_capability_behavior",declaration:"adopted"});
  }
- const historical=cases.filter(row=>!additionKeys.includes(row.key));
+ for(const [boundary,consumer]of [["form","block-template-create-modals"],["collection","hero-template-library"]])
+  additionCases.push({key:[boundary,consumer,"capability","media"].join(":"),boundary,consumer,axis:"media",scenario:"complete_applicable_capability_behavior",declaration:"adopted"});
+ additionCases.push({key:"preview:cta-template-library-preview-public",consumer:"cta-template-library-preview-public",boundary:"preview",scenario:"actual_destination"});
+ const additionKeySet=new Set(additionCases.map(row=>row.key));
+ assert.equal(additionKeySet.size,additionCases.length,"Duplicate reviewed post-historical identity.");
+ const additions=cases.filter(row=>additionKeySet.has(row.key));
+ for(const expected of additionCases){
+  const matching=additions.filter(row=>row.key===expected.key);
+  assert.equal(matching.length,1,"Retain exactly one newly applicable case: "+expected.key);
+  const identity=Object.fromEntries(Object.entries(matching[0]).filter(([field])=>field!=="status"&&field!=="evidence"));
+  assert.deepEqual(identity,expected,"Exact post-historical identity: "+expected.key);
+ }
+ const historical=cases.filter(row=>!additionKeySet.has(row.key));
  assert.equal(historical.length,959,"The bounded closure ledger must retain every historical case.");
  assert.equal(new Set(cases.map(row=>row.key)).size,cases.length,"Duplicate historical case identity.");
  assert.equal(createHash("sha256").update(JSON.stringify(historical.map(row=>row.key).sort())).digest("hex"),"f8a774a6e85c6ab9ec0bce374a5e18f286e8b840ed5b46349714ee00dae44d71","Historical required-case identity changed; an applicability correction cannot remove or replace any cell.");
@@ -199,6 +234,7 @@ for (const preview of collections.ADMIN_ENTITY_PREVIEW_CAPABILITY_ADOPTION) requ
 const historicalCoverageAccounting = assertHistoricalCoreCaseIdentity(requiredCases);
 write("admin-adoption-browser.json", receipt());
 if (inventoryOnly) {
+  writeEvidenceFile(join(evidenceOutput, "admin-adoption-browser.json"), JSON.stringify(receipt(), null, 2) + "\n");
   console.log(JSON.stringify({ inventoryOnly: true, consumers: inventory.length, axes: axes.length, requiredCases: requiredCases.length, globalClosed: false }));
   process.exit(0);
 }
@@ -268,7 +304,7 @@ async function diagnosticWithin(task, fallback) {
 }
 async function failureScreenshot(id) {
   const safe = await diagnosticWithin(async () => new URL(page.url()).pathname !== "/admin/login" && await page.locator('input[type="password"]:visible').count() === 0, false);
-  if (safe) await observe("failure-screenshot", () => page.screenshot({ path: join(output, id + "-failure.png"), fullPage: true, timeout: 5_000 })).catch(() => {});
+  if (safe) await observe("failure-screenshot", () => captureEvidenceScreenshot(page, { path: join(evidenceOutput, id + "-failure.png"), fullPage: true, timeout: 5_000 })).catch(() => {});
 }
 
 async function saveForm({ rejectedField = null } = {}) {
@@ -901,8 +937,8 @@ try {
   delete process.env.QA_ADMIN_USERNAME; delete process.env.QA_ADMIN_PASSWORD;
   write("admin-adoption-browser.json", receipt());
   await observe("context-close", () => context.close()); await observe("browser-close", () => browser.close());
-  write("admin-adoption-browser.json", receipt());
+  writeEvidenceFile(join(evidenceOutput, "admin-adoption-browser.json"), JSON.stringify(receipt(), null, 2) + "\n");
 }
 console.log(JSON.stringify({ status: receipt().status, passed: evidence.filter(row => row.status === "pass").length,
-  failed: errors.length, globalClosed: receipt().globalClosed, requiredCases: requiredCases.length, output: join(output, "admin-adoption-browser.json") }));
+  failed: errors.length, globalClosed: receipt().globalClosed, requiredCases: requiredCases.length, output: join(evidenceOutput, "admin-adoption-browser.json") }));
 assert.deepEqual(errors, [], "Every selected authenticated journey must pass; unexecuted inventory cells remain open.");

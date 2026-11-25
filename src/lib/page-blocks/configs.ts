@@ -1501,7 +1501,16 @@ export function asHomeProjectsConfig(raw: unknown): HomeProjectsModuleConfig {
   };
 }
 
-export function asCtaConfig(raw: unknown): CtaBlockConfig {
+export type CtaBlockTemplateContext = { slug?: string | null };
+
+/** Preserve the existing public placement of the registered About CTA. */
+export function getCtaBlockDefaultAlignment(
+  template?: CtaBlockTemplateContext,
+): PageBlockTextAlignment {
+  return template?.slug === "about-projects-cta" ? "center" : "right";
+}
+
+export function asCtaConfig(raw: unknown, template?: CtaBlockTemplateContext): CtaBlockConfig {
   const config = (raw ?? {}) as CtaBlockConfig;
   const resolved: CtaBlockConfig = {
     ...config,
@@ -1510,7 +1519,7 @@ export function asCtaConfig(raw: unknown): CtaBlockConfig {
       { field: "title", defaults: { bold: true } },
       { field: "highlight", defaults: { bold: true } },
       { field: "description" },
-      { field: "cta" },
+      { field: "cta", defaults: { alignment: getCtaBlockDefaultAlignment(template) } },
     ]),
   };
   const rawFormatting = config as Record<string, unknown>;

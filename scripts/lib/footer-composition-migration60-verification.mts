@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { allocateEvidenceRun, writeEvidenceArtifact } from "./verification-evidence.mjs";
 import { assertMigrationSourceProvenance } from "./migration-provenance.mjs";
 import { assertOwnedLocalHandle, type OwnedLocalHandle } from "./isolated-supabase.mts";
 import { createFreshFooterSettings, DEFAULT_FOOTER_SLOTS } from "../../src/lib/footer/defaults.ts";
@@ -29,9 +30,14 @@ export function readFooterCompositionMigration60(): string {
   return sql;
 }
 
+const evidenceRuns = new Map<string, ReturnType<typeof allocateEvidenceRun>>();
+function evidenceRun(outputDir: string) {
+  const run = evidenceRuns.get(resolve(outputDir));
+  assert.ok(run, "Footer migration evidence requires its current-process before60 run.");
+  return run;
+}
 function evidence(outputDir: string, filename: string, value: unknown) {
-  mkdirSync(outputDir, { recursive: true });
-  writeFileSync(resolve(outputDir, filename), `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  writeEvidenceArtifact(evidenceRun(outputDir), filename, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 /** Logical data/catalog/history only. Sequence values are intentionally excluded:
@@ -114,6 +120,7 @@ export async function seedHistoricalFooterComposition60(handle: OwnedLocalHandle
 
 export async function before60(handle: OwnedLocalHandle, outputDir: string, options: Options = { historical: false }) {
   assertOwnedLocalHandle(handle);
+  evidenceRuns.set(resolve(outputDir), allocateEvidenceRun("footer-composition-migration60", { requested: outputDir }));
   const source = readFooterCompositionMigration60();
   const baseline = await captureFooterComposition60(handle);
   assert.equal(baseline.registry.length, 59);
@@ -247,6 +254,7 @@ async function verifyFooterSaveRollback(handle: OwnedLocalHandle) {
 
 export async function after60(handle: OwnedLocalHandle, outputDir: string, options: Options = { historical: false }) {
   assertOwnedLocalHandle(handle);
+  evidenceRun(outputDir);
   const before = JSON.parse(readFileSync(resolve(outputDir, "before60-verification.json"), "utf8")) as Awaited<ReturnType<typeof before60>>;
   assert.equal(before.historical, options.historical === true);
   assert.equal(sourceDigest(readFooterCompositionMigration60()), before.sourceSha256);

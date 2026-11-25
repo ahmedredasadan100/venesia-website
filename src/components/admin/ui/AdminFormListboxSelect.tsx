@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME, adminFormHintClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME, adminFormHintClassName, adminFormInlineControlWidthStyle, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 
 import AdminListboxSelect, {
   type AdminListboxSelectOption,
@@ -21,7 +21,9 @@ export type AdminFormListboxSelectProps = {
   /** Omit to inherit the ordinary field-card row, or choose an explicit composition. */
   layout?: "stack" | "inline";
   /** Let a content-sized trigger take its natural space at the end of an inline row. */
-  inlineControlWidth?: "intrinsic";
+  inlineControlWidth?: "intrinsic" | number;
+  /** Pack an inline caption/control row to its natural width without changing its Grid slot. */
+  fieldSizing?: "full" | "content";
   /** @deprecated Inline field rows wrap when space is limited. */
   inlineWrap?: boolean;
   /** @deprecated Both values resolve to the canonical field presentation. */
@@ -61,6 +63,7 @@ export default function AdminFormListboxSelect({
   labelClassName,
   layout,
   inlineControlWidth,
+  fieldSizing,
   value: controlledValue,
   defaultValue = "",
   onChange,
@@ -117,9 +120,10 @@ export default function AdminFormListboxSelect({
   const titleClassName = labelClassName ?? adminFormLabelClassName({ textInset: true });
   const fieldLayout = layout ?? (label && !inline && !labelClassName?.split(/\s+/u).includes("sr-only") ? "auto" : undefined);
   const rowClassName = fieldLayout && fieldLayout !== "stack" ? ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME : "";
-  const controlWidthClassName = layout === "inline" && inlineControlWidth === "intrinsic" && sizing === "content" && label && !inline
+  const controlWidthClassName = layout === "inline" && (typeof inlineControlWidth === "number" || (inlineControlWidth === "intrinsic" && sizing === "content")) && label && !inline
     ? ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME
     : "";
+  const contentSizedField = fieldSizing === "content" && layout === "inline" && Boolean(label) && !inline;
 
   return (
     <div
@@ -128,10 +132,11 @@ export default function AdminFormListboxSelect({
       data-admin-form-listbox=""
       data-admin-form-listbox-layout={layout ?? "stack"}
       data-admin-form-field-layout={fieldLayout}
+      data-admin-form-field-sizing={contentSizedField ? "content" : undefined}
       data-admin-form-listbox-state={
         loading ? "loading" : error ? "error" : unavailable ? "empty" : "ready"
       }
-      className={["min-w-0 space-y-2", rowClassName, controlWidthClassName, className].filter(Boolean).join(" ")}
+      className={["min-w-0 space-y-2", rowClassName, controlWidthClassName, contentSizedField ? "w-fit max-w-full" : "", className].filter(Boolean).join(" ")}
     >
       {label ? (
         <span id={labelId} data-admin-form-field-label="" className={titleClassName}>
@@ -166,7 +171,7 @@ export default function AdminFormListboxSelect({
         ))}
       </select>
 
-      <div data-admin-form-field-control="" className="min-w-0">
+      <div data-admin-form-field-control="" className="min-w-0" style={adminFormInlineControlWidthStyle(layout === "inline" && !inline && typeof inlineControlWidth === "number" ? inlineControlWidth : undefined)}>
       <AdminListboxSelect
         id={controlId}
         triggerId={focusTargetId}

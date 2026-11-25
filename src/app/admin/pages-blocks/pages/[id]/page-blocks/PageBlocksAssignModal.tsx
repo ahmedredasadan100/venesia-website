@@ -142,7 +142,7 @@ export default function PageBlocksAssignModal({
         <AdminFormPendingFields pending={assignPending} className="min-w-0">
         <div className={ADMIN_FORM_STACK_CLASS_NAME}>
         <AdminFormGrid columns={2}>
-          <AdminCard presentation="premium" className="p-3 md:col-span-2">
+          <AdminCard presentation="field" className="md:col-span-2">
             <AdminFormGrid columns={1} density="compact">
               <span id="assign-module-kind-label" className={adminFormLabelClassName({ textInset: true })}><span data-admin-form-label-text>نوع الموديول</span></span>
               <AdminListboxSelect
@@ -224,7 +224,7 @@ export default function PageBlocksAssignModal({
             </AdminFormGrid>
           </AdminCard>
 
-          <AdminCard presentation="premium" className="p-3">
+          <AdminCard presentation="field">
             <AdminFormListboxSelect
               name="slot"
               label="موضع العرض"
@@ -247,7 +247,7 @@ export default function PageBlocksAssignModal({
           {assignModuleKind === "hero" ? (
             <input type="hidden" name="sort_order" value="0" />
           ) : (
-            <AdminCard presentation="premium" className="p-3">
+            <AdminCard presentation="field">
               <AdminFormField label="Order" presentation="panel">
                 <input
                   name="sort_order"
@@ -261,7 +261,7 @@ export default function PageBlocksAssignModal({
             </AdminCard>
           )}
 
-          <AdminCard presentation="premium" className="p-3 md:col-span-2">
+          <AdminCard presentation="field" className="md:col-span-2">
             <AdminFormSwitch
               label={<span className={adminFormLabelClassName({ textInset: true })}><span data-admin-form-label-text>ظاهر على الموقع</span></span>}
               disabled={assignPending}

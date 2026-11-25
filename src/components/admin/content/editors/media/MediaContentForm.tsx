@@ -272,7 +272,7 @@ export default function MediaContentForm({
       <div className="space-y-5">
         {specializedBodyEditor}
         {contentType === "news" || contentType === "site_update" ? (
-          <AdminCard presentation="premium" className="min-w-0 p-3">
+          <AdminCard presentation="field" className="min-w-0">
           <label className="block space-y-2">
             <span className="text-sm font-semibold text-white/75">المشروع المرتبط</span>
             <input

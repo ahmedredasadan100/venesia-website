@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES,
-  adminFormTextareaClassName,
-} from "../../../../lib/admin/admin-ui-styles";
+import { adminFormTextareaClassName } from "../../../../lib/admin/admin-ui-styles";
 import {
   ModuleEditorField,
   ModuleEditorFieldGrid,
@@ -38,7 +35,7 @@ export default function AboutApproachModuleEditor({ config }: AboutApproachModul
             aria-label="العنوان — النص الكامل"
             defaultValue={config.title ?? ""}
             rows={2}
-            className={adminFormTextareaClassName(`block ${ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES.default} field-sizing-fixed resize-y overflow-auto`)}
+            className={adminFormTextareaClassName("block field-sizing-fixed resize-y overflow-auto", "compact")}
           />
         </ModuleEditorVisibilityAlignRow>
       </ModuleEditorField>

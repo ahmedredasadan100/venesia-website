@@ -1,3 +1,4 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -8,9 +9,8 @@ import { chromium } from "playwright";
 import { createRemainingContentOwnerHarness } from "./fixtures/remaining-content-owner-harness.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
-const out = path.join(root, ".tmp-qa/evidence-adoption-gaps/content");
+const out = allocateEvidenceRun('remaining-content-proof', { root }).directory;
 await mkdir(out, { recursive: true });
-const runId = Date.now();
 const only = process.argv.find(argument => argument.startsWith("--only="))?.slice(7).split(",");
 const require = createRequire(import.meta.url);
 const originalFetch = globalThis.fetch;
@@ -131,13 +131,13 @@ async function check(name, run) {
     results.push({ name, status: "PASS", ...detail, blockedRequests: blocked, metaReadActionCalls }); console.log(`PASS ${name}`);
   } catch (error) {
     attempts.push({ name, message: String(error), errors });
-    await page.screenshot({ path: path.join(out, `${name}-failure.png`), fullPage: true });
+    await captureEvidenceScreenshot(page, { path: path.join(out, `${name}-failure.png`), fullPage: true });
     throw error;
   } finally {
     await context.close();
     const evidence = JSON.stringify({ results, attempts, boundary: "Real mounted editors, canonical parsers and typed Media Action with isolated in-memory Auth, DB, cache, audit and media ports. Block redirect transports do not acknowledge a saved redirect: their proof stops at rejection/input retention, second submission, parser output and explicitly mounted read-back. No authenticated session, database persistence, production, provider playback or whole composed page claim." }, null, 2);
-    await writeFile(path.join(out, "results.json"), evidence);
-    await writeFile(path.join(out, `results-${runId}.json`), evidence);
+    await writeEvidenceFile(path.join(out, `case-${name}.json`), evidence);
+
   }
 }
 const mount = (page, kind, config = {}, values = {}) => page.evaluate(([kind, config, values]) => Promise.race([window.mount(kind, config, values), new Promise((_, reject) => setTimeout(() => reject(new Error(`Mounted fixture did not commit: ${kind}`)), 10000))]), [kind, config, values]);
@@ -301,7 +301,8 @@ try {
   });
 } finally {
   await browser.close(); await new Promise(resolve => server.close(resolve)); globalThis.fetch = originalFetch;
+  writeEvidenceFile(path.join(out, "results.json"), JSON.stringify({ results, attempts, boundary: "Real mounted editors, canonical parsers and typed Media Action with isolated in-memory Auth, DB, cache, audit and media ports. Block redirect transports do not acknowledge a saved redirect: their proof stops at rejection/input retention, second submission, parser output and explicitly mounted read-back. No authenticated session, database persistence, production, provider playback or whole composed page claim." }, null, 2));
   const candidates = [...new Set([...owners.files].map(file => path.join(root, file)).concat(compiledFiles))].sort();
   const sources = (await Promise.all(candidates.map(async file => (await stat(file)).isFile() ? file : null))).filter(Boolean);
-  await writeFile(path.join(out, "source-hashes.json"), JSON.stringify(await Promise.all(sources.map(async file => ({ file: path.relative(root, file).replaceAll("\\", "/"), sha256: createHash("sha256").update(await readFile(file)).digest("hex") }))), null, 2));
+  await writeEvidenceFile(path.join(out, "source-hashes.json"), JSON.stringify(await Promise.all(sources.map(async file => ({ file: path.relative(root, file).replaceAll("\\", "/"), sha256: createHash("sha256").update(await readFile(file)).digest("hex") }))), null, 2));
 }

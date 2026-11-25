@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
+import { resolve } from "node:path";
 import { runIsolatedSupabase } from "./lib/isolated-supabase.mts";
 import { applyCanonicalApplicationVerificationPrefix } from "./lib/isolated-public-application.mts";
 import { captureDatabaseSecurityCatalog, loadDatabaseSecurityContract } from "./lib/database-rls-security-contract.mts";
@@ -20,10 +21,12 @@ for (let index = 2; index < process.argv.length; index++) {
   options.set(key, process.argv[++index]);
 }
 assert.ok(options.has("--output") && options.has("--cli-binary"));
-const output = resolve(options.get("--output")!);
-assert.ok(output.startsWith(resolve(root, ".tmp-qa") + sep) && !existsSync(output));
-mkdirSync(output, { recursive: true });
-const save = (name: string, value: unknown) => writeFileSync(resolve(output, name), JSON.stringify(value, null, 2) + "\n");
+const output = allocateEvidenceRun("search-migration-compatibility", { root, requested: options.get("--output")! }).directory;
+let outcome: unknown;
+const save = (name: string, value: unknown) => {
+  if (name === "outcome.json") { outcome = value; return; }
+  writeEvidenceFile(resolve(output, name), JSON.stringify(value, null, 2) + "\n");
+};
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 function corpus() {
   return readdirSync(resolve(root, "sql/migrations")).filter(file => /^\d{14}_[a-z0-9_]+\.sql$/u.test(file)).sort()
@@ -99,3 +102,5 @@ try {
   process.stderr.write(JSON.stringify({ stage: "stopped", at: stage, code }) + "\n");
   process.exitCode = 1;
 }
+assert.notEqual(outcome, undefined, "A completed native owner must produce a terminal outcome.");
+writeEvidenceFile(resolve(output, "outcome.json"), JSON.stringify(outcome, null, 2) + "\n");

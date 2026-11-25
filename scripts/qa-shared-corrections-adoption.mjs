@@ -1,17 +1,49 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
-// Preserve previous mounted evidence when running the bounded Integration tranche.
+// Bounded Menu and Integration runs retain previous evidence.
 const integrationsOnly=process.argv.some(value=>value.startsWith('--only=integrations-'));
-const out = path.join(root, ".tmp-qa/shared-corrections-adoption/components", ...(integrationsOnly ? ["integrations-feedback",new Date().toISOString().replaceAll(/[:.]/g,'-')] : []));
-await mkdir(out, { recursive: true });
+const compactMenusOnly = process.argv.some(value => value.startsWith('--only=compact-field-menus'));
+const baselineArgument = process.argv.find(value => value.startsWith('--baseline-file='));
+assert.ok(!baselineArgument || compactMenusOnly || integrationsOnly, 'A frozen baseline requires bounded Menu or Integration scope');
+const out = allocateEvidenceRun(compactMenusOnly ? 'compact-field-menus' : integrationsOnly ? 'integrations-feedback' : 'shared-corrections-adoption', { root }).directory;
+const fixtureOverrides = new Map();
+if (baselineArgument) {
+  const baselinePath = path.resolve(root, baselineArgument.slice('--baseline-file='.length));
+  assert.ok(baselinePath.startsWith(path.join(root, '.tmp-qa') + path.sep), 'Frozen baseline must be an existing local QA input');
+  const snapshot = JSON.parse(await readFile(baselinePath, 'utf8'));
+  const owners = new Map(snapshot.entries.map(row => [row.path, Buffer.from(row.content, 'base64').toString('utf8')]));
+  for (const owner of ['AdminCard', 'AdminForm', 'AdminFormRuntime', 'AdminFormListboxSelect', 'AdminListboxSelect', 'AdminFormSwitch', 'AdminModuleTabs'].map(name => `src/components/admin/ui/${name}.tsx`).concat('src/lib/admin/admin-ui-styles.ts')) {
+    assert.ok(owners.has(owner), `Frozen source missing ${owner}`);
+    fixtureOverrides.set(owner, owners.get(owner));
+  }
+  const consumers = compactMenusOnly
+    ? ['MenuBuilderClient', 'MenuItemForm', 'MenuItemLinkSection'].map(name => `src/app/admin/pages-blocks/menus/${name}.tsx`)
+    : ['src/components/admin/integrations/IntegrationsServerConfiguration.tsx'];
+  for (const consumer of consumers) fixtureOverrides.set(consumer, execFileSync('git', ['show', `HEAD:${consumer}`], { cwd: root, encoding: 'utf8', windowsHide: true }));
+  await writeEvidenceFile(path.join(out, 'baseline-sources.json'), JSON.stringify([...fixtureOverrides].map(([file, source]) => ({ file, from: consumers.includes(file) ? 'HEAD (clean at scope start)' : baselinePath, sha256: createHash('sha256').update(source).digest('hex') })), null, 2));
+  await writeFile(path.join(out, 'baseline-utilities.tsx'), [...fixtureOverrides.values()].join('\n'));
+  await writeFile(path.join(out, 'baseline-loader.cjs'), `const path = require('node:path');
+const { appendFileSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const sources = new Map(${JSON.stringify([...fixtureOverrides])});
+module.exports = function (input) {
+  const file = path.relative(this.rootContext, this.resourcePath).split(path.sep).join('/');
+  const source = sources.get(file);
+  if (source === undefined) return input;
+  appendFileSync(path.join(__dirname, 'applied-baseline-sources.ndjson'), JSON.stringify({ file, sha256: createHash('sha256').update(source).digest('hex') }) + '\\n');
+  return source;
+};`);
+}
 const entry = String.raw`import React, {StrictMode,useState,useLayoutEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import AdminFeedbackProvider,{useAdminFeedback} from '@src/components/admin/AdminFeedbackProvider';
@@ -79,7 +111,7 @@ const compiler = webpack({mode:"development",target:"web",context:root,entry:pat
  else if(/src\/app\/admin\/(pages-blocks\/(menus|footer|pages)|settings\/security)\/(actions|page-seo-actions)$/.test(full))resource.request=path.join(out,'actions.ts');
 }),new webpack.DefinePlugin({"process.env":JSON.stringify({NODE_ENV:"development"})})],
   resolve:{extensions:[".tsx",".ts",".jsx",".js"],alias:{"@src":path.join(root,"src"),"next/navigation":path.join(out,"navigation.ts"),"next/link":path.join(out,"link.tsx"),"next/image":path.join(out,"image.tsx")}},
-  module:{rules:[{test:/\.[jt]sx?$/,exclude:/node_modules/,use:[{loader:require.resolve("next/dist/build/webpack/loaders/next-swc-loader"),options:{rootDir:root,isServer:false,compilerType:"client",hasReactRefresh:false,nextConfig:{},jsConfig:{},swcCacheDir:path.join(out,"swc-cache"),serverComponents:false,serverReferenceHashSalt:"isolated-capability-qa",esm:false,transpilePackages:[]}}]}]}});
+  module:{rules:[{test:/\.[jt]sx?$/,exclude:/node_modules/,use:[{loader:require.resolve("next/dist/build/webpack/loaders/next-swc-loader"),options:{rootDir:root,isServer:false,compilerType:"client",hasReactRefresh:false,nextConfig:{},jsConfig:{},swcCacheDir:path.join(out,"swc-cache"),serverComponents:false,serverReferenceHashSalt:"isolated-capability-qa",esm:false,transpilePackages:[]}}, ...(baselineArgument ? [path.join(out, 'baseline-loader.cjs')] : [])]}]}});
 await new Promise((resolve,reject)=>compiler.run((error,stats)=>compiler.close(closeError=>error||closeError||stats?.hasErrors()?reject(error??closeError??new Error(JSON.stringify(stats.toJson({all:false,errors:true}).errors))):resolve())));
 const bundle=await readFile(path.join(out,"fixture.js"));
 
@@ -89,7 +121,7 @@ const url=`http://127.0.0.1:${server.address().port}`;
 const browser=await chromium.launch({headless:true});
 const results=[];
 const only=process.argv.find(x=>x.startsWith('--only='))?.slice(7);
-async function check(name,run){if(only&&!name.startsWith(only))return;const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort());const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));try{await page.goto(url);await page.waitForFunction(()=>typeof window.mount==='function');await run(page);assert.deepEqual(errors,[]);results.push({name,status:'PASS'});console.log('PASS '+name);}catch(e){console.error(JSON.stringify(errors));await page.screenshot({path:path.join(out,name.replaceAll(/[^a-z0-9]/gi,'-')+'-failure.png')});throw e;}finally{await context.close();await writeFile(path.join(out,only?'results-'+only+'.json':'results.json'),JSON.stringify({results,limits:'Mounted actual UI owners; deferred action ports and Next router isolated. Not Auth or database-save proof.'},null,2));}}
+async function check(name,run){if(only&&!name.startsWith(only))return;const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort());const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));try{await page.goto(url);await page.waitForFunction(()=>typeof window.mount==='function');await run(page);assert.deepEqual(errors,[]);results.push({name,status:'PASS'});console.log('PASS '+name);}catch(e){console.error(JSON.stringify(errors));await captureEvidenceScreenshot(page, {path:path.join(out,name.replaceAll(/[^a-z0-9]/gi,'-')+'-failure.png')});throw e;}finally{await context.close();await writeEvidenceFile(path.join(out,'case-'+name.replaceAll(/[^a-z0-9]/gi,'-')+'.json'),JSON.stringify({results,limits:'Mounted actual UI owners; deferred action ports and Next router isolated. Not Auth or database-save proof.'},null,2));}}
 const mount=(p,k,o={})=>p.evaluate(([k,o])=>window.mount(k,o),[k,o]);
 const mountIntegration=(p,k,o={})=>p.evaluate(([kind,overrides])=>window.mountIntegration(kind,overrides),[k,o]);
 async function pending(p,field,button){await field.fill('Submitted draft');await button.click();await p.waitForFunction(()=>window.calls===1);assert.equal(await field.isDisabled(),true);assert.equal(await field.evaluate(el=>Boolean(el.closest('fieldset[inert]'))),true);await field.evaluate(el=>el.closest('form').requestSubmit());assert.equal(await p.evaluate(()=>window.calls),1);const payload=await p.evaluate(()=>window.payloads[0]);assert.ok(JSON.stringify(payload).includes('Submitted draft'),'Submitted values captured before disabling');await p.evaluate(()=>window.finish());await p.waitForFunction(()=>!document.querySelector('fieldset[disabled]'));}
@@ -102,7 +134,9 @@ async function prepareIntegrationFixture(page, width) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   if (integrationCss === undefined) {
     const posix = value => value.replaceAll("\\", "/");
-    const cssInput = `@import "tailwindcss" source(none);\n@source "${posix(path.join(root, "src/components/admin"))}";\n@source "${posix(path.join(root, "src/lib/admin/admin-ui-styles.ts"))}";\n@source "${posix(path.join(out, "entry.tsx"))}";\n`;
+    const menuSource = compactMenusOnly ? `@source "${posix(path.join(root, "src/app/admin/pages-blocks/menus"))}";\n` : "";
+    const baselineSource = baselineArgument ? `@source "${posix(path.join(out, "baseline-utilities.tsx"))}";\n` : "";
+    const cssInput = `@import "tailwindcss" source(none);\n@source "${posix(path.join(root, "src/components/admin"))}";\n@source "${posix(path.join(root, "src/lib/admin/admin-ui-styles.ts"))}";\n${menuSource}${baselineSource}@source "${posix(path.join(out, "entry.tsx"))}";\n`;
     integrationCss = (await require("postcss")([require("@tailwindcss/postcss")({ base: root })]).process(cssInput, { from: path.join(out, "integration-input.css") })).css;
     await writeFile(path.join(out, "integration-fixture.css"), integrationCss);
   }
@@ -116,7 +150,46 @@ async function prepareIntegrationFixture(page, width) {
 
 async function captureIntegrationSources() {
   const files = ["src/components/admin/integrations/IntegrationConnectionWizard.tsx", "src/components/admin/integrations/IntegrationsServerConfiguration.tsx", "src/components/admin/AdminFeedbackProvider.tsx", "src/components/admin/AdminNotice.tsx", "src/components/admin/AdminNoticeDismissibleFrame.tsx", "src/components/admin/ui/AdminConfirmDialog.tsx", "src/components/admin/ui/AdminModalButtons.tsx", "src/lib/admin/admin-action-feedback.ts", "src/lib/admin/integrations/integrations-contract.ts", "src/lib/admin/integrations/server-configuration-contract.ts", "scripts/qa-shared-corrections-adoption.mjs"];
-  return Promise.all(files.map(async file => ({ file, sha256: createHash("sha256").update(await readFile(path.join(root, file))).digest("hex") })));
+  return Promise.all(files.map(async file => ({ file, sha256: createHash("sha256").update(fixtureOverrides.get(file) ?? await readFile(path.join(root, file))).digest("hex") })));
+}
+
+async function measureCompactFieldCards(page, names) {
+  const measurement = await page.evaluate(fieldNames => ({
+    direction: getComputedStyle(document.documentElement).direction,
+    horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+    fields: fieldNames.map(name => {
+      const field = document.querySelector(`[name="${name}"]`);
+      const card = field?.closest('section');
+      if (!card) throw new Error(`Missing field card for ${name}`);
+      const cardStyle = getComputedStyle(card);
+      const rect = card.getBoundingClientRect();
+      return {
+        name,
+        width: rect.width,
+        height: rect.height,
+        padding: [cardStyle.paddingTop, cardStyle.paddingBottom, cardStyle.paddingInlineStart, cardStyle.paddingInlineEnd],
+      };
+    }),
+  }), names);
+  assert.equal(measurement.direction, 'rtl');
+  assert.equal(measurement.horizontalOverflow, false);
+  const vertical = baselineArgument ? '12px' : '6px';
+  for (const field of measurement.fields) {
+    assert.ok(field.width > 0 && field.height > 0, `${field.name} must remain visible`);
+    assert.deepEqual(field.padding, [vertical, vertical, '12px', '12px'], `${field.name} must use the expected ${baselineArgument ? 'baseline' : 'compact'} inset`);
+  }
+  return { phase: baselineArgument ? 'before' : 'after', ...measurement };
+}
+
+async function verifyCompactMenuFields(page, width, kind, names, editableField, submitLabel) {
+  await prepareIntegrationFixture(page, width);
+  await mount(page, kind);
+  if (kind === 'menu') await page.getByRole('tab', { name: 'بيانات القائمة', exact: true }).click();
+  const measurement = await measureCompactFieldCards(page, names);
+  const name = `compact-field-menus-${kind}-${width}-rtl`;
+  await captureEvidenceScreenshot(page, { path: path.join(out, `${name}.png`), fullPage: true });
+  await pending(page, page.locator(`input[name="${editableField}"]`), page.getByRole('button', { name: submitLabel, exact: true }));
+  await writeEvidenceFile(path.join(out, `${name}-geometry.json`), JSON.stringify({ width, ...measurement, isolatedNativeSubmit: 'PASS' }, null, 2));
 }
 
 async function integrationTransport(page) {
@@ -207,7 +280,7 @@ async function runIntegrationCase(page, width, kind, verify) {
     try { cleanup = await transport?.dispose(); } catch (error) { cleanupError = error; }
     const sources = await captureIntegrationSources(), inputsUnchanged = JSON.stringify(sourcesBefore) === JSON.stringify(sources);
     const receipt = { name: `integrations-${kind}-${width}-rtl`, status: failure || cleanupError || !inputsUnchanged ? "FAIL" : "PASS", startedAt, elapsedMs: Math.round(performance.now() - startedClock), sourcesBefore, sources, inputsUnchanged, ownedFixtureUrl: url, cssSha256: createHash("sha256").update(integrationCss ?? "").digest("hex"), entrySha256: createHash("sha256").update(entry).digest("hex"), transport: transport?.snapshot(), cleanup, ...(failure ? { error: failure.message } : {}), ...(cleanupError ? { cleanupError: cleanupError.message } : {}), limits: "Actual Integration consumer, Feedback and Confirmation owners in a root StrictMode fixture with actual Tailwind CSS; intercepted synthetic commands only. Shared runner/server/launcher/finally follow baseline. Context/browser/server cleanup belongs to that unchanged harness and is not claimed complete before it exits." };
-    await writeFile(path.join(out, receipt.name + "-proof.json"), JSON.stringify(receipt, null, 2));
+    await writeEvidenceFile(path.join(out, receipt.name + "-proof.json"), JSON.stringify(receipt, null, 2));
     console.log("Integration fixture evidence: " + path.join(out, receipt.name + "-proof.json"));
     if (cleanupError) throw cleanupError;
     assert.equal(inputsUnchanged, true, "Integration proof inputs remain unchanged within this case");
@@ -232,7 +305,7 @@ async function assertIntegrationLayout(page,label,width){
  assert.equal(layout.viewport,width);
  assert.ok(layout.document<=width&&layout.body<=width,`No horizontal overflow at ${width}px: ${JSON.stringify(layout)}`);
  assert.ok(layout.feedback.every(box=>box.left>=-1&&box.right<=width+1&&box.scroll<=box.client+1),`Inline notice remains in the viewport without clipping: ${JSON.stringify(layout)}`);
- await page.screenshot({path:path.join(out,`${label}-${width}-rtl.png`),fullPage:true});
+ await captureEvidenceScreenshot(page, {path:path.join(out,`${label}-${width}-rtl.png`),fullPage:true});
 }
 async function publishUnrelatedIntegrationFeedback(page){
  await page.evaluate(()=>window.publishUnrelatedIntegrationFeedback());
@@ -319,6 +392,8 @@ async function verifyIntegrationConfiguration(page,width,transport){
  await page.evaluate(()=>history.replaceState({},'','?action=configure&error=fixture-query-error&notice=fixture-query-notice'));
  const originalSearch=new URL(page.url()).search;
  await mountIntegration(page,'integration-configuration');await publishUnrelatedIntegrationFeedback(page);
+ const fieldGeometry = await measureCompactFieldCards(page, ['google_client_id', 'google_client_secret', 'meta_app_id', 'meta_app_secret']);
+ await writeEvidenceFile(path.join(out, `integrations-configuration-${width}-rtl-field-geometry.json`), JSON.stringify({ width, ...fieldGeometry }, null, 2));
  const google=page.locator('article#google'),meta=page.locator('article#meta');
  const googleTest=google.getByRole('button',{name:'اختبار الإعداد',exact:true});
  await meta.getByRole('button',{name:'اختبار الإعداد',exact:true}).click();let call=await transport.at(1);
@@ -389,6 +464,10 @@ async function verifyIntegrationConfiguration(page,width,transport){
  transport.assertClean(`configuration-${width}`);
 }
 try {
+if (compactMenusOnly) for (const width of [1440, 390]) {
+  await check(`compact-field-menus-menu-${width}-rtl`, page => verifyCompactMenuFields(page, width, 'menu', ['name', 'slug', 'location', 'is_active'], 'name', 'حفظ بيانات القائمة'));
+  await check(`compact-field-menus-menuitem-${width}-rtl`, page => verifyCompactMenuFields(page, width, 'menuitem', ['label', 'parent_id', 'sort_order', 'css_class', 'style_preset', 'is_visible', 'menu_item_is_parent'], 'label', 'Save item'));
+}
 await check('native-menu-fields',async p=>{await mount(p,'menu');await p.getByRole('tab',{name:'بيانات القائمة',exact:true}).click();await pending(p,p.locator('input[name=name]'),p.getByRole('button',{name:'حفظ بيانات القائمة',exact:true}));});
 await check('native-menu-item-fields',async p=>{await mount(p,'menuitem');await pending(p,p.locator('input[name=label]'),p.getByRole('button',{name:'Save item',exact:true}));});
 await check('native-page-seo-fields',async p=>{await mount(p,'seo');await pending(p,p.locator('#page-seo-title'),p.locator('form button[type=submit]'));});
@@ -430,3 +509,4 @@ for(const width of [1440,390,320]){
  await check(`integrations-configuration-${width}-rtl`,page=>runIntegrationCase(page,width,"configuration",verifyIntegrationConfiguration));
 }
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+writeEvidenceFile(path.join(out, only ? "results-" + only + ".json" : "results.json"), JSON.stringify({ results, limits: "Mounted actual UI owners; deferred action ports and Next router isolated. Not Auth or database-save proof." }, null, 2));

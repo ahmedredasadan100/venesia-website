@@ -9,6 +9,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PlusIcon } from "../../../../../components/admin/AdminRowActions";
 import AdminEntityListFilters from "../../../../../components/admin/entity-list/AdminEntityListFilters";
 import {
+  AdminEntityListTableFrame,
+  AdminEntityListTableRegion,
+} from "../../../../../components/admin/entity-list/AdminEntityListSurface";
+import {
   AdminFeedbackRegion,
   useAdminFeedback,
 } from "../../../../../components/admin/AdminFeedbackProvider";
@@ -56,6 +60,7 @@ import {
   type AdminEntityFilterDef,
 } from "../../../../../lib/admin/entity-list";
 import { ADMIN_BULK_ACTION_LABELS } from "../../../../../lib/admin/entity-list/bulk-action-labels";
+import { resolveAdminEntityPreviewActions } from "../../../../../lib/admin/interaction-system/entity-preview-capability";
 import { useAdminBoundedClientInstantMutation } from "../../../../../lib/admin/entity-list/data-engine/instant-mutation";
 import {
   getPageCompositionColumnPreferenceConfig,
@@ -429,6 +434,8 @@ export default function ContentBlocksTableClient({
 
         {mediaWarningNotice}
 
+        <AdminEntityListTableRegion>
+          <AdminEntityListTableFrame toolbar={
         <AdminEntityListFilters
           basePath={MODULE_PATH}
           search={{
@@ -544,6 +551,7 @@ export default function ContentBlocksTableClient({
           }
           onQueryPatch={pagination.applyQueryPatch}
         />
+          }>
 
         <AdminDataGrid className="!rounded-t-none !border-t-0">
           <AdminDataGridHeader columns={columns} horizontalScroll>
@@ -557,10 +565,10 @@ export default function ContentBlocksTableClient({
                 label="تحديد الكل"
               />
             </AdminDataGridCheckboxCell>
-            <AdminDataGridPrimaryCell>
+            <AdminDataGridPrimaryCell presentation="text-only">
               <AdminDataGridSortLabel
                 {...sortProps("name")}
-                className="justify-end"
+                className="justify-start"
               >
                 الاسم
               </AdminDataGridSortLabel>
@@ -618,17 +626,26 @@ export default function ContentBlocksTableClient({
               const interaction = instant.getRowInteraction(row.id);
               const pendingAction = interaction.pendingAction;
               const visibilityPending = pendingAction === "visibility";
+              const preview = resolveAdminEntityPreviewActions({
+                entityType: "content_block_template",
+                entityId: row.id,
+                publicationStatus: row.status,
+                routes: { publicView: row.previewHref },
+                access: { "internal-preview": "hidden", "public-view": "allowed" },
+              }).find((action) => action.kind === "public-view" && !action.disabled);
               const capability: AdminRowActionsCapability = {
                 entityType: "content_block_template",
                 entityId: row.id,
                 entityLabel: row.name,
                 actions: {
                   edit: { access: "allowed", href: `${MODULE_PATH}/${row.id}` },
-                  preview: {
-                    access: "disabled",
-                    disabledReason:
-                      "المعاينة العامة تتطلب ربط القالب بصفحة عامة.",
-                  },
+                  preview: preview
+                    ? { access: "allowed", href: preview.href }
+                    : {
+                        access: "disabled",
+                        disabledReason:
+                          "المعاينة العامة تتطلب قالبًا منشورًا وتعيينًا ظاهرًا لصفحة منشورة.",
+                      },
                   information: {
                     access: "allowed",
                     title: `معلومات ${row.name}`,
@@ -763,6 +780,8 @@ export default function ContentBlocksTableClient({
             <AdminDataGridEmpty>لا توجد بلوكات بعد.</AdminDataGridEmpty>
           )}
         </AdminDataGrid>
+          </AdminEntityListTableFrame>
+        </AdminEntityListTableRegion>
 
         <AdminTablePagination
           basePath={MODULE_PATH}

@@ -25,6 +25,7 @@ export default function FeaturedModuleSection({
     return (
       <section
         className="relative pb-6 pt-12"
+        data-slot-module-leading-inset=""
         data-featured-module=""
         data-featured-presentation={presentation.variant}
         data-featured-source={module.source.kind}
@@ -62,6 +63,7 @@ export default function FeaturedModuleSection({
   return (
     <section
       className="relative pb-4 pt-8"
+      data-slot-module-leading-inset=""
       data-featured-module=""
       data-featured-presentation={presentation.variant}
       data-featured-source={module.source.kind}

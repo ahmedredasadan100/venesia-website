@@ -1,7 +1,7 @@
-import { getSupabaseAdmin } from "../../../../../lib/supabase-admin";
 import { readAdminColumnPreferences } from "../../../../../lib/admin/preferences/admin-column-preferences";
 import { getPageCompositionColumnPreferenceConfig } from "../../../../../lib/page-blocks/admin-collection-columns";
 import HeroManagerClient from "./HeroManagerClient";
+import { getHeroTemplateRows } from "./actions";
 
 type PageProps = {
   searchParams?: Promise<{ notice?: string }> | { notice?: string };
@@ -10,11 +10,12 @@ type PageProps = {
 export default async function HeroesManagerPage({ searchParams }: PageProps) {
   const resolvedSearch = searchParams ? await searchParams : {};
   const [heroesResult, preference] = await Promise.all([
-    getSupabaseAdmin()
-      .from("hero_templates")
-      .select("id,name,slug,description,status,variant,hero_assignments(id,path,is_active)")
-      .order("sort_order", { ascending: true })
-      .order("id", { ascending: true }),
+    getHeroTemplateRows()
+      .then((data) => ({ data, error: null }))
+      .catch((error: unknown) => ({
+        data: [],
+        error: { message: error instanceof Error ? error.message : "Hero template read failed." },
+      })),
     readAdminColumnPreferences(
       getPageCompositionColumnPreferenceConfig("heroTemplates").viewKey,
     ),

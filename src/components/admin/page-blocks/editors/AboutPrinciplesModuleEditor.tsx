@@ -1,5 +1,4 @@
 "use client";
-import { adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
 import { contentModuleMediaSlot } from "../../../../lib/page-blocks/configs";
 
 import {
@@ -18,7 +17,7 @@ import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModu
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import AdminMediaImageField from "../../media/AdminMediaImageField";
 import { TrashIcon } from "../../AdminRowActions";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminFormListboxSelect } from "../../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminFormField, AdminFormListboxSelect } from "../../ui";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import {
   ABOUT_PRINCIPLES_ICON_KEYS,
@@ -184,6 +183,8 @@ export default function AboutPrinciplesModuleEditor({
 
               {!isHomeTrust ? (
                 <AdminFormListboxSelect
+                    controlSize="compact"
+                    layout="inline"
                     name={`principle_${index}_icon`}
                     label="الأيقونة"
                     value={item.icon ?? "land"}
@@ -193,27 +194,21 @@ export default function AboutPrinciplesModuleEditor({
               ) : (
                 <input type="hidden" name={`principle_${index}_icon`} value={item.icon ?? "land"} />
               )}
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>
-                  {isHomeTrust ? "عنوان البطاقة" : "عنوان العنصر"}
-                </span>
+              <AdminFormField layout="inline" label={isHomeTrust ? "عنوان البطاقة" : "عنوان العنصر"}>
                 <input
                   value={item.title ?? ""}
                   onChange={(event) => updateItem(index, { title: event.target.value })}
                   className={fieldClassName()}
                 />
-              </label>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>
-                  {isHomeTrust ? "وصف البطاقة" : "وصف العنصر"}
-                </span>
+              </AdminFormField>
+              <AdminFormField label={isHomeTrust ? "وصف البطاقة" : "وصف العنصر"}>
                 <textarea
                   value={item.description ?? ""}
                   onChange={(event) => updateItem(index, { description: event.target.value })}
                   rows={3}
-                  className={fieldClassName("resize-y leading-7")}
+                  className={fieldClassName("block resize-y leading-7", "default")}
                 />
-              </label>
+              </AdminFormField>
               {isHomeTrust ? (
                   <AdminMediaImageField
                     variant="card"

@@ -28,91 +28,93 @@ export default function ProjectsHubHeroModuleEditor({
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
       <input type="hidden" name="selection_mode" value="domain_projects" />
 
-      <ModuleEditorFieldGrid presentation="plain">
-        <ModuleEditorField nature="standard" span={4}>
-          <AdminCard presentation="field" className="self-start">
-            <AdminFormListboxSelect
-              presentation="panel"
-              name="project_type"
-              label={<AdminFormControlHeader title="نوع المشروعات" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
-              labelClassName={adminFormLabelClassName()}
-              defaultValue={config.projectType}
-              layout="inline"
-              controlSize="compact"
-              sizing="content"
-              options={PROJECTS_HUB_HERO_PROJECT_TYPES.map((type) => ({
-                value: type,
-                label:
-                  type === "residential"
-                    ? "سكنية"
-                    : type === "commercial"
-                      ? "تجارية"
-                      : "سكنية وتجارية",
-              }))}
+      <AdminFormGrid columns={1}>
+        <ModuleEditorFieldGrid presentation="plain" columnWidths={["content", "content", "content"]}>
+          <ModuleEditorField nature="standard" span={4}>
+            <AdminCard presentation="field" className="self-start" sizing="content">
+              <AdminFormListboxSelect
+                presentation="panel"
+                name="project_type"
+                label={<AdminFormControlHeader title="نوع المشروعات" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
+                labelClassName={adminFormLabelClassName()}
+                defaultValue={config.projectType}
+                layout="inline"
+                inlineControlWidth="intrinsic"
+                fieldSizing="content"
+                controlSize="compact"
+                sizing="content"
+                options={PROJECTS_HUB_HERO_PROJECT_TYPES.map((type) => ({
+                  value: type,
+                  label:
+                    type === "residential"
+                      ? "سكنية"
+                      : type === "commercial"
+                        ? "تجارية"
+                        : "سكنية وتجارية",
+                }))}
+              />
+            </AdminCard>
+          </ModuleEditorField>
+
+          <ModuleEditorField
+            nature="technical"
+            span={4}
+          >
+            <AdminCard presentation="field" className="self-start" sizing="content">
+              <AdminFormField
+                layout="inline-compact-control"
+                label={<AdminFormControlHeader title="الحد الأقصى للشرائح" icon={<AdminModuleTabIcon name="overview" />} presentation="compact-inline" />}
+                labelClassName={adminFormLabelClassName()}
+              >
+                <input
+                  name="limit"
+                  type="number"
+                  min={1}
+                  max={12}
+                  defaultValue={config.limit}
+                  dir="ltr"
+                  className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
+                />
+              </AdminFormField>
+            </AdminCard>
+          </ModuleEditorField>
+
+          <ModuleEditorField
+            nature="technical"
+            span={4}
+          >
+            <AdminCard presentation="field" className="self-start" sizing="content">
+              <AdminFormField
+                layout="inline-compact-control"
+                label={<AdminFormControlHeader title="التشغيل التلقائي (مللي ثانية)" icon={<AdminModuleTabIcon name="settings" />} presentation="compact-inline" />}
+                labelClassName={adminFormLabelClassName()}
+              >
+                <input
+                  name="autoplay_ms"
+                  type="number"
+                  min={1000}
+                  max={60000}
+                  step={500}
+                  defaultValue={config.autoplayMs}
+                  dir="ltr"
+                  className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
+                />
+              </AdminFormField>
+            </AdminCard>
+          </ModuleEditorField>
+        </ModuleEditorFieldGrid>
+        <AdminCard presentation="field" className="self-start">
+          <AdminFormField label="رسالة عدم وجود مشروعات">
+            <textarea
+              name="empty_state"
+              defaultValue={config.emptyState ?? ""}
+              rows={3}
+              placeholder="اتركه فارغًا لعدم عرض رسالة"
+              className={adminFormTextareaClassName("resize-y leading-7")}
             />
-          </AdminCard>
-        </ModuleEditorField>
-
-        <ModuleEditorField
-          nature="technical"
-          span={4}
-        >
-          <AdminCard presentation="field" className="self-start">
-            <AdminFormField
-              layout="inline-compact-control"
-              label={<AdminFormControlHeader title="الحد الأقصى للشرائح" icon={<AdminModuleTabIcon name="overview" />} presentation="compact-inline" />}
-              labelClassName={adminFormLabelClassName()}
-            >
-              <input
-                name="limit"
-                type="number"
-                min={1}
-                max={12}
-                defaultValue={config.limit}
-                dir="ltr"
-                className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
-              />
-            </AdminFormField>
-          </AdminCard>
-        </ModuleEditorField>
-
-        <ModuleEditorField
-          nature="technical"
-          span={4}
-        >
-          <AdminCard presentation="field" className="self-start">
-            <AdminFormField
-              layout="inline-compact-control"
-              label={<AdminFormControlHeader title="التشغيل التلقائي (مللي ثانية)" icon={<AdminModuleTabIcon name="settings" />} presentation="compact-inline" />}
-              labelClassName={adminFormLabelClassName()}
-            >
-              <input
-                name="autoplay_ms"
-                type="number"
-                min={1000}
-                max={60000}
-                step={500}
-                defaultValue={config.autoplayMs}
-                dir="ltr"
-                className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
-              />
-            </AdminFormField>
-          </AdminCard>
-        </ModuleEditorField>
-        <ModuleEditorField nature="short-description" span={12}>
-          <AdminCard presentation="field" className="self-start">
-            <AdminFormField label="رسالة عدم وجود مشروعات">
-              <textarea
-                name="empty_state"
-                defaultValue={config.emptyState ?? ""}
-                rows={3}
-                placeholder="اتركه فارغًا لعدم عرض رسالة"
-                className={adminFormTextareaClassName("resize-y leading-7")}
-              />
-            </AdminFormField>
-          </AdminCard>
-        </ModuleEditorField>
-      </ModuleEditorFieldGrid>
+          </AdminFormField>
+        </AdminCard>
+      </AdminFormGrid>
 
       <ModuleEditorSection presentation="panel" title="ظهور محتوى الهيرو">
 

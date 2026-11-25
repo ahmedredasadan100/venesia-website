@@ -9,7 +9,7 @@ import {
 } from "../../lib/page-blocks/configs";
 
 export default function CtaSection({ block }: BlockRendererProps) {
-  const config = asCtaConfig(block.template.config);
+  const config = asCtaConfig(block.template.config, block.template);
   const eyebrowFormat = resolvePageBlockTextFormat(config, "eyebrow", { bold: true });
   const titleFormat = resolvePageBlockTextFormat(config, "title", { bold: true });
   const highlightFormat = resolvePageBlockTextFormat(config, "highlight", { bold: true });

@@ -1,3 +1,5 @@
+let terminalEvidence;
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -7,7 +9,7 @@ import { chromium } from "playwright";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
-const out = path.join(root, ".tmp-qa/shared-capability-completion/browser");
+const out = allocateEvidenceRun('shared-capability-completion', { root }).directory;
 await mkdir(out, { recursive: true });
 const entry = String.raw`
 import React, { useState } from "react";
@@ -292,6 +294,8 @@ try {
     }
   });
   assert.deepEqual(browserErrors,[]);
-  await page.screenshot({path:path.join(out,'final.png'),fullPage:true});
-  await writeFile(path.join(out,'results.json'),JSON.stringify({passed:results,externalRequests:'blocked',boundary:'actual shared components; isolated transport and Next navigation; no authenticated domain persistence claim'},null,2));
+  await captureEvidenceScreenshot(page, {path:path.join(out,'final.png'),fullPage:true});
+  terminalEvidence = JSON.stringify({passed:results,externalRequests:'blocked',boundary:'actual shared components; isolated transport and Next navigation; no authenticated domain persistence claim'},null,2);
 } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }
+
+if (terminalEvidence !== undefined) writeEvidenceFile(path.join(out, 'results.json'), terminalEvidence);

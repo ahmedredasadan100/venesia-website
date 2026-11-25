@@ -5,6 +5,7 @@ import type { MediaHubModuleState, MediaHubModulesState } from "../media-hub-mod
 import type { MediaSidebarModulesState } from "../media-sidebar-modules/types";
 import type { MediaSidebarWidgetState } from "../media-sidebar-modules/types";
 import type { HeroSectionData } from "../page-sections";
+import type { HeroDomainSlide } from "../hero/domain-backed-slides";
 import type { PublicPageIdentity } from "../pages/get-published-page-by-slug";
 import type { HomepageProjectCard } from "../projects/public-types";
 import type { PageLayoutSlot } from "./layout-slots";
@@ -24,6 +25,9 @@ export type HeroSlotEntry = {
   assignmentId: number;
   sortOrder: number;
   hero: HeroSectionData;
+  domainSlides?: readonly HeroDomainSlide[];
+  autoplayMs?: number;
+  emptyState?: string | null;
 };
 
 export type BlockSlotEntry = {

@@ -29,7 +29,7 @@ export default async function CtaBlockEditPage({ params, searchParams }: PagePro
   return (
     <CtaModuleEditClient
       block={block}
-      config={asCtaConfig(block.config)}
+      config={asCtaConfig(block.config, block)}
       assignmentContext={assignmentContext}
       saved={Boolean(resolvedSearch.saved)}
       updateAction={updateCtaBlock}

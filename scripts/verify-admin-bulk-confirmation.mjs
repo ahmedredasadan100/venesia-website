@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -5,8 +6,8 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, expect } from 'playwright/test';
-const root = process.cwd(), out = path.resolve('.tmp-qa/admin-bulk-confirmation-regression', String(process.pid));
-fs.mkdirSync(out, { recursive: true });
+const root = process.cwd(), out = allocateEvidenceRun('admin-bulk-confirmation-regression', {root}).directory;
+
 const require = createRequire(import.meta.url);
 const targets = ['src/components/admin/entity-list/AdminEntityList.tsx', 'src/components/admin/ui/AdminBulkActionBar.tsx'], files = targets.map(file => path.join(root, file));
 const entry = path.join(out, 'entry.tsx');
@@ -18,7 +19,7 @@ const compiler = webpack({ mode: 'development', target: 'web', context: root, en
 await new Promise((resolve, reject) => compiler.run((error, stats) => compiler.close(closeError => error || closeError || stats?.hasErrors() ? reject(error ?? closeError ?? Error(JSON.stringify(stats.toJson({ all: false, errors: true }).errors))) : resolve())));
 const bundle = fs.readFileSync(path.join(out, 'fixture.js')), server = createServer((request, response) => { response.setHeader('content-type', request.url === '/fixture.js' ? 'application/javascript; charset=utf-8' : 'text/html; charset=utf-8'); response.end(request.url === '/fixture.js' ? bundle : '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>'); });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-let browser, activePage;
+let browser, activePage, completedEvidence;
 const findings = [], errors = [];
 try {
     browser = await chromium.launch({ headless: true });
@@ -202,12 +203,12 @@ try {
     await context.close();
     const sourceFiles = [...targets, 'src/components/admin/entity-list/AdminFloatingLayerContext.tsx', 'src/components/admin/entity-list/AdminEntityListSurface.tsx', 'src/components/admin/ui/AdminConfirmDialog.tsx'];
     const result = { status: 'pass', checks: findings.length, findings, errors, sourceSha256: Object.fromEntries(sourceFiles.map((file, i) => [file, createHash('sha256').update(fs.readFileSync(i < 2 ? files[i] : path.join(root, file))).digest('hex')])), boundary: 'Actual installed React StrictMode and current list/bar/floating/dialog/selection owners mounted in Chromium. Only command response and mutation-busy prop are controlled. No application server, DB, network outside owned loopback, Docker or Product mutation.' };
-    fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(result, null, 2) + '\n');
-    console.log(JSON.stringify(result));
+    completedEvidence = result;
+
 }
 catch (error) {
     const diagnostic = { error: error.message, errors, body: await activePage?.locator('body').innerText().catch(() => ''), findings };
-    fs.writeFileSync(path.join(out, 'failure.json'), JSON.stringify(diagnostic, null, 2) + '\n');
+    writeEvidenceFile(path.join(out, 'failure.json'), JSON.stringify(diagnostic, null, 2) + '\n');
     console.log(JSON.stringify(diagnostic));
     throw error;
 }
@@ -215,3 +216,6 @@ finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
 }
+
+writeEvidenceFile(path.join(out, 'result.json'), JSON.stringify(completedEvidence, null, 2) + '\n');
+console.log(JSON.stringify(completedEvidence));

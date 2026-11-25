@@ -1,5 +1,6 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import * as ts from "typescript";
@@ -535,11 +536,15 @@ const broadDateSource = dateSource.slice(0, serializerReturn.expression.getStart
 const broadDates = loadReportPureModule<DateOwner>(broadDateSource), broadOwner = loadPresentation(reportPresentation, broadDates);
 assert.notDeepEqual(broadOwner.buildAdminReportExportRows(broadOwner.buildAdminReportPresentation(rtlModel, "audit", rtlContext)), expectedAuditRows, "A broad bidi stripper corrupts unrelated content and fails parity");
 const rtlOutputArgument = process.argv.find((argument) => argument.startsWith("--date-rtl-output-file="));
-if (rtlOutputArgument) writeFileSync(resolve(root, rtlOutputArgument.slice("--date-rtl-output-file=".length)), JSON.stringify({
+if (rtlOutputArgument) {
+  const evidenceFile = resolve(root, rtlOutputArgument.slice("--date-rtl-output-file=".length));
+  allocateEvidenceRun("reports-analytics-evidence", { root: root, requested: dirname(evidenceFile) });
+  writeEvidenceFile(evidenceFile, JSON.stringify({
   status: "PASS", basis: originalDateSource ? "earliest captured month-name date owner and original Reports owner with the approved date-only vector" : "explicit original month-name export vectors and the approved date-only vector through actual Reports owners", cases: rtlCsvProof, negatives: ["bypassed export serializer", "overbroad bidi stripping after correct serialization"], capturedParseParityCases: originalDateSource ? 8 : 0,
   sourceHashes: [dateOwnerPath, presentationOwnerPath, "src/app/admin/reports/export/route.ts"].map((path) => ({ path, sha256: createHash("sha256").update(readFileSync(resolve(root, path))).digest("hex") })),
   limitations: ["Pure actual report builders/export rows and actual route CSV fragment only; no authenticated HTTP route, DB read or audit mutation was executed.", "DOM visual order, font geometry and screen-reader/browser behavior require separate live RTL evidence."],
 }, null, 2) + "\n");
+}
 console.log(`OK: Admin RTL timestamp and numeric date-only export parity (${rtlCsvProof.length} reports, 2 negatives, ${originalDateSource ? 8 : 0} captured parsing cases).`);
 
 console.log("OK: Reports & Analytics capability behavior and ownership guards passed.");

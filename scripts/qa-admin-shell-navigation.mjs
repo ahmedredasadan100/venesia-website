@@ -1,14 +1,15 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import { createClient } from "@supabase/supabase-js";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { chromium } from "playwright";
 import { fileURLToPath } from "node:url";
 import { loadEnvFile, requireEnv } from "./lib/env.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const out = resolve(root, ".tmp-qa/admin-shell");
+const out = allocateEvidenceRun('admin-shell', { root }).directory;
 const baseUrl = process.env.QA_BASE_URL || "http://127.0.0.1:3000";
 const runId = `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
 const username = `__QA_SHELL_${runId}__`;
@@ -97,7 +98,7 @@ async function main() {
     await page.goto(`${baseUrl}/admin/settings/general`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     check("General settings exposes company identity", (await page.locator("[data-admin-company-settings]").count()) === 1);
     check("Company media fields are available", (await page.locator('input[name="logoUrl"]').count()) === 1 && (await page.locator('input[name="compactLogoUrl"]').count()) === 1);
-    await page.screenshot({ path: resolve(out, "desktop-admin-shell.png"), fullPage: true, caret: "initial" });
+    await captureEvidenceScreenshot(page, { path: resolve(out, "desktop-admin-shell.png"), fullPage: true, caret: "initial" });
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${baseUrl}/admin/content/topics`, { waitUntil: "domcontentloaded", timeout: 60_000 });
@@ -105,7 +106,7 @@ async function main() {
     check("Mobile navigation opens as one dialog", (await page.getByRole("dialog", { name: "قائمة الإدارة" }).count()) === 1);
     const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     check("Mobile shell has no document overflow", !mobileOverflow);
-    await page.screenshot({ path: resolve(out, "mobile-admin-shell.png"), fullPage: true, caret: "initial" });
+    await captureEvidenceScreenshot(page, { path: resolve(out, "mobile-admin-shell.png"), fullPage: true, caret: "initial" });
   } finally {
     await browser.close();
   }
@@ -121,7 +122,7 @@ check("No browser page errors", issues.page.length === 0, issues.page.join(" | "
 check("No failed browser requests", issues.failedRequests.length === 0, issues.failedRequests.join(" | "));
 const relevantConsole = issues.console.filter((message) => !message.includes("favicon"));
 check("No relevant browser console errors", relevantConsole.length === 0, relevantConsole.join(" | "));
-writeFileSync(resolve(out, "navigation-results.json"), JSON.stringify({ checks, issues }, null, 2));
+writeEvidenceFile(resolve(out, "navigation-results.json"), JSON.stringify({ checks, issues }, null, 2));
 const failed = checks.filter((item) => !item.ok);
 console.log(`qa-admin-shell-navigation: ${checks.length - failed.length}/${checks.length} passed`);
 if (failed.length) process.exitCode = 1;

@@ -8,8 +8,8 @@ import type {
   FeedPresentationVariants,
   TopicsFeedType,
 } from "../../../lib/feed-modules/types";
-import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
-import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, adminFormFieldClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { MODULE_EDITOR_TERMINOLOGY } from "../../../lib/page-blocks/module-editor-presentation-contract";
 import { AdminCard, AdminFormControlHeader, AdminFormField, AdminFormGrid, AdminFormListboxSelect } from "../ui";
 import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import AdminFormSwitch from "../ui/AdminFormSwitch";
@@ -62,7 +62,7 @@ function NumberField({
   max?: number;
 }) {
   return (
-    <AdminCard presentation="field" className="self-start">
+    <AdminCard presentation="field" contentAlignment="center">
       <AdminFormField
         layout="inline-compact-control"
         labelClassName={adminFormLabelClassName()}
@@ -81,7 +81,7 @@ function NumberField({
           min={min}
           max={max}
           defaultValue={defaultValue}
-          className={fieldClassName()}
+          className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
         />
       </AdminFormField>
     </AdminCard>
@@ -98,9 +98,12 @@ function DensityField({
   value: FeedPresentationDensity;
 }) {
   return (
-    <AdminCard presentation="field" className="self-start">
+    <AdminCard presentation="field" contentAlignment="center">
       <AdminFormListboxSelect
         sizing="content"
+        inlineControlWidth="intrinsic"
+        controlSize="compact"
+        labelClassName={adminFormLabelClassName()}
         layout="inline"
         name={name}
         label={<AdminFormControlHeader title={label} icon={<AdminModuleTabIcon name="overview" />} presentation="compact-inline" />}
@@ -121,7 +124,7 @@ function SwitchField({
   defaultChecked: boolean;
 }) {
   return (
-    <AdminCard presentation="field" className="self-start">
+    <AdminCard presentation="field" contentAlignment="center">
       <AdminFormSwitch
         embedded
         embeddedLayout="inline"
@@ -186,12 +189,15 @@ function LatestFields({
   return (
     <VariantPanel feedType="latest" activeFeedType={activeFeedType}>
       <>
-        <AdminCard presentation="field" className="self-start">
+        <AdminCard presentation="field" contentAlignment="center">
           <AdminFormListboxSelect
             sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
+            labelClassName={adminFormLabelClassName()}
             layout="inline"
             name="latest_layout"
-            label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
+            label={<AdminFormControlHeader title={MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr} icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
             onChange={(value) => setLayout(value as FeedPresentationLayout)}
             options={ALL_LAYOUT_OPTIONS}
@@ -227,12 +233,15 @@ function StaticFields({
   return (
     <VariantPanel feedType={feedType} activeFeedType={activeFeedType}>
       <>
-        <AdminCard presentation="field" className="self-start">
+        <AdminCard presentation="field" contentAlignment="center">
           <AdminFormListboxSelect
             sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
+            labelClassName={adminFormLabelClassName()}
             layout="inline"
             name={`${feedType}_layout`}
-            label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
+            label={<AdminFormControlHeader title={MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr} icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
             onChange={(value) => setLayout(value as "list" | "grid")}
             options={STATIC_LAYOUT_OPTIONS}
@@ -262,12 +271,15 @@ function SeriesFields({
   return (
     <VariantPanel feedType="series" activeFeedType={activeFeedType}>
       <>
-        <AdminCard presentation="field" className="self-start">
+        <AdminCard presentation="field" contentAlignment="center">
           <AdminFormListboxSelect
             sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
+            labelClassName={adminFormLabelClassName()}
             layout="inline"
             name="series_layout"
-            label={<AdminFormControlHeader title="النمط" icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
+            label={<AdminFormControlHeader title={MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr} icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
             onChange={(value) => setLayout(value as FeedPresentationLayout)}
             options={ALL_LAYOUT_OPTIONS}
@@ -301,10 +313,10 @@ export default function FeedPresentationVariantFields({
       data-feed-presentation-controls=""
       data-feed-presentation-active-type={activeFeedType}
     >
-      <AdminFormGrid columns={3} density="sections">
+      <AdminFormGrid columns={3} presentation="equal-height-columns" density="sections">
         <NumberField
           name="limit"
-          label="عدد العناصر المعروضة"
+          label={MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr}
           defaultValue={limit}
           max={maxLimit}
         />

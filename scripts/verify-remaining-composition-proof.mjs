@@ -1,6 +1,7 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import React from "react";
@@ -10,8 +11,8 @@ import ts from "typescript";
 // Executes the actual CMS route, site layout, composition and module renderers.
 // Named read ports supply resolved fixtures; this is neither DB nor hydration proof.
 const root = process.cwd();
-const out = path.join(root, ".tmp-qa/evidence-adoption-gaps/composition");
-mkdirSync(out, { recursive: true });
+const out = allocateEvidenceRun("remaining-composition-proof", {root}).directory;
+
 const require = createRequire(import.meta.url);
 const modules = new Map();
 const fingerprints = {};
@@ -123,7 +124,7 @@ try {
     assert.deepEqual(ordered, [...ordered].sort((a, b) => a - b));
     assert.ok(!html.includes("Ignored configured label"), "Page identity owns current breadcrumb label");
     assert.ok(calls.some(([kind, value]) => kind === "composition" && value === page.slug));
-    writeFileSync(path.join(out, "composed-page.html"), html);
+    writeEvidenceFile(path.join(out, "composed-page.html"), html);
   });
   await check("a-new-layout-region-renders-an-unchanged-content-module", async () => {
     composition.layoutKey = "future-layout";
@@ -170,5 +171,5 @@ try {
   });
 } finally {
   globalThis.fetch = originalFetch;
-  writeFileSync(path.join(out, "results.json"), JSON.stringify({ scope: "Actual route + site layout + composition + module renderers with resolved read fixtures; no database, authenticated save, hydration, responsive or Production claim", ports: Object.keys(ports), results, fingerprints, globalClosed: false }, null, 2));
+  writeEvidenceFile(path.join(out, "results.json"), JSON.stringify({ scope: "Actual route + site layout + composition + module renderers with resolved read fixtures; no database, authenticated save, hydration, responsive or Production claim", ports: Object.keys(ports), results, fingerprints, globalClosed: false }, null, 2));
 }

@@ -1725,7 +1725,8 @@ function hasCanonicalVideoDefaultFields(input: string) {
     jsxAttributeStaticString(headers[0]!, "sectionHeaderPresentation") === "premium" && jsxAttributePathIs(headers[0]!, "sectionHeaderClassName", ["ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME"]) &&
     labels.length === 1 && labelCall && ts.isCallExpression(labelCall) && callName(labelCall) === "adminFormLabelClassName" && labelInset?.kind === ts.SyntaxKind.TrueKeyword &&
     fields.length === 3 && media.length === 1 && [...fields, ...media].every((node) => jsxAttributePathIs(node, "labelClassName", ["labelClassName"]) && !jsxHasAttributes(node, ["style"])) &&
-    containers.length === 2 && containers.every((node) => !jsxAttribute(node.openingElement, "fieldContainers")?.initializer && !jsxAttribute(node.openingElement, "className") && !jsxAttribute(node.openingElement, "style")) &&
+    containers.length === 2 && containers.every((node) => !jsxAttribute(node.openingElement, "className") && !jsxAttribute(node.openingElement, "style")) &&
+    !jsxAttribute(containers[0]!.openingElement, "fieldContainers")?.initializer && jsxAttributeStaticString(containers[1]!.openingElement, "fieldContainers") === "mixed" &&
     value(containers[0]!.openingElement, "columns") === "1" && jsxElements(containers[0]!, "AdminFormField").length === 2 &&
     value(containers[1]!.openingElement, "columns") === "2" && jsxElements(containers[1]!, "AdminFormField").length === 1 && jsxElements(containers[1]!, "AdminMediaImageField").length === 1 &&
     jsxAttributeStaticString(media[0]!, "name") === "video_thumbnail" && jsxAttributeStaticString(media[0]!, "variant") === "card" &&
@@ -1809,7 +1810,7 @@ function hasCanonicalVideoPanelFields(actualInput: string) {
     headers.length === 4 && ["content-video-fields", "video-settings", "video-preview", "video-thumbnail"].every((id, index) => jsxAttributeStaticString(headers[index]!, "id") === id) &&
     headers.every((node) => jsxAttributeStaticString(node, "sectionHeaderPresentation") === "premium" && jsxAttributePathIs(node, "sectionHeaderClassName", ["ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME"])) &&
     cards.length === 3 && cards.every((node) => jsxAttributeStaticString(node, "presentation") === "premium" && !jsxAttribute(node, "style")) &&
-    grids.length === 2 && value(grids[0]!, "columns") === "2" && jsxAttributeStaticString(grids[0]!, "className") === "items-start" && value(grids[1]!, "columns") === "1" && Boolean(jsxAttribute(grids[1]!, "fieldContainers")) &&
+    grids.length === 2 && value(grids[0]!, "columns") === "2" && jsxAttributeStaticString(grids[0]!, "className") === "items-start" && value(grids[1]!, "columns") === "1" && jsxAttributeStaticString(grids[1]!, "fieldContainers") === "mixed" &&
     selects.length === 1 && jsxAttributeStaticString(selects[0]!, "name") === "video_provider" && value(selects[0]!, "value") === "videoProvider" && Boolean(jsxAttribute(selects[0]!, "inline")) && jsxAttributeStaticString(selects[0]!, "label") === "مزود الفيديو" && jsxAttributeStaticString(selects[0]!, "labelClassName") === "sr-only" &&
     jsxHasAttributes(selects[0]!, ["onChange", "error"]) && !jsxAttribute(selects[0]!, "defaultValue") &&
     providerChangeGuard && hasCall(providerChangeGuard.thenStatement, "onVideoProviderChange", [["nextValue"]]) &&
@@ -1893,7 +1894,8 @@ for (const [label, from, to] of [
 for (const [label, from, to] of [
   ["parallel header", 'from "../../../ui/AdminModuleTabs"', 'from "../../../ui/ParallelHeader"'],
   ["old header", 'sectionHeaderPresentation="premium"', 'sectionHeaderPresentation="default"'],
-  ["lost containers", "columns={1} fieldContainers", "columns={1}"],
+  ["lost containers", 'columns={1} fieldContainers="mixed"', "columns={1}"],
+  ["mixed provider padding applied to every control", 'columns={1} fieldContainers="mixed"', "columns={1} fieldContainers"],
   ["lost label inset", "adminFormLabelClassName({ textInset: true })", "adminFormLabelClassName({ textInset: false })"],
   ["parallel playback", 'from "../../../../media-center/MediaDetailArticle"', 'from "./ParallelPlayer"'],
   ["Meta read port disconnected", "requestMetaEmbed={requestMetaEmbed}", "requestMetaEmbed={undefined}"],

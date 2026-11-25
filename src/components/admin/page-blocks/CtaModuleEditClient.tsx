@@ -1,12 +1,11 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
 
 import AdminMediaImageField from "../media/AdminMediaImageField";
 import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormField, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../ui";
 import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import {
-  ModuleEditorFeedback,
   ModuleEditorHeader,
   ModuleEditorIdentitySection,
   ModuleEditorPagesTab,
@@ -17,8 +16,10 @@ import {
   ModuleEditorTabs,
   ModuleEditorVisibilityAlignRow,
 } from "./ModuleEditorPresentation";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 import { linkDefaultFromContainer } from "../../../lib/admin/links/link-defaults";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import {
   resolvePageBlockTextFormat,
   type CtaBlockConfig,
@@ -35,6 +36,7 @@ type CtaModuleEditClientProps = {
     variant: string;
     style_preset: string | null;
     status: string;
+    updated_at?: string;
   };
   config: CtaBlockConfig;
   assignmentContext: ModuleAssignmentContext;
@@ -62,8 +64,7 @@ export default function CtaModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-cta:${block.id}`} redirectAction={updateAction}>
           <input type="hidden" name="id" value={block.id} />
           <input type="hidden" name="slug" value={block.slug} />
           <input type="hidden" name="variant" value={block.variant ?? "band"} />
@@ -73,17 +74,18 @@ export default function CtaModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
+              fieldRows="inline"
             />
 
             <ModuleEditorTabs
               moduleKind="cta"
-              activePanelContext={<ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/cta" saved={saved} />}
+              activePanelContext={<BlockEditorSaveFeedback backHref="/admin/pages-blocks/blocks/cta" entityKey={`block-template-cta:${block.id}`} savedRevision={block.updated_at} saved={saved} />}
               tabs={[
                 {
                   id: "content",
                   content: (
-                    <ModuleEditorFieldGrid>
+                    <ModuleEditorFieldGrid presentation="plain">
                       <ModuleEditorField nature="short-text" span={6}>
                         <ModuleEditorVisibilityAlignRow
                           icon={<AdminModuleTabIcon name="content" />}
@@ -99,7 +101,7 @@ export default function CtaModuleEditClient({
                             name="eyebrow"
                             defaultValue={config.eyebrow ?? ""}
                             aria-label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr}
-                            className={fieldClassName("h-11")}
+                            className={fieldClassName()}
                           />
                         </ModuleEditorVisibilityAlignRow>
                       </ModuleEditorField>
@@ -118,7 +120,7 @@ export default function CtaModuleEditClient({
                             name="title"
                             defaultValue={config.title ?? ""}
                             aria-label="العنوان"
-                            className={fieldClassName("h-11")}
+                            className={fieldClassName()}
                           />
                         </ModuleEditorVisibilityAlignRow>
                       </ModuleEditorField>
@@ -137,7 +139,7 @@ export default function CtaModuleEditClient({
                             name="description"
                             defaultValue={config.description ?? ""}
                             aria-label={MODULE_EDITOR_TERMINOLOGY.shortDescription.labelAr}
-                            className={fieldClassName("h-11")}
+                            className={fieldClassName()}
                           />
                         </ModuleEditorVisibilityAlignRow>
                       </ModuleEditorField>
@@ -156,7 +158,7 @@ export default function CtaModuleEditClient({
                             name="highlight"
                             defaultValue={config.highlight ?? ""}
                             aria-label="النص المميز"
-                            className={fieldClassName("h-11")}
+                            className={fieldClassName()}
                           />
                         </ModuleEditorVisibilityAlignRow>
                       </ModuleEditorField>
@@ -165,7 +167,6 @@ export default function CtaModuleEditClient({
                 },
                 {
                   id: "images",
-                  sectionHeaderPresentation: "control",
                   content: (
                     <AdminFormGrid columns={1}>
                       <AdminCard presentation="premium" className="p-3">
@@ -197,44 +198,48 @@ export default function CtaModuleEditClient({
                     >
                       <AdminFormGrid columns={2}>
                         <ModuleEditorSection title="الزر الأساسي" className="h-full">
-                          <AdminFormGrid columns={1}>
-                            <AdminFormField layout="inline" label="نص زر الإجراء الأساسي">
+                          <AdminFormGrid columns={1} presentation="aligned-fields" fieldContainers>
+                            <AdminFormField layout="inline" inlineControlWidth="fill" label={null}>
                               <input
                                 name="primary_cta_label"
                                 defaultValue={config.primaryCta?.label ?? ""}
-                                aria-label="نص زر الإجراء الأساسي"
-                                placeholder="نص الزر الأساسي"
-                                className={fieldClassName("h-11 min-w-0")}
+                                aria-label={MODULE_EDITOR_TERMINOLOGY.primaryButtonText.labelAr}
+                                placeholder={MODULE_EDITOR_TERMINOLOGY.primaryButtonText.labelAr}
+                                className={fieldClassName("min-w-0")}
                               />
                             </AdminFormField>
                             <AdminLinkField
                               prefix="primary_cta"
-                              label="رابط زر الإجراء الأساسي"
+                              label={MODULE_EDITOR_TERMINOLOGY.primaryButtonLink.labelAr}
                               defaultValue={linkDefaultFromContainer(config.primaryCta as Record<string, unknown>)}
                               showAnchor
                               presentation="inline"
+                              controlSize="compact"
+                              anchorLayout="inline"
                               actionPresentation="bare"
                               clearLinkLabel="مسح"
                             />
                           </AdminFormGrid>
                           </ModuleEditorSection>
                           <ModuleEditorSection title="الزر الثانوي" className="h-full">
-                            <AdminFormGrid columns={1}>
-                              <AdminFormField layout="inline" label="نص زر الإجراء الثانوي">
+                            <AdminFormGrid columns={1} presentation="aligned-fields" fieldContainers>
+                              <AdminFormField layout="inline" inlineControlWidth="fill" label={null}>
                                 <input
                                   name="secondary_cta_label"
                                   defaultValue={config.secondaryCta?.label ?? ""}
-                                  aria-label="نص زر الإجراء الثانوي"
-                                  placeholder="نص الزر الثانوي"
-                                  className={fieldClassName("h-11 min-w-0")}
+                                  aria-label={MODULE_EDITOR_TERMINOLOGY.secondaryButtonText.labelAr}
+                                  placeholder={MODULE_EDITOR_TERMINOLOGY.secondaryButtonText.labelAr}
+                                  className={fieldClassName("min-w-0")}
                                 />
                               </AdminFormField>
                               <AdminLinkField
                                 prefix="secondary_cta"
-                                label="رابط زر الإجراء الثانوي"
+                                label={MODULE_EDITOR_TERMINOLOGY.secondaryButtonLink.labelAr}
                                 defaultValue={linkDefaultFromContainer(config.secondaryCta as Record<string, unknown>)}
                                 showAnchor
                                 presentation="inline"
+                                controlSize="compact"
+                                anchorLayout="inline"
                                 actionPresentation="bare"
                                 clearLinkLabel="مسح"
                               />
@@ -246,20 +251,23 @@ export default function CtaModuleEditClient({
                 },
                 {
                   id: "presentation",
-                  sectionHeaderPresentation: "control",
                   content: (
                     <AdminFormGrid columns={2}>
-                      <AdminCard presentation="premium" className="p-3">
+                      <AdminCard presentation="field" sizing="content">
                         <AdminFormListboxSelect layout="inline" presentation="panel"
                           name="background_style"
                           label="نمط الخلفية"
+                          labelClassName={adminFormLabelClassName()}
                           defaultValue={config.backgroundStyle ?? "dark"}
                           options={[
                             { value: "dark", label: "داكن" },
                             { value: "gold", label: "ذهبي" },
                             { value: "gradient", label: "متدرّج" },
                           ]}
-                          sizing="full"
+                          sizing="content"
+                          inlineControlWidth="intrinsic"
+                          fieldSizing="content"
+                          controlSize="compact"
                         />
                       </AdminCard>
                     </AdminFormGrid>
@@ -267,7 +275,6 @@ export default function CtaModuleEditClient({
                 },
                 {
                   id: "pages",
-                  sectionHeaderPresentation: "control",
                   content: (
                     <ModuleEditorPagesTab
                       moduleName={block.name}
@@ -281,8 +288,7 @@ export default function CtaModuleEditClient({
 
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+      </AdminFormRuntime>
     </div>
   );
 }

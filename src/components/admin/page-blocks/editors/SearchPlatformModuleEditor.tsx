@@ -56,8 +56,8 @@ function TextField({
   name,
   defaultValue,
   hideLabel = false,
-  horizontal = false,
-  controlSize,
+  horizontal = true,
+  controlSize = "compact",
 }: {
   label: string;
   name: string;
@@ -67,14 +67,13 @@ function TextField({
   controlSize?: AdminFormControlSize;
 }) {
   const layout = horizontal ? "field-sizing-content min-w-20" : "";
-  const defaultHeight = controlSize === "compact" ? "" : "h-11";
   const input = (
     <input
       name={name}
       defaultValue={defaultValue}
       aria-label={hideLabel ? label : undefined}
       required
-      className={adminFormFieldClassName(`${defaultHeight} ${layout}`.trim(), controlSize)}
+      className={adminFormFieldClassName(layout, controlSize)}
     />
   );
 
@@ -325,6 +324,7 @@ export default function SearchPlatformModuleEditor({
                   label: String(limit),
                 }))}
                 sizing="content"
+                inlineControlWidth="intrinsic"
               />
             </AdminCard>
             <AdminCard presentation="field" className="self-start">
@@ -346,6 +346,7 @@ export default function SearchPlatformModuleEditor({
                   label: PRESENTATION_LABELS[presentation],
                 }))}
                 sizing="content"
+                inlineControlWidth="intrinsic"
               />
             </AdminCard>
             <AdminCard presentation="field" className="self-start">
@@ -367,6 +368,7 @@ export default function SearchPlatformModuleEditor({
                   { value: "oldest", label: "الأقدم" },
                 ]}
                 sizing="content"
+                inlineControlWidth="intrinsic"
               />
             </AdminCard>
           </AdminFormGrid>

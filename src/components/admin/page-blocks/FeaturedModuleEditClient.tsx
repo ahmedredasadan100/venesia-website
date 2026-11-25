@@ -1,12 +1,13 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
 
 import { useMemo, useState } from "react";
 
 import {
   AdminCheckbox,
   ADMIN_FORM_STACK_CLASS_NAME,
+  AdminActionButton,
   AdminCard,
   AdminFormControlHeader,
   AdminFormField,
@@ -15,6 +16,7 @@ import {
   AdminFormSwitch,
   AdminStatusPill,
 } from "../ui";
+import { TrashIcon } from "../AdminRowActions";
 import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import { VENESIA_SCROLLBAR_VISUAL_CLASSES } from "../../venesia-scrollbar-styles";
 import {
@@ -41,14 +43,11 @@ import {
 } from "../../../lib/featured-modules/contract";
 import type { ModuleAssignmentContext } from "../../../lib/page-blocks/module-assignments-query";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
-import { adminFormFieldClassName } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, adminFormFieldClassName, adminFormHintClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import { resolvePageBlockTextFormat } from "../../../lib/page-blocks/configs";
 import { MODULE_EDITOR_TERMINOLOGY } from "../../../lib/page-blocks/module-editor-presentation-contract";
 import { CONTENT_ITEM_FORMATTING_LABEL_AR } from "../../../lib/page-composition/module-registry-metadata";
 import {
-  ModuleEditorFeedback,
-  ModuleEditorField,
-  ModuleEditorFieldGrid,
   ModuleEditorHeader,
   ModuleEditorIdentitySection,
   ModuleEditorPagesTab,
@@ -57,6 +56,7 @@ import {
   ModuleEditorTabs,
   ModuleEditorVisibilityAlignRow,
 } from "./ModuleEditorPresentation";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 
 type FeaturedModuleEditClientProps = {
   block: {
@@ -65,6 +65,7 @@ type FeaturedModuleEditClientProps = {
     slug: string;
     description: string | null;
     status: string;
+    updated_at?: string;
   };
   config: FeaturedModuleConfig;
   editorOptions: FeaturedEditorOptions;
@@ -90,7 +91,7 @@ function FeaturedItemsPerViewControl({
 
   if (policy.mode === "configurable") {
     return (
-      <AdminFormField layout="inline" label="العناصر الظاهرة" required>
+      <AdminFormField label="العناصر الظاهرة" labelClassName={adminFormLabelClassName()} required layout="inline-compact-control">
         <input
           name="items_per_view"
           type="number"
@@ -99,7 +100,7 @@ function FeaturedItemsPerViewControl({
           required
           value={value}
           onChange={(event) => onChange(event.currentTarget.value)}
-          className={adminFormFieldClassName()}
+          className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
           dir="ltr"
           aria-label="العناصر الظاهرة"
         />
@@ -109,8 +110,8 @@ function FeaturedItemsPerViewControl({
   return (
     <>
       <input type="hidden" name="items_per_view" value={value} />
-      <AdminFormField layout="inline" label="العناصر الظاهرة">
-        <output className={adminFormFieldClassName("block")}>
+      <AdminFormField label="العناصر الظاهرة" labelClassName={adminFormLabelClassName()} layout="inline-compact-control">
+        <output className={adminFormFieldClassName("block", "compact")}>
           {value} عنصر
         </output>
       </AdminFormField>
@@ -346,295 +347,317 @@ export default function FeaturedModuleEditClient({
       />
     </ModuleEditorVisibilityAlignRow>
   </>);
-  const sourceFields = (<div className="space-y-4">
-
-    <AdminFormGrid columns={2}>
-      <AdminCard presentation="premium" className="h-full p-3">
-        <AdminFormListboxSelect
-          layout="inline"
-          name="source_kind"
-          label="مصدر المحتوى"
-          value={sourceKind}
-          onChange={(value) =>
-            setSourceKind(value as FeaturedSourceKind)
-          }
-          options={[
-            { value: "categories", label: "التصنيفات" },
-            { value: "media-center", label: "المركز الإعلامي" },
-          ]}
-          sizing="full"
-        />
-      </AdminCard>
-      <AdminCard presentation="premium" className="h-full p-3">
-        {sourceKind === "categories" ? (
+  const sourceFields = (notifyProjectionChange: () => void) => (
+    <ModuleEditorSection
+      id="featured-source-settings-panel"
+      header={<AdminModuleSectionHeader id="content" standalone={false} sectionHeading="مصدر المحتوى المميز" icon="content" />}
+    >
+      <div className={ADMIN_FORM_STACK_CLASS_NAME}>
+        <AdminFormGrid columns={4} presentation="aligned-fields" fieldContainers density="sections">
           <AdminFormListboxSelect
+            name="source_kind"
             layout="inline"
-            name="category_slug"
-            label="التصنيف"
-            value={categorySlug}
-            onChange={setCategorySlug}
-            searchable
-            options={editorOptions.categories.map((item) => ({
-              value: item.slug,
-              label: `${"— ".repeat(item.depth)}${item.name}`,
-            }))}
-            sizing="full"
-          />
-        ) : (
-          <AdminFormListboxSelect
-            layout="inline"
-            name="content_type"
-            label="نوع محتوى المركز الإعلامي"
-            value={contentType}
+            label="مصدر المحتوى"
+            labelClassName={adminFormLabelClassName()}
+            value={sourceKind}
             onChange={(value) =>
-              setContentType(value as typeof contentType)
+              setSourceKind(value as FeaturedSourceKind)
             }
-            options={MEDIA_EDITABLE_CONTENT_TYPES.map(
-              (value) => ({
-                value,
-                label: getContentTypeLabel(value),
-              }),
-            )}
-            sizing="full"
+            options={[
+              { value: "categories", label: "التصنيفات" },
+              { value: "media-center", label: "المركز الإعلامي" },
+            ]}
+            sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
           />
-        )}
-      </AdminCard>
-      <AdminCard presentation="premium" className="h-full p-3">
-        <AdminFormListboxSelect
-          layout="inline"
-          name="selection_mode"
-          label="طريقة الاختيار"
-          value={selectionMode}
-          onChange={(value) =>
-            setSelectionMode(value as FeaturedSelectionMode)
-          }
-          options={FEATURED_SELECTION_MODES.map((value) => ({
-            value,
-            label: FEATURED_SELECTION_LABELS_AR[value],
-          }))}
-          sizing="full"
-        />
-      </AdminCard>
-      <AdminCard presentation="premium" className="h-full p-3">
-        <AdminFormField layout="inline" label="العدد المسموح به" required>
-          <input
-            name="item_limit"
-            type="number"
-            min={1}
-            max={12}
-            required
-            value={itemLimit}
-            onChange={(event) => {
-              const input = event.currentTarget;
-              setItemLimit(input.value);
-              if (input.validity.valid) {
-                const limit = input.valueAsNumber;
-                setItemsPerView((current) => String(
-                  resolveFeaturedItemsPerView(presentationVariant, current, limit),
-                ));
+          {sourceKind === "categories" ? (
+            <AdminFormListboxSelect
+              name="category_slug"
+              layout="inline"
+              label="التصنيف"
+              labelClassName={adminFormLabelClassName()}
+              value={categorySlug}
+              onChange={setCategorySlug}
+              searchable
+              options={editorOptions.categories.map((item) => ({
+                value: item.slug,
+                label: `${"— ".repeat(item.depth)}${item.name}`,
+              }))}
+              sizing="content"
+              inlineControlWidth="intrinsic"
+              controlSize="compact"
+            />
+          ) : (
+            <AdminFormListboxSelect
+              name="content_type"
+              layout="inline"
+              label="نوع المحتوى"
+              labelClassName={adminFormLabelClassName()}
+              value={contentType}
+              onChange={(value) =>
+                setContentType(value as typeof contentType)
               }
-            }}
-            className={fieldClassName("[color-scheme:dark]")}
-            dir="ltr"
-          />
-        </AdminFormField>
-      </AdminCard>
-    </AdminFormGrid>
-
-    {selectionMode === "manual" ? (
-      <fieldset className="min-w-0">
-        <legend className="sr-only">
-          العناصر اليدوية
-        </legend>
-        <AdminCard presentation="premium" className="p-4">
-        <div
-          data-featured-manual-heading=""
-          className="mb-4"
-        >
-          <AdminFormControlHeader
-            title="العناصر اليدوية"
-            description="يظل ترتيب كل المعرّفات المحفوظة ثابتًا. العنصر غير المتاح حاليًا يبقى محفوظًا حتى تزيله صراحةً."
-            presentation="leading-icon"
-            icon={<AdminModuleTabIcon name="section" />}
-          />
-        </div>
-        {manualIds.map((id) => (
-          <input
-            key={id}
-            type="hidden"
-            name="manual_topic_ids"
-            value={id}
-          />
-        ))}
-        {manualSelectionEntries.length ? (
-          <div className="mb-4 space-y-2">
-            <div className="text-xs font-semibold text-white/55">
-              ترتيب الاختيار المحفوظ
-            </div>
-            <ol
-              data-featured-manual-selection-order=""
-              className="space-y-2"
-            >
-              {manualSelectionEntries.map((entry, index) => (
-                <li
-                  key={entry.id}
-                  data-featured-manual-selection-item=""
-                  data-featured-manual-item=""
-                  data-featured-item-id={entry.id}
-                  data-featured-resolution={entry.state}
-                  className="flex flex-wrap items-center gap-3 rounded-xl border border-white/8 bg-black/20 p-3 text-sm text-white/70"
-                >
-                  <span
-                    className="grid size-7 shrink-0 place-items-center rounded-full bg-white/8 font-en text-xs text-white/55"
-                    aria-label={`الترتيب ${index + 1}`}
-                  >
-                    {index + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    {entry.state === "resolved" ? (
-                      <>
-                        <span className="block break-words text-white/80">
-                          {entry.item.title}
-                        </span>
-                        <span className="font-en text-[11px] text-white/35">
-                          ID {entry.id}
-                        </span>
-                      </>
-                    ) : (
-                      <span
-                        data-featured-manual-tombstone=""
-                        className="block"
-                      >
-                        <span className="block text-amber-100/80">
-                          عنصر محفوظ غير متاح حاليًا
-                        </span>
-                        <span className="font-en text-[11px] text-white/40">
-                          ID {entry.id}
-                        </span>
-                      </span>
-                    )}
-                  </span>
-                  {entry.state === "unresolved" ? (
-                    <AdminStatusPill tone="gold">
-                      غير متاح
-                    </AdminStatusPill>
-                  ) : null}
-                  <button
-                    type="button"
-                    data-featured-manual-remove={entry.id}
-                    onClick={() =>
-                      toggleManualItem(entry.id, false)
-                    }
-                    className="shrink-0 rounded-lg border border-red-400/20 px-3 py-1.5 text-xs font-semibold text-red-200/75 transition hover:border-red-300/40 hover:text-red-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-300/60"
-                    aria-label={`إزالة ${entry.state === "resolved" ? entry.item.title : `المعرّف ${entry.id}`}`}
-                  >
-                    إزالة
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </div>
-        ) : (
-          <p
-            data-featured-manual-selection-empty=""
-            className="mb-4 text-sm text-white/40"
-          >
-            لم يتم اختيار عناصر بعد.
-          </p>
-        )}
-        {manualOptions.length ? (
-          <>
-            <div className="mb-2 text-xs font-semibold text-white/55">
-              العناصر المتاحة
-            </div>
-            <div
-              data-featured-manual-items-scroll=""
-              className={`grid max-h-[28rem] gap-2 overflow-y-auto md:grid-cols-2 ${VENESIA_SCROLLBAR_VISUAL_CLASSES}`}
-            >
-              {manualOptions.map((item) => {
-                const checked = manualIds.includes(item.id);
-                return (
-                  <label
-                    key={item.id}
-                    className="flex cursor-pointer items-start gap-3 rounded-xl border border-white/8 bg-black/15 p-3 text-sm text-white/70"
-                  >
-                    <AdminCheckbox
-                      label={`اختيار ${item.title}`}
-                      checked={checked}
-                      onChange={(event) =>
-                        toggleManualItem(
-                          item.id,
-                          event.currentTarget.checked,
-                        )
-                      }
-                    />
-                    <span>{item.title}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </>
-        ) : (
-          <p className="text-sm text-amber-200/70">
-            لا توجد عناصر منشورة مطابقة لهذا المصدر.
-          </p>
-        )}
-        </AdminCard>
-      </fieldset>
-    ) : null}
-  </div>);
-  const variantFields = (<><div className="space-y-4">
-    <ModuleEditorFieldGrid>
-      <ModuleEditorField nature="standard" span={4}>
-        <AdminCard presentation="premium" className="h-full p-3">
+              options={MEDIA_EDITABLE_CONTENT_TYPES.map(
+                (value) => ({
+                  value,
+                  label: getContentTypeLabel(value),
+                }),
+              )}
+              sizing="content"
+              inlineControlWidth="intrinsic"
+              controlSize="compact"
+            />
+          )}
           <AdminFormListboxSelect
+            name="selection_mode"
             layout="inline"
-            name="presentation_variant"
-            label="طريقة العرض"
-            value={presentationVariant}
-            onChange={(value) => {
-              const variant = value as FeaturedPresentationVariant;
-              if (variant === presentationVariant) return;
-              setPresentationVariant(variant);
-              setItemsPerView(String(resolveFeaturedItemsPerView(
-                variant,
-                variant === config.presentation.variant ? config.itemsPerView : undefined,
-                Number(itemLimit),
-              )));
-            }}
-            options={presentationOptions.map(
-              (value) => ({
-                value,
-                label: FEATURED_PRESENTATION_LABELS_AR[value],
-              }),
-            )}
-            sizing="full"
+            label="النوع"
+            labelClassName={adminFormLabelClassName()}
+            value={selectionMode}
+            onChange={(value) =>
+              setSelectionMode(value as FeaturedSelectionMode)
+            }
+            options={FEATURED_SELECTION_MODES.map((value) => ({
+              value,
+              label: FEATURED_SELECTION_LABELS_AR[value],
+            }))}
+            sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
           />
-        </AdminCard>
-      </ModuleEditorField>
-    </ModuleEditorFieldGrid>
-  </div>
+          <AdminFormField label="العدد المسموح به" labelClassName={adminFormLabelClassName()} required layout="inline-compact-control">
+            <input
+              name="item_limit"
+              type="number"
+              min={1}
+              max={12}
+              required
+              value={itemLimit}
+              onChange={(event) => {
+                const input = event.currentTarget;
+                setItemLimit(input.value);
+                if (input.validity.valid) {
+                  const limit = input.valueAsNumber;
+                  setItemsPerView((current) => String(
+                    resolveFeaturedItemsPerView(presentationVariant, current, limit),
+                  ));
+                }
+              }}
+              className={adminFormFieldClassName(`${ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME} [color-scheme:dark]`, "compact")}
+              dir="ltr"
+            />
+          </AdminFormField>
+        </AdminFormGrid>
+
+        {selectionMode === "manual" ? (
+          <fieldset className="min-w-0">
+            <legend className="sr-only">
+              العناصر اليدوية
+            </legend>
+            <ModuleEditorSection
+              id="featured-manual-selection-panel"
+              header={(
+                <div data-featured-manual-heading="">
+                  <AdminModuleSectionHeader
+                    id="featured-manual-selection"
+                    standalone={false}
+                    sectionHeading="العناصر اليدوية"
+                    icon="section"
+                  />
+                </div>
+              )}
+            >
+              {manualIds.map((id) => (
+                <input
+                  key={id}
+                  type="hidden"
+                  name="manual_topic_ids"
+                  value={id}
+                />
+              ))}
+              {manualSelectionEntries.length ? (
+                <div className="mb-4 space-y-2">
+                  <AdminFormControlHeader
+                    title="ترتيب الاختيار المحفوظ"
+                    presentation="compact-inline"
+                  />
+                  <ol
+                    data-featured-manual-selection-order=""
+                    className="space-y-2"
+                  >
+                    {manualSelectionEntries.map((entry, index) => (
+                      <li
+                        key={entry.id}
+                        data-featured-manual-selection-item=""
+                        data-featured-manual-item=""
+                        data-featured-item-id={entry.id}
+                        data-featured-resolution={entry.state}
+                        className="min-w-0"
+                      >
+                        <AdminCard presentation="field">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span
+                              className="shrink-0 font-en"
+                              aria-label={`الترتيب ${index + 1}`}
+                            >
+                              <AdminStatusPill>{index + 1}</AdminStatusPill>
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              {entry.state === "resolved" ? (
+                                <AdminFormControlHeader
+                                  title={entry.item.title}
+                                  description={<span className="font-en">ID {entry.id}</span>}
+                                  presentation="compact-inline"
+                                />
+                              ) : (
+                                <span
+                                  data-featured-manual-tombstone=""
+                                  className="block"
+                                >
+                                  <AdminFormControlHeader
+                                    title="عنصر محفوظ غير متاح حاليًا"
+                                    description={<span className="font-en">ID {entry.id}</span>}
+                                    presentation="compact-inline"
+                                  />
+                                </span>
+                              )}
+                            </span>
+                            {entry.state === "unresolved" ? (
+                              <AdminStatusPill tone="gold">
+                                غير متاح
+                              </AdminStatusPill>
+                            ) : null}
+                            <AdminActionButton
+                              type="button"
+                              variant="danger"
+                              data-featured-manual-remove={entry.id}
+                              onClick={() => {
+                                toggleManualItem(entry.id, false);
+                                notifyProjectionChange();
+                              }}
+                              aria-label={`إزالة ${entry.state === "resolved" ? entry.item.title : `المعرّف ${entry.id}`}`}
+                            >
+                              <TrashIcon className="size-5" />
+                              إزالة
+                            </AdminActionButton>
+                          </div>
+                        </AdminCard>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : (
+                <p
+                  data-featured-manual-selection-empty=""
+                  className={`mb-4 ${adminFormHintClassName()}`}
+                >
+                  لم يتم اختيار عناصر بعد.
+                </p>
+              )}
+              {manualOptions.length ? (
+                <>
+                  <div className="mb-2">
+                    <AdminFormControlHeader
+                      title="العناصر المتاحة"
+                      presentation="compact-inline"
+                    />
+                  </div>
+                  <div
+                    data-featured-manual-items-scroll=""
+                    className={`grid max-h-[28rem] gap-2 overflow-y-auto md:grid-cols-2 ${VENESIA_SCROLLBAR_VISUAL_CLASSES}`}
+                  >
+                    {manualOptions.map((item) => {
+                      const checked = manualIds.includes(item.id);
+                      return (
+                        <AdminCard
+                          key={item.id}
+                          presentation="field"
+                        >
+                          <label className="flex cursor-pointer items-start gap-3">
+                            <AdminCheckbox
+                              label={`اختيار ${item.title}`}
+                              checked={checked}
+                              onChange={(event) =>
+                                toggleManualItem(
+                                  item.id,
+                                  event.currentTarget.checked,
+                                )
+                              }
+                            />
+                            <AdminFormControlHeader
+                              title={item.title}
+                              presentation="compact-inline"
+                            />
+                          </label>
+                        </AdminCard>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <p className={adminFormHintClassName()}>
+                  لا توجد عناصر منشورة مطابقة لهذا المصدر.
+                </p>
+              )}
+            </ModuleEditorSection>
+          </fieldset>
+        ) : null}
+      </div>
+    </ModuleEditorSection>
+  );
+  const styleField = (
+    <ModuleEditorSection
+      id="featured-style-selection-panel"
+      header={<AdminModuleSectionHeader id="featured-style-selection" standalone={false} sectionHeading="طريقة العرض" icon="layout-grid" />}
+    >
+      <AdminFormGrid columns={1} presentation="aligned-fields" fieldContainers density="sections" className="w-56 max-w-full">
+        <AdminFormListboxSelect
+          presentation="panel"
+          name="presentation_variant"
+          label="طريقة العرض"
+          labelClassName="sr-only"
+          value={presentationVariant}
+          onChange={(value) => {
+            const variant = value as FeaturedPresentationVariant;
+            if (variant === presentationVariant) return;
+            setPresentationVariant(variant);
+            setItemsPerView(String(resolveFeaturedItemsPerView(
+              variant,
+              variant === config.presentation.variant ? config.itemsPerView : undefined,
+              Number(itemLimit),
+            )));
+          }}
+          options={presentationOptions.map(
+            (value) => ({
+              value,
+              label: FEATURED_PRESENTATION_LABELS_AR[value],
+            }),
+          )}
+          sizing="full"
+          controlSize="compact"
+        />
+      </AdminFormGrid>
+    </ModuleEditorSection>
+  );
+  const variantFields = (
     <ModuleEditorSection
       id="featured-variant-settings-panel"
       header={<AdminModuleSectionHeader id="featured-variant-settings" standalone={false} sectionHeading="إعدادات النمط المختار" icon="settings" />}
     >
       <div
         key={presentationVariant}
-        className="space-y-4"
         data-featured-variant-settings={presentationVariant}
         data-featured-items-per-view-control={presentationProfile.itemsPerView.mode}
       >
-        <p className="text-sm leading-6 text-white/58">
-          {presentationProfile.summaryAr}
-        </p>
-        <AdminFormGrid columns={4} presentation="aligned-fields">{variantControls}</AdminFormGrid>
+        <AdminFormGrid columns={4} presentation="aligned-fields" fieldContainers density="sections">{variantControls}</AdminFormGrid>
       </div>
-    </ModuleEditorSection></>);
+    </ModuleEditorSection>
+  );
   const textFields = (
-    <AdminFormGrid columns={1}>
+    <AdminFormGrid columns={3} density="sections">
       <ModuleEditorVisibilityAlignRow
         icon={<AdminModuleTabIcon name="content" />}
-        description="نص قصير يقدم القسم ويظهر فوق العنوان."
         label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr}
         showName="show_eyebrow"
         boldName="eyebrow_bold"
@@ -652,7 +675,6 @@ export default function FeaturedModuleEditClient({
       </ModuleEditorVisibilityAlignRow>
       <ModuleEditorVisibilityAlignRow
         icon={<AdminModuleTabIcon name="content" />}
-        description="العنوان الرئيسي للقسم كما يظهر في الصفحة."
         label={MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr}
         showName="show_title"
         boldName="title_bold"
@@ -672,7 +694,6 @@ export default function FeaturedModuleEditClient({
       </ModuleEditorVisibilityAlignRow>
       <ModuleEditorVisibilityAlignRow
         icon={<AdminModuleTabIcon name="content" />}
-        description="وصف القسم كما يظهر في الصفحة."
         label="الوصف"
         showName="show_description"
         boldName="description_bold"
@@ -711,8 +732,8 @@ export default function FeaturedModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-featured:${block.id}`} redirectAction={updateAction} noValidate={false}>
+        {({ notifyProjectionChange }) => (<>
           <input type="hidden" name="id" value={block.id} />
           <input type="hidden" name="slug" value={block.slug} />
           <input
@@ -726,22 +747,25 @@ export default function FeaturedModuleEditClient({
               name={block.name}
               status={block.status}
               inputClassName={fieldClassName()}
+              fieldRows="inline"
             />
 
             <ModuleEditorTabs
               moduleKind="featured"
               moduleSlug={block.slug}
               activePanelContext={
-                <ModuleEditorFeedback
+                <BlockEditorSaveFeedback
                   backHref="/admin/pages-blocks/blocks/featured"
+                  entityKey={`block-template-featured:${block.id}`}
+                  savedRevision={block.updated_at}
                   saved={saved}
                 />
               }
               tabs={[
                 {
                   id: "content",
-                  sectionHeaderPresentation: "control",
-                  content: (<div className="space-y-6">{sourceFields}{variantFields}</div>),
+                  contentSurface: "neutral",
+                  content: (<div className={ADMIN_FORM_STACK_CLASS_NAME}>{styleField}{sourceFields(notifyProjectionChange)}{variantFields}</div>),
                 },
                 { id: "text", content: textFields },
                 {
@@ -758,8 +782,8 @@ export default function FeaturedModuleEditClient({
             />
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+        </>)}
+      </AdminFormRuntime>
     </div>
   );
 }

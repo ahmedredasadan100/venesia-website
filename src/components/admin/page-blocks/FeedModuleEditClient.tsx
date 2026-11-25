@@ -1,6 +1,6 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
 
 import { useState } from "react";
 
@@ -9,7 +9,6 @@ import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import FeedModuleFilterFields from "./FeedModuleFilterFields";
 import FeedPresentationVariantFields from "./FeedPresentationVariantFields";
 import {
-  ModuleEditorFeedback,
   ModuleEditorField,
   ModuleEditorFieldGrid,
   ModuleEditorHeader,
@@ -19,7 +18,9 @@ import {
   ModuleEditorTabs,
   ModuleEditorVisibilityAlignRow,
 } from "./ModuleEditorPresentation";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import { MODULE_EDITOR_TERMINOLOGY } from "../../../lib/page-blocks/module-editor-presentation-contract";
 import type { FeedModuleConfig, TopicsFeedType } from "../../../lib/feed-modules/types";
 import {
@@ -43,6 +44,7 @@ type FeedModuleEditClientProps = {
     slug: string;
     description: string | null;
     status: string;
+    updated_at?: string;
     feed_type: TopicsFeedType;
   };
   config: FeedModuleConfig;
@@ -84,8 +86,7 @@ export default function FeedModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-feed:${block.id}`} redirectAction={updateAction} noValidate={false}>
           <input type="hidden" name="id" value={block.id} />
           <input type="hidden" name="slug" value={block.slug} />
           <input type="hidden" name="description" value={block.description ?? ""} />
@@ -95,11 +96,12 @@ export default function FeedModuleEditClient({
               name={block.name}
               status={block.status}
               inputClassName={fieldClassName()}
+              fieldRows="inline"
             />
 
             <ModuleEditorTabs
               moduleKind="feed"
-              activePanelContext={<ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/feed" saved={saved} />}
+              activePanelContext={<BlockEditorSaveFeedback backHref="/admin/pages-blocks/blocks/feed" entityKey={`block-template-feed:${block.id}`} savedRevision={block.updated_at} saved={saved} />}
               tabs={[
                 {
                   id: "content",
@@ -110,8 +112,12 @@ export default function FeedModuleEditClient({
                           <AdminCard presentation="field">
                             <AdminFormListboxSelect
                               layout="inline"
+                              sizing="content"
+                              inlineControlWidth="intrinsic"
+                              controlSize="compact"
+                              labelClassName={adminFormLabelClassName()}
                               name="feed_type"
-                              label="نوع موديول المحتوى"
+                              label={MODULE_EDITOR_TERMINOLOGY.feedType.labelAr}
                               value={feedType}
                               onChange={(nextFeedType) => {
                                 if (TOPICS_FEED_TYPES.includes(nextFeedType as TopicsFeedType)) {
@@ -285,8 +291,7 @@ export default function FeedModuleEditClient({
 
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+      </AdminFormRuntime>
     </div>
   );
 }

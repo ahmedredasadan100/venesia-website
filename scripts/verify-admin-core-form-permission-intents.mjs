@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +26,7 @@ export function parseCoreCanonicalApplicability(result) {
 
 // Execute current source contracts with controlled ports; this never promotes Browser coverage.
 const root=path.resolve(import.meta.dirname,'..');process.chdir(root);
-const dir=path.join(root,'.tmp-qa/core-final-closure');fs.mkdirSync(dir,{recursive:true});
+const dir=allocateEvidenceRun('form-permission-intent-controls', {root}).directory;
 const sourceFiles=['scripts/fixtures/admin-core-domain-form-journeys.mjs','scripts/fixtures/admin-core-operational-form-journeys.mjs','scripts/fixtures/admin-core-settings-journeys.mjs','scripts/fixtures/admin-core-navigation-settings-journeys.mjs','scripts/verify-admin-adoption-readback-isolated.mts'];
 const source=fs.readFileSync(sourceFiles[0],'utf8'),ast=ts.createSourceFile('actual-helper.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),names=['assertCoreFormPermissionNativeDescriptor','assertCoreFormPermissionNativeWrite','runCoreFormPermissionIntent'];
 const definitions=names.map(name=>{const found=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert.equal(found.length,1);return found[0].getText(ast).replace(/^export /,'');}).join('\n');const funcs=new Function('assert',definitions+';return {'+names.join(',')+'};')(assert),checks=[];
@@ -104,4 +105,4 @@ const plan=buildPlan(inputs);assert.deepEqual(plan.recipes.flatMap(recipe=>recip
 assert.throws(()=>buildPlan({...inputs,manifest:formManifest.map(row=>row.id==='users-create-edit'?{...row,surfaces:[...row.surfaces,'unclassified']}:row)}));checks.push('operational-plan-rejects-unclassified-surface');
 
 const parsed=[...sourceFiles,driverFile,'src/lib/admin/form-system/adoption-manifest.ts','src/lib/admin/interaction-system/adoption-manifest.ts'].map(file=>{const content=fs.readFileSync(file,'utf8'),node=ts.createSourceFile(file,content,ts.ScriptTarget.Latest,true,/\.(?:mts|ts)$/.test(file)?ts.ScriptKind.TS:ts.ScriptKind.JS);assert.equal(node.parseDiagnostics.length,0,file);return[file,crypto.createHash('sha256').update(content).digest('hex')];});
-const result={status:'pass',count:checks.length,checks,sourceSha256:Object.fromEntries(parsed),targetCells:targets.map(([consumer,surface])=>canonical.find(r=>r.consumer===consumer&&r.surface===surface).key),boundary:'Actual canonical native assertion and accepted-intent functions with controlled ports; exact canonical mappings. No Browser/native live evidence or automatic permission credit.',automaticCoverage:[]};fs.writeFileSync(path.join(dir,'form-permission-intent-controls.json'),JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify({status:result.status,count:result.count,targetCells:result.targetCells.length}));})().catch(error=>{console.error(error);process.exitCode=1;});
+const result={status:'pass',count:checks.length,checks,sourceSha256:Object.fromEntries(parsed),targetCells:targets.map(([consumer,surface])=>canonical.find(r=>r.consumer===consumer&&r.surface===surface).key),boundary:'Actual canonical native assertion and accepted-intent functions with controlled ports; exact canonical mappings. No Browser/native live evidence or automatic permission credit.',automaticCoverage:[]};writeEvidenceFile(path.join(dir,'form-permission-intent-controls.json'),JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify({status:result.status,count:result.count,targetCells:result.targetCells.length}));})().catch(error=>{console.error(error);process.exitCode=1;});

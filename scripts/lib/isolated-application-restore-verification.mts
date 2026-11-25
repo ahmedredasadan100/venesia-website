@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
+import { allocateEvidenceRun, writeEvidenceFile } from "./verification-evidence.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { assertOwnedLocalHandle, cleanChildEnvironment, type OwnedLocalHandle } from "./isolated-supabase.mts";
 
@@ -98,12 +98,11 @@ const PUBLIC_SCHEMA_ACL_SQL = `select pg_get_userbyid(n.nspowner) owner,
 /** Destructive recovery proof confined to the current disposable application. */
 export async function verifyOwnedApplicationRestore(handle: OwnedLocalHandle, outputDirectory: string) {
   assertOwnedLocalHandle(handle);
-  const output = resolve(outputDirectory);
+  const output = allocateEvidenceRun("isolated-application-restore", { root: ROOT, requested: outputDirectory }).directory;
   assert.ok(output.startsWith(resolve(ROOT, ".tmp-qa") + sep));
-  mkdirSync(output, { recursive: true });
   const databaseId = handle.identity.databaseContainerId;
   assert.match(databaseId, /^[a-f0-9]{64}$/u);
-  const save = (name: string, value: unknown) => writeFileSync(resolve(output, name), JSON.stringify(value, null, 2) + "\n");
+  const save = (name: string, value: unknown) => writeEvidenceFile(resolve(output, name), JSON.stringify(value, null, 2) + "\n");
   const dockerHost = process.platform === "win32" ? "npipe:////./pipe/dockerDesktopLinuxEngine" : "unix:///var/run/docker.sock";
   const command = (args: string[], input?: Buffer): Buffer => {
     assertOwnedLocalHandle(handle);
@@ -158,9 +157,9 @@ export async function verifyOwnedApplicationRestore(handle: OwnedLocalHandle, ou
   save("native-security-fingerprints.json", beforeSecurity);
   save("public-schema-privileges-before.json", beforePublicAcl);
   save("native-schema-fingerprints.json", before.fingerprints);
-  const schemaBefore = schema(); writeFileSync(resolve(output, "schema-before.sql"), schemaBefore);
+  const schemaBefore = schema(); writeEvidenceFile(resolve(output, "schema-before.sql"), schemaBefore);
   const dump = command(["pg_dump", "-U", "supabase_admin", "-d", "postgres", "-Fc", "-n", "public", "-n", "supabase_migrations"]);
-  writeFileSync(resolve(output, "public-registry.dump"), dump);
+  writeEvidenceFile(resolve(output, "public-registry.dump"), dump);
   await handle.query("drop schema public cascade; drop schema supabase_migrations cascade");
   assert.equal((await handle.query("select count(*)::int count from pg_namespace where nspname in ('public','supabase_migrations')")).rows[0].count, 0);
   // The upstream baseline owns DEFAULT PRIVILEGES under supabase_admin. Restore
@@ -192,7 +191,7 @@ export async function verifyOwnedApplicationRestore(handle: OwnedLocalHandle, ou
       scope: "captured owned-fixture grant only", productionAccess: false });
   } catch (error) {
     aclRestoreError = error;
-    save("public-schema-acl-restoration.json", { status: "rejected", restoredPublicUsage,
+    save("public-schema-acl-restoration-rejected.json", { status: "rejected", restoredPublicUsage,
       errorClass: error instanceof Error ? error.name : "unknown", productionAccess: false });
   }
   const afterSecurity = (await handle.query(SECURITY_FINGERPRINT_SQL)).rows as RestoreSecurityFingerprint[];
@@ -200,7 +199,7 @@ export async function verifyOwnedApplicationRestore(handle: OwnedLocalHandle, ou
   save("native-security-fingerprints-after.json", afterSecurity);
   save("public-schema-privileges-after.json", afterPublicAcl);
   const after = await snapshot(); save("restore-after.json", after);
-  const schemaAfter = schema(); writeFileSync(resolve(output, "schema-after.sql"), schemaAfter);
+  const schemaAfter = schema(); writeEvidenceFile(resolve(output, "schema-after.sql"), schemaAfter);
   const comparison = {
     publicTables: before.data.length, registryEntries: before.registry.length,
     securityObjects: beforeSecurity.length, structureObjects: before.normalizedFingerprints.length,

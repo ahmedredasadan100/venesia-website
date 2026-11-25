@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { getSupabaseAdmin } from "../../../../../lib/supabase-admin";
 import { readAdminColumnPreferences } from "../../../../../lib/admin/preferences/admin-column-preferences";
+import { resolveAdminEntityPreviewActions } from "../../../../../lib/admin/interaction-system/entity-preview-capability";
 import { getPageCompositionColumnPreferenceConfig } from "../../../../../lib/page-blocks/admin-collection-columns";
 import BlockModuleManagerClient from "../../../../../components/admin/page-blocks/BlockModuleManagerClient";
 import {
@@ -23,7 +24,7 @@ export default async function FeedModulesPage({ searchParams }: PageProps) {
   const [templatesResult, preference] = await Promise.all([
     getSupabaseAdmin()
       .from("feed_module_templates")
-      .select("id,name,slug,description,feed_type,status,updated_at")
+      .select("id,name,slug,description,feed_type,status,updated_at,page_feed_module_assignments(is_visible,pages(id,path,status))")
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true }),
     readAdminColumnPreferences(
@@ -44,6 +45,16 @@ export default async function FeedModulesPage({ searchParams }: PageProps) {
         description: row.description ?? row.feed_type,
         variant: row.feed_type,
         status: row.status,
+        previewHref: row.page_feed_module_assignments.flatMap((assignment) => {
+          if (!assignment.is_visible || !assignment.pages) return [];
+          return resolveAdminEntityPreviewActions({
+            entityType: "page",
+            entityId: assignment.pages.id,
+            publicationStatus: assignment.pages.status,
+            routes: { publicView: assignment.pages.path },
+            access: { "internal-preview": "hidden", "public-view": "allowed" },
+          });
+        }).find((action) => action.kind === "public-view" && !action.disabled)?.href ?? null,
       }))}
       createAction={createFeedModule}
       deleteAction={deleteFeedModule}

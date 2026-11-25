@@ -1,4 +1,5 @@
 import type { CardsBlockConfig, ContentBlockConfig, CtaBlockConfig } from "../../lib/page-blocks";
+import { resolvePageBlockTextFormattingMap, type PageBlockTextFormattingMap } from "../../lib/page-blocks/configs";
 import type { ResolvedPageBlock } from "../../lib/page-blocks/types";
 
 export type ContactTrustCard = {
@@ -7,6 +8,7 @@ export type ContactTrustCard = {
   value: string;
   description: string;
   href: string;
+  target?: "_self" | "_blank";
 };
 
 export type ContactOfficeContent = {
@@ -60,13 +62,16 @@ export type ContactFaqContent = {
 };
 
 export type ContactCtaContent = {
+  formatting?: PageBlockTextFormattingMap;
   ctaBold?: boolean;
   title: string;
   text: string;
   primaryLabel: string;
   primaryHref: string;
+  primaryTarget?: "_self" | "_blank";
   secondaryLabel: string;
   secondaryHref: string;
+  secondaryTarget?: "_self" | "_blank";
   image: string;
 };
 
@@ -110,6 +115,7 @@ export function mapContactTrustCardsBlock(block: ResolvedPageBlock): ContactTrus
       value,
       description,
       href: item.href ?? "#",
+      target: item.target,
     };
   });
 }
@@ -194,12 +200,19 @@ export function mapContactCtaBlock(block: ResolvedPageBlock): ContactCtaContent 
 
   return {
     ...(config.ctaBold === undefined ? {} : { ctaBold: config.ctaBold }),
+    formatting: resolvePageBlockTextFormattingMap(config, [
+      { field: "title", defaults: { bold: true } },
+      { field: "description" },
+      { field: "cta" },
+    ]),
     title: config.title ?? "",
     text: config.description ?? "",
     primaryLabel: config.primaryCta?.label ?? "",
     primaryHref: config.primaryCta?.href ?? "#",
+    primaryTarget: config.primaryCta?.target,
     secondaryLabel: config.secondaryCta?.label ?? "",
     secondaryHref: config.secondaryCta?.href ?? "#",
+    secondaryTarget: config.secondaryCta?.target,
     image: config.backgroundImage ?? "",
   };
 }

@@ -37,7 +37,6 @@ export type ModuleEditorSectionMetadata = {
   operationalRole?: "settings" | "visibility";
   sectionChrome?: "implicit";
   /** Selects the shared geometry for ordinary field cards in this section. */
-  fieldGeometry?: "compact";
   /** Explicit reference applicability only; absence is not approval or an exception. */
   composition?: ModuleEditorCompositionApplicability;
 };
@@ -47,14 +46,14 @@ type ModuleEditorSections = Record<string, ModuleEditorSectionMetadata>;
 export type ModuleKindMetadata = {
   kind: PageModuleKind;
   labelAr: string;
-  descriptionAr: string;
+  descriptionAr?: string;
   editorSections: ModuleEditorSections;
 };
 
 export type SlotModuleSlugMetadata = {
   slug: string;
   labelAr: string;
-  descriptionAr: string;
+  descriptionAr?: string;
   editorSections?: ModuleEditorSections;
   /** Historical explicit adoption; every Module Header now prefers its saved entity name. */
   editorTitleSource?: "entity-name";
@@ -109,36 +108,35 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
   hero: {
     kind: "hero",
     labelAr: "الهيرو",
-    descriptionAr: "شريحة علوية سينمائية — صور، عنوان، وCTA رئيسي للصفحة.",
     editorSections: {
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
         sectionHeadingAr: "محتوى الهيرو",
-        sectionDescriptionAr: "أدر النصوص والعناصر الأساسية الظاهرة داخل الهيرو.",
+        sectionDescriptionAr: null,
         icon: "content",
       },
       order: {
         navigationLabelAr: "الترتيب",
         sectionHeadingAr: "ترتيب عناصر الهيرو",
-        sectionDescriptionAr: "حدّد ترتيب ظهور عناصر الهيرو للصفحات الداخلية.",
+        sectionDescriptionAr: null,
         icon: "plans",
       },
       media: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.images,
         sectionHeadingAr: "صور الهيرو",
-        sectionDescriptionAr: "أدر صور سطح المكتب والهاتف المحمول وتكوين عرضها من مكان واحد.",
+        sectionDescriptionAr: null,
         icon: "media",
       },
       buttons: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.cta,
         sectionHeadingAr: "أزرار الهيرو وروابطها",
-        sectionDescriptionAr: "أدر نصوص أزرار الإجراء ووجهاتها.",
+        sectionDescriptionAr: null,
         icon: "section",
       },
       display: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.visibility,
         sectionHeadingAr: "ربط الهيرو بالصفحات",
-        sectionDescriptionAr: "راجع الصفحات المرتبطة بالهيرو وحدّث التعيينات عند الحاجة.",
+        sectionDescriptionAr: null,
         icon: "settings",
         operationalRole: "visibility",
       },
@@ -176,15 +174,14 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     editorSections: {
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
-        sectionHeadingAr: null,
+        sectionHeadingAr: "نصوص الدعوة للإجراء",
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       images: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.images,
         sectionHeadingAr: "صورة الخلفية",
-        sectionDescriptionAr: "أدر صورة خلفية الدعوة للإجراء.",
+        sectionDescriptionAr: null,
         icon: "media",
       },
       cta: {
@@ -197,7 +194,7 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
       presentation: {
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اختر نمط خلفية الدعوة للإجراء.",
+        sectionDescriptionAr: null,
         icon: "settings",
       },
       meta: SETTINGS_SECTION,
@@ -235,7 +232,6 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     descriptionAr: "ودجت يجلب موضوعات أو تصنيفات منشورة من Supabase.",
     editorSections: {
       content: {
-        fieldGeometry: "compact",
         navigationLabelAr: "مصدر المحتوى",
         sectionHeadingAr: "مصدر المحتوى",
         sectionDescriptionAr: "حدّد نوع المحتوى والتصنيفات والسلاسل المستخدمة.",
@@ -248,15 +244,14 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
         icon: "content",
       },
       presentation: {
-        fieldGeometry: "compact",
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
         sectionDescriptionAr: null,
         icon: "settings",
       },
       formatting: {
-        navigationLabelAr: "تنسيق عناصر المحتوى",
-        sectionHeadingAr: "تنسيق عناصر المحتوى",
+        navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
+        sectionHeadingAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
         sectionDescriptionAr: "خصّص ظهور عناصر المحتوى وتنسيقها حسب نوع الموديول.",
         icon: "section",
       },
@@ -270,11 +265,11 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     descriptionAr: "قسم محتوى مميز مستقل يقرأ من المحتوى العام ويُرتّب عبر Page Composition.",
     editorSections: {
       content: {
-        fieldGeometry: "compact",
-        navigationLabelAr: "مصدر المحتوى",
-        sectionHeadingAr: "مصدر المحتوى المميز",
-        sectionDescriptionAr: "حدّد المصدر وطريقة الاختيار دون ربطها بطريقة العرض.",
+        navigationLabelAr: "المصدر والعرض",
+        sectionHeadingAr: null,
+        sectionDescriptionAr: null,
         icon: "content",
+        sectionChrome: "implicit",
       },
       text: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
@@ -283,7 +278,7 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
         icon: "content",
       },
       presentation: {
-        navigationLabelAr: "تنسيق عناصر المحتوى",
+        navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
         sectionHeadingAr: null,
         sectionDescriptionAr: null,
         icon: "media",
@@ -346,9 +341,9 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: MODULE_KIND_METADATA.featured.labelAr,
     descriptionAr: MODULE_KIND_METADATA.featured.descriptionAr,
     editorSections: {
-      content: { ...MODULE_KIND_METADATA.featured.editorSections.content, navigationLabelAr: "مصدر المحتوى" },
+      content: MODULE_KIND_METADATA.featured.editorSections.content,
       text: MODULE_KIND_METADATA.featured.editorSections.text,
-      presentation: { ...MODULE_KIND_METADATA.featured.editorSections.presentation, navigationLabelAr: "تنسيق عناصر المحتوى" },
+      presentation: MODULE_KIND_METADATA.featured.editorSections.presentation,
     },
   },
   "media-listing-presentation-news": {
@@ -496,35 +491,31 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
       content: {
         navigationLabelAr: "شرائح الهيرو",
         sectionHeadingAr: "مصدر شرائح المشروعات",
-        sectionDescriptionAr:
-          "التحكم في مصدر شرائح المشروعات والبيانات الظاهرة داخل كل شريحة.",
+        sectionDescriptionAr: null,
         icon: "content",
       },
       buttons: {
         navigationLabelAr: "زر التفاصيل",
         sectionHeadingAr: "زر فتح تفاصيل المشروع",
-        sectionDescriptionAr:
-          "تحكم في نص وتنسيق الزر الذي ينقل من الشريحة إلى صفحة تفاصيل المشروع.",
+        sectionDescriptionAr: null,
         icon: "section",
       },
       order: {
         navigationLabelAr: "ترتيب البيانات",
         sectionHeadingAr: "ترتيب بيانات شريحة المشروع",
-        sectionDescriptionAr:
-          "حدد ترتيب بيانات المشروع الظاهرة داخل شرائح Hero صفحة المشروعات.",
+        sectionDescriptionAr: null,
         icon: "plans",
       },
       details: {
         navigationLabelAr: "Hero التفاصيل",
         sectionHeadingAr: "Hero تفاصيل المشروع",
-        sectionDescriptionAr:
-          "افتح المحرر المستقل أو انتقل مباشرة إلى أحد إجراءات Hero التفاصيل.",
+        sectionDescriptionAr: null,
         icon: "section",
       },
       display: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.visibility,
         sectionHeadingAr: "ظهور Hero صفحة المشروعات",
-        sectionDescriptionAr: "راجع الصفحة المرتبطة بهذا Hero.",
+        sectionDescriptionAr: null,
         icon: "settings",
         operationalRole: "visibility",
       },
@@ -791,7 +782,7 @@ export function resolveModuleEditorCompositionApplicability(
 export type ResolvedModuleEditorHeaderMetadata = {
   eyebrowAr: string | null;
   titleAr: string;
-  descriptionAr: string;
+  descriptionAr?: string;
 };
 
 export function getModuleEditorHeaderMetadata(

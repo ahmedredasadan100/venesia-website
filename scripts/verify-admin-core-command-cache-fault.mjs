@@ -1,14 +1,14 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, Server } from 'node:http';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const require = createRequire(import.meta.url);
-const directory = resolve('.tmp-qa', 'core-cache-preload-offline-' + randomUUID());
-mkdirSync(directory, { recursive: true });
+const directory = allocateEvidenceRun('core-cache-preload-offline').directory;
 const controlPath = join(directory, 'admin-core-cache-control.json');
 const preload = resolve('scripts/fixtures/admin-core-command-cache-fault.cjs');
 const setControl = control => { const temporary = controlPath + '.tmp'; writeFileSync(temporary, JSON.stringify({ schemaVersion: 1, ...control })); renameSync(temporary, controlPath); };
@@ -113,7 +113,7 @@ try {
   }
   for (const tag of ['off', 'other-route', 'non-action', 'no-ack', 'reject', 'different-topic', 'unknown-receipt', 'blocked-first', 'blocked-recovery', 'settled-recovery', 'new-token']) tags.delete(tag);
 }
-writeFileSync(join(directory, 'result.json'), JSON.stringify({ status: 'pass', checks: results,
+writeEvidenceFile(join(directory, 'result.json'), JSON.stringify({ status: 'pass', checks: results,
   boundary: 'Offline instrumentation boundaries with loopback transport fixture and the real installed Next backend; not authenticated product or database proof.',
   hooksRestored: true, listenersClosed: true }, null, 2) + '\n');
 console.log(JSON.stringify({ status: 'pass', checks: results.length, artifact: join(directory, 'result.json') }));

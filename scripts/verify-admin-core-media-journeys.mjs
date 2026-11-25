@@ -1,8 +1,9 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import sharp from "sharp";
 import ts from "typescript";
@@ -219,6 +220,6 @@ await check("synthetic-PDF-xref-is-byte-correct", () => {
 const sources = ["scripts/fixtures/admin-core-media-journeys.mjs", nativePath, "scripts/verify-admin-core-media-journeys.mjs"];
 const receipt = { status: "pass", count: checks.length, checks, sourceSha256: Object.fromEntries(sources.map(path => [path, digest(readFileSync(path))])), automaticCoverage: [], globalClosed: false,
   boundary: "Actual exported verification assertions, transpiled native owner with controlled SQL ports, actual bounded loopback binary HTTP and Chromium transport controls. Product Browser/native journeys remain pending." };
-mkdirSync(".tmp-qa/core-final-closure", { recursive: true });
-writeFileSync(".tmp-qa/core-final-closure/media-helper-controls.json", JSON.stringify(receipt, null, 2) + "\n");
+const evidenceRun = allocateEvidenceRun("media-helper-controls");
+writeEvidenceFile(evidenceRun.directory + "/media-helper-controls.json", JSON.stringify(receipt, null, 2) + "\n");
 console.log(JSON.stringify({ status: "pass", count: checks.length, sourceSha256: receipt.sourceSha256 }));

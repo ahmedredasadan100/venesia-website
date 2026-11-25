@@ -74,7 +74,7 @@ export default function MenuBuilderClient({
             <input type="hidden" name="id" value={menu.id} />
             <AdminFormGrid columns={1}>
               <AdminFormGrid columns={2}>
-                <AdminCard presentation="premium" className="p-3">
+                <AdminCard presentation="field">
                   <AdminFormField layout="inline" label={<AdminFormControlHeader title="الاسم" icon={<AdminModuleTabIcon name="content" />} presentation="leading-icon" />}>
                     <input
                       name="name"
@@ -83,7 +83,7 @@ export default function MenuBuilderClient({
                     />
                   </AdminFormField>
                 </AdminCard>
-                <AdminCard presentation="premium" className="p-3">
+                <AdminCard presentation="field">
                   <AdminFormField layout="inline" label={<AdminFormControlHeader title="Slug" icon={<AdminModuleTabIcon name="settings" />} presentation="leading-icon" />}>
                     <input
                       name="slug"
@@ -93,7 +93,7 @@ export default function MenuBuilderClient({
                     />
                   </AdminFormField>
                 </AdminCard>
-                <AdminCard presentation="premium" className="p-3">
+                <AdminCard presentation="field">
                   <AdminFormListboxSelect
                     layout="inline"
                     name="location"
@@ -108,7 +108,7 @@ export default function MenuBuilderClient({
                     sizing="full"
                   />
                 </AdminCard>
-                <AdminCard presentation="premium" className="p-3">
+                <AdminCard presentation="field">
                   <AdminFormSwitch
                     name="is_active"
                     label={<AdminFormControlHeader title="نشطة" icon={<AdminModuleTabIcon name="publish" />} presentation="leading-icon" />}

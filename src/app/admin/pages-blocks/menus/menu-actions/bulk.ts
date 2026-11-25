@@ -41,10 +41,13 @@ export async function bulkMenuAction(formData: FormData) {
     await auditMenuAction("menu", "update", {
       metadata: { bulk_action: action, menu_ids: ids, is_active: action === "show" },
     });
-    const mediaSynchronization = await revalidateNavigation();
+    const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation().then(() => undefined));
+    if (!cacheRevalidation.ok) console.error("Menus updated; cache revalidation failed", cacheRevalidation.error);
     return menuInteractionSuccess(
-      mediaSynchronization,
+      undefined,
       action === "show" ? "تم إظهار القوائم المحددة." : "تم إخفاء القوائم المحددة.",
+      undefined,
+      !cacheRevalidation.ok,
     );
   }
 
@@ -111,8 +114,9 @@ export async function clearMenuItems(formData: FormData) {
     entityId: id,
     metadata: { cleared_menu_id: id, deleted_item_count: affectedIds.length },
   });
-  await revalidateNavigation(mediaSynchronization);
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation(mediaSynchronization).then(() => undefined));
+  if (!cacheRevalidation.ok) console.error("Menu cleared; cache revalidation failed", cacheRevalidation.error);
   backToMenus(
-    navigationMutationMessage(mediaSynchronization, "تم تفريغ عناصر القائمة."),
+    navigationMutationMessage(mediaSynchronization, "تم تفريغ عناصر القائمة.", !cacheRevalidation.ok),
   );
 }

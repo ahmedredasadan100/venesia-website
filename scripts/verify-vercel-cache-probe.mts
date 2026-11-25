@@ -1,12 +1,15 @@
+import { allocateEvidenceRun, allocateEvidenceScratch, cleanupEvidenceScratch } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
 import { createHash, createPublicKey, generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import { classifyVercelCacheProbeRequest, parseVercelCacheProbeFenceMode, parseVercelCacheProbeReadTransport, assertVercelCacheProbeFirstGeneration, prepareVercelCacheProbe } from "./lib/vercel-cache-probe.mts";
-const root = realpathSync(resolve(".")), out = resolve(root, ".tmp-qa/core-final-closure/probe-guard-tests-" + Date.now());
+const root = realpathSync(resolve("."));
+const evidenceRun = allocateEvidenceRun("vercel-cache-probe-controls", { root, requested: resolve(root, ".tmp-qa/core-final-closure/probe-guard-tests-" + randomUUID()) });
+const scratch = allocateEvidenceScratch(evidenceRun, "probe-fixtures"), out = scratch.directory;
 assert.ok(out.startsWith(resolve(root, ".tmp-qa/core-final-closure") + sep)); mkdirSync(out, { recursive: true });
 const source = resolve(root, "scripts/fixtures/vercel-cache-probe");
 const baseEnv = { NODE_ENV: "production" as const, VERCEL: "1", VERCEL_ENV: "preview", VERCEL_TARGET_ENV: "preview",
@@ -16,6 +19,7 @@ const testNow = manifest.expiresAt - 600_000;
 const prepareAtTestTime = (options: Parameters<typeof prepareVercelCacheProbe>[0]) => prepareVercelCacheProbe({ now: testNow, ...options });
 class TestDate extends Date { static now() { return testNow; } }
 const cases: string[] = [];
+let terminalEvidence: string | undefined;
 const fresh = (name: string) => { const path = resolve(out, name); mkdirSync(resolve(path, "scripts/fixtures"), { recursive: true }); cpSync(source, resolve(path, "scripts/fixtures/vercel-cache-probe"), { recursive: true }); return path; };
 try {
   const timeline={commitAt:10,invalidations:[{generation:"1",generationCommittedAt:11,startedAt:12,completedAt:13,calls:1,failed:false}]};
@@ -70,8 +74,10 @@ try {
   assert.equal(readFileSync(resolve(ownedPath,"page.tsx"),"utf8"),"user code"); cases.push("unowned-source-never-overwritten");
   const linked = fresh("symlink"), external = resolve(out, "external");
   mkdirSync(external); mkdirSync(resolve(linked,"src")); symlinkSync(external,resolve(linked,"src/app"),"junction");
+  try {
   assert.throws(() => prepareAtTestTime({ root: linked, env: baseEnv }), /symlinks/);
   assert.equal(existsSync(resolve(external,"verification-cache-probe")),false); cases.push("symlink-escape-rejected");
+  } finally { unlinkSync(resolve(linked, "src/app")); }
 
   const pair = generateKeyPairSync("ed25519");
   const testManifest = { ...manifest, publicKey: createPublicKey(pair.privateKey).export({format:"pem",type:"spki"}).toString() };
@@ -188,8 +194,10 @@ try {
   assert.throws(()=>read(old)); cases.push("synthetic-sql-close-rejects-read");
   context.process.getBuiltinModule=()=>undefined;
   await assert.rejects(database("Old"),/built-in SQLite fixture/); cases.push("unsupported-node-sqlite-fails-closed");
-  console.log(JSON.stringify({status:"pass",checks:cases.length,cases,ambientCalls,generatedProductionRoutes:0},null,2));
+  terminalEvidence = JSON.stringify({status:"pass",checks:cases.length,cases,ambientCalls,generatedProductionRoutes:0},null,2);
 } finally {
   assert.ok(realpathSync(out).startsWith(resolve(root,".tmp-qa/core-final-closure")+sep));
-  rmSync(out,{recursive:true,force:true});
+  cleanupEvidenceScratch(scratch);
 }
+
+if (terminalEvidence !== undefined) console.log(terminalEvidence);

@@ -44,6 +44,7 @@ import {
   type AdminEntityFilterDef,
 } from "../../../../lib/admin/entity-list";
 import { ADMIN_BULK_ACTION_LABELS } from "../../../../lib/admin/entity-list/bulk-action-labels";
+import { resolveAdminEntityPreviewActions } from "../../../../lib/admin/interaction-system/entity-preview-capability";
 import { useAdminBoundedClientInstantMutation } from "../../../../lib/admin/entity-list/data-engine/instant-mutation";
 import {
   getPageCompositionColumnPreferenceConfig,
@@ -63,6 +64,7 @@ type BlockTemplateSummaryRow = {
   slug: string;
   detail: string;
   status: string;
+  previewHref?: string | null;
 };
 
 type BlockTemplateSummaryListClientProps = {
@@ -487,16 +489,25 @@ export default function BlockTemplateSummaryListClient({
           const interaction = instant.getRowInteraction(row.id);
           const pendingAction = interaction.pendingAction;
           const visibilityPending = pendingAction === "visibility";
+          const preview = resolveAdminEntityPreviewActions({
+            entityType: `${moduleKey}_block_template`,
+            entityId: row.id,
+            publicationStatus: row.status,
+            routes: { publicView: row.previewHref },
+            access: { "internal-preview": "hidden", "public-view": "allowed" },
+          }).find((action) => action.kind === "public-view" && !action.disabled);
           const capability: AdminRowActionsCapability = {
             entityType: `${moduleKey}_block_template`,
             entityId: row.id,
             entityLabel: row.name,
             actions: {
               edit: { access: "allowed", href: `${basePath}/${row.id}` },
-              preview: {
-                access: "disabled",
-                disabledReason: "المعاينة العامة تتطلب ربط القالب بصفحة عامة.",
-              },
+              preview: preview
+                ? { access: "allowed", href: preview.href }
+                : {
+                    access: "disabled",
+                    disabledReason: "المعاينة العامة تتطلب قالبًا منشورًا وتعيينًا ظاهرًا لصفحة منشورة.",
+                  },
               information: {
                 access: "allowed",
                 title: `معلومات ${row.name}`,

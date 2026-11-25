@@ -91,7 +91,6 @@ export default function TopicsListingModuleEditor({
           supportedPresentations: ["grid"],
         },
         itemLimit: {
-          label: "العناصر المعروضة",
           value: config.itemLimit,
           options: TOPICS_LISTING_ITEM_LIMITS.map((value) => ({
             value,

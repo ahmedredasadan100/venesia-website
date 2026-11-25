@@ -6,6 +6,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AdminEntityListFilters from "../entity-list/AdminEntityListFilters";
 import {
+  AdminEntityListTableFrame,
+  AdminEntityListTableRegion,
+} from "../entity-list/AdminEntityListSurface";
+import {
   AdminFeedbackRegion,
   useAdminFeedback,
 } from "../AdminFeedbackProvider";
@@ -70,6 +74,7 @@ import {
   restorePageCompositionColumnPreferences,
   savePageCompositionColumnPreferences,
 } from "../../../app/admin/pages-blocks/column-preferences";
+import { resolveAdminEntityPreviewActions } from "../../../lib/admin/interaction-system/entity-preview-capability";
 
 export type BlockModuleRow = {
   id: number;
@@ -78,6 +83,7 @@ export type BlockModuleRow = {
   description: string | null;
   variant?: string;
   status: string;
+  previewHref?: string | null;
 };
 
 type BlockModuleSortKey = "name" | "slug" | "variant" | "status";
@@ -418,6 +424,8 @@ export default function BlockModuleManagerClient({
 
       {mediaWarningNotice}
 
+      <AdminEntityListTableRegion>
+        <AdminEntityListTableFrame toolbar={
       <AdminEntityListFilters
         basePath={`/admin/pages-blocks/blocks/${moduleKey}`}
         search={{
@@ -486,6 +494,7 @@ export default function BlockModuleManagerClient({
         }
         onQueryPatch={pagination.applyQueryPatch}
       />
+        }>
 
       <AdminDataGrid className="!rounded-t-none !border-t-0">
         <AdminDataGridHeader columns={gridColumns} horizontalScroll>
@@ -497,7 +506,7 @@ export default function BlockModuleManagerClient({
               label="تحديد الكل"
             />
           </AdminDataGridCheckboxCell>
-          <AdminDataGridPrimaryCell>
+          <AdminDataGridPrimaryCell presentation={moduleKey === "cards" || moduleKey === "cta" || moduleKey === "featured" || moduleKey === "feed" ? "text-only" : undefined}>
             <AdminDataGridSortLabel
               active={table.sort.key === "name"}
               direction={table.sort.direction}
@@ -505,7 +514,7 @@ export default function BlockModuleManagerClient({
                 pagination.resetPage();
                 table.toggleSort("name");
               }}
-              className="justify-end"
+              className={moduleKey === "cards" || moduleKey === "cta" || moduleKey === "featured" || moduleKey === "feed" ? "justify-start" : "justify-end"}
             >
               الاسم
             </AdminDataGridSortLabel>
@@ -563,6 +572,13 @@ export default function BlockModuleManagerClient({
           const interaction = instant.getRowInteraction(row.id);
           const pendingAction = interaction.pendingAction;
           const visibilityPending = pendingAction === "visibility";
+          const preview = resolveAdminEntityPreviewActions({
+            entityType: `${moduleKey}_block_template`,
+            entityId: row.id,
+            publicationStatus: row.status,
+            routes: { publicView: row.previewHref },
+            access: { "internal-preview": "hidden", "public-view": "allowed" },
+          }).find((action) => action.kind === "public-view" && !action.disabled);
           const capability: AdminRowActionsCapability = {
             entityType: `${moduleKey}_block_template`,
             entityId: row.id,
@@ -572,10 +588,14 @@ export default function BlockModuleManagerClient({
                 access: "allowed",
                 href: `/admin/pages-blocks/blocks/${moduleKey}/${row.id}`,
               },
-              preview: {
-                access: "disabled",
-                disabledReason: "المعاينة العامة تتطلب ربط القالب بصفحة عامة.",
-              },
+              preview: preview
+                ? { access: "allowed", href: preview.href }
+                : {
+                    access: "disabled",
+                    disabledReason: moduleKey === "cta" || moduleKey === "featured" || moduleKey === "feed"
+                      ? "المعاينة العامة تتطلب قالبًا منشورًا وتعيينًا ظاهرًا لصفحة منشورة."
+                      : "المعاينة العامة تتطلب ربط القالب بصفحة عامة.",
+                  },
               information: {
                 access: "allowed",
                 title: `معلومات ${row.name}`,
@@ -708,6 +728,8 @@ export default function BlockModuleManagerClient({
           <AdminDataGridEmpty>لا توجد بلوكات مطابقة.</AdminDataGridEmpty>
         ) : null}
       </AdminDataGrid>
+        </AdminEntityListTableFrame>
+      </AdminEntityListTableRegion>
 
       <AdminTablePagination
         basePath={`/admin/pages-blocks/blocks/${moduleKey}`}
@@ -724,7 +746,7 @@ export default function BlockModuleManagerClient({
         open={showCreateModal}
         title="إضافة بلوك جديد"
         description="أنشئ القالب ثم عدّل المحتوى واربطه بالصفحات. البلوكات الجديدة تُنشأ كغير منشورة."
-        size="md"
+        size={moduleKey === "cards" ? "lg" : "md"}
         onClose={requestCreateClose}
       >
         <AdminFormRuntime
@@ -746,6 +768,7 @@ export default function BlockModuleManagerClient({
                   required
                   className={adminFormFieldClassName(
                     fieldErrors.name?.length ? "border-red-400/40" : "",
+                    moduleKey === "cta" || moduleKey === "cards" || moduleKey === "featured" || moduleKey === "feed" ? "compact" : undefined,
                   )}
                   aria-invalid={Boolean(fieldErrors.name?.length)}
                   aria-describedby={
@@ -762,6 +785,7 @@ export default function BlockModuleManagerClient({
                     placeholder={`${moduleKey}-example`}
                     className={adminFormFieldClassName(
                       `text-left font-en ${fieldErrors.slug?.length ? "border-red-400/40" : ""}`,
+                      moduleKey === "cta" || moduleKey === "cards" || moduleKey === "featured" || moduleKey === "feed" ? "compact" : undefined,
                     )}
                     aria-invalid={Boolean(fieldErrors.slug?.length)}
                     aria-describedby={
@@ -776,8 +800,9 @@ export default function BlockModuleManagerClient({
                   layout="inline"
                   presentation="panel"
                   name={moduleKey === "feed" ? "feed_type" : "variant"}
-                  label={moduleKey === "feed" ? "نوع موديول المحتوى" : "النمط"}
+                  label={moduleKey === "feed" ? MODULE_EDITOR_TERMINOLOGY.feedType.labelAr : "النمط"}
                   defaultValue={defaultVariant}
+                  controlSize={moduleKey === "cta" || moduleKey === "cards" || moduleKey === "featured" || moduleKey === "feed" ? "compact" : undefined}
                   options={variantOptions.map(([value, label]) => ({
                     value,
                     label,
@@ -797,6 +822,7 @@ export default function BlockModuleManagerClient({
                         fieldErrors.widget_title?.length
                           ? "border-red-400/40"
                           : "",
+                        "compact",
                       )}
                       aria-invalid={Boolean(fieldErrors.widget_title?.length)}
                       aria-describedby={
@@ -815,6 +841,7 @@ export default function BlockModuleManagerClient({
                       defaultValue={3}
                       className={adminFormFieldClassName(
                         fieldErrors.limit?.length ? "border-red-400/40" : "",
+                        "compact",
                       )}
                       aria-invalid={Boolean(fieldErrors.limit?.length)}
                       aria-describedby={

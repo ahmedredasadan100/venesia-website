@@ -1,4 +1,5 @@
 import type { PageLayoutSlot } from "../page-blocks/layout-slots";
+import { comparePageAssignmentOrder } from "../page-composition/page-assignment-contract";
 import {
   isProjectsHubFeaturedTemplate,
   isProjectsHubHeroTemplate,
@@ -147,7 +148,10 @@ export function buildProjectsHubRenderPlan(composition: ProjectsHubComposition):
   const modules: ProjectsHubRenderPlanModule[] = [];
 
   const ordered = [...composition.assignments].sort(
-    (a, b) => a.sortOrder - b.sortOrder || a.assignmentId - b.assignmentId,
+    (a, b) => comparePageAssignmentOrder(
+      { sortOrder: a.sortOrder, moduleKind: "content", assignmentId: a.assignmentId },
+      { sortOrder: b.sortOrder, moduleKind: "content", assignmentId: b.assignmentId },
+    ),
   );
 
   for (const assignment of ordered) {

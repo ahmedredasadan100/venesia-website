@@ -13,7 +13,41 @@ import { createRemainingContentOwnerHarness } from "./fixtures/remaining-content
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => normalizeVerificationText(readFileSync(resolve(ROOT, path), "utf8"));
-const jiti = createJiti(import.meta.url);
+const jiti = createJiti(import.meta.url, { fsCache: false });
+function verifyPublicSearchOwnerBoundary() {
+  const contract = read("src/lib/content/public-content-read/contract.ts");
+  const owner = read("src/lib/content/public-content-read/owner.ts");
+  // Exact removed declaration fragments bind the original obligations; names
+  // alone cannot stand in for the intentional client/server contract transfer.
+  assert.equal(contract.includes("PUBLIC_CONTENT_SEARCH_FIELDS = ["), false);
+  assert.equal(contract.includes("export function escapePublicContentSearchTerm(term: string)"), false);
+  assert.equal(contract.includes("export function buildPublicContentSearchOrFilter(term: string)"), false);
+  assert.equal(contract.includes("Query extends PublicContentTextSearchQuery"), false);
+  const names = ["PUBLIC_CONTENT_SEARCH_FIELDS", "escapePublicContentSearchTerm", "buildPublicContentSearchOrFilter", "applyPublicContentTextSearch"];
+  function checkBoundary(client: string, server: string) {
+    const tree = ts.createSourceFile("owner.ts", server, ts.ScriptTarget.Latest, true);
+    assert.ok(server.includes('import "server-only"'));
+    for (const name of names) {
+      assert.equal(client.includes(name), false);
+      const declarations = tree.statements.filter(node => ts.isFunctionDeclaration(node) ? node.name?.text === name
+        : ts.isVariableStatement(node) && node.declarationList.declarations.some(value => value.name.getText(tree) === name));
+      assert.equal(declarations.length, 1);
+      assert.equal(ts.getModifiers(declarations[0] as ts.HasModifiers)?.some(node => node.kind === ts.SyntaxKind.ExportKeyword) ?? false, false);
+    }
+    assert.ok(server.includes("return applyPublicContentTextSearch(next, input.search)"));
+  }
+  checkBoundary(contract, owner);
+  for (const name of names) {
+    assert.throws(() => checkBoundary(contract + `\nexport { ${name} } from "./owner";`, owner));
+    const mutant = owner.replace(new RegExp(`(^|\\n)((?:const|function) ${name}\\b)`, "u"), "$1export $2");
+    assert.notEqual(mutant, owner); assert.throws(() => checkBoundary(contract, mutant));
+  }
+}
+if (process.argv.includes("--provider-contract-boundary")) {
+  verifyPublicSearchOwnerBoundary();
+  console.log("PASS Public Content Search transfer: 4 private owner declarations, client export removal, actual query consumer and 8 re-export negatives; offline source only.");
+  process.exit(0);
+}
 const {
   SEARCH_PLATFORM_SCOPES,
   SEARCH_PLATFORM_PRESENTATIONS,
@@ -64,6 +98,12 @@ const searchConfig = read("src/lib/page-blocks/search-platform-config.ts");
 const searchModule = read("src/components/search-platform/SearchPlatformModule.tsx");
 const searchEditor = read("src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx");
 const contentEditor = read("src/components/admin/page-blocks/ContentModuleEditClient.tsx");
+const searchTextNames = ["title", "description", "help_text", "placeholder", "empty_results_title", "empty_results_description"];
+if (process.argv.includes("--search-editor-intrinsic-lists")) {
+  verifySearchEditorIntrinsicLists(searchEditor, contentEditor);
+  console.log("Search editor compact-field verification passed (6 native text controls, 3 intrinsic Listboxes, 10 mutation negatives; existing source and owner fixture).");
+  process.exit(0);
+}
 const contentActions = read("src/app/admin/pages-blocks/blocks/content/actions.ts");
 const moduleRegistry = read("src/lib/page-blocks/module-edit-registry.ts");
 const moduleRegistryMetadata = read(
@@ -111,12 +151,25 @@ for (const field of [
   "date_label",
   "media_project",
 ]) {
-  assert.ok(contract.includes(`"${field}"`), `Shared search contract is missing ${field}`);
+  assert.ok(owner.includes(`"${field}"`), `Public read owner is missing searchable column ${field}`);
 }
 assert.ok(contract.includes('normalize("NFKC")'));
 assert.ok(contract.includes('.replace(/[\\u200B-\\u200D\\uFEFF]/gu, "")'));
-assert.ok(contract.includes('.replace(/[%_*]/gu, "\\\\$&")'));
-assert.ok(contract.includes("PUBLIC_CONTENT_SEARCH_FIELDS.map"));
+assert.ok(owner.includes('.replace(/[%_*]/gu, "\\\\$&")'));
+assert.ok(owner.includes("PUBLIC_CONTENT_SEARCH_FIELDS.map"));
+assert.ok(owner.includes('import "server-only"'), "Provider query grammar must remain in the server-only read owner");
+verifyPublicSearchOwnerBoundary();
+for (const implementation of [
+  "PUBLIC_CONTENT_SEARCH_FIELDS",
+  "escapePublicContentSearchTerm",
+  "buildPublicContentSearchOrFilter",
+  "PublicContentTextSearchQuery",
+  "applyPublicContentTextSearch",
+]) {
+  assert.ok(!contract.includes(implementation), `Client-safe contract exposes provider implementation ${implementation}`);
+  assert.ok(!new RegExp(`export\\s+(?:const|function|interface)\\s+${implementation}\\b`, "u").test(owner), `Provider implementation ${implementation} must be private to the existing owner`);
+}
+assert.ok(!contract.includes(".ilike.") && !contract.includes("or(filter:"), "Public content intent must not expose PostgREST predicate syntax or query-builder methods");
 
 assert.ok(owner.includes('from("topics")'));
 assert.ok(owner.includes('from("topic_categories")'));
@@ -586,7 +639,6 @@ for (const field of ["placeholder", "empty_results_title", "empty_results_descri
 }
 // The approved type-selection adapter retains the exact saved field inventory;
 // scope is projected into its existing hidden name, with mounted native tabs.
-const searchTextNames = ["title", "description", "help_text", "placeholder", "empty_results_title", "empty_results_description"];
 function assertSearchEditorAdoptionSource(searchEditor: string, contentEditor: string) {
 const searchEditorAst = ts.createSourceFile("SearchPlatformModuleEditor.tsx", searchEditor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 type SearchJsxNode = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
@@ -634,7 +686,7 @@ for (const node of searchControls) {
     assert.ok(!searchAttribute(node, "description"), `${name} does not repeat its already explicit field label`);
     const horizontal = searchAttribute(node, "horizontal");
     assert.ok(name === "placeholder" ? horizontal && !horizontal.initializer : !horizontal, "Only the placeholder explicitly selects the horizontal Text row");
-    assert.equal(searchAttribute(node, "controlSize")?.initializer?.getText(searchEditorAst), name === "placeholder" ? "{placeholderControlSize}" : undefined, "Only the placeholder consumes the optional Text field density");
+    assert.equal(searchAttribute(node, "controlSize")?.initializer?.getText(searchEditorAst), name === "placeholder" ? "{placeholderControlSize}" : undefined, "The existing placeholder override port remains scoped; all six ordinary fields inherit the canonical compact default");
   }
   if (searchTag(node) === "AdminFormListboxSelect") {
     const header = searchJsxNodes(searchAttribute(node, "label")!).filter(child => searchTag(child) === "AdminFormControlHeader");
@@ -643,6 +695,7 @@ for (const node of searchControls) {
     assert.ok(!searchAttribute(header[0], "description"), `${name} does not repeat its label or visible options`);
     assert.equal(searchLiteral(node, "layout"), "inline");
     assert.equal(searchLiteral(node, "sizing"), "content");
+    assert.equal(searchLiteral(node, "inlineControlWidth"), "intrinsic", `${name} delegates its natural trigger width and caption space to the shared Listbox owner`);
     assert.equal(searchLiteral(node, "controlSize"), "compact");
     assert.equal(searchAttribute(node, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
     assert.equal(searchAttribute(node, "className"), undefined, `${name} delegates wrapping to the shared Listbox`);
@@ -712,16 +765,18 @@ assert.equal(nativeSearchInputs.length, 2, "The existing text-input template and
 const nativeTextInput = nativeSearchInputs.find(node => searchLiteral(node, "type") !== "hidden")!;
 assert.ok(searchAttribute(nativeTextInput, "required") && searchAttribute(nativeTextInput, "defaultValue"));
 assert.ok(!searchAttribute(nativeTextInput, "value") && !searchAttribute(nativeTextInput, "maxLength"));
-assert.equal(searchAttribute(nativeTextInput, "className")?.initializer?.getText(searchEditorAst), '{adminFormFieldClassName(`${defaultHeight} ${layout}`.trim(), controlSize)}');
+assert.equal(searchAttribute(nativeTextInput, "className")?.initializer?.getText(searchEditorAst), '{adminFormFieldClassName(layout, controlSize)}');
 assert.equal(searchAttribute(nativeTextInput, "aria-label")?.initializer?.getText(searchEditorAst), "{hideLabel ? label : undefined}");
 const textField = searchEditorAst.statements.filter(ts.isFunctionDeclaration).find(node => node.name?.text === "TextField");
 assert.ok(textField);
 const textFieldBindings = textField.body?.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]) ?? [];
 const textFieldInitializer = (name: string) => textFieldBindings.find(binding => binding.name.getText(searchEditorAst) === name)?.initializer?.getText(searchEditorAst);
 assert.equal(textFieldInitializer("layout"), 'horizontal ? "field-sizing-content min-w-20" : ""');
-assert.equal(textFieldInitializer("defaultHeight"), 'controlSize === "compact" ? "" : "h-11"', "Compact uses the shared height while other inputs retain 44px");
+assert.equal(textFieldInitializer("defaultHeight"), undefined, "Text controls delegate height to the canonical size token without a local 44px override");
 const textFieldParameters = textField.parameters[0]?.name;
-assert.ok(textFieldParameters && ts.isObjectBindingPattern(textFieldParameters) && textFieldParameters.elements.some(binding => binding.name.getText(searchEditorAst) === "horizontal" && binding.initializer?.kind === ts.SyntaxKind.FalseKeyword), "Omitted horizontal retains existing Text field presentation");
+assert.ok(textFieldParameters && ts.isObjectBindingPattern(textFieldParameters));
+assert.ok(textFieldParameters.elements.some(binding => binding.name.getText(searchEditorAst) === "horizontal" && binding.initializer?.kind === ts.SyntaxKind.TrueKeyword), "Ordinary text fields inherit the canonical horizontal composition");
+assert.ok(textFieldParameters.elements.some(binding => binding.name.getText(searchEditorAst) === "controlSize" && binding.initializer && ts.isStringLiteral(binding.initializer) && binding.initializer.text === "compact"), "Ordinary text fields inherit the existing shared compact control token");
 const [textFieldOwner, ...duplicateTextFieldOwners] = searchJsxNodes(textField).filter(node => searchTag(node) === "AdminFormField");
 assert.ok(textFieldOwner && duplicateTextFieldOwners.length === 0, "The ordinary text template uses one canonical field owner");
 assert.equal(searchAttribute(textFieldOwner, "labelClassName")?.initializer?.getText(searchEditorAst), "{adminFormLabelClassName()}");
@@ -745,7 +800,7 @@ assert.ok(searchTabsSource.includes('contentSurface: section === "search" ? "neu
 const searchTabsAst = ts.createSourceFile("SearchPlatformTabs.tsx", searchTabsSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const searchEditorMounts = searchJsxNodes(searchTabsAst).filter(node => node.tagName.getText(searchTabsAst) === "SearchPlatformModuleEditor");
 assert.equal(searchEditorMounts.length, 1);
-assert.equal(searchAttribute(searchEditorMounts[0], "placeholderControlSize")?.initializer?.getText(searchTabsAst), '{block.slug === "topics-search" ? "compact" : undefined}', "The Topics Search consumer alone opts into a compact placeholder; other Search records use the shared default");
+assert.equal(searchAttribute(searchEditorMounts[0], "placeholderControlSize")?.initializer?.getText(searchTabsAst), '{block.slug === "topics-search" ? "compact" : undefined}', "The existing Topics placeholder override remains compatible with the shared compact default of every ordinary Search field");
 const assignmentTabs = searchJsxNodes(searchTabsAst).filter(node => node.tagName.getText(searchTabsAst) === "ModuleEditorPagesTab");
 assert.equal(assignmentTabs.length, 1, "Search delegates assignments to one shared Pages tab");
 assert.equal(searchAttribute(assignmentTabs[0], "moduleName")?.initializer?.getText(searchTabsAst), "{block.name}");
@@ -886,7 +941,55 @@ for (const [source, path, names] of [
     node.importClause.namedBindings.elements.some(binding => !binding.isTypeOnly && !binding.propertyName && binding.name.text === name)), `Search retains canonical ${name} ownership`);
 }
 }
-assertSearchEditorAdoptionSource(searchEditor, contentEditor);
+function verifySearchEditorIntrinsicLists(editor: string, parent: string) {
+  assertSearchEditorAdoptionSource(editor, parent);
+  const tree = ts.createSourceFile("SearchPlatformModuleEditor.tsx", editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const fields: ts.JsxSelfClosingElement[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(tree) === "AdminFormListboxSelect") fields.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  assert.equal(fields.length, 3);
+  for (const field of fields) {
+    const original = field.getText(tree);
+    for (const replacement of [
+      original.replace('inlineControlWidth="intrinsic"', ""),
+      original.replace('sizing="content"', 'sizing="full"'),
+    ]) {
+      assert.notEqual(replacement, original);
+      const mutant = editor.replace(original, replacement);
+      assert.notEqual(mutant, editor);
+      assert.throws(() => assertSearchEditorAdoptionSource(mutant, parent), assert.AssertionError);
+    }
+  }
+  for (const [original, replacement] of [
+    ['controlSize = "compact"', 'controlSize = "default"'],
+    ["horizontal = true", "horizontal = false"],
+    ["adminFormFieldClassName(layout, controlSize)", 'adminFormFieldClassName("h-11", controlSize)'],
+    ['layout={horizontal ? "inline" : undefined}', 'layout="stack"'],
+  ]) {
+    const mutant = editor.replace(original, replacement);
+    assert.notEqual(mutant, editor, "The compact-field regression mutation is exercised");
+    assert.throws(() => assertSearchEditorAdoptionSource(mutant, parent), assert.AssertionError);
+  }
+  const harness = createRemainingContentOwnerHarness(ROOT, { additionalPorts: new Map<string, unknown>([
+    ["next/navigation", { usePathname: () => "/admin/pages-blocks/blocks/content/183", useRouter: () => ({}), useSearchParams: () => new URLSearchParams() }],
+    ["next/link", { __esModule: true, default: ({ href, children }: { href: string; children: ReactNode }) => createElement("a", { href }, children) }],
+    ["next/image", { __esModule: true, default: ({ src, alt }: { src: string; alt: string }) => createElement("img", { src, alt }) }],
+  ]) });
+  const Editor = harness.load(resolve(ROOT, "src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx"), undefined).default as
+    typeof import("../src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx").default;
+  const markup = renderToStaticMarkup(createElement(Editor, { config: asSearchPlatformConfig({}), section: "text" }));
+  for (const name of searchTextNames) {
+    const inputs = [...markup.matchAll(/<input\b[^>]*\/>/gu)].map(match => match[0]).filter(input => input.includes(`name="${name}"`));
+    assert.equal(inputs.length, 1, `${name} keeps one native input`);
+    const classes = inputs[0].match(/\bclass="([^"]+)"/u)?.[1].split(/\s+/u) ?? [];
+    assert.ok(classes.includes("h-9") && classes.includes("min-h-9"), `${name} actually renders the shared36px control`);
+    assert.ok(!classes.includes("h-11") && !classes.includes("min-h-11"), `${name} has no old44px height override`);
+  }
+}
+verifySearchEditorIntrinsicLists(searchEditor, contentEditor);
 function assertSearchTabDescriptionsSource(source: string) {
   const tree = ts.createSourceFile("module-registry-metadata.ts", source, ts.ScriptTarget.Latest, true);
   const matches: ts.PropertyAssignment[] = [];
@@ -984,13 +1087,17 @@ function assertSearchSharedPresentationSource(presentation: string, card: string
     assert.ok(tree.statements.filter(ts.isImportDeclaration).some(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === path && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding => !binding.isTypeOnly && !binding.propertyName && binding.name.text === name)), `Shared ${name} resolves to its existing owner`);
   }
   for (const name of ["AdminCard", "AdminFormControlHeader", "AdminFormSwitch", "AdminTextFormatControls"]) namedImport("../ui", name);
+  namedImport("../ui/AdminFormRuntime", "useOptionalAdminFormRuntime");
   const row = declaration(tree, "ModuleEditorVisibilityAlignRow");
   const rowParameters = row.parameters[0]?.name;
   assert.ok(rowParameters && ts.isObjectBindingPattern(rowParameters));
   assert.equal(rowParameters.elements.find(binding => binding.name.getText(tree) === "cardPresentation")?.initializer?.getText(tree), '"field"', "Omitted card presentation uses the shared compact field default");
+  assert.equal(rowParameters.elements.find(binding => binding.name.getText(tree) === "visibilityPlacement")?.initializer?.getText(tree), '"tools"', "Title visibility remains an explicit opt-in; Search retains the existing tools placement");
   const rowBindings = row.body!.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]);
   const rowInitializer = (name: string) => rowBindings.find(binding => binding.name.getText(tree) === name)?.initializer?.getText(tree);
   assert.equal(rowInitializer("compactCard"), 'cardPresentation === "field"');
+  assert.equal(rowInitializer("titleVisibility"), 'visibilityPlacement === "title"');
+  assert.equal(rowInitializer("runtime"), "useOptionalAdminFormRuntime()", "Formatting reaches the existing optional Runtime notification port");
   assert.equal(rowInitializer("cardClassName"), 'compactCard ? "self-start" : "self-start p-3"', "The field surface delegates its compact inset to AdminCard while explicit premium keeps its inset");
   assert.ok(row.body!.statements.every(node => ts.isVariableStatement(node) || ts.isReturnStatement(node) || ts.isEmptyStatement(node)), "No alternate row return path precedes the shared surface");
   const rowReturns = row.body!.statements.filter(ts.isReturnStatement);
@@ -1017,10 +1124,20 @@ function assertSearchSharedPresentationSource(presentation: string, card: string
   const switches = elements(row, "AdminFormSwitch"), formatting = elements(row, "AdminTextFormatControls");
   assert.equal(switches.length, 1); assert.equal(formatting.length, 1);
   for (const [name, value] of Object.entries({
-    label: 'compactCard ? `إظهار ${label}` : show ? "ظاهر" : "مخفي"', showLabel: "!compactCard",
-    checked: "show", onChange: "(event) => setShow(event.target.checked)", surface: "false", embedded: "compactCard", embeddedLayout: "inline",
+    label: 'compactCard || titleVisibility ? `إظهار ${label}` : show ? "ظاهر" : "مخفي"', showLabel: "!compactCard && !titleVisibility",
+    checked: "show", onChange: "(event) => setShow(event.target.checked)", surface: "false", embedded: "compactCard || titleVisibility", embeddedLayout: "inline",
   })) assert.equal(attribute(switches[0], name), value, `Shared visibility ${name}`);
-  for (const [name, value] of Object.entries({ alignment: "hasAlignmentControl ? alignment : undefined", onAlignmentChange: "hasAlignmentControl ? setAlignment : undefined", bold: "hasBoldControl ? (bold ?? false) : undefined", onBoldChange: "hasBoldControl ? setBold : undefined" })) assert.equal(attribute(formatting[0], name), value, `Shared formatting ${name}`);
+  for (const [name, value] of Object.entries({ alignment: "hasAlignmentControl ? alignment : undefined", onAlignmentChange: "hasAlignmentControl ? (value) => { setAlignment(value); runtime?.notifyProjectionChange(); } : undefined", bold: "hasBoldControl ? (bold ?? false) : undefined", onBoldChange: "hasBoldControl ? (value) => { setBold(value); runtime?.notifyProjectionChange(); } : undefined" })) assert.equal(attribute(formatting[0], name), value, `Shared formatting ${name}`);
+  for (const [name, enabledName, setterName, nextValue] of [["onAlignmentChange", "hasAlignmentControl", "setAlignment", "center"], ["onBoldChange", "hasBoldControl", "setBold", true]] as const) {
+    const expression = attribute(formatting[0], name); assert.ok(expression);
+    const callback = new Function(enabledName, setterName, "runtime", "return (" + expression + ");") as (enabled: boolean, setter: (value: unknown) => void, runtime: { notifyProjectionChange(): void } | null) => ((value: unknown) => void) | undefined;
+    for (const attached of [false, true]) {
+      const events: unknown[] = [], runtime = attached ? { notifyProjectionChange() { events.push("projection"); } } : null;
+      const action = callback(true, value => events.push(["value", value]), runtime); assert.ok(action); action(nextValue);
+      assert.deepEqual(events, attached ? [["value", nextValue], "projection"] : [["value", nextValue]], "Actual " + name + " updates state before notifying and remains usable outside Runtime");
+      assert.equal(callback(false, () => { throw Error("Disabled formatting callback executed"); }, runtime), undefined);
+    }
+  }
   const cardTree = parse("AdminCard.tsx", card), cardOwner = declaration(cardTree, "AdminCard");
   assert.ok(cardOwner.body!.statements.length === 1 && ts.isReturnStatement(cardOwner.body!.statements[0]), "Card has one shared surface return, without a legacy branch");
   const surfaces = elements(cardOwner, "section");
@@ -1060,6 +1177,21 @@ assert.equal((searchTextMarkup.match(/data-admin-form-switch-layout="inline"/gu)
   "The actual Search formatting and visibility-only consumers render five embedded inline switches");
 assert.equal((searchTextMarkup.match(/data-module-editor-control-mode="visibility-only"/gu) ?? []).length, 1);
 assert.ok(!searchTextMarkup.includes('data-admin-form-switch-surface="compact"'), "No Search row falls back to the former framed default");
+const SharedSearchRow = searchEditorHarness.load(resolve(ROOT, "src/components/admin/page-blocks/ModuleEditorPresentation.tsx"), undefined).ModuleEditorVisibilityAlignRow as
+  typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx").ModuleEditorVisibilityAlignRow;
+for (const cardPresentation of ["field", "premium"] as const) {
+  const nativeRows: string[][][] = [];
+  for (const visibilityPlacement of [undefined, "tools", "title"] as const) {
+    const html = renderToStaticMarkup(createElement(SharedSearchRow, { label: "Fixture", showName: "fixture_show", alignmentName: "fixture_alignment", boldName: "fixture_bold", cardPresentation, ...(visibilityPlacement ? { visibilityPlacement } : {}) }));
+    assert.equal(html.includes('data-module-editor-visibility-placement="title"'), visibilityPlacement === "title");
+    const native = [...html.matchAll(/<input\b[^>]*>/gu)].map(([input]) => [input.match(/type="([^"]+)"/u)?.[1] ?? "", input.match(/name="([^"]+)"/u)?.[1] ?? "", input.match(/value="([^"]*)"/u)?.[1] ?? ""]);
+    const submittedNative = native.filter(([, name]) => name !== "");
+    assert.deepEqual(submittedNative, [["hidden", "fixture_show", "true"], ["hidden", "fixture_alignment", "right"], ["hidden", "fixture_bold", "false"]], "Visibility placement preserves the actual shared row named native tuple order and values");
+    assert.deepEqual(native.filter(([, name]) => name === ""), [["checkbox", "", ""]], "The visible switch retains exactly one unnamed checkbox without adding a duplicate submitted value");
+    nativeRows.push(submittedNative);
+  }
+  assert.deepEqual(nativeRows[0], nativeRows[1], "Omitted placement preserves explicit tools behavior");
+}
 const searchPresentationNegatives = [
   ["parallel visibility owner", searchEditor.replace('from "../ModuleEditorPresentation";', 'from "../ParallelPresentation";'), contentEditor],
   ["lost visibility setting", searchEditor.replace('showName="show_search_title"', 'showName="missing_search_title"'), contentEditor],
@@ -1068,11 +1200,11 @@ const searchPresentationNegatives = [
   ["disabled text setting", searchEditor.replace('name="title"', 'name="title" disabled'), contentEditor],
   ["lost accessible text label", searchEditor.replace('aria-label={hideLabel ? label : undefined}', ''), contentEditor],
   ["lost horizontal placeholder", searchEditor.replace(/^\s+horizontal$/mu, ""), contentEditor],
-  ["lost compact placeholder density", searchEditor.replace("controlSize={placeholderControlSize}", ""), contentEditor],
-  ["compact placeholder leaks to every Search record", searchEditor, contentEditor.replace('placeholderControlSize={block.slug === "topics-search" ? "compact" : undefined}', 'placeholderControlSize="compact"')],
-  ["compact placeholder retains a 44px override", searchEditor.replace('controlSize === "compact" ? "" : "h-11"', '"h-11"'), contentEditor],
-  ["horizontal Text row leaks to another field", searchEditor.replace('name="empty_results_title"', 'name="empty_results_title" horizontal'), contentEditor],
-  ["horizontal Text row becomes default", searchEditor.replace('horizontal = false', 'horizontal = true'), contentEditor],
+  ["lost ordinary compact text default", searchEditor.replace('controlSize = "compact"', 'controlSize = "default"'), contentEditor],
+  ["existing Topics placeholder override becomes noncompact", searchEditor, contentEditor.replace('placeholderControlSize={block.slug === "topics-search" ? "compact" : undefined}', 'placeholderControlSize="default"')],
+  ["compact text retains a 44px override", searchEditor.replace('adminFormFieldClassName(layout, controlSize)', 'adminFormFieldClassName("h-11", controlSize)'), contentEditor],
+  ["ordinary Text field explicitly loses its horizontal row", searchEditor.replace('name="empty_results_title"', 'name="empty_results_title" horizontal={false}'), contentEditor],
+  ["ordinary Text row loses its horizontal default", searchEditor.replace('horizontal = true', 'horizontal = false'), contentEditor],
   ["lost shared Field row composition", searchEditor.replace('layout={horizontal ? "inline" : undefined}', 'layout="stack"'), contentEditor],
   ["restored placeholder height floor", searchEditor.replace('layout={horizontal ? "inline" : undefined}', 'layout={horizontal ? "inline" : undefined} className="xl:min-h-23"'), contentEditor],
   ["lost compact text formatter card", searchEditor.replace('<ModuleEditorVisibilityAlignRow', '<ModuleEditorVisibilityAlignRow cardPresentation="premium"'), contentEditor],
@@ -1097,12 +1229,17 @@ const searchOwnerNegatives = [
   ["restored old shared row default", searchPresentationSource.replace('cardPresentation = "field"', 'cardPresentation = "premium"'), searchCardSource, searchUiSource],
   ["detached card presentation", searchPresentationSource.replace('presentation={cardPresentation}', 'presentation="premium"'), searchCardSource, searchUiSource],
   ["lost premium inset", searchPresentationSource.replace('compactCard ? "self-start" : "self-start p-3"', 'compactCard ? "self-start" : "self-start"'), searchCardSource, searchUiSource],
-  ["restored compact Switch badge", searchPresentationSource.replace('showLabel={!compactCard}', 'showLabel={true}'), searchCardSource, searchUiSource],
-  ["compact Switch style leaks to premium", searchPresentationSource.replace('embedded={compactCard}', 'embedded={true}'), searchCardSource, searchUiSource],
+  ["restored compact Switch badge", searchPresentationSource.replace('showLabel={!compactCard && !titleVisibility}', 'showLabel={true}'), searchCardSource, searchUiSource],
+  ["compact Switch style leaks to premium", searchPresentationSource.replace('embedded={compactCard || titleVisibility}', 'embedded={true}'), searchCardSource, searchUiSource],
+  ["title visibility loses inline Switch", searchPresentationSource.replace('embedded={compactCard || titleVisibility}', 'embedded={compactCard}'), searchCardSource, searchUiSource],
+  ["title visibility restores the badge", searchPresentationSource.replace('showLabel={!compactCard && !titleVisibility}', 'showLabel={!compactCard}'), searchCardSource, searchUiSource],
+  ["title placement leaks to default consumers", searchPresentationSource.replace('visibilityPlacement = "tools"', 'visibilityPlacement = "title"'), searchCardSource, searchUiSource],
   ["lost submitted values", searchPresentationSource.replace("{submittedValues}", "{null}"), searchCardSource, searchUiSource],
   ["wrong visibility submission", searchPresentationSource.replace("String(enableVisibility ? show : showDefault)", '"false"'), searchCardSource, searchUiSource],
   ["disconnected visibility callback", searchPresentationSource.replace("setShow(event.target.checked)", "setShow(false)"), searchCardSource, searchUiSource],
-  ["disconnected formatting callback", searchPresentationSource.replace("hasBoldControl ? setBold : undefined", "undefined"), searchCardSource, searchUiSource],
+  ["disconnected formatting callback", searchPresentationSource.replace("setBold(value);", "setBold(false);"), searchCardSource, searchUiSource],
+  ["formatting bypasses Runtime notification", searchPresentationSource.replaceAll("runtime?.notifyProjectionChange();", ""), searchCardSource, searchUiSource],
+  ["formatting notifies before updating state", searchPresentationSource.replace("setBold(value);\n            runtime?.notifyProjectionChange();", "runtime?.notifyProjectionChange();\n            setBold(value);"), searchCardSource, searchUiSource],
   ["lost default Card token", searchPresentationSource, searchCardSource.replaceAll("ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME", "LOCAL_SURFACE"), searchUiSource],
   ["parallel Card barrel", searchPresentationSource, searchCardSource, searchUiSource.replace('from "./AdminCard";', 'from "./ParallelCard";')],
   ["hidden usage by default", searchPresentationSource.replace("showUsageBanner = true", "showUsageBanner = false"), searchCardSource, searchUiSource],

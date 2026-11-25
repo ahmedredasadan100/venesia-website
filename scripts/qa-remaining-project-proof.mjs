@@ -1,7 +1,8 @@
+import { allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import { PROJECT_FORM_JOURNEY_ENTRY, verifyProjectFormJourney } from "./fixtures/project-form-journey.mjs";
@@ -12,8 +13,7 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
 const journeyOnly = process.argv.includes("--journey-only");
 const trackingDateOnly = process.argv.includes("--tracking-date-only");
-const out = trackingDateOnly ? await mkdtemp(path.join(root, ".tmp-qa/tracking-date-"))
-  : path.join(root, journeyOnly ? ".tmp-qa/remaining-system-proof/projects-journey" : ".tmp-qa/remaining-system-proof/projects-browser");
+const out = allocateEvidenceRun(trackingDateOnly ? 'tracking-date' : journeyOnly ? 'projects-journey' : 'projects-browser', { root }).directory;
 if (trackingDateOnly) console.log("Tracking date proof " + out);
 const widthArgument = process.argv.find(argument => argument.startsWith("--width="));
 const defaultWidths = trackingDateOnly ? [1440, 900, 390] : [1280, 390];
@@ -181,5 +181,5 @@ try {
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
-  await writeFile(path.join(out, widthArgument ? `results-${widths[0]}.json` : "results.json"), JSON.stringify({ results, limits: "Mounted real components; deferred Action and Next navigation ports isolated. Calendar trigger invokes the browser API; calendar selection is delivered through native input/change events. Separate verifier proves actual Actions/SQL. No authenticated HTTP, full page, live DB or production claim." }, null, 2));
+  await writeEvidenceFile(path.join(out, widthArgument ? `results-${widths[0]}.json` : "results.json"), JSON.stringify({ results, limits: "Mounted real components; deferred Action and Next navigation ports isolated. Calendar trigger invokes the browser API; calendar selection is delivered through native input/change events. Separate verifier proves actual Actions/SQL. No authenticated HTTP, full page, live DB or production claim." }, null, 2));
 }

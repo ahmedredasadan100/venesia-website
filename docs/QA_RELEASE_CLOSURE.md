@@ -3,6 +3,38 @@
 **Status:** Canonical verification and delivery contract
 **Applies to:** Codex, Cursor, Claude, developers, and reviewers
 
+## Current execution contract — direct verification
+
+The Owner-approved simplification supersedes instructions in the historical
+notes below that require live Admission, automatic verifier qualification,
+approved verifier fingerprint pairs, recursive qualification observations,
+or the CI change-impact gate. They document earlier attempts and retain their
+original PASS, FAIL and BLOCKED boundaries.
+
+1. During development run the applicable owner tests, TypeScript and ESLint
+   according to impact. Keep functional, integration, permission, data and
+   Browser proof at the existing product owners. Reuse unchanged valid evidence.
+2. Obtain visual and functional Owner review of the local candidate. After
+   authorized Git capture, run the risk-selected local checks on the frozen
+   committed source. For a Full Local Gate use
+   `npm run qa:isolated-supabase -- --full-local-gate --output .tmp-qa/<fresh-run>`.
+   The existing isolated owner requires a clean tracked checkout, binds source
+   and runtime inputs, executes the ordered `ci:check` checks and the applicable
+   full Admin journey, and requires owned cleanup. The release path supplies no
+   additional source manifest or retained Admission receipt.
+3. The existing primary CI job calls `npm run ci:check` directly and keeps
+   the specialized PostgreSQL jobs. Governance and Infrastructure are ordered
+   contract checks in that command. Failures stop dependent checks. Risk
+   classification, Required CI and all release authorizations remain in force.
+4. After separately authorized merge and deployment, verify the Production
+   SHA and execute the affected Production smoke. Routine local verification
+   requires no release authorization artifact.
+
+`--change-impact-only` is an optional source inspection aid supplying an
+explicit Git baseline. Its report has no execution or release authority.
+Source manifests, input and output integrity checks, actual SQL and Browser
+coverage, owned resource fences, and logs proving failure and cleanup remain.
+
 ## 1. Testing philosophy
 
 Tests prove architecture and behavior, not only syntax.

@@ -262,7 +262,7 @@ async function queryPageBlockStateBySlug(pageSlug: string): Promise<PageBlockLoa
     if (!template || !isPageModulePubliclyVisible(row.is_visible, template.status)) continue;
 
     blockPromises.push(
-      resolveCtaBlockConfigLinks(asCtaConfig(template.config)).then(
+      resolveCtaBlockConfigLinks(asCtaConfig(template.config, template)).then(
         (config): ResolvedPageBlock => ({
           assignmentId: row.id,
           blockType: "cta",

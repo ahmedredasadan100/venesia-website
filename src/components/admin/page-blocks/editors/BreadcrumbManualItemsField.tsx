@@ -7,6 +7,7 @@ import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import type { BreadcrumbBlockItem } from "../../../../lib/page-blocks/configs";
 import { TrashIcon } from "../../AdminRowActions";
 import { AdminActionButton, AdminFormControlHeader, AdminFormField, AdminLinkField } from "../../ui";
+import { useOptionalAdminFormRuntime } from "../../ui/AdminFormRuntime";
 import {
   ModuleEditorRepeaterCard,
   ModuleEditorRepeaterGrid,
@@ -20,6 +21,7 @@ type BreadcrumbManualItemsFieldProps = {
 type BreadcrumbEditorItem = BreadcrumbBlockItem & { clientKey: string };
 
 export default function BreadcrumbManualItemsField({ items, maxItems = 8 }: BreadcrumbManualItemsFieldProps) {
+  const formRuntime = useOptionalAdminFormRuntime();
   const [rows, setRows] = useState<BreadcrumbEditorItem[]>(() => {
     const initial = items.slice(0, maxItems).map((item, index) => ({
       ...item,
@@ -42,16 +44,20 @@ export default function BreadcrumbManualItemsField({ items, maxItems = 8 }: Brea
       [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
       return next;
     });
+    formRuntime?.notifyProjectionChange();
   }
 
   function addItem() {
+    if (rows.length >= maxItems) return;
     setRows((current) => current.length >= maxItems
       ? current
       : [...current, { clientKey: `new-breadcrumb-${Date.now()}-${current.length}` }]);
+    formRuntime?.notifyProjectionChange();
   }
 
   function removeItem(index: number) {
     setRows((current) => current.filter((_, itemIndex) => itemIndex !== index));
+    formRuntime?.notifyProjectionChange();
   }
   return (
     <div className="space-y-4">
@@ -84,7 +90,7 @@ export default function BreadcrumbManualItemsField({ items, maxItems = 8 }: Brea
                 </>
               )}
             >
-              <AdminFormField presentation="panel" label="التسمية">
+              <AdminFormField layout="inline" presentation="panel" label="التسمية">
                 <input name={`manual_item_${index}_label`} value={item.label ?? ""} onChange={(event) => updateLabel(index, event.target.value)} className={fieldClassName()} />
               </AdminFormField>
               <AdminLinkField

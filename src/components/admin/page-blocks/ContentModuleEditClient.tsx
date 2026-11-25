@@ -246,8 +246,8 @@ export default function ContentModuleEditClient({
     ? [
         ...(["content", "formatting"] as const).map((section) => ({
           id: section,
-          sectionHeaderPresentation: "control" as const,
           contentSurface: section === "formatting" ? "neutral" as const : undefined,
+          sectionHeaderPresentation: "control" as const,
           content: <TopicsListingModuleEditor config={config as ReturnType<typeof asTopicsListingConfig>} categoryOptions={topicCategoryOptions} section={section === "content" ? "configuration" : "display"} />,
         })),
         pagesTab,
@@ -371,6 +371,7 @@ export default function ContentModuleEditClient({
         },
         {
           id: "cards",
+          contentSurface: "neutral" as const,
           content: <AboutPrinciplesModuleEditor config={config as ReturnType<typeof asAboutPrinciplesConfig>} editorMode="home-trust" section="cards" />,
         },
         {
@@ -752,7 +753,8 @@ export default function ContentModuleEditClient({
         <ModuleEditorIdentitySection
           name={block.name}
           status={block.status}
-          inputClassName={fieldClassName("h-11")}
+          inputClassName={fieldClassName()}
+          fieldRows={moduleProductKind === "hero" ? "inline" : undefined}
         />
         {heroPlatformTabs ? (
           <ModuleEditorTabs

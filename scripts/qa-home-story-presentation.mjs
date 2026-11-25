@@ -2,14 +2,60 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { mkdir, mkdtemp, readFile as readFixtureFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile as readFixtureFile, realpath } from 'node:fs/promises';
+import { allocateEvidenceRun, writeEvidenceFile, captureEvidenceScreenshot } from './lib/verification-evidence.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { createJiti } from 'jiti';
 import { chromium } from 'playwright';
 import { expect } from 'playwright/test';
+
+// Retain historical inputs as read-only references; every invocation owns new outputs.
+const storyEvidenceRuns = new Map(), pendingStoryArtifacts = new Map(), storyMessages = [], storyArtifactVersions = new Map();
+function storyEvidenceDirectory(name, requested) {
+  const key = JSON.stringify([name, requested]);
+  if (!storyEvidenceRuns.has(key)) storyEvidenceRuns.set(key, allocateEvidenceRun(name, { root: path.resolve(import.meta.dirname, '..'), requested }));
+  return storyEvidenceRuns.get(key).directory;
+}
+async function writeStoryEvidence(file, data, options) {
+  let value;
+  if (typeof data === 'string' && path.extname(file) === '.json') { try { value = JSON.parse(data); } catch { /* Non-JSON diagnostics remain bytes. */ } }
+  if (value && ['PASS', 'BASELINE_CAPTURED', 'EXPECTED_REGRESSION'].includes(value.status) || value?.technicalStatus === 'PASS') {
+    assert(!pendingStoryArtifacts.has(file), 'A terminal artifact must have one publisher: ' + file);
+    pendingStoryArtifacts.set(file, { data, options }); return;
+  }
+  // Progress and start/end source captures are immutable observations, not replacements.
+  if (value && ['IN_PROGRESS', 'STARTED_BEFORE_WEBPACK', 'STABLE', 'SOURCE_CHANGED'].includes(value.status)) {
+    const version = (storyArtifactVersions.get(file) ?? 0) + 1; storyArtifactVersions.set(file, version);
+    const parsed = path.parse(file); file = path.join(parsed.dir, parsed.name + '-' + String(version).padStart(4, '0') + parsed.ext);
+  }
+  return writeEvidenceFile(file, data, options);
+}
+function storyMessage(...values) {
+  if (values.some(value => /\bPASS\b/u.test(typeof value === 'string' ? value : JSON.stringify(value)))) storyMessages.push(values);
+  else console.log(...values);
+}
+async function publishStoryEvidence() {
+  for (const [file, artifact] of pendingStoryArtifacts) writeEvidenceFile(file, artifact.data, artifact.options);
+  pendingStoryArtifacts.clear();
+  for (const values of storyMessages) console.log(...values);
+  storyMessages.length = 0;
+}
+function storyBaselineDirectory(fixtureRoot, fallback) {
+  const prefix = '--content-premium-baseline-output-dir', arguments_ = process.argv.filter(value => value.startsWith(prefix));
+  assert(arguments_.length <= 1 && (!arguments_.length || arguments_[0].startsWith(prefix + '=')), 'The read-only baseline selector must be unambiguous');
+  const requested = arguments_.length ? arguments_[0].slice(prefix.length + 1) : fallback;
+  assert(requested, 'The read-only baseline directory cannot be empty');
+  const directory = path.resolve(fixtureRoot, requested);
+  assert(directory.startsWith(path.join(fixtureRoot, '.tmp-qa') + path.sep), 'Historical evidence input must stay inside the workspace .tmp-qa tree');
+  return directory;
+}
+
 const searchApplyClearOnly = process.argv.includes('--search-apply-clear-only');
+const featuredTextLayoutOnly = process.argv.includes('--featured-text-layout-only');
+const featuredSourceStyleLayoutOnly = process.argv.includes('--featured-source-style-layout-only');
+const featuredStyleHeaderOnly = process.argv.includes('--featured-style-header-only');
 const searchApplyClearCases = [];
 if (searchApplyClearOnly) {
   assert.deepEqual(process.argv.slice(2), ['--search-apply-clear-only'], 'Use the exact Search Apply/Clear invocation');
@@ -27,29 +73,35 @@ if (process.argv.includes('--cinematic-admin-only') || process.argv.includes('--
     await verifyCinematicAdminPresentation({ kpiAdoptionOnly: true });
     await verifyCinematicAdminPresentation({ moduleTitleShimmerOnly: true });
   }
-  process.exit(0);
+  await publishStoryEvidence(); process.exit(0);
 }
 // Bounded Content-tab regression: real Topic consumers and local browser memory.
 // Slug QA captures its targeted visual evidence; no path writes hosted data.
 if (process.argv.includes('--topic-content-only') || process.argv.includes('--topic-review-only') || process.argv.includes('--topic-seo-only') || process.argv.includes('--video-panel-only') || process.argv.includes('--media-tabs-only') || process.argv.includes('--slug-audit-only') || process.argv.includes('--slug-system-only') || process.argv.includes('--full-form-draft-only') || process.argv.includes('--content-panel-gallery-only') || process.argv.includes('--draft-notice-only') || process.argv.includes('--unified-image-only')) {
   await verifyTopicContentPresentation();
-  process.exit(0);
+  await publishStoryEvidence(); process.exit(0);
 }
 // Existing presentation guard calls this bounded SSR/owner acceptance path.
 // It exits before the legacy browser runner and never starts a server.
 if (process.argv.includes('--premium-adoption-acceptance-offline') || process.argv.includes('--premium-adoption-validate-visual-only')) {
   await verifyPremiumAdoptionAcceptance();
-  process.exit(0);
+  await publishStoryEvidence(); process.exit(0);
 }
 // Opt-in CUA entry point: the existing fixture serves real Admin consumers and
 // canonical save parsers without launching a second browser controller.
-if (process.argv.includes('--content-premium-serve-only') || process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-fixture') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--premium-completion-fixture') || process.argv.includes('--admin-module-batch-controls-browser')) {
+const batch02CompletionBrowser = process.argv.includes('--page-blocks-batch02-completion-browser');
+const batch03FieldsBrowser = process.argv.includes('--page-blocks-batch03-fields-browser');
+const projectsHubFeaturedPolishBrowser = process.argv.includes('--projects-hub-featured-polish-browser');
+if (process.argv.includes('--content-premium-serve-only') || process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-fixture') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--premium-completion-fixture') || process.argv.includes('--admin-module-batch-controls-browser') || process.argv.includes('--page-blocks-panel-batch01-browser') || batch02CompletionBrowser || batch03FieldsBrowser || projectsHubFeaturedPolishBrowser) {
   await serveContentPremiumFixture();
-  if (process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--admin-module-batch-controls-browser')) process.exit(0);
+  if (process.argv.includes('--content-premium-offline-only') || process.argv.includes('--premium-family-offline-only') || process.argv.includes('--admin-module-batch-controls-browser') || process.argv.includes('--page-blocks-panel-batch01-browser') || batch02CompletionBrowser || batch03FieldsBrowser || projectsHubFeaturedPolishBrowser) { await publishStoryEvidence(); process.exit(0); }
   await new Promise(() => {});
 }
 const cwd=process.cwd(),require=createRequire(import.meta.url),baseline=process.argv.includes('--baseline'),mediaOnly=process.argv.includes('--media-only'),textOnly=process.argv.includes('--text-only'),ctaOnly=process.argv.includes('--cta-only'),ctaFamilyOnly=process.argv.includes('--cta-family-only'),cardsFamilyOnly=process.argv.includes('--cards-family-only'),searchFamilyOnly=searchApplyClearOnly||process.argv.includes('--search-family-only'),heroMediaActionsOnly=process.argv.includes('--hero-media-actions-only'),heroFamilyOnly=process.argv.includes('--hero-family-only')||heroMediaActionsOnly,feedFamilyOnly=process.argv.includes('--feed-family-only'),feedToggleOnly=process.argv.includes('--feed-toggle-refinement-only'),feedPremiumOnly=process.argv.includes('--feed-premium-settings-only')||feedToggleOnly,feedLayoutOnly=process.argv.includes('--feed-layout-only')||feedPremiumOnly,feedHeadBaseline=process.argv.includes('--feed-head-baseline'),pagesOnly=process.argv.includes('--pages-only'),aboutOnly=process.argv.includes('--about-only'),aboutRichOnly=process.argv.includes('--about-rich-only'),tabsOnly=process.argv.includes('--tabs-only'),gridOnly=process.argv.includes('--grid-only'),trustOnly=process.argv.includes('--trust-only'),contactOnly=process.argv.includes('--contact-only'),mediaHubOnly=process.argv.includes('--media-hub-only'),mediaSidebarOnly=process.argv.includes('--media-sidebar-only'),featuredCapacityOnly=process.argv.includes('--featured-capacity-only'),featuredOnly=process.argv.includes('--featured-only')||featuredCapacityOnly;
 assert.ok([mediaOnly,textOnly,ctaOnly,ctaFamilyOnly,cardsFamilyOnly,feedFamilyOnly,searchFamilyOnly,heroFamilyOnly,pagesOnly,aboutOnly,aboutRichOnly,tabsOnly,gridOnly,trustOnly,contactOnly,mediaHubOnly,mediaSidebarOnly,featuredOnly].filter(Boolean).length<=1,'Choose one affected surface');
+assert.ok(!featuredTextLayoutOnly || (featuredOnly && !featuredCapacityOnly), 'Featured text layout requires --featured-only');
+assert.ok(!featuredSourceStyleLayoutOnly || (featuredOnly && !featuredCapacityOnly && !featuredTextLayoutOnly), 'Featured source/style layout requires its own --featured-only scope');
+assert.ok(!featuredStyleHeaderOnly || (featuredOnly && !featuredCapacityOnly && !featuredTextLayoutOnly && !featuredSourceStyleLayoutOnly), 'Featured style header requires its own --featured-only scope');
 isolatedSearchRoot = searchFamilyOnly && !baseline
   ? await realpath(fileURLToPath(new URL('..', import.meta.url)))
   : null;
@@ -76,7 +128,7 @@ async function readFile(file, ...options) {
 const jiti=createJiti(import.meta.url,{fsCache:false,moduleCache:false});
 const {cleanText,parseNumber}=await jiti.import('../src/lib/page-blocks/admin-utils.ts');
 const {normalizeRichTextContent}=await jiti.import('../src/lib/rich-text/html-utils.ts');
-const {buildPageBlockTextFormattingPatch}=await jiti.import('../src/lib/page-blocks/configs.ts');
+const {buildPageBlockTextFormattingPatch,getCtaBlockDefaultAlignment}=await jiti.import('../src/lib/page-blocks/configs.ts');
 const {ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME,ADMIN_FORM}=await jiti.import('../src/lib/admin/admin-ui-styles.ts');
 const {linkFieldFromFormData,hasSavedLinkField}=await jiti.import('../src/lib/admin/links/block-save.ts');
 const {serializeAdminLink}=await jiti.import('../src/lib/admin/links/serialize.ts');
@@ -129,7 +181,7 @@ const ctaActionSource=await readFile('src/app/admin/pages-blocks/blocks/cta/acti
 const ctaActionAst=ts.createSourceFile('cta-actions.ts',ctaActionSource,ts.ScriptTarget.Latest,true),ctaBuilderNames=new Set(['buildCtaLink','buildCtaConfig']);
 const ctaBuilders=ctaActionAst.statements.filter(n=>ts.isFunctionDeclaration(n)&&ctaBuilderNames.has(n.name?.text));assert.equal(ctaBuilders.length,2);
 const ctaBuilderCode=ts.transpileModule(ctaBuilders.map(n=>n.getText(ctaActionAst)).join('\n'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-const saveCtaConfig=new Function('cleanText','linkFieldFromFormData','hasSavedLinkField','buildPageBlockTextFormattingPatch',ctaBuilderCode+'\nreturn buildCtaConfig;')(cleanText,linkFieldFromFormData,hasSavedLinkField,buildPageBlockTextFormattingPatch);
+const saveCtaConfig=new Function('cleanText','linkFieldFromFormData','hasSavedLinkField','buildPageBlockTextFormattingPatch','getCtaBlockDefaultAlignment',ctaBuilderCode+'\nreturn buildCtaConfig;')(cleanText,linkFieldFromFormData,hasSavedLinkField,buildPageBlockTextFormattingPatch,getCtaBlockDefaultAlignment);
 const cardsActionSource=await readFile('src/app/admin/pages-blocks/blocks/cards/actions.ts','utf8');
 const cardsActionAst=ts.createSourceFile('cards-actions.ts',cardsActionSource,ts.ScriptTarget.Latest,true),cardsBuilderNames=new Set(['buildCardsItems','assertValidCardsItems','buildCardsConfig']);
 const cardsBuilders=cardsActionAst.statements.filter(n=>ts.isFunctionDeclaration(n)&&cardsBuilderNames.has(n.name?.text));assert.equal(cardsBuilders.length,3);
@@ -265,12 +317,12 @@ const noNavigation=()=>{throw Error('Unexpected navigation in isolated fixture')
 const router={back:noNavigation,forward:noNavigation,prefetch:async()=>{},refresh:noNavigation,push:(...args)=>searchNavigation("push",args),replace:(...args)=>searchNavigation("replace",args)};
 const root=createRoot(document.getElementById('root'));let generation=0;
 window.showHeroPublic=async(data)=>{const config=await window.resolveHeroLinks(data.config);window.mount('hero-public',{...data,config});};window.showSearchPublic=async(data)=>{window.searchFixtureActive=true;window.searchReadRequests=[];window.searchNavigations=[];window.searchPublicElement=await SearchPublic({block:{blockType:'content',template:{config:data.config}},publicPath:data.path,searchParams:data.params||{}});window.mount('search-public',data);};window.showFeedPublic=async(data)=>{window.feedReadRequests=[];const payload=await window.resolveFeed(data);window.feedResolved=payload;window.mount('feed-public',{assignmentId:1,templateId:1,sortOrder:1,feedType:data.type,presentation:data.config.presentation,payload});};window.showFeaturedPublic=async(config=window.initialConfig.config)=>{window.featuredReadRequests=[];const items=await resolveFeaturedItems(config);window.featuredResolvedIds=items.map(item=>item.id);window.mount('featured-public',{...config,assignmentId:1,templateId:2,sortOrder:1,items});};function Ready(){useLayoutEffect(()=>{window.ready=true});return null;}
-window.mount=(mode='editor',config=window.initialConfig)=>{const galleryDefaults=config.items||[],update={media:(config.paths||[]).map(public_url=>({public_url,media_kind:'image'}))};const AboutIntroModuleEditor=Editor,AboutPrinciplesModuleEditor=PrinciplesEditor,AboutCtaModuleEditor=ContactEditor,homeContactConfig=config,block={name:window.initialName},assignmentContext=window.assignmentContext,pagesTab={id:"pages",content:<ModuleEditorPagesTab moduleName={block.name} assignmentContext={assignmentContext}/>};window.ready=false;root.render(<SearchParamsContext.Provider value={new URLSearchParams(location.search)} key={mode==="search-public"&&config.preservePosition?generation:++generation}><AppRouterContext.Provider value={router}><PathnameContext.Provider value={mode==="hero-family"?"/admin/pages-blocks/blocks/hero/"+config.block.id:mode==="search-family"?"/admin/pages-blocks/blocks/content/"+config.block.id:mode==="search-public"?config.path:mode==="featured"?"/admin/pages-blocks/blocks/featured/2":mode==="media-hub"?"/admin/pages-blocks/blocks/media-hub/11":mode==="media-sidebar"?"/admin/pages-blocks/blocks/media-sidebar/"+config.id:mode==="feed-family"?"/admin/pages-blocks/blocks/feed/"+config.block.id:mode==="cards-family"?"/admin/pages-blocks/blocks/cards/"+config.block.id:mode==="cta-family"?"/admin/pages-blocks/blocks/cta/"+config.block.id:mode.startsWith("contact")?"/admin/pages-blocks/blocks/content/27":mode.startsWith("trust")?"/admin/pages-blocks/blocks/content/26":"/admin/pages-blocks/blocks/content/25"}><Feedback><Ready/>{mode==="hero-family"?<HeroFamilyEditor hero={config.block} config={config.config} imagesText={Array.isArray(config.config.images)?config.config.images.join('\\n'):''} mobileImagesText={Array.isArray(config.config.mobileImages??config.config.mobile_images)?(config.config.mobileImages??config.config.mobile_images).join('\\n'):''} variantOptions={HERO_TEMPLATE_VARIANT_OPTIONS_AR} assignmentContext={assignmentContext} initialTabId={new URLSearchParams(location.search).get('tab')||undefined}/>:mode==="hero-public"?(config.block.variant==="project-detail"?<ProjectHeroPublic project={${JSON.stringify(heroFixtureProject)}} presentation={heroConfigForPublic({...config.block,config:config.config})}/>:<HeroPublic hero={{...config.block,config:config.config}} domainSlides={config.domainSlides}/>):mode==="search-family"?<SearchFamilyEditor block={config.block} config={config.config} assignmentContext={assignmentContext} projectDetailHeroEditorLinks={null} topicCategoryOptions={[]} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="search-public"?window.searchPublicElement:mode==="feed-public"?<div className="@container/slot-module"><FeedSection module={config}/></div>:mode==="feed-family"?<FeedFamilyEditor block={config.block} config={config.config} filterOptions={window.feedFilterOptions} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="cards-public"?<div className="@container/slot-module">{config.renderer==="about"?<AboutPrinciplesPublic cmsContent={mapLegacyPrinciplesCardsBlock({template:{config:config.value}})}/>:config.renderer==="trust"?<ContactTrustPublic cmsCards={mapContactTrustCardsBlock({template:{config:config.value}})}/>:config.renderer==="reasons"?<ContactReasonsPublic cmsContent={mapContactReasonsBlock({template:{config:config.value}})}/>:config.renderer==="departments"?<ContactDepartmentsPublic cmsContent={mapContactDepartmentsBlock({template:{config:config.value}})}/>:config.renderer==="faq"?<ContactFaqPublic cmsContent={mapContactFaqBlock({template:{config:config.value}})}/>:<GenericCards block={{template:{config:config.value,variant:"glass"}}}/>}</div>:mode==="cards-family"?<CardsFamilyEditor block={config.block} config={config.config} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="cta-public"?<div className="@container/slot-module">{config.renderer==="generic"?<GenericCtaSection block={{template:{config:config.value,variant:"band"}}}/>:config.renderer==="about"?<AboutCtaPublic cmsContent={mapLegacyProjectsCtaBlock({template:{config:config.value}})}/>:config.renderer==="about-default"?<AboutCtaPublic cmsContent={mapAboutCtaBlock({template:{config:config.value}})}/>:config.renderer==="topics"?<TopicsCtaPublic cmsContent={mapTopicsInsightCtaBlock({template:{config:config.value}})}/>:config.renderer==="topics-default"?<TopicsCtaPublic/>:<ContactCtaPublic cmsContent={mapContactCtaBlock({template:{config:config.value}})}/>}</div>:mode==="featured-public"?<div className="@container/slot-module"><FeaturedSection module={config}/></div>:mode==="featured"?<FeaturedEditor block={config.block} config={config.config} editorOptions={config.editorOptions} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="cta-family"?<CtaFamilyEditor block={config.block} config={config.config} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="media-sidebar"?<MediaSidebarEditor block={config} categories={[{slug:"fixtures",name:"تصنيف تجريبي",depth:0},{slug:"fixtures-child",name:"تصنيف فرعي",depth:1}]} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="media-hub"?<MediaHubEditor block={config} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==='contact-public'?<div className="@container/slot-module"><ContactSection content={mapHomeContactBlock({template:{config}})}/></div>:mode==='trust-public'?<div className="@container/slot-module"><TrustSection content={mapHomeTrustBlock({template:{config}})}/></div>:mode==='about-public'?<div className="@container/slot-module"><AboutSection cmsIntro={mapAboutIntroBlock({template:{config}})} cmsBeats={mapAboutIntroBeatsFromBlock({template:{config}})}/></div>:mode==='rich-default'?<RichTextContent value={config.body} mode="rich"/>:mode==='public'?<div className="@container/slot-module"><Section content={mapHomeStoryBlock({template:{config}})}/></div>:<><ModuleEditorHeader moduleKind="content" moduleSlug={mode.startsWith('contact')?'home-contact':mode==='about-cta-default'?'about-cta':mode.startsWith('trust')?'home-trust':mode.startsWith('about')?'about-intro':'home-story'} entityName={window.initialName}/><form dir="rtl" onSubmit={async e=>{e.preventDefault();const data=[...new FormData(e.currentTarget)];const result=mode.startsWith("display-default")?await window.persistDisplay(data,mode):await window.persist(data);window.saved=true;window.mount(mode.startsWith("display-default")||mode==='about-premium'||mode==='trust-premium'||mode==='contact-premium'||mode==='about-cta-default'?mode:'editor',result);}}>{mode==="hero-media-card-reference"?<Media name="media_reference" label="صورة مرجعية" defaultValue="/one.svg" altName="media_reference_alt" defaultAlt="وصف مرجعي محفوظ" focusTargetId="media-reference-replace" variant="card" showGuidance={false}/>:mode==="hero-gallery-bare"?<AdminMediaGalleryField name="bare_gallery" label="صور اختبار المظهر المجرد" defaultPaths={["/one.svg","/two.svg"]} actionPresentation="bare" density="compact" showGuidance={false}/>:mode==="hero-gallery-items"?${galleryItemsCall}:mode==="hero-gallery-paths"?${galleryPathsCall}:mode==="hero-default-hub"?<ProjectsHubHeroEditor config={asProjectsHubHeroConfig({})}/>:mode==="hero-default-cta"?<HeroDefaultCta linkSource="project-domain" primaryLabel="فتح المشروع"/>:mode==="hero-default-order"?<HeroDefaultOrder/>:mode==="feed-switch-default"?<><TopicFormSwitch name="default_compact" label="افتراضي مدمج" defaultChecked={config.checked}/><TopicFormSwitch name="default_surface" label="افتراضي بطاقة" defaultChecked={config.checked} surface/><TopicFormSwitch name="default_disabled" label="افتراضي معطل" defaultChecked={config.checked} disabled/></>:mode==="cards-create-default"?<CardsItems items={config.items||[]} minItems={1}/>:mode.startsWith("display-default")?<><ContentDisplaySettings showTitle={config.title} showImage={config.image} showCategory={config.category} showSeries={config.series} showExcerpt={config.excerpt} showDate={config.date} showIntroCard={config.introCard}><input name="fixture_child" aria-label="حقل تابع" defaultValue="قيمة محفوظة"/></ContentDisplaySettings><ModuleEditorSaveArea/></>:mode==="topics-default"?<TopicsEditor config={config} categoryOptions={[]}/>:mode==='contact-premium'||mode==='about-cta-default'?<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-cta"/><ModuleEditorTabs moduleKind="content" moduleSlug={mode==='contact-premium'?'home-contact':'about-cta'} nowrap tabs={mode==='contact-premium'?${contactTabExpression}:${aboutCtaTabExpression}}/><ModuleEditorSaveArea/></>:mode==='trust-premium'?<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-principles"/><ModuleEditorTabs moduleKind="content" moduleSlug="home-trust" nowrap tabs={${trustTabExpression}}/><ModuleEditorSaveArea/></>:mode==='about-premium'?<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-intro"/><ModuleEditorTabs moduleKind="content" moduleSlug="about-intro" nowrap tabs={${aboutTabExpression}}/><ModuleEditorSaveArea/></>:mode==='trust-grid'||mode==='principles-grid'?<PrinciplesEditor config={config} editorMode={mode==='trust-grid'?'home-trust':'about-principles'}/>:mode==='grid-contract'?<AdminFormGrid columns={config.columns} presentation={config.presentation}>{Array.from({length:12},(_,i)=><input key={i} aria-label={'حقل '+i} defaultValue={'بطاقة '+i}/>)}</AdminFormGrid>:mode==='metadata-tabs'?<ModuleEditorTabs moduleKind={config.kind} moduleSlug={config.slug} tabs={config.ids.map(id=>({id,content:<p>محتوى {id}</p>}))}/>:mode==='vision-default'?<VisionEditor config={{eyebrow:'رؤيتنا',title:'عنوان محفوظ',intro:['نص قديم محفوظ'],image:'/one.svg',vision:{title:'رؤيتنا',items:[{title:'الثقة',text:'نص الرؤية'}]},goals:{title:'أهدافنا',items:[{title:'الجودة',text:'نص الهدف'}]}}}/>:mode==='default-repeater'?<ModuleEditorRepeaterGrid>{[1,2,3].map(i=><ModuleEditorRepeaterCard key={i} title={'بطاقة '+i} actions={<button type="button">إجراء {i}</button>}><input aria-label={'حقل '+i} defaultValue="محفوظ"/></ModuleEditorRepeaterCard>)}</ModuleEditorRepeaterGrid>:mode==='default-pages'||mode==='empty-pages'?<ModuleEditorPagesTab moduleName="قصة فينيسيا" assignmentContext={mode==='empty-pages'?{pages:[],assignments:[]}:window.assignmentContext}/>:mode==='default-tabs'?<AdminModuleTabs tabs={[{id:'default',navigationLabel:'افتراضي',sectionHeading:'عنوان افتراضي',sectionDescription:'وصف افتراضي',icon:'media',sectionSummary:<button type="button">إجراء افتراضي</button>,content:null}]}/>:mode==='default-link'?<><LinkField prefix="button" label="رابط الزر" defaultValue={config.button.link} showAnchor/><button type="button" className={adminChoiceButtonClassName(false)}>اختيار افتراضي</button><button type="button" disabled className={adminChoiceButtonClassName(true,"","compact")}>اختيار معطل</button></>:mode==='default-media'||mode==='compact-media'?<Media name="test_image" label="صورة افتراضية" defaultValue="/one.svg" altName="test_alt" defaultAlt="وصف ثابت" variant={mode==='compact-media'?'compact':'default'} showGuidance={false}/>:mode==='about'?<Editor config={config}/>:<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-intro"/><input type="hidden" name="include_story_cta" value="1"/><ModuleEditorTabs moduleKind="content" moduleSlug="home-story" nowrap tabs={['text','images','cta','pages'].map(id=>({id,sectionHeaderPresentation:${JSON.stringify(headerPresentations)}[id],content:id==='pages'?<ModuleEditorPagesTab moduleName="قصة فينيسيا" assignmentContext={window.assignmentContext}/>:<Editor config={config} editorMode="home-story" section={id}/>}))}/><ModuleEditorSaveArea/></>}</form></>}</Feedback></PathnameContext.Provider></AppRouterContext.Provider></SearchParamsContext.Provider>)};if(location.pathname==='/search'&&window.fixtureSearchNavigationConfig){
+window.mount=(mode='editor',config=window.initialConfig)=>{const galleryDefaults=config.items||[],update={media:(config.paths||[]).map(public_url=>({public_url,media_kind:'image'}))};const AboutIntroModuleEditor=Editor,AboutPrinciplesModuleEditor=PrinciplesEditor,AboutCtaModuleEditor=ContactEditor,homeContactConfig=config,block={name:window.initialName},assignmentContext=window.assignmentContext,pagesTab={id:"pages",content:<ModuleEditorPagesTab moduleName={block.name} assignmentContext={assignmentContext}/>};window.ready=false;root.render(<SearchParamsContext.Provider value={new URLSearchParams(location.search)} key={mode==="search-public"&&config.preservePosition?generation:++generation}><AppRouterContext.Provider value={router}><PathnameContext.Provider value={mode==="hero-family"?"/admin/pages-blocks/blocks/hero/"+config.block.id:mode==="search-family"?"/admin/pages-blocks/blocks/content/"+config.block.id:mode==="search-public"?config.path:mode==="featured"?"/admin/pages-blocks/blocks/featured/2":mode==="media-hub"?"/admin/pages-blocks/blocks/media-hub/11":mode==="media-sidebar"?"/admin/pages-blocks/blocks/media-sidebar/"+config.id:mode==="feed-family"?"/admin/pages-blocks/blocks/feed/"+config.block.id:mode==="cards-family"?"/admin/pages-blocks/blocks/cards/"+config.block.id:mode==="cta-family"?"/admin/pages-blocks/blocks/cta/"+config.block.id:mode.startsWith("contact")?"/admin/pages-blocks/blocks/content/27":mode.startsWith("trust")?"/admin/pages-blocks/blocks/content/26":"/admin/pages-blocks/blocks/content/25"}><Feedback><Ready/>{mode==="hero-family"?<HeroFamilyEditor hero={config.block} config={config.config} imagesText={Array.isArray(config.config.images)?config.config.images.join('\\n'):''} mobileImagesText={Array.isArray(config.config.mobileImages??config.config.mobile_images)?(config.config.mobileImages??config.config.mobile_images).join('\\n'):''} variantOptions={HERO_TEMPLATE_VARIANT_OPTIONS_AR} assignmentContext={assignmentContext} initialTabId={new URLSearchParams(location.search).get('tab')||undefined}/>:mode==="hero-public"?(config.block.variant==="project-detail"?<ProjectHeroPublic project={${JSON.stringify(heroFixtureProject)}} presentation={heroConfigForPublic({...config.block,config:config.config})}/>:<HeroPublic hero={{...config.block,config:config.config}} domainSlides={config.domainSlides}/>):mode==="search-family"?<SearchFamilyEditor block={config.block} config={config.config} assignmentContext={assignmentContext} projectDetailHeroEditorLinks={null} topicCategoryOptions={[]} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="search-public"?window.searchPublicElement:mode==="feed-public"?<div className="@container/slot-module"><FeedSection module={config}/></div>:mode==="feed-family"?<FeedFamilyEditor block={config.block} config={config.config} filterOptions={window.feedFilterOptions} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="cards-public"?<div className="@container/slot-module">{config.renderer==="about"?<AboutPrinciplesPublic cmsContent={mapLegacyPrinciplesCardsBlock({template:{config:config.value}})}/>:config.renderer==="trust"?<ContactTrustPublic cmsCards={mapContactTrustCardsBlock({template:{config:config.value}})}/>:config.renderer==="reasons"?<ContactReasonsPublic cmsContent={mapContactReasonsBlock({template:{config:config.value}})}/>:config.renderer==="departments"?<ContactDepartmentsPublic cmsContent={mapContactDepartmentsBlock({template:{config:config.value}})}/>:config.renderer==="faq"?<ContactFaqPublic cmsContent={mapContactFaqBlock({template:{config:config.value}})}/>:<GenericCards block={{template:{config:config.value,variant:"glass"}}}/>}</div>:mode==="cards-family"?<CardsFamilyEditor block={config.block} config={config.config} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="cta-public"?<div className="@container/slot-module">{config.renderer==="generic"?<GenericCtaSection block={{template:{config:config.value,variant:"band"}}}/>:config.renderer==="about"?<AboutCtaPublic cmsContent={mapLegacyProjectsCtaBlock({template:{slug:"about-projects-cta",config:config.value}})}/>:config.renderer==="about-default"?<AboutCtaPublic cmsContent={mapAboutCtaBlock({template:{config:config.value}})}/>:config.renderer==="topics"?<TopicsCtaPublic cmsContent={mapTopicsInsightCtaBlock({template:{config:config.value}})}/>:config.renderer==="topics-default"?<TopicsCtaPublic/>:<ContactCtaPublic cmsContent={mapContactCtaBlock({template:{config:config.value}})}/>}</div>:mode==="featured-public"?<div className="@container/slot-module"><FeaturedSection module={config}/></div>:mode==="featured"?<FeaturedEditor block={config.block} config={config.config} editorOptions={config.editorOptions} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="cta-family"?<CtaFamilyEditor block={config.block} config={config.config} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="media-sidebar"?<MediaSidebarEditor block={config} categories={[{slug:"fixtures",name:"تصنيف تجريبي",depth:0},{slug:"fixtures-child",name:"تصنيف فرعي",depth:1}]} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==="media-hub"?<MediaHubEditor block={config} assignmentContext={assignmentContext} updateAction={async data=>{await window.persist([...data]);window.saved=true;}}/>:mode==='contact-public'?<div className="@container/slot-module"><ContactSection content={mapHomeContactBlock({template:{config}})}/></div>:mode==='trust-public'?<div className="@container/slot-module"><TrustSection content={mapHomeTrustBlock({template:{config}})}/></div>:mode==='about-public'?<div className="@container/slot-module"><AboutSection cmsIntro={mapAboutIntroBlock({template:{config}})} cmsBeats={mapAboutIntroBeatsFromBlock({template:{config}})}/></div>:mode==='rich-default'?<RichTextContent value={config.body} mode="rich"/>:mode==='public'?<div className="@container/slot-module"><Section content={mapHomeStoryBlock({template:{config}})}/></div>:<><ModuleEditorHeader moduleKind="content" moduleSlug={mode.startsWith('contact')?'home-contact':mode==='about-cta-default'?'about-cta':mode.startsWith('trust')?'home-trust':mode.startsWith('about')?'about-intro':'home-story'} entityName={window.initialName}/><form dir="rtl" onSubmit={async e=>{e.preventDefault();const data=[...new FormData(e.currentTarget)];const result=mode.startsWith("display-default")?await window.persistDisplay(data,mode):await window.persist(data);window.saved=true;window.mount(mode.startsWith("display-default")||mode==='about-premium'||mode==='trust-premium'||mode==='contact-premium'||mode==='about-cta-default'?mode:'editor',result);}}>{mode==="hero-media-card-reference"?<Media name="media_reference" label="صورة مرجعية" defaultValue="/one.svg" altName="media_reference_alt" defaultAlt="وصف مرجعي محفوظ" focusTargetId="media-reference-replace" variant="card" showGuidance={false}/>:mode==="hero-gallery-bare"?<AdminMediaGalleryField name="bare_gallery" label="صور اختبار المظهر المجرد" defaultPaths={["/one.svg","/two.svg"]} actionPresentation="bare" density="compact" showGuidance={false}/>:mode==="hero-gallery-items"?${galleryItemsCall}:mode==="hero-gallery-paths"?${galleryPathsCall}:mode==="hero-default-hub"?<ProjectsHubHeroEditor config={asProjectsHubHeroConfig({})}/>:mode==="hero-default-cta"?<HeroDefaultCta linkSource="project-domain" primaryLabel="فتح المشروع"/>:mode==="hero-default-order"?<HeroDefaultOrder/>:mode==="feed-switch-default"?<><TopicFormSwitch name="default_compact" label="افتراضي مدمج" defaultChecked={config.checked}/><TopicFormSwitch name="default_surface" label="افتراضي بطاقة" defaultChecked={config.checked} surface/><TopicFormSwitch name="default_disabled" label="افتراضي معطل" defaultChecked={config.checked} disabled/></>:mode==="cards-create-default"?<CardsItems items={config.items||[]} minItems={1}/>:mode.startsWith("display-default")?<><ContentDisplaySettings showTitle={config.title} showImage={config.image} showCategory={config.category} showSeries={config.series} showExcerpt={config.excerpt} showDate={config.date} showIntroCard={config.introCard}><input name="fixture_child" aria-label="حقل تابع" defaultValue="قيمة محفوظة"/></ContentDisplaySettings><ModuleEditorSaveArea/></>:mode==="topics-default"?<TopicsEditor config={config} categoryOptions={[]}/>:mode==='contact-premium'||mode==='about-cta-default'?<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-cta"/><ModuleEditorTabs moduleKind="content" moduleSlug={mode==='contact-premium'?'home-contact':'about-cta'} nowrap tabs={mode==='contact-premium'?${contactTabExpression}:${aboutCtaTabExpression}}/><ModuleEditorSaveArea/></>:mode==='trust-premium'?<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-principles"/><ModuleEditorTabs moduleKind="content" moduleSlug="home-trust" nowrap tabs={${trustTabExpression}}/><ModuleEditorSaveArea/></>:mode==='about-premium'?<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-intro"/><ModuleEditorTabs moduleKind="content" moduleSlug="about-intro" nowrap tabs={${aboutTabExpression}}/><ModuleEditorSaveArea/></>:mode==='trust-grid'||mode==='principles-grid'?<PrinciplesEditor config={config} editorMode={mode==='trust-grid'?'home-trust':'about-principles'}/>:mode==='grid-contract'?<AdminFormGrid columns={config.columns} presentation={config.presentation}>{Array.from({length:12},(_,i)=><input key={i} aria-label={'حقل '+i} defaultValue={'بطاقة '+i}/>)}</AdminFormGrid>:mode==='metadata-tabs'?<ModuleEditorTabs moduleKind={config.kind} moduleSlug={config.slug} tabs={config.ids.map(id=>({id,content:<p>محتوى {id}</p>}))}/>:mode==='vision-default'?<VisionEditor config={{eyebrow:'رؤيتنا',title:'عنوان محفوظ',intro:['نص قديم محفوظ'],image:'/one.svg',vision:{title:'رؤيتنا',items:[{title:'الثقة',text:'نص الرؤية'}]},goals:{title:'أهدافنا',items:[{title:'الجودة',text:'نص الهدف'}]}}}/>:mode==='default-repeater'?<ModuleEditorRepeaterGrid>{[1,2,3].map(i=><ModuleEditorRepeaterCard key={i} title={'بطاقة '+i} actions={<button type="button">إجراء {i}</button>}><input aria-label={'حقل '+i} defaultValue="محفوظ"/></ModuleEditorRepeaterCard>)}</ModuleEditorRepeaterGrid>:mode==='default-pages'||mode==='empty-pages'?<ModuleEditorPagesTab moduleName="قصة فينيسيا" assignmentContext={mode==='empty-pages'?{pages:[],assignments:[]}:window.assignmentContext}/>:mode==='default-tabs'?<AdminModuleTabs tabs={[{id:'default',navigationLabel:'افتراضي',sectionHeading:'عنوان افتراضي',sectionDescription:'وصف افتراضي',icon:'media',sectionSummary:<button type="button">إجراء افتراضي</button>,content:null}]}/>:mode==='default-link'?<><LinkField prefix="button" label="رابط الزر" defaultValue={config.button.link} showAnchor/><button type="button" className={adminChoiceButtonClassName(false)}>اختيار افتراضي</button><button type="button" disabled className={adminChoiceButtonClassName(true,"","compact")}>اختيار معطل</button></>:mode==='default-media'||mode==='compact-media'?<Media name="test_image" label="صورة افتراضية" defaultValue="/one.svg" altName="test_alt" defaultAlt="وصف ثابت" variant={mode==='compact-media'?'compact':'default'} showGuidance={false}/>:mode==='about'?<Editor config={config}/>:<><ModuleEditorIdentitySection name={window.initialName} status="published"/><input type="hidden" name="config_schema" value="about-intro"/><input type="hidden" name="include_story_cta" value="1"/><ModuleEditorTabs moduleKind="content" moduleSlug="home-story" nowrap tabs={['text','images','cta','pages'].map(id=>({id,sectionHeaderPresentation:${JSON.stringify(headerPresentations)}[id],content:id==='pages'?<ModuleEditorPagesTab moduleName="قصة فينيسيا" assignmentContext={window.assignmentContext}/>:<Editor config={config} editorMode="home-story" section={id}/>}))}/><ModuleEditorSaveArea/></>}</form></>}</Feedback></PathnameContext.Provider></AppRouterContext.Provider></SearchParamsContext.Provider>)};if(location.pathname==='/search'&&window.fixtureSearchNavigationConfig){
   window.showSearchPublic({config:window.fixtureSearchNavigationConfig,path:location.pathname,params:Object.fromEntries(new URLSearchParams(location.search))});
 }else window.mount(new URLSearchParams(location.search).get('mode')||window.fixtureDefaultMode||'editor');`;
 const searchBundleFiles = new Map();
 const searchServerReadOwner = 'src/lib/content/public-content-read/owner.ts';
-let searchEvidenceDirectory = path.join(root, '.tmp-qa/story-adoption');
+let searchEvidenceDirectory = storyEvidenceDirectory('story-adoption');
 const dataModule = source => 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString('base64');
 const webpack = require('next/dist/compiled/webpack/webpack').webpack;
 let bundle;
@@ -298,7 +350,7 @@ const compiler = webpack({ mode: 'development', target: 'web', context: root, en
             compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
           }).outputText;
         }
-        if (/\.[jt]sx?$/.test(context.resourcePath) && !context.resourcePath.includes('node_modules')) {const relative=path.relative(root,context.resourcePath).replaceAll('\\','/');const beforePath=heroTargetBefore&&['src/lib/page-sections.ts','src/components/sections/DynamicHeroSection.tsx'].includes(relative)?path.join(heroTargetBaselineRoot,relative):heroFamilyOnly&&baseline&&(heroMediaActionsOnly?['src/components/admin/media/AdminMediaGalleryField.tsx','src/components/admin/media/AdminMediaImageField.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx']:['src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroCtaFields.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroElementOrderEditor.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroTextFieldRow.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroVisibilityAlignRow.tsx','src/components/admin/page-blocks/editors/ProjectsHubHeroModuleEditor.tsx','src/components/admin/page-blocks/ContentModuleEditClient.tsx','src/components/admin/page-blocks/ModuleEditorPresentation.tsx','src/lib/page-composition/module-registry-metadata.ts']).includes(relative)?path.join(heroBaselineRoot,relative):searchFamilyOnly&&baseline&&(process.argv.includes('--search-choice-only')?['src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx','src/components/admin/ui/AdminCheckbox.tsx','src/lib/admin/admin-ui-styles.ts']:['src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx','src/components/admin/page-blocks/ContentModuleEditClient.tsx','src/lib/page-composition/module-registry-metadata.ts']).includes(relative)?path.join(searchBaselineRoot,relative):feedFamilyOnly&&baseline&&(feedLayoutOnly&&!feedHeadBaseline?['src/components/admin/page-blocks/FeedPresentationVariantFields.tsx',...(feedToggleOnly?['src/components/admin/ui/AdminFormSwitch.tsx']:[])]:['src/components/admin/page-blocks/FeedModuleEditClient.tsx','src/components/admin/page-blocks/FeedModuleFilterFields.tsx','src/components/admin/page-blocks/FeedPresentationVariantFields.tsx','src/lib/page-composition/module-registry-metadata.ts']).includes(relative)?path.join(feedBaselineRoot,relative):cardsFamilyOnly&&baseline&&['src/components/admin/page-blocks/CardsModuleEditClient.tsx','src/components/admin/page-blocks/editors/AdminCardsItemsField.tsx','src/lib/page-composition/module-registry-metadata.ts'].includes(relative)?path.join(cardsBaselineRoot,relative):context.resourcePath;return ts.transpileModule(await readFile(beforePath,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;}
+        if (/\.[jt]sx?$/.test(context.resourcePath) && !context.resourcePath.includes('node_modules')) {const relative=path.relative(root,context.resourcePath).replaceAll('\\','/');const beforePath=heroTargetBefore&&['src/lib/page-sections.ts','src/components/sections/DynamicHeroSection.tsx'].includes(relative)?path.join(heroTargetBaselineRoot,relative):heroFamilyOnly&&baseline&&(heroMediaActionsOnly?['src/components/admin/media/AdminMediaGalleryField.tsx','src/components/admin/media/AdminMediaImageField.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx']:['src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroCtaFields.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroElementOrderEditor.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroTextFieldRow.tsx','src/app/admin/pages-blocks/blocks/hero/[id]/HeroVisibilityAlignRow.tsx','src/components/admin/page-blocks/editors/ProjectsHubHeroModuleEditor.tsx','src/components/admin/page-blocks/ContentModuleEditClient.tsx','src/components/admin/page-blocks/ModuleEditorPresentation.tsx','src/lib/page-composition/module-registry-metadata.ts','src/components/admin/ui/AdminForm.tsx','src/components/admin/ui/AdminFormSwitch.tsx','src/components/admin/ui/AdminLinkField.tsx','src/lib/admin/admin-ui-styles.ts']).includes(relative)?path.join(heroBaselineRoot,relative):searchFamilyOnly&&baseline&&(process.argv.includes('--search-choice-only')?['src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx','src/components/admin/ui/AdminCheckbox.tsx','src/lib/admin/admin-ui-styles.ts']:['src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx','src/components/admin/page-blocks/ContentModuleEditClient.tsx','src/lib/page-composition/module-registry-metadata.ts']).includes(relative)?path.join(searchBaselineRoot,relative):feedFamilyOnly&&baseline&&(feedLayoutOnly&&!feedHeadBaseline?['src/components/admin/page-blocks/FeedPresentationVariantFields.tsx',...(feedToggleOnly?['src/components/admin/ui/AdminFormSwitch.tsx']:[])]:['src/components/admin/page-blocks/FeedModuleEditClient.tsx','src/components/admin/page-blocks/FeedModuleFilterFields.tsx','src/components/admin/page-blocks/FeedPresentationVariantFields.tsx','src/lib/page-composition/module-registry-metadata.ts']).includes(relative)?path.join(feedBaselineRoot,relative):cardsFamilyOnly&&baseline&&['src/components/admin/page-blocks/CardsModuleEditClient.tsx','src/components/admin/page-blocks/editors/AdminCardsItemsField.tsx','src/lib/page-composition/module-registry-metadata.ts'].includes(relative)?path.join(cardsBaselineRoot,relative):context.resourcePath;return ts.transpileModule(await readFile(beforePath,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;}
       });
     }); } }],
 });
@@ -311,13 +363,13 @@ if (isolatedSearchRoot) {
   const evidenceRoot = path.join(root, '.tmp-qa');
   await mkdir(evidenceRoot, { recursive: true });
   assert.equal(await realpath(evidenceRoot), evidenceRoot, 'Search Browser evidence must stay in the worktree');
-  searchEvidenceDirectory = await mkdtemp(path.join(evidenceRoot, 'search-browser-'));
+  searchEvidenceDirectory = storyEvidenceDirectory('search-browser');
   const manifest = path.join(searchEvidenceDirectory, 'bundle-source.json');
   const sources = [...searchBundleFiles.values()].sort((left, right) => left.file.localeCompare(right.file));
-  await writeFile(manifest, JSON.stringify({ root: isolatedSearchRoot, sources,
+  await writeStoryEvidence(manifest, JSON.stringify({ root: isolatedSearchRoot, sources,
     ...(searchApplyClearOnly ? { nonce: process.env.VENESIA_SEARCH_APPLY_CLEAR_NONCE } : {}),
   }, null, 2) + '\n', { flag: 'wx' });
-  console.log("PASS Search Browser bundle isolation " + JSON.stringify({ root: isolatedSearchRoot, files: sources.length, outsideWorktree: 0, serverReadOwnerBundled: false, manifest }));
+  storyMessage("PASS Search Browser bundle isolation " + JSON.stringify({ root: isolatedSearchRoot, files: sources.length, outsideWorktree: 0, serverReadOwnerBundled: false, manifest }));
 }
 const styleResult = await require('postcss')([require('@tailwindcss/postcss')({base:root, ...(searchApplyClearOnly ? { optimize: false } : {})})])
   .process(await readFile('src/app/globals.css','utf8'),{from:path.join(root,'src/app/globals.css')});
@@ -422,8 +474,8 @@ async function verifyFeaturedCapacity({base,open,choose,entries,values,save,labe
   await page.setViewportSize({width:390,height:1100});await open();
   await page.locator('input[name="item_limit"]').fill('12');await navigation(false,true,false);await save();await publicView();
   await expectItems([1]);
-  try{await assertDotsUsable();}catch(error){await dots().screenshot({path:path.join(root,'.tmp-qa/story-adoption/featured-capacity-before-390.png')});throw error;}
-  await dots().screenshot({path:path.join(root,'.tmp-qa/story-adoption/featured-capacity-after-390.png')});
+  try{await assertDotsUsable();}catch(error){await captureEvidenceScreenshot(dots(),{path:path.join(storyEvidenceDirectory('story-adoption'),'featured-capacity-before-390.png')});throw error;}
+  await captureEvidenceScreenshot(dots(),{path:path.join(storyEvidenceDirectory('story-adoption'),'featured-capacity-after-390.png')});
   for(const width of [1440,1024,390]){
     await page.setViewportSize({width,height:1100});
     for(const [variant,minimum,maximum]of modes){
@@ -482,11 +534,308 @@ async function verifyFeaturedCapacity({base,open,choose,entries,values,save,labe
           assert.equal(await publicSection.getAttribute('data-featured-resolved-items'),'9');await expectItems([1,2,3,4]);await expect(page.locator('[data-featured-navigation]')).toHaveCount(0);
         }
       }
-      console.log('Featured capacity PASS '+variant+' / '+width+' / counts 1,4,9,12 / UI-save-read-render / arrows+dots+autoplay as applicable');
+      storyMessage('Featured capacity PASS '+variant+' / '+width+' / counts 1,4,9,12 / UI-save-read-render / arrows+dots+autoplay as applicable');
     }
   }
   await page.clock.resume();assert.deepEqual(errors,[]);
-  console.log('PASS Featured capacity: 96 mode/capacity/viewport cases; '+saves+' isolated saves; all carousel identities reachable; intentional static-list truncation; real hooks and reduced-motion preserved; no DB writes.');
+  storyMessage('PASS Featured capacity: 96 mode/capacity/viewport cases; '+saves+' isolated saves; all carousel identities reachable; intentional static-list truncation; real hooks and reduced-motion preserved; no DB writes.');
+}
+
+async function inspectFeaturedStyleSelection(content) {
+  const section = content.locator('#featured-style-selection-panel');
+  const header = section.locator('[data-admin-tab-section-heading="featured-style-selection"]');
+  await expect(header).toHaveAttribute('data-admin-tab-section-presentation', 'premium');
+  await expect(header).toHaveText('طريقة العرض');
+  await expect(header.getByRole('heading', { name: 'طريقة العرض', exact: true })).toBeVisible();
+  await expect(section.getByRole('heading')).toHaveCount(1);
+  await expect(header.locator('[data-admin-tab-section-accent="premium"]')).toBeVisible();
+  const gridIcon = header.locator('[data-admin-form-control-presentation="leading-icon"] svg');
+  await expect(gridIcon).toBeVisible();
+  await expect(gridIcon.locator('rect')).toHaveCount(4);
+  await expect(section.locator('p:not([role="status"]):not([role="alert"])')).toHaveCount(0);
+  const trigger = section.getByRole('combobox', { name: 'طريقة العرض', exact: true });
+  await expect(trigger).toBeVisible();
+  const label = section.locator('[data-admin-form-label-text]').locator('..');
+  await expect(label).toHaveCSS('clip-path', 'inset(50%)');
+  const styleGrid = section.locator('[data-admin-form-grid="aligned-fields"]');
+  const sourceGrid = content.locator('#featured-source-settings-panel [data-admin-form-grid="aligned-fields"]');
+  await expect(styleGrid.locator(':scope > *')).toHaveCount(1);
+  await expect(sourceGrid.locator(':scope > *')).toHaveCount(4);
+  const geometry = await trigger.evaluate((element) => {
+    const section = element.closest('#featured-style-selection-panel');
+    const header = section.querySelector('header');
+    const grid = element.closest('[data-admin-form-grid="aligned-fields"]');
+    const card = grid.firstElementChild;
+    const source = document.querySelector('#featured-source-settings-panel [data-admin-form-grid="aligned-fields"]');
+    const rect = node => {
+      const { width, height, top, right, bottom, left } = node.getBoundingClientRect();
+      return { width, height, top, right, bottom, left };
+    };
+    const frame = (node) => {
+      const style = getComputedStyle(node);
+      return {
+        borderWidth: style.borderWidth,
+        borderStyle: style.borderStyle,
+        borderColor: style.borderColor,
+        borderRadius: style.borderRadius,
+        padding: style.padding,
+        paddingBlock: parseFloat(style.paddingBlockStart),
+        paddingInline: parseFloat(style.paddingInlineStart),
+        backgroundColor: style.backgroundColor,
+      };
+    };
+    return {
+      card: { ...rect(card), frame: frame(card) },
+      sourceCards: [...source.children].map(node => ({ ...rect(node), frame: frame(node) })),
+      control: rect(element),
+      direction: getComputedStyle(grid).direction,
+      sectionWidth: rect(section).width,
+      cardContainsControl: card.contains(element),
+      offsetRight: rect(source).right - rect(card).right,
+      offsetBelowHeader: rect(card).top - rect(header).bottom,
+      overflow: document.documentElement.scrollWidth > innerWidth || grid.scrollWidth > grid.clientWidth ||
+        card.scrollWidth > card.clientWidth || section.scrollWidth > section.clientWidth,
+    };
+  });
+  const near = (a, b) => Math.abs(a - b) < 1;
+  const { card, control, sourceCards } = geometry;
+  assert.equal(geometry.direction, 'rtl');
+  assert.equal(geometry.overflow, false);
+  assert(near(card.width, 224) && card.width < geometry.sectionWidth, 'The field card itself is 224px, bounded inside the full-width Panel');
+  assert(near(geometry.offsetRight, 0) && geometry.offsetBelowHeader >= 0, 'The card starts at the same RTL edge as the Source cards, below its Header');
+  assert.equal(geometry.cardContainsControl, true);
+  assert.equal(control.height, 44);
+  const border = parseFloat(card.frame.borderWidth);
+  assert(border > 0 && parseFloat(card.frame.borderRadius) > 0, 'The field card has a visible frame');
+  assert.equal(card.frame.padding, '6px 12px', 'The selection card uses compact block padding with the original inline inset');
+  assert(near(card.height, control.height + 2 * (border + card.frame.paddingBlock)), 'The card height follows its visible control and frame');
+  for (const sourceCard of sourceCards) assert.deepEqual(card.frame, sourceCard.frame, 'The field card matches the Source cards’ shared frame and padding');
+  const inlineInset = border + card.frame.paddingInline, blockInset = border + card.frame.paddingBlock;
+  assert(near(control.left - card.left, inlineInset) && near(card.right - control.right, inlineInset) &&
+    control.top >= card.top + blockInset - 1 && control.bottom <= card.bottom - blockInset + 1,
+  'The Listbox fills the card interior without overlapping its frame');
+  return geometry;
+}
+
+async function verifyFeaturedStyleHeader({ base, content, open, choose, entries, save }) {
+  const { FEATURED_EDITOR_PRESENTATION_VARIANTS, FEATURED_PRESENTATION_LABELS_AR } = featuredProfiles;
+  const evidenceRoot = path.join(root, '.tmp-qa');
+  await mkdir(evidenceRoot, { recursive: true });
+  const output = storyEvidenceDirectory('featured-style-field-card');
+  const measurements = [];
+  const nativeSelect = content.locator('select[name="presentation_variant"]');
+  for (const [width, frameWidth] of [[1440, 1080], [390, 358]]) {
+    await page.setViewportSize({ width, height: 1100 });
+    await open();
+    await page.locator('#root').evaluate((frame, available) => { frame.style.width = available + 'px'; }, frameWidth);
+    measurements.push({ viewportWidth: width, frameWidth, ...await inspectFeaturedStyleSelection(content) });
+    await expect(nativeSelect).toHaveValue(base.config.presentation.variant);
+    await captureEvidenceScreenshot(content,{ path: path.join(output, `style-field-card-${width}-rtl.png`) });
+  }
+  assert.deepEqual(await nativeSelect.evaluate(node => [...node.options].map(option => option.value).filter(Boolean)), FEATURED_EDITOR_PRESENTATION_VARIANTS);
+  const settings = content.locator('#featured-variant-settings-panel');
+  const arrows = settings.getByRole('switch', { name: 'إظهار أسهم التنقل', exact: true });
+  await choose('presentation_variant', FEATURED_PRESENTATION_LABELS_AR.list);
+  await expect(arrows).toHaveCount(0);
+  await choose('presentation_variant', FEATURED_PRESENTATION_LABELS_AR['group-carousel']);
+  await expect(arrows).toBeVisible();
+  const payload = new MapFormData(await entries());
+  assert.deepEqual(payload.getAll('presentation_variant'), ['group-carousel']);
+  const expected = featuredContract.buildFeaturedModuleConfig(payload);
+  await save();
+  assert.deepEqual(saved.config, expected);
+  await expect(nativeSelect).toHaveValue('group-carousel');
+  assert.deepEqual(errors, []);
+  await writeStoryEvidence(path.join(output, 'receipt.json'), JSON.stringify({
+    status: 'PASS', measurements, nativePayloadRoundTrips: 1, conditionalStyleSettings: true, hostedDatabaseWrites: 0,
+    scope: 'Featured 224px Field card compared with actual shared Source cards, plus in-memory save/remount.',
+  }, null, 2) + '\n');
+  storyMessage('PASS Featured style field card: RTL widths ' + measurements.map(({ viewportWidth }) => viewportWidth).join('/') + ', Source card frame parity, accessible selector, conditional settings, isolated save/remount · ' + output);
+}
+
+async function verifyFeaturedSourceStyleLayout({ base, content, open, choose, entries, save }) {
+  const { parseFeaturedModuleConfig, buildFeaturedModuleConfig } = featuredContract;
+  const { FEATURED_EDITOR_PRESENTATION_VARIANTS, FEATURED_PRESENTATION_LABELS_AR, featuredPresentationProfile } = featuredProfiles;
+  const style = content.locator('#featured-style-selection-panel');
+  const source = content.locator('#featured-source-settings-panel');
+  const settings = content.locator('#featured-variant-settings-panel');
+  const sectionIds = ['featured-style-selection-panel', 'featured-source-settings-panel', 'featured-variant-settings-panel'];
+  const navigationFields = [
+    ['show_navigation_arrows', 'إظهار أسهم التنقل'],
+    ['show_navigation_dots', 'إظهار نقاط التنقل'],
+    ['navigation_autoplay', 'تشغيل التنقل تلقائيًا'],
+  ];
+  const row = { ...base, config: parseFeaturedModuleConfig({
+    ...base.config, source: { kind: 'categories', categorySlug: 'parent' }, selection: { mode: 'latest' },
+    itemLimit: 12, itemsPerView: 3, navigation: { showArrows: true, showDots: true, autoplay: true },
+    presentation: { ...base.config.presentation, variant: 'group-carousel' },
+  }) };
+  const evidenceRoot = path.join(root, '.tmp-qa');
+  await mkdir(evidenceRoot, { recursive: true });
+  const output = storyEvidenceDirectory('featured-source-style-layout');
+  const openAt = async (width, frameWidth, data = row) => {
+    await page.setViewportSize({ width, height: 1100 });
+    await open(data, 'content');
+    await page.locator('#root').evaluate((frame, available) => { frame.style.width = available + 'px'; }, frameWidth);
+  };
+  const inspectGrid = async (section, names, columns) => {
+    const grid = section.locator('[data-admin-form-grid]').filter({ has: page.locator('[name="' + names[0] + '"]') });
+    await expect(grid).toHaveCount(1);
+    const geometry = await grid.evaluate((element) => {
+      const rect = (node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const style = getComputedStyle(element);
+      return {
+        ...rect(element),
+        direction: style.direction,
+        columns: style.gridTemplateColumns.split(' ').length,
+        columnGap: Number.parseFloat(style.columnGap),
+        rowGap: Number.parseFloat(style.rowGap),
+        overflow: document.documentElement.scrollWidth > innerWidth || element.scrollWidth > element.clientWidth,
+        cards: [...element.children].filter(card => rect(card).width > 0 && rect(card).height > 0).map(card => {
+          const toggle = card.querySelector('input[role="switch"]');
+          const control = toggle?.parentElement ?? card.querySelector('[role="combobox"], input[type="number"], output');
+          const field = toggle ?? card.querySelector('select[name], input[name]');
+          return { ...rect(card), name: field?.name, control: control ? rect(control) : null, padding: getComputedStyle(card).padding };
+        }),
+      };
+    });
+    assert.equal(geometry.direction, 'rtl');
+    assert.equal(geometry.columns, columns);
+    assert.equal(geometry.overflow, false);
+    assert.deepEqual(geometry.cards.map(card => card.name), names);
+    for (const [index, card] of geometry.cards.entries()) {
+      assert.equal(card.padding, '6px 12px', `${card.name}: compact vertical padding with the original horizontal inset`);
+      const near = (a, b) => Math.abs(a - b) < 1;
+      assert(near(card.width, geometry.cards[0].width), 'Cards use equal-width tracks');
+      const control = card.control;
+      assert(control && control.width > 0 && control.height > 0 && control.x >= card.x - 1 &&
+        control.x + control.width <= card.x + card.width + 1 && control.y >= card.y - 1 &&
+        control.y + control.height <= card.y + card.height + 1, 'The visible control fits in its card');
+      const previous = geometry.cards[index - 1];
+      if (!previous) {
+        assert(near(card.x + card.width, geometry.x + geometry.width), 'The first card starts at the right edge');
+      } else if (index % columns === 0) {
+        assert(near(card.x, geometry.cards[0].x) && card.y >= previous.y + previous.height + geometry.rowGap - 1, 'The next row starts at RTL inline-start with its natural gap');
+      } else {
+        assert(near(card.y, previous.y) && near(card.height, previous.height), 'Cards in the same row have equal heights');
+        assert(near(previous.x, card.x + card.width + geometry.columnGap), 'Fields are ordered from right to left with shared gaps');
+      }
+    }
+    return geometry;
+  };
+  const sourceNames = ['source_kind', 'category_slug', 'selection_mode', 'item_limit'];
+  const settingsNames = ['items_per_view', ...navigationFields.map(([name]) => name)];
+  const measurements = [];
+  for (const [width, frameWidth, columns] of [[1440, 1080, 4], [1024, 664, 2], [768, 720, 2], [390, 358, 1]]) {
+    await openAt(width, frameWidth);
+    const order = await content.evaluate((panel, ids) => [...panel.querySelectorAll('[id]')].map(node => node.id).filter(id => ids.includes(id)), sectionIds);
+    assert.deepEqual(order, sectionIds);
+    await expect(content.locator('[data-admin-tab-section-heading="content"]')).toHaveCount(1);
+    await expect(source.locator('[data-admin-tab-section-heading="content"]')).toContainText('مصدر المحتوى المميز');
+    await expect(settings.locator('[data-admin-tab-section-heading="featured-variant-settings"]')).toContainText('إعدادات النمط المختار');
+    for (const section of [style, source, settings]) {
+      await expect(section.locator('p:not([role="status"]):not([role="alert"])')).toHaveCount(0);
+    }
+    const styleGeometry = await inspectFeaturedStyleSelection(content);
+    assert.deepEqual(await style.locator('select[name="presentation_variant"]').evaluate(node => [...node.options].map(option => option.value).filter(Boolean)), FEATURED_EDITOR_PRESENTATION_VARIANTS);
+    for (const label of ['مصدر المحتوى', 'التصنيف', 'طريقة الاختيار']) await expect(source.getByRole('combobox', { name: label, exact: true })).toBeVisible();
+    await expect(source.locator('input[name="item_limit"]')).toHaveAttribute('required', '');
+    await expect(settings.getByRole('spinbutton', { name: 'العناصر الظاهرة', exact: true })).toBeVisible();
+    for (const [, label] of navigationFields) await expect(settings.getByRole('switch', { name: label, exact: true })).toBeChecked();
+    measurements.push({ width, frameWidth, style: styleGeometry, source: await inspectGrid(source, sourceNames, columns), settings: await inspectGrid(settings, settingsNames, columns) });
+    await captureEvidenceScreenshot(content,{ path: path.join(output, `source-style-${width}-rtl.png`) });
+  }
+  await openAt(1440, 1080);
+  await choose('category_slug', '— تصنيف فرعي');
+  await choose('source_kind', 'المركز الإعلامي');
+  const mediaField = source.locator('select[name="content_type"]');
+  await expect(source.locator('select[name="category_slug"]')).toHaveCount(0);
+  assert.deepEqual(await mediaField.evaluate(node => [...node.options].map(option => option.value).filter(Boolean)), MEDIA_EDITABLE_CONTENT_TYPES);
+  await choose('content_type', getContentTypeLabel('video'));
+  const mediaGeometry = await inspectGrid(source, ['source_kind', 'content_type', 'selection_mode', 'item_limit'], 4);
+  await choose('source_kind', 'التصنيفات');
+  await expect(source.locator('select[name="category_slug"]')).toHaveValue('child');
+  await expect(mediaField).toHaveCount(0);
+  await choose('source_kind', 'المركز الإعلامي');
+  await expect(mediaField).toHaveValue('video');
+  const limit = source.locator('input[name="item_limit"]');
+  await limit.fill('13');
+  assert.equal(await limit.evaluate(input => input.checkValidity()), false);
+  const beforeInvalidSave = saves;
+  await page.getByRole('button', { name: 'حفظ الموديول', exact: true }).click();
+  assert.equal(saves, beforeInvalidSave);
+  await expect(limit).toBeFocused();
+  await limit.fill('7');
+  for (const variant of FEATURED_EDITOR_PRESENTATION_VARIANTS) {
+    await choose('presentation_variant', FEATURED_PRESENTATION_LABELS_AR[variant]);
+    const profile = featuredPresentationProfile(variant);
+    await expect(settings.locator('[data-featured-variant-settings]')).toHaveAttribute('data-featured-variant-settings', variant);
+    await expect(settings.locator('input[name="items_per_view"]')).toHaveAttribute('type', profile.itemsPerView.mode === 'fixed' ? 'hidden' : 'number');
+    for (const [name, label] of navigationFields) {
+      await expect(settings.getByRole('switch', { name: label, exact: true })).toHaveCount(profile.supportsNavigation ? 1 : 0);
+      if (!profile.supportsNavigation) {
+        const native = (await entries()).filter(([key]) => key === name);
+        assert.deepEqual(native, [[name, 'false']]);
+      }
+    }
+    if (!profile.supportsNavigation) await inspectGrid(settings, ['items_per_view'], 4);
+  }
+  await choose('presentation_variant', FEATURED_PRESENTATION_LABELS_AR.list);
+  await choose('presentation_variant', FEATURED_PRESENTATION_LABELS_AR['group-carousel']);
+  await settings.getByRole('spinbutton', { name: 'العناصر الظاهرة', exact: true }).fill('3');
+  for (const [name, label] of navigationFields) {
+    const toggle = settings.getByRole('switch', { name: label, exact: true });
+    const checked = name === 'show_navigation_dots';
+    if (await toggle.isChecked() !== checked) await toggle.press('Space');
+    await expect(toggle).toBeChecked({ checked });
+    const native = (await entries()).filter(([key]) => key === name).map(([, value]) => value);
+    assert.deepEqual(native, checked ? ['false', 'true'] : ['false']);
+  }
+  const raw = await entries();
+  const expected = buildFeaturedModuleConfig(MapFormData(raw));
+  assert.deepEqual(expected.source, { kind: 'media-center', contentType: 'video' });
+  assert.equal(expected.selection.mode, 'latest');
+  assert.equal(expected.itemLimit, 7);
+  assert.equal(expected.itemsPerView, 3);
+  assert.equal(expected.presentation.variant, 'group-carousel');
+  assert.deepEqual(expected.navigation, { showArrows: false, showDots: true, autoplay: false });
+  await save();
+  assert.deepEqual(saved.config, expected);
+  await expect(mediaField).toHaveValue('video');
+  await expect(limit).toHaveValue('7');
+  await expect(settings.getByRole('spinbutton', { name: 'العناصر الظاهرة', exact: true })).toHaveValue('3');
+  const remount = buildFeaturedModuleConfig(MapFormData(await entries()));
+  assert.deepEqual(remount, expected);
+
+  const legacy = {
+    ...row, block: { ...row.block, id: 3, slug: 'media-featured-content-videos' },
+    config: parseFeaturedModuleConfig({ ...row.config, selection: { mode: 'manual', topicIds: [701, 999001, 503] }, presentation: { ...row.config.presentation, variant: 'carousel' } }),
+  };
+  await openAt(1440, 1080, legacy);
+  await expect(style).toBeVisible();
+  await expect(source).toBeVisible();
+  await expect(settings).toBeVisible();
+  await expect(source.getByRole('group', { name: 'العناصر اليدوية', exact: true })).toBeVisible();
+  await expect(source.locator('[data-featured-resolution="unresolved"]')).toHaveCount(1);
+  await choose('presentation_variant', FEATURED_PRESENTATION_LABELS_AR.list);
+  await choose('presentation_variant', FEATURED_PRESENTATION_LABELS_AR.carousel);
+  assert.deepEqual((await entries()).filter(([name]) => name === 'manual_topic_ids').map(([, id]) => Number(id)), [701, 999001, 503]);
+  await expect(settings.locator('input[name="items_per_view"]')).toHaveAttribute('type', 'hidden');
+  const legacyExpected = buildFeaturedModuleConfig(MapFormData(await entries()));
+  assert.equal(legacyExpected.presentation.variant, 'carousel');
+  await save();
+  assert.deepEqual(saved.config, legacyExpected);
+  assert.deepEqual(buildFeaturedModuleConfig(MapFormData(await entries())), legacyExpected);
+  assert.deepEqual(errors, []);
+  await writeStoryEvidence(path.join(output, 'receipt.json'), JSON.stringify({
+    status: 'PASS', measurements, mediaGeometry, variantsExercised: [...FEATURED_EDITOR_PRESENTATION_VARIANTS, 'carousel'],
+    sourceSwitching: true, nativeInvalidLimitRejected: true, nativePayloadRoundTrips: 2, unresolvedManualOrderPreserved: true,
+    hostedDatabaseWrites: 0, scope: 'Actual Featured editor and shared components, in-memory canonical serialization and browser remount.',
+  }, null, 2) + '\n');
+  storyMessage('PASS Featured source/style layout: 4 RTL widths, 8 style profiles, 2 isolated save/remounts · ' + output);
 }
 
 async function verifyFeatured(){
@@ -499,7 +848,7 @@ async function verifyFeatured(){
     {id:802,title:'فيديو منشور',contentType:'video',categorySlug:'videos',publishedAt:'2026-01-04'},
   ]};
   const base={block:{id:2,slug:'media-featured-content-news',name:'Media Center — News Featured Content',description:'Independent Featured Content module for /media-center/news',status:'published'},config:parseFeaturedModuleConfig({source:{kind:'media-center',contentType:'news'},itemLimit:1,selection:{mode:'automatic'},presentation:{title:'خبر مميز',ctaText:'كل الأخبار',eyebrow:'Featured News',variant:'hero',description:''}}),editorOptions};
-  const labels=['مصدر المحتوى','النصوص','تنسيق عناصر المحتوى','الظهور'],ids=['content','text','presentation','pages'];
+  const labels=['المصدر والعرض','النصوص','تنسيق عناصر المحتوى','الظهور'],ids=['content','text','presentation','pages'];
   const panel=id=>page.getByRole('tabpanel',{name:labels[ids.indexOf(id)],exact:true,includeHidden:true});
   const choose=async(name,value)=>{const field=page.locator('[data-admin-form-listbox]').filter({has:page.locator('select[name="'+name+'"]')});await field.getByRole('combobox').click();await page.getByRole('option',{name:value,exact:true}).click();await expect(field.getByRole('combobox')).toBeFocused();};
   const entries=()=>page.locator('form').evaluate(e=>[...new FormData(e)]);
@@ -511,6 +860,133 @@ async function verifyFeatured(){
   const sourceNames=['source_kind','content_type','selection_mode','item_limit','presentation_variant','items_per_view','show_navigation_arrows','show_navigation_dots','navigation_autoplay'];
   savedPageIds=[7];
   if(featuredCapacityOnly){await verifyFeaturedCapacity({base,open,choose,entries,values,save,labels});return;}
+  if (featuredStyleHeaderOnly) {
+    await verifyFeaturedStyleHeader({ base, content: panel('content'), open, choose, entries, save });
+    return;
+  }
+  if (featuredSourceStyleLayoutOnly) {
+    await verifyFeaturedSourceStyleLayout({ base, content: panel('content'), open, choose, entries, save });
+    return;
+  }
+  const textPanel = panel('text');
+  const inspectTextLayout = async (width) => {
+    const grid = textPanel.locator('[data-admin-form-grid]');
+    const rows = grid.locator('[data-module-editor-control-row]');
+    await expect(grid).toBeVisible();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.locator('[data-admin-form-control-header]')).toHaveText(['النص التمهيدي', 'العنوان', 'الوصف']);
+    for (const row of await rows.all()) {
+      await expect(row.locator('[data-admin-form-control-header] svg')).toHaveCount(1);
+      await expect(row.getByRole('switch')).toHaveCount(1);
+      await expect(row.getByRole('button', { name: 'تنسيق عريض', exact: true })).toHaveCount(1);
+      await expect(row.locator('[data-admin-text-alignment]')).toHaveCount(3);
+      await expect(row.getByRole('textbox')).toHaveCount(1);
+    }
+    const result = await grid.evaluate((element) => {
+      const box = (target) => {
+        const { x, y, width, height } = target.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const style = getComputedStyle(element);
+      const cards = [...element.children].map(card => {
+        const input = card.querySelector('[data-module-editor-settings-body] input');
+        return {
+          ...box(card),
+          input: input.name,
+          inputTop: box(input).y,
+          controls: [input, ...card.querySelectorAll('button, label[data-admin-form-switch-surface]')].map(box),
+        };
+      });
+      return {
+        cards,
+        direction: style.direction,
+        gridWidth: box(element).width,
+        columns: style.gridTemplateColumns.split(' ').length,
+        gap: Number.parseFloat(style.columnGap),
+        overflow: document.documentElement.scrollWidth > innerWidth || element.scrollWidth > element.clientWidth,
+      };
+    });
+    const { cards, direction, columns, gap, overflow } = result;
+    assert.equal(direction, 'rtl');
+    assert.equal(overflow, false);
+    assert.equal(columns, width >= 1280 ? 3 : width >= 768 ? 2 : 1);
+    assert.deepEqual(cards.map(card => card.input), ['eyebrow', 'title', 'presentation_description']);
+    for (const [index, card] of cards.entries()) {
+      assert(Math.abs(card.width - cards[0].width) < 1, 'All panels use equal grid tracks');
+      if (columns === 3) {
+        assert.equal(card.height, cards[0].height, 'Desktop panels have the same height');
+        assert.equal(card.inputTop, cards[0].inputTop, 'Desktop text inputs align');
+      }
+      assert(card.controls.every(control => control.width > 0 && control.height > 0 &&
+        control.x >= card.x - 1 && control.x + control.width <= card.x + card.width + 1 &&
+        control.y >= card.y - 1 && control.y + control.height <= card.y + card.height + 1),
+      'Every formatting control and input fits its panel');
+      if (index === 0) continue;
+      const previous = cards[index - 1];
+      if (index % columns === 0) {
+        assert.equal(card.x, cards[0].x, 'A wrapped panel returns to the RTL start');
+        assert(card.y >= previous.y + previous.height + gap - 1, 'Wrapped panels use the shared grid gap');
+      } else {
+        assert.equal(card.y, previous.y, 'Panels start on a shared row');
+        assert(Math.abs(previous.x - card.x - card.width - gap) < 1, 'Panel order and spacing follow RTL');
+      }
+    }
+    return { width, ...result };
+  };
+  if (featuredTextLayoutOnly) {
+    const evidenceRoot = path.join(root, '.tmp-qa');
+    await mkdir(evidenceRoot, { recursive: true });
+    const output = storyEvidenceDirectory('featured-text-layout');
+    const measurements = [];
+    // Mirror the usable route width from AdminShell padding and its expanded sidebar.
+    for (const [width, frameWidth] of [[1440, 1080], [1280, 920], [1024, 664], [768, 720], [390, 358]]) {
+      await page.setViewportSize({ width, height: 1100 });
+      await open(base, 'text');
+      await page.locator('#root').evaluate((frame, width) => { frame.style.width = width + 'px'; }, frameWidth);
+      measurements.push({ frameWidth, ...await inspectTextLayout(width) });
+      const before = values(await entries());
+      const scopedNames = (await textPanel.locator('[name]').evaluateAll(fields => fields.map(field => field.name))).sort();
+      assert.deepEqual(scopedNames, [...textNames].sort(), 'Each text value and formatting field belongs to the tab exactly once');
+      assert.deepEqual(before.filter(([name]) => textNames.includes(name)).map(([name]) => name), scopedNames);
+      await tab('المصدر والعرض');
+      assert.deepEqual(values(await entries()), before, 'Inactive text fields remain in native FormData');
+      await tab('النصوص');
+      assert.deepEqual(values(await entries()), before, 'Switching tabs preserves native values');
+      await captureEvidenceScreenshot(textPanel,{ path: path.join(output, `text-${width}-rtl.png`) });
+    }
+    const intro = textPanel.locator('[data-module-editor-control-row]').first();
+    const initial = new Map(await entries());
+    await intro.getByRole('textbox').fill('نص تمهيدي محفوظ');
+    await intro.getByRole('switch').press('Space');
+    await intro.getByRole('button', { name: 'تنسيق عريض', exact: true }).press('Enter');
+    const alignment = initial.get('eyebrow_alignment') === 'center' ? 'left' : 'center';
+    await intro.locator(`[data-admin-text-alignment="${alignment}"]`).press('Enter');
+    const edited = new Map(await entries());
+    assert.equal(edited.get('eyebrow'), 'نص تمهيدي محفوظ');
+    assert.equal(edited.get('show_eyebrow'), String(initial.get('show_eyebrow') !== 'true'));
+    assert.equal(edited.get('eyebrow_bold'), String(initial.get('eyebrow_bold') !== 'true'));
+    assert.equal(edited.get('eyebrow_alignment'), alignment);
+    const expected = buildFeaturedModuleConfig(MapFormData(await entries()));
+    const saveCount = saves;
+    await save();
+    assert.equal(saves, saveCount + 1);
+    assert.deepEqual(saved.config, expected);
+    const reloaded = new Map(await entries());
+    for (const name of textNames) assert.equal(reloaded.get(name), edited.get(name));
+    assert.deepEqual(errors, []);
+    await writeStoryEvidence(path.join(output, 'receipt.json'), JSON.stringify({
+      status: 'PASS',
+      measurements,
+      textNames,
+      keyboardFormatting: true,
+      inactivePayloadPreserved: true,
+      isolatedSaveReload: true,
+      hostedDatabaseWrites: 0,
+      scope: 'Actual Featured editor, shared Admin components and CSS, isolated save transport.',
+    }, null, 2) + '\n');
+    storyMessage('PASS Featured text layout: 5 RTL widths and keyboard formatting/save/reload · ' + output);
+    return;
+  }
   // Regression: limits must follow the edited item count, not its saved value.
   await open();
   await choose('presentation_variant',FEATURED_PRESENTATION_LABELS_AR['group-carousel']);
@@ -541,9 +1017,7 @@ async function verifyFeatured(){
       const button=page.getByRole('tab',{name:label,exact:true});await button.focus();await expect(button).toBeFocused();
     }
     await tab('النصوص');
-    const rows=panel('text').locator('[data-module-editor-control-row]');
-    await expect(rows).toHaveCount(3);await expect(rows.locator('[data-admin-form-control-header]')).toHaveCount(3);
-    for(const row of await rows.all()){await expect(row.locator('[data-admin-form-control-header] svg')).toHaveCount(1);await expect(row.getByRole('switch')).toHaveCount(1);}
+    await inspectTextLayout(width);
     await expect(panel('text').locator('[data-admin-tab-section-heading]')).toHaveCount(0);
     await tab('تنسيق عناصر المحتوى');
     const displayRows=panel('presentation').locator('[data-module-editor-control-row]');
@@ -555,14 +1029,14 @@ async function verifyFeatured(){
     await expect(page.getByRole('status',{name:'اختيارات مجموعات الصفحات'})).toHaveText('1 محددة');
     await expect(page.locator('[data-module-page-row="7"]').getByRole('link',{name:'إدارة الموضع'})).toHaveAttribute('href','/admin/pages-blocks/pages/7');
     const choice=page.locator('[data-module-page-row="2"]').getByRole('checkbox');await choice.focus();await page.keyboard.press('Space');await expect(choice).toBeChecked();await page.keyboard.press('Space');await expect(choice).not.toBeChecked();
-    await page.getByRole('tab',{name:'الظهور',exact:true}).focus();await page.keyboard.press('Home');await expect(page.getByRole('tab',{name:'مصدر المحتوى',exact:true})).toBeFocused();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:'الظهور',exact:true})).toBeFocused();
-    console.log('Featured exact four tabs / field inventory / seven groups / focus / RTL PASS '+width);
+    await page.getByRole('tab',{name:'الظهور',exact:true}).focus();await page.keyboard.press('Home');await expect(page.getByRole('tab',{name:'المصدر والعرض',exact:true})).toBeFocused();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:'الظهور',exact:true})).toBeFocused();
+    storyMessage('Featured exact four tabs / field inventory / seven groups / focus / RTL PASS '+width);
   }
   const manual={...base,config:parseFeaturedModuleConfig({...base.config,source:{kind:'categories',categorySlug:'parent'},selection:{mode:'manual',topicIds:[701,999001,503]},itemLimit:6,itemsPerView:3,presentation:{...base.config.presentation,variant:'group-carousel'},navigation:{showArrows:false,showDots:true,autoplay:true}})};
   await page.setViewportSize({width:1440,height:1100});await open(manual);
   await expect(page.locator('[data-featured-resolution="unresolved"]')).toHaveCount(1);
   assert.deepEqual((await entries()).filter(([k])=>k==='manual_topic_ids').map(([,v])=>Number(v)),[701,999001,503]);
-  for(const label of ['العناصر المميزة فقط','الأحدث','الأكثر قراءة','اختيار يدوي']){await choose('selection_mode',label);for(const tabLabel of labels)await tab(tabLabel);await tab('مصدر المحتوى');}
+  for(const label of ['العناصر المميزة فقط','الأحدث','الأكثر قراءة','اختيار يدوي']){await choose('selection_mode',label);for(const tabLabel of labels)await tab(tabLabel);await tab('المصدر والعرض');}
   assert.deepEqual((await entries()).filter(([k])=>k==='manual_topic_ids').map(([,v])=>Number(v)),[701,999001,503]);
   await choose('source_kind','المركز الإعلامي');await choose('content_type',getContentTypeLabel('video'));
   await expect(page.getByRole('checkbox',{name:'اختيار فيديو منشور',exact:true})).toBeVisible();await expect(page.getByRole('checkbox',{name:'اختيار خبر منشور',exact:true})).toHaveCount(0);
@@ -655,7 +1129,7 @@ async function verifyFeatured(){
       assert.equal(built.itemsPerView,selectedCount);assert.deepEqual(built.navigation,expectedNavigation);
       await tab('النصوص');assert.deepEqual(values(await entries()),values(raw));await save();
       assert.equal(saved.config.presentation.variant,variant);assert.equal(saved.config.itemLimit,12);assert.equal(saved.config.itemsPerView,selectedCount);assert.deepEqual(saved.config,built);
-      await tab('مصدر المحتوى');await expect(field).toHaveValue(String(selectedCount));
+      await tab('المصدر والعرض');await expect(field).toHaveValue(String(selectedCount));
       for(const [,label,key]of navigationFields)if(supportsNavigation)await expect(page.getByRole('switch',{name:label,exact:true})).toBeChecked({checked:expectedNavigation[key]});
       // Keep the existing contract: a navigable mode cannot lose both handles.
       if(width===1440&&supportsNavigation){
@@ -665,30 +1139,33 @@ async function verifyFeatured(){
       }
       assert.equal(await page.locator('[data-featured-variant-settings] [disabled]').count(),0);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-      if(variant==='group-carousel'&&(width===1440||width===390))await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-featured-'+width+'.png')});
-      console.log('Featured mode interaction PASS '+variant+' / '+width+' / range '+min+'-'+max+' / navigation '+supportsNavigation);
+      if(variant==='group-carousel'&&(width===1440||width===390))await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-featured-'+width+'.png')});
+      storyMessage('Featured mode interaction PASS '+variant+' / '+width+' / range '+min+'-'+max+' / navigation '+supportsNavigation);
     }
   }
   // Old links remain valid and every new tab is reachable by the shared query owner.
   for(const [index,id]of ids.entries()){await open(base,id);await expect(page.getByRole('tab',{name:labels[index],exact:true})).toHaveAttribute('aria-selected','true');}
-  // Non-adopting Featured consumers retain their three tabs and original card/header presentation.
+  // Non-News Featured slugs use the same registered editor, tab names and save controls.
   for(const width of [1440,1024,390]){
-    await page.setViewportSize({width,height:1100});await open({...base,block:{...base.block,id:3,slug:'media-featured-content-videos'}},'presentation');
-    await expect(page.getByRole('tab')).toHaveText(['المصدر والاختيار','العرض','الظهور']);
-    await expect(page.locator('[data-module-editor-control-row] [data-admin-form-control-header]')).toHaveCount(0);
+    await page.setViewportSize({width,height:1100});await open({...base,block:{...base.block,id:3,slug:'media-featured-content-videos'}},'content');
+    await expect(page.getByRole('tab')).toHaveText(labels);
+    await expect(page.locator('[data-module-editor-control-row] [data-admin-form-control-header]')).toHaveCount(10);
     await expect(page.locator('[data-module-editor-control-row]')).toHaveCount(10);
     await expect(page.locator('[data-featured-variant-settings]')).toBeVisible();
+    await expect(panel('content').locator('#featured-source-settings-panel')).toBeVisible();
+    await expect(panel('content').locator('#featured-style-selection-panel')).toBeVisible();
+    await tab('النصوص');
     await expect(page.locator('input[name="title"]')).toBeVisible();
-    await tab('المصدر والاختيار');await page.locator('input[name="item_limit"]').fill('6');await tab('العرض');
+    await tab('المصدر والعرض');await page.locator('input[name="item_limit"]').fill('6');
     await choose('presentation_variant',FEATURED_PRESENTATION_LABELS_AR['group-carousel']);
     await expect(page.locator('input[name="items_per_view"]')).toHaveAttribute('max','4');
     await page.locator('input[name="items_per_view"]').fill('4');await save();
     assert.equal(saved.config.itemLimit,6);assert.equal(saved.config.itemsPerView,4);
-    await expect(page.getByRole('tab')).toHaveText(['المصدر والاختيار','العرض','الظهور']);
+    await expect(page.getByRole('tab')).toHaveText(labels);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS Featured actual-component isolated Save/Reload: '+saves+' saves; sources, selection modes, manual unresolved IDs, eight active profiles, inactive tabs, texts, seven display groups and assignments; defaults preserved; no DB writes.');
+  storyMessage('PASS Featured actual-component isolated Save/Reload: '+saves+' saves; sources, selection modes, manual unresolved IDs, eight active profiles, inactive tabs, texts, seven display groups and assignments; defaults preserved; no DB writes.');
 }
 
 async function verifyCtaPublic(before=false){
@@ -704,7 +1181,7 @@ async function verifyCtaPublic(before=false){
     for(const renderer of ['about-default','topics-default']){await page.evaluate(args=>window.mount('cta-public',args),{renderer,value:{title:'عنوان افتراضي',button:{label:'زر افتراضي',href:'/projects'}}});await ready();await expect(page.locator('#root a')).toHaveCount(1);assert.equal(await page.locator('#root a').evaluate(e=>getComputedStyle(e).fontWeight),'500');cases++;}
   }
   if(!before)for(const width of [1440,900,390]){await page.setViewportSize({width,height:1100});await page.evaluate(()=>window.mount('contact-public',{title:'عنوان افتراضي',description:'وصف محفوظ',button:{label:'تواصل افتراضي',href:'/contact'},ctaBold:true}));await ready();await expect(page.locator('#root a')).toHaveCount(1);assert.equal(await page.locator('#root a').evaluate(e=>getComputedStyle(e).fontWeight),'500');cases++;}
-  console.log((before?'BEFORE':'AFTER')+' CTA actual public renderers: '+cases+' weight/legacy/default cases.');
+  storyMessage((before?'BEFORE':'AFTER')+' CTA actual public renderers: '+cases+' weight/legacy/default cases.');
 }
 
 async function verifyHeroFamily(){
@@ -717,6 +1194,43 @@ async function verifyHeroFamily(){
   const layout=async()=>{assert.equal(await page.locator('#root').evaluate(e=>getComputedStyle(e).direction),'rtl');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'Hero has no horizontal overflow');};
   const saveReload=async()=>{const expected=canonical(await entries()),before=saves;await page.getByRole('button',{name:'حفظ الهيرو',exact:true}).click();await page.waitForFunction(()=>window.saved===true);assert.equal(saves,before+1);assert.deepEqual(saved.config,expected);await page.reload();await ready();assert.deepEqual(canonical(await entries()),expected,'Canonical saved configuration survives real editor reload');return structuredClone(saved);};
   const publicRender=async(snapshot,weight)=>{await page.evaluate(data=>window.showHeroPublic(data),snapshot);await ready();await expect(page.locator('[data-hero-variant]')).toHaveAttribute('data-hero-variant',snapshot.block.variant);const config=heroPublicConfig.getHeroConfig({...snapshot.block,config:snapshot.config});const h1=page.locator('h1');if(config.showTitle){await expect(h1).toBeVisible();await expect(h1).toContainText(snapshot.block.variant==='project-detail'?heroFixtureProject.englishName:snapshot.config.title||'');if(weight)assert.equal(await h1.evaluate(e=>getComputedStyle(e).fontWeight),weight);}await layout();publicRenders++;};
+  if(process.argv.includes('--hero-order-only')){
+    const output=path.join(storyEvidenceDirectory('hero-order'),baseline?'before':'after');await mkdir(output,{recursive:true});
+    const observations=[];
+    const shellWidths=new Map([[1440,1070.55],[390,349.09]]);
+    const constrain=async width=>{const available=shellWidths.get(width);await page.locator('#root').evaluate((node,value)=>{node.style.width=value+'px';},available);await expect.poll(async()=>Math.abs((await page.locator('#root').boundingBox()).width-available)).toBeLessThan(1);await layout();return available;};
+    const geometry=()=>page.locator('#root').evaluate(root=>{
+      const rect=node=>{if(!node)return null;const r=node.getBoundingClientRect(),s=getComputedStyle(node),n=value=>Math.round(value*100)/100;return{x:n(r.x),y:n(r.y),width:n(r.width),height:n(r.height),padding:[s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft],gap:s.gap,minHeight:s.minHeight,display:s.display,alignItems:s.alignItems};};
+      const panel=root.querySelector('[role="tabpanel"]:not([hidden])')??root;
+      const cards=[...panel.querySelectorAll('[data-project-hero-action-card] [data-admin-form-card],[data-hero-element-order-editor] li>[data-admin-form-card]')];
+      const cardRows=cards.map(card=>{const checkbox=card.querySelector('input[role="switch"]'),label=card.querySelector('[data-admin-form-control-header],p');return{card:rect(card),header:rect(card.querySelector('header')),label:rect(label),text:label?.textContent?.trim(),cardOverflow:card.scrollWidth>card.clientWidth+1,labelClips:Boolean(label&&label.scrollWidth>label.clientWidth+1),switch:rect(checkbox?.parentElement),switchSurface:rect(checkbox?.closest('label')),buttons:[...card.querySelectorAll('button')].map(button=>({label:button.getAttribute('aria-label'),disabled:button.disabled,geometry:rect(button)}))};});
+      const name=root.querySelector('input[name="name"]'),choice=root.querySelector('[data-admin-form-listbox] select[name="variant"]'),status=root.querySelector('input[name="status"][role="switch"]');
+      const identity=[name,choice,status].filter(Boolean).map(control=>{const field=control.closest('[data-admin-form-field],[data-admin-form-switch-surface]');const actual=control.tagName==='SELECT'?field?.querySelector('[role="combobox"]'):control.getAttribute('role')==='switch'?control.parentElement:control;const card=field?.parentElement?.hasAttribute('data-admin-form-field-card-grid')?field:field?.closest('[data-admin-form-card][data-admin-form-inline-frame]');return{name:control.name,field:rect(field),card:rect(card),ordinaryCard:Boolean(card?.parentElement?.hasAttribute('data-admin-form-field-card-grid')),control:rect(actual)};});
+      return{editor:rect(root),direction:getComputedStyle(root).direction,cards:cardRows,identity,overflow:document.documentElement.scrollWidth>innerWidth};
+    });
+    for(const width of [1440,390]){
+      await page.setViewportSize({width,height:1100});
+      for(const {id,tab,projectActions} of [{id:1,tab:'order',projectActions:false},{id:31,tab:'buttons',projectActions:true},{id:31,tab:'order',projectActions:false}]){
+        const row=family.find(item=>item.id===id);await open(row,tab);const available=await constrain(width);const orderedNative=(await entries()).filter(([key])=>key!=='module_editor_tab'&&!key.startsWith('$ACTION')),original=stable(orderedNative),measurement=await geometry();assert.ok(measurement.cards.length>0);assert.equal(measurement.overflow,false);if(!baseline)assert.ok(measurement.cards.every(card=>!card.cardOverflow&&!card.labelClips),'CurrentOrderCardskeepfullcaptionswithoutoverflow');
+        const image=path.join(output,`${width}-hero-${id}-${tab}.png`);await captureEvidenceScreenshot(page.locator('#root'),{path:image});
+        const name=projectActions?'project_action_order':'hero_element_order',originalOrder=JSON.parse(await field(name).inputValue());
+        const active=page.locator('[role="tabpanel"]:visible'),cards=projectActions?active.locator('[data-project-hero-action-card]'):active.locator('[data-hero-element-order-editor] li');
+        const down=cards.first().getByRole('button',{name:/لأسفل/});const downName=await down.getAttribute('aria-label');assert.equal(typeof downName,'string');await down.focus();await page.keyboard.press('Enter');await expect(page.getByRole('button',{name:downName,exact:true})).toBeFocused();
+        const expected=[originalOrder[1],originalOrder[0],...originalOrder.slice(2)];assert.deepEqual(JSON.parse(await field(name).inputValue()),expected);
+        let visibility=null;
+        if(projectActions){const card=page.locator('[role="tabpanel"]:visible [data-project-hero-action-card="'+originalOrder[0]+'"]'),checkbox=card.getByRole('switch'),was=await checkbox.isChecked();await checkbox.focus();await page.keyboard.press('Space');await expect(checkbox).toBeChecked({checked:!was});visibility={name:await checkbox.getAttribute('name'),checked:!was};}
+        const changed=stable(await entries());assert.deepEqual(changed.filter(([key])=>key!==name&&key!==visibility?.name),original.filter(([key])=>key!==name&&key!==visibility?.name),'Only the intended order/visibility field can change');
+        if(!baseline){await saveReload();await panel(tab);await constrain(width);assert.deepEqual(JSON.parse(await field(name).inputValue()),expected);if(visibility)await expect(page.locator('input[role="switch"][name="'+visibility.name+'"]')).toBeChecked({checked:visibility.checked});}
+        observations.push({consumer:'hero:'+id+':'+tab,viewport:width,availableEditorWidth:available,source:baseline?'Frozen working-tree source through existing baseline port':'Current Product source',geometry:measurement,screenshot:image,native:original,orderedNative,changedField:name,keyboardFocus:true,isolatedSaveReadback:!baseline});
+      }
+      await open(family[0]);await page.evaluate(()=>window.mount('hero-default-order',{}));await ready();const available=await constrain(width),orderedNative=(await entries()).filter(([key])=>key!=='module_editor_tab'&&!key.startsWith('$ACTION')),original=stable(orderedNative),measurement=await geometry();assert.ok(measurement.cards.length>0);
+      const image=path.join(output,`${width}-shared-generic-order.png`);await captureEvidenceScreenshot(page.locator('#root'),{path:image});
+      const order=JSON.parse(await field('hero_element_order').inputValue());await page.locator('[data-hero-element-order-editor] li').first().getByRole('button',{name:/لأسفل/}).click();assert.deepEqual(JSON.parse(await field('hero_element_order').inputValue()),[order[1],order[0],...order.slice(2)]);
+      observations.push({consumer:'Content107/shared-generic-order-owner',viewport:width,availableEditorWidth:available,source:baseline?'Frozen shared owner source':'Current shared owner source',geometry:measurement,screenshot:image,native:original,orderedNative,changedField:'hero_element_order',isolatedSaveReadback:false,boundary:'Actual shared HeroElementOrderEditor at default contract, not the live Content107 record or its Content Save transport'});
+    }
+    await writeStoryEvidence(path.join(output,'receipt.json'),JSON.stringify({status:'PASS',baseline,cases:observations,isolatedSaves:saves,sourceBoundary:'Isolated actual components at measured AdminShell content widths; these are not authenticated Live Before screenshots',globalClosed:false},null,2));
+    storyMessage(`Hero order ${baseline?'BEFORE':'AFTER'} PASS: ${observations.length} targeted owner/viewport cases, ${saves} isolated save/readbacks, actual editor widths1070.55/349.09; no full13-record rerun.`);assert.deepEqual(errors,[]);return;
+  }
   if(heroMediaActionsOnly){
     const galleryRows=family.filter(row=>row.variant!=='project-detail'),preservation=[],defaultSignatures=[],referenceSignatures=[],bareSignatures=[];assert.equal(galleryRows.length,12);
     const gallery=name=>page.locator('[data-admin-media-gallery-mode="paths"]').filter({has:field(name)}),card=(owner,index=0)=>owner.locator('[data-admin-media-gallery-card="image"]').nth(index);
@@ -725,7 +1239,7 @@ async function verifyHeroFamily(){
     const actionVisual=async rail=>{await page.mouse.move(0,0);return rail.evaluate(e=>{const s=getComputedStyle(e);return {background:s.backgroundColor,padding:s.padding,gap:s.gap,radius:s.borderRadius,buttons:[...e.querySelectorAll('button')].map(button=>{const r=button.getBoundingClientRect(),s=getComputedStyle(button),svg=button.querySelector('svg'),b=svg.getBoundingClientRect();return {className:button.className,width:r.width,height:r.height,border:s.borderColor,background:s.backgroundColor,color:s.color,radius:s.borderRadius,icon:[b.width,b.height],svg:svg.outerHTML};})};});};
     const overlayGeometry=async rail=>{const geometry=await rail.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect(),[replace,remove]=[...e.querySelectorAll('button')].map(b=>b.getBoundingClientRect());const gallery=e.closest('[data-admin-media-gallery-card]'),obstacles=gallery?[...gallery.querySelectorAll('[data-admin-media-gallery-action="move-up"],[data-admin-media-gallery-action="move-down"],[data-admin-media-preview-state] > span')]:[];return {left:r.left-p.left,bottom:p.bottom-r.bottom,inside:r.left>=p.left&&r.right<=p.right&&r.top>=p.top&&r.bottom<=p.bottom,gap:replace.left-remove.right,aligned:Math.abs(replace.top-remove.top),overlap:obstacles.some(node=>{const b=node.getBoundingClientRect();return r.left<b.right&&r.right>b.left&&r.top<b.bottom&&r.bottom>b.top;})};});assert.equal(geometry.overlap,false,'Media action rail never overlaps reorder controls or reference-state text');assert.equal(geometry.inside,true);assert.ok(geometry.left>=11&&geometry.left<=14);assert.ok(geometry.bottom>=11&&geometry.bottom<=14);assert.equal(geometry.gap,8);assert.equal(geometry.aligned,0);};
     for(const width of widths){await page.setViewportSize({width,height:1100});await open(family[0]);await page.evaluate(()=>window.mount('hero-media-card-reference',{}));await ready();const reference=page.locator('[data-admin-media-image-field="media_reference"]');await imageLoaded(reference);const referenceRail=reference.locator('[data-admin-media-image-actions]'),referenceVisual=await actionVisual(referenceRail);await overlayGeometry(referenceRail);for(const button of referenceVisual.buttons){assert.equal(button.width,44);assert.equal(button.height,44);assert.deepEqual(button.icon,[18,18]);assert.notEqual(button.border,'rgba(0, 0, 0, 0)');assert.notEqual(button.background,'rgba(0, 0, 0, 0)');}assert.equal(referenceVisual.gap,'8px');referenceSignatures.push({width,markup:await referenceRail.evaluate(e=>e.outerHTML),visual:referenceVisual,fields:stable(await entries())});
-      if(!baseline&&width===1440)await reference.locator('[data-admin-media-image-frame]').screenshot({path:path.join(root,'.tmp-qa/story-adoption/reference-hero-media-card-actions-1440.png')});
+      if(!baseline&&width===1440)await captureEvidenceScreenshot(reference.locator('[data-admin-media-image-frame]'),{path:path.join(storyEvidenceDirectory('story-adoption'),'reference-hero-media-card-actions-1440.png')});
       if(!baseline){const replace=reference.getByTitle('استبدال',{exact:true});await replace.focus();await page.keyboard.press('Enter');await chooseImage('replacement');await expect(replace).toBeFocused();await expect(field('media_reference')).toHaveValue('/replacement.svg');await expect(field('media_reference_alt')).toHaveValue('وصف مرجعي محفوظ');await reference.getByRole('button',{name:'معاينة صورة مرجعية بالحجم الكبير'}).click();await expect(page.getByRole('dialog')).toBeVisible();await page.getByRole('dialog').getByRole('button',{name:'إغلاق',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await reference.getByRole('button',{name:'إزالة',exact:true}).focus();await page.keyboard.press('Space');await expect(field('media_reference')).toHaveValue('');await expect(field('media_reference_alt')).toHaveValue('');}
       await page.evaluate(()=>window.mount('hero-gallery-bare',{}));await ready();const bare=page.locator('[data-admin-media-gallery-mode]');await imageLoaded(bare);const bareRail=card(bare).locator('[data-admin-media-gallery-actions="bare"]'),bareVisual=await actionVisual(bareRail);assert.equal(bareVisual.gap,'4px');for(const button of bareVisual.buttons){assert.equal(button.width,44);assert.equal(button.height,44);assert.deepEqual(button.icon,[22,22]);assert.equal(button.border,'rgba(0, 0, 0, 0)');assert.equal(button.background,'rgba(0, 0, 0, 0)');}bareSignatures.push({width,markup:await bare.innerHTML(),visual:bareVisual,fields:stable(await entries())});
       if(!baseline){await card(bare).locator('[data-admin-media-gallery-action="replace"]').focus();await page.keyboard.press('Enter');await chooseImage('replacement');await expect(field('bare_gallery')).toHaveValue('/replacement.svg\n/two.svg');await card(bare).locator('[data-admin-media-gallery-action="remove"]').focus();await page.keyboard.press('Space');await expect(field('bare_gallery')).toHaveValue('/two.svg');}
@@ -736,7 +1250,7 @@ async function verifyHeroFamily(){
 
         }
         await panel('content');assert.deepEqual(stable(await entries()),original);await panel('media');assert.deepEqual(stable(await entries()),original);records++;
-        if(row.id===1&&width!==900)await card(gallery('images')).screenshot({path:path.join(root,'.tmp-qa/story-adoption/'+(baseline?'before':'after')+'-hero-media-card-actions-'+width+'.png')});
+        if(row.id===1&&width!==900)await captureEvidenceScreenshot(card(gallery('images')),{path:path.join(storyEvidenceDirectory('story-adoption'),''+(baseline?'before':'after')+'-hero-media-card-actions-'+width+'.png')});
       }
       await open(family.find(row=>row.id===31),'media');await expect(page.locator('[data-admin-media-gallery-mode]')).toHaveCount(0);
       for(const mode of ['hero-gallery-items','hero-gallery-paths']){await page.evaluate(({mode,config})=>window.mount(mode,config),{mode,config:{items:[{url:'/one.svg',alt:'وصف أول محفوظ',caption:'تعليق أول'},{url:'/two.svg',alt:'وصف ثان محفوظ',caption:'تعليق ثان'}],paths:['/one.svg','/two.svg']}});await ready();const owner=page.locator('[data-admin-media-gallery-mode]');await imageLoaded(owner);await layout();defaultSignatures.push({width,mode,fields:stable(await entries()),markup:await owner.innerHTML()});await expect(owner.locator('[data-admin-media-gallery-action="remove"]').first()).toHaveText('×');await expect(owner.locator('[data-admin-media-gallery-action="replace"]').first()).toHaveText('استبدال');
@@ -744,12 +1258,12 @@ async function verifyHeroFamily(){
       }
       if(!baseline){await open(family[0],'media');for(const name of ['images','mobile_images']){const owner=gallery(name),original=(await field(name).inputValue()).split('\n'),first=card(owner),replace=first.locator('[data-admin-media-gallery-action="replace"]');await replace.focus();await expect(replace).toBeFocused();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await expect(replace).toBeFocused();assert.equal(await replace.evaluate(e=>getComputedStyle(e).outlineWidth),'2px');const normalBackground=await replace.evaluate(e=>getComputedStyle(e).backgroundColor);await replace.hover();await expect.poll(()=>replace.evaluate(e=>getComputedStyle(e).backgroundColor)).not.toBe(normalBackground);await page.keyboard.press('Enter');await chooseImage('replacement');await expect(replace).toBeFocused();await first.locator('[data-admin-media-gallery-action="move-down"]').click();const changed=[original[1],'/replacement.svg',...original.slice(2)];await expect(field(name)).toHaveValue(changed.join('\n'));for(const id of ['content','buttons','display','media']){await panel(id);await expect(field(name)).toHaveValue(changed.join('\n'));}const output=await saveReload();assert.deepEqual(output.config[name==='images'?'images':'mobileImages'],changed);await panel('media');await imageLoaded(owner);const remove=card(owner,1).locator('[data-admin-media-gallery-action="remove"]');await remove.focus();await expect(remove).toBeFocused();await page.keyboard.press('Space');const removed=[original[1],...original.slice(2)];await expect(field(name)).toHaveValue(removed.join('\n'));const final=await saveReload();assert.deepEqual(final.config[name==='images'?'images':'mobileImages'],removed);await panel('media');await expect(field(name)).toHaveValue(removed.join('\n'));await layout();}}
       if(!baseline)for(const state of ['missing','deleted','unavailable']){referenceStatus=state;await open(family[0],'media');const data=stable(await entries());for(const name of ['images','mobile_images']){const owner=gallery(name),first=card(owner);await expect(first.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',state);await expect(first.locator('img')).toHaveCount(0);await expect(first.locator('[data-admin-media-gallery-action="replace"]')).toBeEnabled();await expect(first.locator('[data-admin-media-gallery-action="remove"]')).toBeEnabled();await overlayGeometry(first.locator('[data-admin-media-image-actions]'));}assert.deepEqual(stable(await entries()),data);await layout();}referenceStatus='active';
-      console.log('Hero media actions '+(baseline?'BEFORE':'AFTER')+' @'+width+' PASS');
+      storyMessage('Hero media actions '+(baseline?'BEFORE':'AFTER')+' @'+width+' PASS');
     }
-    if(!baseline){const shell=await readFile('src/components/admin/AdminShell.tsx','utf8');assert.ok(shell.includes('compact ? "w-[92px]" : "w-[304px]"'));assert.ok(shell.includes('px-4 py-4 sm:px-6 lg:px-7'));assert.ok(shell.includes('hidden h-screen shrink-0 bg-transparent lg:block'));const minima=[];for(const width of [768,1024,1280])for(const state of width===1024?['active','missing','deleted','unavailable']:['active']){referenceStatus=state;await page.setViewportSize({width,height:1100});await open(family[0],'media');const available=width-(width>=1024?304:0)-(width>=1024?56:48);await page.locator('#root').evaluate((e,width)=>{e.style.width=width+'px';},available);const first=card(gallery('images')),rail=first.locator('[data-admin-media-image-actions]');if(state==='active')await imageLoaded(first);else await expect(first.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',state);await overlayGeometry(rail);await layout();const dimensions=await rail.evaluate(e=>{const r=e.parentElement.getBoundingClientRect();return {width:r.width,height:r.height};});minima.push({viewport:width,contentWidth:available,state,...dimensions});}referenceStatus='active';console.log('Hero actual-shell-width overlay probes '+JSON.stringify(minima));}
-    console.log('Hero media preservation signature '+hash(preservation));console.log('Hero gallery default signature '+hash(defaultSignatures));console.log('Hero ImageField card reference signature '+hash(referenceSignatures));console.log('Hero retained bare signature '+hash(bareSignatures));
+    if(!baseline){const shell=await readFile('src/components/admin/AdminShell.tsx','utf8');assert.ok(shell.includes('compact ? "w-[92px]" : "w-[304px]"'));assert.ok(shell.includes('px-4 py-4 sm:px-6 lg:px-7'));assert.ok(shell.includes('hidden h-screen shrink-0 bg-transparent lg:block'));const minima=[];for(const width of [768,1024,1280])for(const state of width===1024?['active','missing','deleted','unavailable']:['active']){referenceStatus=state;await page.setViewportSize({width,height:1100});await open(family[0],'media');const available=width-(width>=1024?304:0)-(width>=1024?56:48);await page.locator('#root').evaluate((e,width)=>{e.style.width=width+'px';},available);const first=card(gallery('images')),rail=first.locator('[data-admin-media-image-actions]');if(state==='active')await imageLoaded(first);else await expect(first.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',state);await overlayGeometry(rail);await layout();const dimensions=await rail.evaluate(e=>{const r=e.parentElement.getBoundingClientRect();return {width:r.width,height:r.height};});minima.push({viewport:width,contentWidth:available,state,...dimensions});}referenceStatus='active';storyMessage('Hero actual-shell-width overlay probes '+JSON.stringify(minima));}
+    storyMessage('Hero media preservation signature '+hash(preservation));storyMessage('Hero gallery default signature '+hash(defaultSignatures));storyMessage('Hero ImageField card reference signature '+hash(referenceSignatures));storyMessage('Hero retained bare signature '+hash(bareSignatures));
     if(!baseline){assert.equal(hash(preservation),'02c81f31a61081677f492bc53996ca2a8e37d334cbcec7be97bab93105752b61');assert.equal(hash(defaultSignatures),'4320c2b6307e84bcbf6d61312009429e0bdc0ae3c679c171e883b5b10ab4733c');assert.equal(hash(referenceSignatures),'af68aa28f31263ff21b79fefc24bef262db9061a8c07539cb41598d9a96af817');assert.equal(hash(bareSignatures),'7a3361a49383d09e5210c19691d331b88ec670af597ac6176d5617e6a1f48b6c');}
-    console.log('Hero media scope: '+records+' actual gallery-record cases, 3 detail exclusions, 6 exact default consumer cases, 3 ImageField card references, 3 retained bare cases, '+(baseline?0:9)+' placeholder cases, '+saves+' isolated Hero saves; no public rendering rerun.');assert.deepEqual(errors,[]);return;
+    storyMessage('Hero media scope: '+records+' actual gallery-record cases, 3 detail exclusions, 6 exact default consumer cases, 3 ImageField card references, 3 retained bare cases, '+(baseline?0:9)+' placeholder cases, '+saves+' isolated Hero saves; no public rendering rerun.');assert.deepEqual(errors,[]);return;
   }
   if(process.argv.includes('--hero-target-compatibility')){
     let targetCases=0,domainCases=0,recordCases=0,legacyCases=0;const legacySignature=[];
@@ -768,22 +1282,30 @@ async function verifyHeroFamily(){
       for(const variant of ['projects-hub','home-cinematic','internal-page']){const config={...base,primaryCtaLink:value(kinds[1].link,'_blank'),secondaryCtaLink:value(kinds[1].link,'_blank')},slides=[{id:'one',title:'مشروع أول',desktopImage:'/one.svg',primaryCtaLabel:labels[0],primaryCtaHref:'/projects/one',secondaryCtaLabel:labels[1],secondaryCtaHref:'/contact'},{id:'two',title:'مشروع ثان',desktopImage:'/two.svg',primaryCtaLabel:labels[0],primaryCtaHref:'/projects/two',secondaryCtaLabel:labels[1],secondaryCtaHref:'/about'}];await draw(variant,config,slides);await verifyLinks(['/projects/one','/contact'],[null,null]);if(variant!=='internal-page'){await page.getByRole('button',{name:'الشريحة 2',exact:true}).click();await verifyLinks(['/projects/two','/about'],[null,null]);}legacySignature.push({width,variant,domain:true,links:await page.locator('a.home-pressable').evaluateAll(es=>es.map(e=>({href:e.getAttribute('href'),target:e.getAttribute('target'),rel:e.getAttribute('rel'),text:e.textContent})))});domainCases++;}
       if(!heroTargetBefore)for(const variant of ['projects-hub','home-cinematic']){const config={...base,primaryCtaLink:value(kinds[1].link,'_blank'),secondaryCtaLink:value(kinds[1].link,'_blank')},slides=[{id:'one',title:'أول',desktopImage:'/one.svg',primaryCtaLabel:labels[0],primaryCtaHref:'/projects/one'},{id:'two',title:'ثان',desktopImage:'/two.svg',secondaryCtaLabel:labels[1],secondaryCtaHref:'/about'}];await draw(variant,config,slides);await verifyLinks(['/projects/one',kinds[1].href],[null,'_blank']);await page.getByRole('button',{name:'الشريحة 2',exact:true}).click();await verifyLinks([kinds[1].href,'/about'],['_blank',null]);domainCases++;}
       if(!heroTargetBefore){for(const targetValue of ['_blank','_self']){await open(family.find(row=>row.id===2),'buttons');for(const prefix of ['primary_cta','secondary_cta']){const owner=page.locator('[data-admin-link-field]').filter({has:field(prefix+'_link_kind')});await owner.getByRole('button',{name:'اختيار الرابط',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.getByRole('button',{name:'External',exact:true}).click();await dialog.getByLabel('الرابط',{exact:true}).fill('https://example.com/saved-'+prefix);const control=dialog.getByRole('switch',{name:'فتح في تبويب جديد'});await control.focus();if(await control.isChecked()!==(targetValue==='_blank'))await page.keyboard.press('Space');await dialog.getByRole('button',{name:'اعتماد الرابط',exact:true}).click();await expect(dialog).toHaveCount(0);await expect(owner.getByRole('button',{name:'اختيار الرابط',exact:true})).toBeFocused();await field(prefix+'_label').fill(labels[prefix==='primary_cta'?0:1]);}const visibility=rowControl('cta').getByRole('switch').first();if(!await visibility.isChecked()){await visibility.focus();await page.keyboard.press('Space');}const snapshot=await saveReload();assert.equal(snapshot.config.primaryCtaLink.target,targetValue);assert.equal(snapshot.config.secondaryCtaLink.target,targetValue);await publicRender(snapshot);await verifyLinks(['https://example.com/saved-primary_cta','https://example.com/saved-secondary_cta'],[targetValue,targetValue]);targetCases++;}}
-      console.log('Hero targets '+(heroTargetBefore?'BEFORE legacy':'AFTER')+' @'+width+' PASS');
+      storyMessage('Hero targets '+(heroTargetBefore?'BEFORE legacy':'AFTER')+' @'+width+' PASS');
     }
-    console.log('Hero legacy/domain target signature '+hash(legacySignature));if(!heroTargetBefore)assert.equal(hash(legacySignature),'0ed0b7215e69e57e63f29dc4fbaffd818242f0ab67713f91e2101efd6b2b2831');console.log('Hero target scope: '+recordCases+' actual family public cases, '+targetCases+' explicit/missing/malformed+saved target cases, '+legacyCases+' legacy cases, '+domainCases+' domain overrides, '+saves+' isolated saves; '+publicRenders+' publicRender helper calls.');assert.deepEqual(errors,[]);return;
+    storyMessage('Hero legacy/domain target signature '+hash(legacySignature));if(!heroTargetBefore)assert.equal(hash(legacySignature),'0ed0b7215e69e57e63f29dc4fbaffd818242f0ab67713f91e2101efd6b2b2831');storyMessage('Hero target scope: '+recordCases+' actual family public cases, '+targetCases+' explicit/missing/malformed+saved target cases, '+legacyCases+' legacy cases, '+domainCases+' domain overrides, '+saves+' isolated saves; '+publicRenders+' publicRender helper calls.');assert.deepEqual(errors,[]);return;
   }
-  if(process.argv.includes('--hero-public-target-only')){await page.setViewportSize({width:1440,height:1100});await open(family.find(row=>row.id===2),'buttons');const owner=page.locator('[data-admin-link-field]').filter({has:field('primary_cta_link_kind')});await owner.getByRole('button',{name:'اختيار الرابط',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.getByRole('button',{name:'External',exact:true}).click();await dialog.getByLabel('الرابط',{exact:true}).fill('https://example.com/hero-target');const target=dialog.getByRole('switch',{name:'فتح في تبويب جديد'});await target.focus();if(!await target.isChecked())await page.keyboard.press('Space');await dialog.getByRole('button',{name:'اعتماد الرابط',exact:true}).click();await field('primary_cta_label').fill('اختبار نافذة جديدة');const visibility=rowControl('cta').getByRole('switch').first();if(!await visibility.isChecked()){await visibility.focus();await page.keyboard.press('Space');}const output=await saveReload();assert.equal(output.config.primaryCtaLink.target,'_blank');await publicRender(output);const publicLink=page.getByRole('link',{name:'اختبار نافذة جديدة'});await expect(publicLink).toHaveAttribute('href','https://example.com/hero-target');console.log('Hero '+(baseline?'BEFORE':'AFTER')+' target saved='+output.config.primaryCtaLink.target+' actual public target='+await publicLink.getAttribute('target'));await expect(publicLink).toHaveAttribute('target','_blank');return;}
+  if(process.argv.includes('--hero-public-target-only')){await page.setViewportSize({width:1440,height:1100});await open(family.find(row=>row.id===2),'buttons');const owner=page.locator('[data-admin-link-field]').filter({has:field('primary_cta_link_kind')});await owner.getByRole('button',{name:'اختيار الرابط',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.getByRole('button',{name:'External',exact:true}).click();await dialog.getByLabel('الرابط',{exact:true}).fill('https://example.com/hero-target');const target=dialog.getByRole('switch',{name:'فتح في تبويب جديد'});await target.focus();if(!await target.isChecked())await page.keyboard.press('Space');await dialog.getByRole('button',{name:'اعتماد الرابط',exact:true}).click();await field('primary_cta_label').fill('اختبار نافذة جديدة');const visibility=rowControl('cta').getByRole('switch').first();if(!await visibility.isChecked()){await visibility.focus();await page.keyboard.press('Space');}const output=await saveReload();assert.equal(output.config.primaryCtaLink.target,'_blank');await publicRender(output);const publicLink=page.getByRole('link',{name:'اختبار نافذة جديدة'});await expect(publicLink).toHaveAttribute('href','https://example.com/hero-target');storyMessage('Hero '+(baseline?'BEFORE':'AFTER')+' target saved='+output.config.primaryCtaLink.target+' actual public target='+await publicLink.getAttribute('target'));await expect(publicLink).toHaveAttribute('target','_blank');return;}
   if(!process.argv.includes('--hero-controls-only')&&!process.argv.includes('--hero-persistence-only'))for(const width of widths){await page.setViewportSize({width,height:1100});for(const row of family){await open(row);const ids=row.variant==='internal-page'?['content','buttons','media','display']:['content','buttons','media','order','display'];assert.deepEqual(await page.getByRole('tab').evaluateAll(es=>es.map(e=>e.dataset.adminTabId)),ids);await expect(page.locator('form')).toHaveCount(1);const original=stable(await entries()),current=canonical(original);if(width===1440)inventory.push({id:row.id,names:[...new Set(original.map(([k])=>k))].sort(),config:current});
       for(const id of ids){await panel(id);await layout();assert.deepEqual(stable(await entries()),original,'Tab switch preserves every original field '+row.id+'/'+id);}
       await panel('content');const firstTab=page.getByRole('tab').first();await firstTab.focus();await page.keyboard.press('ArrowLeft');await expect(page.locator('[data-admin-tab-id="buttons"]')).toBeFocused();await page.keyboard.press('Home');await expect(firstTab).toBeFocused();
-      if(width!==900&&[1,2,31].includes(row.id))await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/'+(baseline?'before':'after')+'-hero-'+row.id+'-content-'+width+'.png')});
-      if(width===1440&&row.id===1)for(const id of ['buttons','media']){await panel(id);await page.locator('[role="tabpanel"]:visible').screenshot({path:path.join(root,'.tmp-qa/story-adoption/'+(baseline?'before':'after')+'-hero-1-'+id+'-1440.png')});}await panel('content');
+      if(width!==900&&[1,2,31].includes(row.id))await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),''+(baseline?'before':'after')+'-hero-'+row.id+'-content-'+width+'.png')});
+      if(width===1440&&row.id===1)for(const id of ['buttons','media']){await panel(id);await captureEvidenceScreenshot(page.locator('[role="tabpanel"]:visible'),{path:path.join(storyEvidenceDirectory('story-adoption'),''+(baseline?'before':'after')+'-hero-1-'+id+'-1440.png')});}await panel('content');
       if(!baseline){if(row.variant!=='project-detail')await field('title').fill('عنوان محفوظ '+row.id+' '+width);const control=rowControl('title'),bold=control.locator('[data-admin-text-format-bold]');const desired=width!==900;if((await bold.getAttribute('aria-pressed'))!==String(desired)){await bold.focus();await page.keyboard.press('Space');}await bold.focus();await expect(bold).toHaveAttribute('aria-pressed',String(desired));await expect(bold).toBeFocused();await control.locator('[data-admin-text-alignment="center"]').click();const toggle=control.getByRole('switch');await toggle.focus();const state=await toggle.isChecked();await page.keyboard.press('Space');await expect(toggle).toBeChecked({checked:!state});await page.keyboard.press('Space');if(!state)await page.keyboard.press('Space');await expect(field('show_title')).toHaveValue('true');const draft=stable(await entries());for(const id of ids){await panel(id);assert.deepEqual(stable(await entries()),draft);}const snapshot=await saveReload();assert.equal(snapshot.config.titleBold,desired);assert.equal(snapshot.config.titleAlignment,'center');await publicRender(snapshot,desired?(row.variant==='project-detail'?'600':'700'):'400');}
       records++;
-    }console.log('Hero '+(baseline?'BEFORE':'AFTER')+' 13 records, complete tabs/fields @'+width+' PASS');}
-  if(inventory.length){console.log('Hero '+(baseline?'BEFORE':'AFTER')+' 13 canonical inventories SHA256 '+hash(inventory));if(!baseline)assert.equal(hash(inventory),'4216c856666c2e9ec20f100e24672a4f6211b9712ef6637f682cebbdf00e33e2');}
+    }storyMessage('Hero '+(baseline?'BEFORE':'AFTER')+' 13 records, complete tabs/fields @'+width+' PASS');}
+  if(inventory.length){storyMessage('Hero '+(baseline?'BEFORE':'AFTER')+' 13 canonical inventories SHA256 '+hash(inventory));if(!baseline)assert.equal(hash(inventory),'4216c856666c2e9ec20f100e24672a4f6211b9712ef6637f682cebbdf00e33e2');}
   for(const width of widths){await page.setViewportSize({width,height:1100});await open(family[0]);for(const mode of ['hero-default-hub','hero-default-cta','hero-default-order']){await page.evaluate(mode=>window.mount(mode,{}),mode);await ready();const original=stable(await entries());defaults.push({width,mode,fields:original,markup:await page.locator('form').innerHTML()});await layout();if(mode==='hero-default-cta'){await expect(field('primary_cta_label')).toHaveValue('فتح المشروع');await expect(page.locator('[data-hero-cta-row]')).toHaveCount(0);await page.locator('[data-admin-text-format-bold]').click();await expect(field('cta_bold')).toHaveValue('true');}if(mode==='hero-default-order'){const before=JSON.parse(await field('hero_element_order').inputValue());await page.getByRole('button',{name:/تحريك.*لأسفل/}).first().click();assert.deepEqual(JSON.parse(await field('hero_element_order').inputValue()),[before[1],before[0],...before.slice(2)]);}}}
-  console.log('Hero non-adopter hub/domain CTA/default order signature '+hash(defaults));if(!baseline)assert.equal(hash(defaults),'634db05b4035d3f4e7b8f732a13dbe1560195de60863c4df5f07216091893e4b');
+  await writeStoryEvidence(path.join(storyEvidenceDirectory('story-adoption'),'hero-default-'+(baseline?'before':'after')+'.json'),JSON.stringify(defaults,null,2));
+  storyMessage('Hero shared Hub/domain CTA/default order signature '+hash(defaults));if(!baseline){
+    // The frozen working-tree baseline already differs from the historic markup
+    // receipt. Current before/after evidence preserves all nine native tuples;
+    // the initial fill port and approved title-visibility/order-card adoption
+    // change only presentation. Paired headings/actions/native proof is retained.
+    assert.equal(hash(defaults.map(({width,mode,fields})=>({width,mode,fields}))),'65a903988d80b6ad9b61cc11d31f7ce52ef59c408cf93f09efacc57f7e5e51a5','Default consumers retain the exact ordered native fields and values independently of presentation');
+    assert.equal(hash(defaults),'2746f0cd40af065dd9c9247cbf1d05c9b76d759d21606b4577412416ef9130e7');
+  }
   if(!baseline&&!process.argv.includes('--hero-persistence-only'))for(const width of widths){
     await page.setViewportSize({width,height:1100});
     const choose=async(name,value)=>{const owner=page.locator('[data-admin-form-listbox]').filter({has:field(name)}),label=await field(name).locator('option[value="'+value+'"]').textContent();await owner.getByRole('combobox').click();await page.getByRole('option',{name:label.trim(),exact:true}).click();await expect(owner.getByRole('combobox')).toBeFocused();};
@@ -794,28 +1316,28 @@ async function verifyHeroFamily(){
       if(id!==2){await panel('order');const before=JSON.parse(await field('hero_element_order').inputValue());await page.getByRole('button',{name:/تحريك.*لأسفل/}).first().click();assert.deepEqual(JSON.parse(await field('hero_element_order').inputValue()),[before[1],before[0],...before.slice(2)]);}
       await panel('display');const assigned=heroFixture.assignments.find(a=>a.hero_id===id);if(assigned)await expect(page.locator('[data-module-page-row="'+assigned.target_id+'"]').getByRole('link',{name:'إدارة الموضع'})).toHaveAttribute('href','/admin/pages-blocks/pages/'+assigned.target_id);const check=page.locator('[data-module-page-row="2"]').getByRole('checkbox');const was=await check.isChecked();await toggle(check,!was);await toggle(check,was);await toggle(page.locator('input[type="checkbox"][name="status"]'),false);const output=await saveReload();assert.equal(output.block.status,'unpublished');assert.equal(output.config.imageComposition,'cover-upper');for(const key of keys)assert.equal(output.config[key+'Alignment'],'left');await publicRender(output);if(id!==31){for(const key of keys)await expect(page.getByText('نص محفوظ '+key+' <حرفي> *رمز* '+width,{exact:true}).first()).toBeVisible();}else await expect(page.getByRole('heading',{name:heroFixtureProject.englishName,exact:true}).first()).toBeVisible();
     }
-    await open(family.find(row=>row.id===1),'buttons');if(width===1440)await page.locator('[role="tabpanel"]:visible').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-hero-1-buttons-1440.png')});
+    await open(family.find(row=>row.id===1),'buttons');if(width===1440)await captureEvidenceScreenshot(page.locator('[role="tabpanel"]:visible'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-hero-1-buttons-1440.png')});
     const link=prefix=>page.locator('[data-admin-link-field]').filter({has:field(prefix+'_link_kind')});
     for(const prefix of ['primary_cta','secondary_cta']){const owner=link(prefix),button=owner.getByRole('button',{name:'اختيار الرابط',exact:true});await button.focus();await page.keyboard.press('Enter');await expect(page.getByRole('dialog')).toBeVisible();await page.getByRole('button',{name:'إلغاء',exact:true}).click();await expect(button).toBeFocused();await button.click();const dialog=page.getByRole('dialog');await dialog.getByRole('button',{name:'Pages',exact:true}).click();await dialog.getByRole('button',{name:'Static Routes',exact:true}).click();await dialog.getByRole('button',{name:/^من نحن/}).click();await dialog.getByRole('button',{name:'اعتماد الرابط',exact:true}).click();await expect(button).toBeFocused();await owner.getByRole('textbox').fill(prefix+'-anchor');await field(prefix+'_label').fill('زر محفوظ '+prefix);}
     let output=await saveReload();assert.equal(output.config.primaryCtaLink.anchor,'primary_cta-anchor');assert.equal(output.config.secondaryCtaLink.anchor,'secondary_cta-anchor');await publicRender(output);await expect(page.getByRole('link',{name:'زر محفوظ primary_cta'})).toHaveAttribute('href','/about#primary_cta-anchor');await expect(page.getByRole('link',{name:'زر محفوظ secondary_cta'})).toHaveAttribute('href','/about#secondary_cta-anchor');
     await page.reload();await ready();await panel('buttons');await link('secondary_cta').getByRole('button',{name:'مسح',exact:true}).focus();await page.keyboard.press('Space');await expect(field('secondary_cta_link_kind')).toHaveValue('none');output=await saveReload();assert.equal(output.config.secondaryCtaLink,null);await panel('buttons');await link('secondary_cta').getByRole('button',{name:'اختيار الرابط',exact:true}).click();const external=page.getByRole('dialog');await external.getByRole('button',{name:'External',exact:true}).click();await external.getByLabel('الرابط',{exact:true}).fill('https://example.com/hero');await toggle(external.getByRole('switch',{name:'فتح في تبويب جديد'}),true);await external.getByRole('button',{name:'اعتماد الرابط',exact:true}).click();output=await saveReload();assert.equal(output.config.secondaryCtaLink.target,'_blank');assert.equal(output.config.secondaryCtaLink.href,'https://example.com/hero');
     await open(family.find(row=>row.id===1),'media');for(const name of ['images','mobile_images']){const owner=page.locator('[data-admin-media-gallery-mode="paths"]').filter({has:field(name)}),original=(await field(name).inputValue()).split('\n');await owner.locator('[data-admin-media-gallery-action="add"]').click();await expect(page.getByRole('dialog')).toBeVisible();await page.getByRole('button',{name:/^صورة replacement/}).click();await page.getByRole('button',{name:'تأكيد الاختيار',exact:true}).click();await expect(field(name)).toHaveValue([...original,'/replacement.svg'].join('\n'));const last=owner.locator('[data-admin-media-gallery-card="image"]').last();await expect.poll(()=>last.locator('img').evaluate(e=>e.complete&&e.naturalWidth>0)).toBe(true);await last.locator('[data-admin-media-gallery-action="move-up"]').click();await expect(field(name)).toHaveValue([...original.slice(0,-1),'/replacement.svg',original.at(-1)].join('\n'));const moved=owner.locator('[data-admin-media-gallery-card="image"]').nth(original.length-1);await moved.locator('[data-admin-media-gallery-action="replace"]').click();await page.getByRole('button',{name:/^صورة one/}).click();await page.getByRole('button',{name:'تأكيد الاختيار',exact:true}).click();await expect(field(name)).toHaveValue([...original.slice(0,-1),'/one.svg',original.at(-1)].join('\n'));await moved.locator('[data-admin-media-gallery-action="remove"]').focus();await page.keyboard.press('Space');await expect(field(name)).toHaveValue(original.join('\n'));}
     output=await saveReload();assert.deepEqual(output.config.images,family[0].config.images);assert.deepEqual(output.config.mobileImages,family[0].config.mobileImages);await publicRender(output);const dots=page.getByRole('button',{name:/^الشريحة \d+$/});assert.ok(await dots.count()>1);await dots.nth(1).focus();await page.keyboard.press('Enter');await expect(page.locator('.hero-slide-fade.opacity-100')).toHaveCount(1);await expect.poll(()=>page.locator('.hero-slide-fade.opacity-100 img').evaluateAll(es=>es.some(e=>e.complete&&e.naturalWidth>0))).toBe(true);
-    await open(family.find(row=>row.id===31),'buttons');if(width!==900)await page.locator('[role="tabpanel"]:visible').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-hero-31-buttons-'+width+'.png')});const projectOrder=JSON.parse(await field('project_action_order').inputValue());await page.locator('[data-project-hero-action-card]').first().getByRole('button',{name:/لأسفل/}).click();assert.deepEqual(JSON.parse(await field('project_action_order').inputValue()),[projectOrder[1],projectOrder[0],...projectOrder.slice(2)]);for(const action of ['download','tracking','reservation']){const box=page.locator('[data-project-hero-action-card="'+action+'"] input[type="checkbox"]');await toggle(box,false);await toggle(box,true);}output=await saveReload();await publicRender(output);assert.deepEqual(await page.locator('[data-project-hero-action]').evaluateAll(es=>es.map(e=>e.dataset.projectHeroAction)),output.config.projectActionOrder);await page.reload();await ready();await panel('buttons');await toggle(page.locator('[data-project-hero-action-card="tracking"] input[type="checkbox"]'),false);output=await saveReload();await publicRender(output);await expect(page.locator('[data-project-hero-action="tracking"]')).toHaveCount(0);await expect(page.locator('[data-project-hero-action="download"]')).toHaveCount(1);await expect(page.locator('[data-project-hero-action="reservation"]')).toHaveCount(1);
-    console.log('Hero representative controls '+width+': all text/format, composition, status, pages, link/anchor/target/clear, both galleries, slide navigation, project actions/order PASS');
+    await open(family.find(row=>row.id===31),'buttons');if(width!==900)await captureEvidenceScreenshot(page.locator('[role="tabpanel"]:visible'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-hero-31-buttons-'+width+'.png')});const projectOrder=JSON.parse(await field('project_action_order').inputValue());await page.locator('[data-project-hero-action-card]').first().getByRole('button',{name:/لأسفل/}).click();assert.deepEqual(JSON.parse(await field('project_action_order').inputValue()),[projectOrder[1],projectOrder[0],...projectOrder.slice(2)]);for(const action of ['download','tracking','reservation']){const box=page.locator('[data-project-hero-action-card="'+action+'"] input[type="checkbox"]');await toggle(box,false);await toggle(box,true);}output=await saveReload();await publicRender(output);assert.deepEqual(await page.locator('[data-project-hero-action]').evaluateAll(es=>es.map(e=>e.dataset.projectHeroAction)),output.config.projectActionOrder);await page.reload();await ready();await panel('buttons');await toggle(page.locator('[data-project-hero-action-card="tracking"] input[type="checkbox"]'),false);output=await saveReload();await publicRender(output);await expect(page.locator('[data-project-hero-action="tracking"]')).toHaveCount(0);await expect(page.locator('[data-project-hero-action="download"]')).toHaveCount(1);await expect(page.locator('[data-project-hero-action="reservation"]')).toHaveCount(1);
+    storyMessage('Hero representative controls '+width+': all text/format, composition, status, pages, link/anchor/target/clear, both galleries, slide navigation, project actions/order PASS');
   }
   if(!baseline&&process.argv.includes('--hero-persistence-only'))for(const width of widths){await page.setViewportSize({width,height:1100});await open(family[0],'media');
     for(const name of ['images','mobile_images']){const owner=page.locator('[data-admin-media-gallery-mode="paths"]').filter({has:field(name)}),original=(await field(name).inputValue()).split('\n');await owner.locator('[data-admin-media-gallery-action="add"]').click();await page.getByRole('button',{name:/^صورة replacement/}).click();await page.getByRole('button',{name:'تأكيد الاختيار',exact:true}).click();await owner.locator('[data-admin-media-gallery-card="image"]').last().locator('[data-admin-media-gallery-action="move-up"]').click();const changed=[...original.slice(0,-1),'/replacement.svg',original.at(-1)];const output=await saveReload();assert.deepEqual(output.config[name==='images'?'images':'mobileImages'],changed);await publicRender(output);await page.reload();await ready();await panel('media');await expect(field(name)).toHaveValue(changed.join('\n'));await owner.locator('[data-admin-media-gallery-card="image"]').nth(original.length-1).locator('[data-admin-media-gallery-action="remove"]').click();const restored=await saveReload();assert.deepEqual(restored.config[name==='images'?'images':'mobileImages'],original);await panel('media');}
     await panel('display');const check=page.locator('[data-module-page-row="2"] input[type="checkbox"]');await check.focus();await page.keyboard.press('Space');await expect(check).toBeChecked();await saveReload();assert.deepEqual(savedPageIds.sort((a,b)=>a-b),[1,2]);await panel('display');await expect(check).toBeChecked();await expect(page.locator('[data-module-page-row="2"]').getByRole('link',{name:'إدارة الموضع'})).toHaveAttribute('href','/admin/pages-blocks/pages/2');await check.focus();await page.keyboard.press('Space');await saveReload();assert.deepEqual(savedPageIds,[1]);
-    await panel('content');const title=rowControl('title');await title.getByRole('switch').focus();await page.keyboard.press('Space');await expect(field('show_title')).toHaveValue('false');let output=await saveReload();await publicRender(output);await expect(page.locator('h1')).toHaveCount(0);await page.reload();await ready();await panel('content');await expect(field('show_title')).toHaveValue('false');await title.getByRole('switch').focus();await page.keyboard.press('Space');output=await saveReload();await publicRender(output);await expect(page.locator('h1')).toBeVisible();console.log('Hero changed galleries/page assignments/hidden-title saved and publicly restored @'+width+' PASS');
+    await panel('content');const title=rowControl('title');await title.getByRole('switch').focus();await page.keyboard.press('Space');await expect(field('show_title')).toHaveValue('false');let output=await saveReload();await publicRender(output);await expect(page.locator('h1')).toHaveCount(0);await page.reload();await ready();await panel('content');await expect(field('show_title')).toHaveValue('false');await title.getByRole('switch').focus();await page.keyboard.press('Space');output=await saveReload();await publicRender(output);await expect(page.locator('h1')).toBeVisible();storyMessage('Hero changed galleries/page assignments/hidden-title saved and publicly restored @'+width+' PASS');
   }
-  console.log('Hero '+(baseline?'BEFORE':'AFTER')+': '+records+' record/viewport cases, '+saves+' canonical saves, '+publicRenders+' actual public renders; 9 non-adopter cases.');assert.deepEqual(errors,[]);
+  storyMessage('Hero '+(baseline?'BEFORE':'AFTER')+': '+records+' record/viewport cases, '+saves+' canonical saves, '+publicRenders+' actual public renders; 9 non-adopter cases.');assert.deepEqual(errors,[]);
 }
 
 async function verifySearchFamily(fixture){
   if (fixture) {
     const { page, port, outputDirectory, rows, pendingSave, owners, registry, sourceHashes } = fixture;
-    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(outputDirectory, { recursive: true });
+    const { mkdir } = await import('node:fs/promises'); await mkdir(outputDirectory, { recursive: true });
     const contract = await createJiti(import.meta.url, { fsCache: false }).import('../src/lib/page-blocks/search-platform-config.ts');
     const contentTypes = await createJiti(import.meta.url, { fsCache: false }).import('../src/lib/admin/content/content-types.ts');
     const tabs = ['content', 'search', 'presentation', 'pages'], textFields = ['title', 'description', 'help_text', 'placeholder', 'empty_results_title', 'empty_results_description'];
@@ -914,7 +1436,7 @@ async function verifySearchFamily(fixture){
           const geometry = await surface.evaluate(node => ({ direction: getComputedStyle(node).direction, bodyOverflow: document.documentElement.scrollWidth > innerWidth, headerDescriptions: [...node.querySelectorAll('[data-admin-tab-section-heading] [data-admin-form-control-header]')].map(header => header.children[header.children.length - 1]?.children.length ?? 0) }));
           assert.equal(geometry.direction, 'rtl'); assert.equal(geometry.bodyOverflow, false); for (const count of geometry.headerDescriptions) assert.equal(count, 1, 'Search tab headings omit the redundant outer helper copy');
           if (tab === 'search') geometry.optionPanels = await panelGeometry();
-          const screenshot = `search-${id}-${tab}-${width}.png`; await page.locator('#root').screenshot({ path: path.join(outputDirectory, screenshot) });
+          const screenshot = `search-${id}-${tab}-${width}.png`; await captureEvidenceScreenshot(page.locator('#root'),{ path: path.join(outputDirectory, screenshot) });
           evidence.push({ id, slug: row.block.slug, tab, width, geometry, screenshot, fieldNames: names });
         }
         await save(id);
@@ -971,8 +1493,8 @@ async function verifySearchFamily(fixture){
     assert.deepEqual(errors, []);
     const ended = await Promise.all(sourceHashes.map(async row => ({ file: row.file, sha256: createHash('sha256').update(await readFile(row.absolute)).digest('hex') })));
     assert.deepEqual(ended, sourceHashes.map(({ file, sha256 }) => ({ file, sha256 })), 'Compiled fixture inputs remain stable throughout actual browser proof');
-    await writeFile(path.join(outputDirectory, 'search-admin-editor-browser.json'), JSON.stringify({ status: 'PASS', consumerInventory, evidence, identityEvidence, selectionCases, legacyCases, failures, errors, sourceHashes: ended, exactConfigFieldCount: names.length, removedHintCount: redundant.length, noOrphanAriaDescriptions: true, boundary: 'Actual ContentModuleEditClient/AdminFormRuntime/canonical CSS, Next RedirectBoundary and canonical buildContentConfig; isolated in-memory infrastructure only. No CMS writes, hosted permissions/revisions, or Owner approval proof.' }, null, 2) + '\n');
-    console.log(`PASS Search Admin: ${evidence.length} panels;7records×4tabs×2RTLviewports;25native config names;${selectionCases.length} all/subset/empty/legacy cases;real successful redirect/save/read/remount;Pending/failure/retry2;zeroCMSwrites.`);
+    await writeStoryEvidence(path.join(outputDirectory, 'search-admin-editor-browser.json'), JSON.stringify({ status: 'PASS', consumerInventory, evidence, identityEvidence, selectionCases, legacyCases, failures, errors, sourceHashes: ended, exactConfigFieldCount: names.length, removedHintCount: redundant.length, noOrphanAriaDescriptions: true, boundary: 'Actual ContentModuleEditClient/AdminFormRuntime/canonical CSS, Next RedirectBoundary and canonical buildContentConfig; isolated in-memory infrastructure only. No CMS writes, hosted permissions/revisions, or Owner approval proof.' }, null, 2) + '\n');
+    storyMessage(`PASS Search Admin: ${evidence.length} panels;7records×4tabs×2RTLviewports;25native config names;${selectionCases.length} all/subset/empty/legacy cases;real successful redirect/save/read/remount;Pending/failure/retry2;zeroCMSwrites.`);
     return;
   }
   const labels=['النصوص','إعدادات البحث','إعدادات العرض','الظهور'],ids=['content','search','presentation','pages'];
@@ -1000,7 +1522,7 @@ async function verifySearchFamily(fixture){
     const stages = [];
     const passed = stage => {
       stages.push(stage);
-      if (searchApplyClearOnly) console.log('Search Apply/Clear @' + width + ' ' + stage);
+      if (searchApplyClearOnly) storyMessage('Search Apply/Clear @' + width + ' ' + stage);
     };
     await open();
     assert.equal(await page.evaluate(() => window.ready === true
@@ -1079,19 +1601,19 @@ async function verifySearchFamily(fixture){
       await assertHttpProjection(next);
       assert.deepEqual(searchNavigationRequests, [initial, applied, cleared, next]);
       passed('loopback-next');
-      console.log("PASS Search Public native loopback navigation @" + width + " " + JSON.stringify({ width, requests: searchNavigationRequests }));
+      storyMessage("PASS Search Public native loopback navigation @" + width + " " + JSON.stringify({ width, requests: searchNavigationRequests }));
     } finally {
       searchNavigationConfig = null;
     }
-    console.log('PASS Search Public same-root accepted projections @'+width+' '+JSON.stringify({width,controls:4,states,nativeApplyPayload:true,identicalProjectionRetainsDraft:true,clearAndBackAndNewQueryReset:true,boundary:'Existing actual SearchPlatformModule and native GET payload; accepted props rerender through the same fixture React root/parent section. HTTP navigation and hosted persistence are outside this isolated transport.'}));
+    storyMessage('PASS Search Public same-root accepted projections @'+width+' '+JSON.stringify({width,controls:4,states,nativeApplyPayload:true,identicalProjectionRetainsDraft:true,clearAndBackAndNewQueryReset:true,boundary:'Existing actual SearchPlatformModule and native GET payload; accepted props rerender through the same fixture React root/parent section. HTTP navigation and hosted persistence are outside this isolated transport.'}));
     return { width, stages };
   };
   const defaults=async()=>{
-    if(baseline){await open();const config=mediaHubFormatting.asTopicsListingConfig({});const block={...base,id:999,name:'مستهلك Topics افتراضي',slug:'topics-listing',variant:'topics-listing'};await page.evaluate(value=>window.mount('search-family',value),{block,config});await ready();await expect(page.getByRole('tab')).toHaveCount(2);await expect(field('config_schema')).toHaveValue('topics-listing');await expect(field('search_scope')).toHaveCount(0);await expect(page.locator('[data-module-editor-control-row]')).toHaveCount(7);const signature=await page.locator('[data-collection-module-editor]').evaluate(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(n=>typeof n==='string'?n:n.className)}));const hash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(hash,'c404445cb1cbf965c1b8b5f3e32868482d9279db4f7dfef7d7cd389326790bad','Canonical Topics default in actual ContentModuleEditClient matches frozen before source');const input=stable(await entries()),initialPresentation=await field('presentation').inputValue();await choose('presentation',initialPresentation==='list'?'grid':'list');await choose('presentation',initialPresentation);const title=page.locator('[data-module-editor-control-row]').filter({has:field('show_title_on_page')}).getByRole('switch'),checked=await title.isChecked();await toggle(title,!checked);await toggle(title,checked);assert.deepEqual(stable(await entries()),input);console.log('Search non-adopter ContentModuleEditClient/Topics '+(baseline?'BEFORE':'AFTER')+' @'+(await page.viewportSize()).width+' signature='+hash+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex'));await layout();return;}
+    if(baseline){await open();const config=mediaHubFormatting.asTopicsListingConfig({});const block={...base,id:999,name:'مستهلك Topics افتراضي',slug:'topics-listing',variant:'topics-listing'};await page.evaluate(value=>window.mount('search-family',value),{block,config});await ready();await expect(page.getByRole('tab')).toHaveCount(2);await expect(field('config_schema')).toHaveValue('topics-listing');await expect(field('search_scope')).toHaveCount(0);await expect(page.locator('[data-module-editor-control-row]')).toHaveCount(7);const signature=await page.locator('[data-collection-module-editor]').evaluate(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(n=>typeof n==='string'?n:n.className)}));const hash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(hash,'c404445cb1cbf965c1b8b5f3e32868482d9279db4f7dfef7d7cd389326790bad','Canonical Topics default in actual ContentModuleEditClient matches frozen before source');const input=stable(await entries()),initialPresentation=await field('presentation').inputValue();await choose('presentation',initialPresentation==='list'?'grid':'list');await choose('presentation',initialPresentation);const title=page.locator('[data-module-editor-control-row]').filter({has:field('show_title_on_page')}).getByRole('switch'),checked=await title.isChecked();await toggle(title,!checked);await toggle(title,checked);assert.deepEqual(stable(await entries()),input);storyMessage('Search non-adopter ContentModuleEditClient/Topics '+(baseline?'BEFORE':'AFTER')+' @'+(await page.viewportSize()).width+' signature='+hash+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex'));await layout();return;}
     await open();const config=mediaHubFormatting.asTopicsListingConfig({}),block={...base,id:999,name:'مستهلك Topics افتراضي',slug:'topics-listing',variant:'topics-listing'};
     await page.evaluate(value=>window.mount('search-family',value),{block,config});await ready();
-    console.log('Search Topics actual default DOM @'+(await page.viewportSize()).width+' '+JSON.stringify(await page.evaluate(()=>{const configuration=document.querySelector('[data-collection-module-editor]'),settings=document.querySelector('[data-collection-display-settings]'),formatting=settings?.closest('section');const describe=node=>node?{tag:node.tagName,classes:node.className,headers:[...node.querySelectorAll('[data-admin-tab-section-heading]')].map(header=>({id:header.getAttribute('data-admin-tab-section-heading'),text:header.textContent})),rows:node.querySelectorAll('[data-module-editor-control-row]').length,native:[...node.querySelectorAll('[name]')].map(input=>({name:input.name,value:input.value}))}:null;return{tabIds:[...document.querySelectorAll('[role="tab"]')].map(tab=>tab.dataset.adminTabId),configuration:describe(configuration),formatting:describe(formatting)};})));
-    const topicTabs=page.getByRole('tab'),topicIds=['content','formatting','pages'];assert.deepEqual(await topicTabs.evaluateAll(nodes=>nodes.map(node=>node.dataset.adminTabId)),topicIds);await expect(topicTabs).toHaveText(['العرض','تنسيق العرض','الظهور']);
+    storyMessage('Search Topics actual default DOM @'+(await page.viewportSize()).width+' '+JSON.stringify(await page.evaluate(()=>{const configuration=document.querySelector('[data-collection-module-editor]'),settings=document.querySelector('[data-collection-display-settings]'),formatting=settings?.closest('section');const describe=node=>node?{tag:node.tagName,classes:node.className,headers:[...node.querySelectorAll('[data-admin-tab-section-heading]')].map(header=>({id:header.getAttribute('data-admin-tab-section-heading'),text:header.textContent})),rows:node.querySelectorAll('[data-module-editor-control-row]').length,native:[...node.querySelectorAll('[name]')].map(input=>({name:input.name,value:input.value}))}:null;return{tabIds:[...document.querySelectorAll('[role="tab"]')].map(tab=>tab.dataset.adminTabId),configuration:describe(configuration),formatting:describe(formatting)};})));
+    const topicTabs=page.getByRole('tab'),topicIds=['content','formatting','pages'];assert.deepEqual(await topicTabs.evaluateAll(nodes=>nodes.map(node=>node.dataset.adminTabId)),topicIds);await expect(topicTabs).toHaveText(['إعدادات القائمة','تنسيق عناصر المحتوى','الظهور']);
     await expect(field('config_schema')).toHaveValue('topics-listing');await expect(field('search_scope')).toHaveCount(0);
     const configuration=page.locator('[data-collection-module-editor]'),formatting=page.locator('[data-collection-display-settings]').locator('xpath=ancestor::section[1]');await expect(configuration).toHaveCount(1);await expect(formatting).toHaveCount(1);await expect(formatting.locator('[data-module-editor-control-row]')).toHaveCount(7);
     const configFields={collection:'all-topics',presentation:config.presentation,items_per_row:String(config.itemsPerRow),item_limit:String(config.itemLimit)};
@@ -1106,7 +1628,7 @@ async function verifySearchFamily(fixture){
     await page.locator('[data-admin-tab-id="content"]').click();await choose('presentation',config.presentation==='list'?'grid':'list');await choose('presentation',config.presentation);
     await page.locator('[data-admin-tab-id="formatting"]').click();const title=formatting.locator('[data-module-editor-control-row]').filter({has:field('show_title_on_page')}).getByRole('switch'),checked=await title.isChecked();await toggle(title,!checked);await toggle(title,checked);
     await page.locator('[data-admin-tab-id="content"]').click();assert.deepEqual(stable(await entries()),input);assert.deepEqual(await signature(),before,'Both mounted canonical Topics owners retain exact text/classes after native interactions and tab return');
-    console.log('Search non-adopter ContentModuleEditClient/Topics AFTER @'+(await page.viewportSize()).width+' canonicalIDs='+topicIds.join('/')+' configurationFields=4 formattingFields='+Object.keys(formatFields).length+' rows=7 twoOwnerSignature='+createHash('sha256').update(JSON.stringify(before)).digest('hex')+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex')+' PASS');await layout();
+    storyMessage('Search non-adopter ContentModuleEditClient/Topics AFTER @'+(await page.viewportSize()).width+' canonicalIDs='+topicIds.join('/')+' configurationFields=4 formattingFields='+Object.keys(formatFields).length+' rows=7 twoOwnerSignature='+createHash('sha256').update(JSON.stringify(before)).digest('hex')+' FormData='+createHash('sha256').update(JSON.stringify(input)).digest('hex')+' PASS');await layout();
   };
   if(process.argv.includes('--search-choice-only')){
     for(const width of widths){await page.setViewportSize({width,height:1100});await open(family.find(row=>row.id===182));await panel('search');await inventory();await layout();
@@ -1121,8 +1643,8 @@ async function verifySearchFamily(fixture){
       }
       if(baseline&&width>=768)assert.ok(Math.abs(groupHeights[0]-groupHeights[1])<1,'Original premium group cards stretch to equal row height');
       if(!baseline){assert.ok(Math.abs(groupBoxes[0].width-groupBoxes[1].width)<1&&Math.abs(groupBoxes[0].x-groupBoxes[1].x)<1);assert.ok(Math.abs(groupBoxes[1].y-groupBoxes[0].y-groupBoxes[0].height-20)<=1,'Approved Search option Panels stack at the shared20px section gap');await expect(field('search_scope')).toHaveAttribute('type','hidden');await expect(page.locator('select[name="search_scope"]')).toHaveCount(0);}
-      if(width!==900)await page.locator('#root').screenshot({path:path.join(searchEvidenceDirectory,(baseline?'before':'after')+'-search-choice-'+width+'.png')});
-      console.log('Search Content182 choice composition '+(baseline?'BEFORE':'AFTER')+' @'+width+' PASS');
+      if(width!==900)await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(searchEvidenceDirectory,(baseline?'before':'after')+'-search-choice-'+width+'.png')});
+      storyMessage('Search Content182 choice composition '+(baseline?'BEFORE':'AFTER')+' @'+width+' PASS');
     }
     if(baseline){assert.deepEqual(errors,[]);return;}
   }
@@ -1157,9 +1679,9 @@ async function verifySearchFamily(fixture){
         const result=await save();assert.equal(result.scope,!baseline&&state.types.length===searchContentTypes.CONTENT_TYPES.length?'all':'selected');assert.deepEqual(result.contentTypes,state.types);assert.deepEqual(result.filters,state.filters);await publicView(result);savedStates++;
         await page.reload();await ready();
       }
-      console.log('Search checkbox native label+Space both directions: actual7 ×9 controls @'+width+' PASS;3 isolated saved selection states/public renders PASS');
+      storyMessage('Search checkbox native label+Space both directions: actual7 ×9 controls @'+width+' PASS;3 isolated saved selection states/public renders PASS');
     }
-    assert.deepEqual(errors,[]);console.log('PASS Search checkbox refinement: '+checkedRecords+' record/viewport; '+transitions+' actual label/Space transitions; '+saves+' isolated saves/reloads; '+savedStates+' selection states; '+publicRenders+' actual public renders; '+widths.join('/')+' RTL.');return;
+    assert.deepEqual(errors,[]);storyMessage('PASS Search checkbox refinement: '+checkedRecords+' record/viewport; '+transitions+' actual label/Space transitions; '+saves+' isolated saves/reloads; '+savedStates+' selection states; '+publicRenders+' actual public renders; '+widths.join('/')+' RTL.');return;
   }
   if (searchApplyClearOnly) {
     for (const width of [1440, 390]) {
@@ -1169,17 +1691,70 @@ async function verifySearchFamily(fixture){
     assert.deepEqual(errors, []);
     return;
   }
-  if(process.argv.includes('--search-visual-only')){for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open();for(const id of ['search','presentation']){await panel(id);await layout();await page.locator('#root').screenshot({path:path.join(searchEvidenceDirectory,'review-search-'+id+'-'+width+'.png')});}}assert.deepEqual(errors,[]);console.log('PASS Search settings visual-only review at1440/390');return;}
-  if(process.argv.includes('--search-default-only')){for(const width of widths){await page.setViewportSize({width,height:1100});await defaults();}assert.deepEqual(errors,[]);console.log('PASS actual non-Search ContentModuleEditClient defaults');return;}
-  if(baseline){for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveCount(2);await inventory();assert.deepEqual(saveSearchConfig(new MapFormData(await entries())),saved.config);await publicView(saved.config,publicPath(row));records++;}for(const width of widths){await page.setViewportSize({width,height:1100});await open();await layout();if(width!==900)await page.locator('#root').screenshot({path:path.join(searchEvidenceDirectory,'before-search-family-'+width+'.png')});await defaults();}assert.deepEqual(errors,[]);console.log('PASS Search BEFORE: '+records+' actual records/25 names +'+publicRenders+' public renders; exact default Topics consumer; screenshots2.');return;}
+  if(process.argv.includes('--search-visual-only')){for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open();for(const id of ['search','presentation']){await panel(id);await layout();await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(searchEvidenceDirectory,'review-search-'+id+'-'+width+'.png')});}}assert.deepEqual(errors,[]);storyMessage('PASS Search settings visual-only review at1440/390');return;}
+  if(process.argv.includes('--search-default-only')){for(const width of widths){await page.setViewportSize({width,height:1100});await defaults();}assert.deepEqual(errors,[]);storyMessage('PASS actual non-Search ContentModuleEditClient defaults');return;}
+  if(baseline){for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveCount(2);await inventory();assert.deepEqual(saveSearchConfig(new MapFormData(await entries())),saved.config);await publicView(saved.config,publicPath(row));records++;}for(const width of widths){await page.setViewportSize({width,height:1100});await open();await layout();if(width!==900)await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(searchEvidenceDirectory,'before-search-family-'+width+'.png')});await defaults();}assert.deepEqual(errors,[]);storyMessage('PASS Search BEFORE: '+records+' actual records/25 names +'+publicRenders+' public renders; exact default Topics consumer; screenshots2.');return;}
   for(const width of widths){await page.setViewportSize({width,height:1100});await publicFilterProjection(width);}
   for(const width of widths){await page.setViewportSize({width,height:1100});for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveText(labels);await inventory();const initial=stable(await entries());for(const id of ids){await panel(id);await layout();assert.deepEqual(stable(await entries()),initial);await expect(field('module_editor_tab')).toHaveValue(id);}await expect(page.locator('input[name="page_ids"]:checked')).toHaveCount(1);await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveAttribute('href','/admin/pages-blocks/pages/'+assigned(row)[0].page_id);await panel('content');await save();await publicView(saved.config,publicPath(row));await open(row);
       for(const [index,name]of textNames.entries())await field(name).fill('نص '+row.id+' '+index+' *حرفي* <tag> & '+width);for(const key of formatKeys){const controls=rowControl(key);await toggle(controls.getByRole('switch'),true);const bold=controls.getByRole('button',{name:'تنسيق عريض',exact:true});if(await bold.getAttribute('aria-pressed')!=='true')await bold.click();await controls.getByRole('button',{name:width===1440?'محاذاة للوسط':width===900?'محاذاة لليسار':'محاذاة لليمين',exact:true}).click();}await toggle(rowControl('action').getByRole('switch'),true);const draft=stable(await entries());for(const id of ids){await panel(id);assert.deepEqual(stable(await entries()),draft);}const edited=await save();await publicView(edited,publicPath(row));records++;}
-    await open();await panel('content');const tabs=page.getByRole('tab');await tabs.first().focus();await page.keyboard.press('End');await expect(tabs.last()).toBeFocused();await page.keyboard.press('Home');await expect(tabs.first()).toBeFocused();if(width!==900)await page.locator('#root').screenshot({path:path.join(searchEvidenceDirectory,'after-search-family-'+width+'.png')});
+    await open();await panel('content');const tabs=page.getByRole('tab');await tabs.first().focus();await page.keyboard.press('End');await expect(tabs.last()).toBeFocused();await page.keyboard.press('Home');await expect(tabs.first()).toBeFocused();if(width!==900)await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(searchEvidenceDirectory,'after-search-family-'+width+'.png')});
     let index=0;for(const scope of searchContract.SEARCH_PLATFORM_SCOPES)for(const presentation of searchContract.SEARCH_PLATFORM_PRESENTATIONS){await open();await panel('search');await choose('search_scope','selected');const type=searchContentTypes.CONTENT_TYPES[index];await checkGroup('content_types',[type]);const selectedDraft=await page.locator('input[name="content_types"]:checked').evaluateAll(inputs=>inputs.map(i=>i.value));await choose('search_scope',scope);assert.deepEqual(await page.locator('input[name="content_types"]:checked').evaluateAll(inputs=>inputs.map(i=>i.value)),scope==='all'?[...searchContentTypes.CONTENT_TYPES]:selectedDraft,'The hidden scope derives from the editable type selection');const filters=[[],[...searchContract.SEARCH_PLATFORM_FILTERS],['content-type'],['category'],['series'],[]][index];await checkGroup('search_filters',filters);await panel('presentation');await choose('result_limit',String(searchContract.SEARCH_PLATFORM_RESULT_LIMITS[index%4]));await choose('search_presentation',presentation);await choose('default_sort',index%2?'oldest':'newest');const draft=stable(await entries());for(const id of ids){await panel(id);assert.deepEqual(stable(await entries()),draft);}await panel('search');for(const input of await page.locator('[data-search-platform-option-group] input').all())await expect(input).toBeVisible();await panel('presentation');const grids=await page.locator('[role="tabpanel"]:visible [data-admin-form-grid]').evaluateAll(nodes=>nodes.map(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length));assert.deepEqual(grids,[width>=1280?3:width>=768?2:1]);const result=await save();assert.equal(result.scope,scope);assert.deepEqual(result.contentTypes,scope==='all'?[...searchContentTypes.CONTENT_TYPES]:[type]);assert.equal(result.presentation,presentation);assert.deepEqual(result.filters,filters);await publicView(result);await page.locator('input[role="combobox"]').focus();await page.keyboard.press('Enter');assert.equal(new URL((await page.evaluate(()=>window.searchNavigations)).at(-1).href,url).pathname,'/search');modes++;index++;}
-    await open();await panel('content');for(const key of [...formatKeys,'action'])await toggle(rowControl(key).getByRole('switch'),false);await panel('pages');const pageInput=id=>page.locator('input[type="checkbox"][name="page_ids"][value="'+id+'"]');await toggle(pageInput(14),false);await toggle(pageInput(69),true);await toggle(page.locator('input[type="checkbox"][name="status"]'),false);const hidden=await save();assert.deepEqual(savedPageIds,[69]);assert.equal(saved.block.status,'unpublished');await panel('pages');await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveAttribute('href','/admin/pages-blocks/pages/69');await publicView(hidden);await publicView(hidden,'/search',0);await publicView(hidden,'/media-center/videos');await open();await panel('pages');await toggle(pageInput(69),true);await save();await panel('pages');await expect(page.getByText('تنبيه: موديول مشترك بين عدة صفحات',{exact:true})).toBeVisible();await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveCount(2);await defaults();console.log('Search actual7/edit/literal/plain formatting +6 scope/presentation combos +alllimits/filteroptions/status/pages/defaults @'+width+' PASS');
+    await open();await panel('content');for(const key of [...formatKeys,'action'])await toggle(rowControl(key).getByRole('switch'),false);await panel('pages');const pageInput=id=>page.locator('input[type="checkbox"][name="page_ids"][value="'+id+'"]');await toggle(pageInput(14),false);await toggle(pageInput(69),true);await toggle(page.locator('input[type="checkbox"][name="status"]'),false);const hidden=await save();assert.deepEqual(savedPageIds,[69]);assert.equal(saved.block.status,'unpublished');await panel('pages');await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveAttribute('href','/admin/pages-blocks/pages/69');await publicView(hidden);await publicView(hidden,'/search',0);await publicView(hidden,'/media-center/videos');await open();await panel('pages');await toggle(pageInput(69),true);await save();await panel('pages');await expect(page.getByText('تنبيه: موديول مشترك بين عدة صفحات',{exact:true})).toBeVisible();await expect(page.getByRole('link',{name:'إدارة الموضع',exact:true})).toHaveCount(2);await defaults();storyMessage('Search actual7/edit/literal/plain formatting +6 scope/presentation combos +alllimits/filteroptions/status/pages/defaults @'+width+' PASS');
   }
-  assert.deepEqual(errors,[]);console.log('PASS Search family: '+records+' record/viewport; '+modes+' scope/presentation/viewport; '+saves+' isolated saves/reloads; '+publicRenders+' actual public renders; '+widths.join('/')+' RTL.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Search family: '+records+' record/viewport; '+modes+' scope/presentation/viewport; '+saves+' isolated saves/reloads; '+publicRenders+' actual public renders; '+widths.join('/')+' RTL.');
+}
+
+async function inspectBatch02Fields(page, names, { hasSectionHeaders = true } = {}) {
+  const panel = page.locator('[role="tabpanel"]:visible');
+  await expect(panel).toHaveCount(1);
+  const evidence = await panel.evaluate((node, fields) => {
+    const measure = element => {
+      const style = getComputedStyle(element);
+      const { width, height, right } = element.getBoundingClientRect();
+      return { width, height, right, padding: style.padding, borderWidth: style.borderWidth, radius: style.borderRadius, gap: style.gap };
+    };
+    return {
+      direction: getComputedStyle(node).direction,
+      overflow: document.documentElement.scrollWidth > innerWidth || node.scrollWidth > node.clientWidth + 1,
+      headers: [...node.querySelectorAll('header[data-admin-tab-section-heading]')].map(header => ({
+        id: header.dataset.adminTabSectionHeading,
+        gold: Boolean(header.querySelector('[data-admin-tab-section-accent="premium"]')),
+        icon: Boolean(header.querySelector('svg')),
+      })),
+      grids: [...node.querySelectorAll('[data-admin-form-grid]')].filter(grid => grid.getBoundingClientRect().height).map(grid => ({
+        ...measure(grid), tracks: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+      })),
+      fields: fields.map(name => {
+        const input = [...node.querySelectorAll('[name]')].find(control => control.name === name);
+        const field = input?.closest('[data-admin-form-field]') ?? (name === 'details_text' ? input?.closest('[data-module-editor-control-row]') : null);
+        const control = field?.querySelector('[role="combobox"]') ?? input;
+        return { name, field: field ? measure(field) : null, control: control ? measure(control) : null, value: input?.value };
+      }),
+    };
+  }, names);
+  assert.equal(evidence.direction, 'rtl');
+  assert.equal(evidence.overflow, false);
+  assert.equal(evidence.headers.length > 0, hasSectionHeaders);
+  assert.ok(evidence.headers.every(header => header.icon && header.gold));
+  for (const { name, field, control } of evidence.fields) {
+    assert.ok(field?.width > 0 && control?.width > 0 && control.height > 0, `${name}: ${JSON.stringify({ field, control })}`);
+  }
+  return evidence;
+}
+
+async function captureBatch02(page, consumer, run) {
+  const evidenceRoot = path.resolve('.tmp-qa');
+  const output = storyEvidenceDirectory('page-blocks-batch02-browser',process.env.PAGE_BLOCKS_BATCH02_EVIDENCE_DIR);
+  assert.ok(output.startsWith(evidenceRoot + path.sep), 'Batch 02 evidence stays within the existing QA directory');
+  await mkdir(output, { recursive: true });
+  const cases = [];
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1100 });
+    cases.push({ width, ...await run(width, output) });
+    await captureEvidenceScreenshot(page.locator('[data-admin-tabs-owner="AdminModuleTabs"]'),{ path: path.join(output, `${consumer}-${width}.png`) });
+  }
+  await writeStoryEvidence(path.join(output, `${consumer}.json`), JSON.stringify({ status: 'PASS', consumer, cases, hostedDatabaseWrites: 0 }, null, 2) + '\n');
+  storyMessage(`PASS Batch 02 ${consumer}: 1440/390 RTL, keyboard, shared fields and isolated save/readback.`);
 }
 
 async function verifyFeedFamily(){
@@ -1191,6 +1766,47 @@ async function verifyFeedFamily(){
   const layout=async()=>{assert.equal(await page.locator('#root').evaluate(e=>getComputedStyle(e).direction),'rtl');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);};
   const save=async()=>{const data=new MapFormData(await entries()),expected=await saveFeedConfig(data),identity={...saved.block},pages=parsePageIds(data),type=feedSaveOwners.readFeedType(data.get('feed_type')),returnPageId=new URL(page.url()).searchParams.get('returnPageId');await page.evaluate(()=>window.saved=false);await page.getByRole('button',{name:'حفظ الموديول',exact:true}).click();await page.waitForFunction(()=>window.saved===true);await page.reload();await ready();assert.deepEqual(saved.config,expected);assert.deepEqual(savedPageIds,pages);assert.equal(saved.block.feed_type,type);assert.equal(saved.block.status,parseFormStatus(data));for(const key of ['id','slug','description'])assert.equal(saved.block[key],identity[key]);assert.equal(new URL(page.url()).searchParams.get('returnPageId'),returnPageId);assert.deepEqual(await saveFeedConfig(new MapFormData(await entries())),expected);assert.deepEqual(feedContract.parseFeedModuleConfig(JSON.parse(JSON.stringify(expected)),type),expected);return structuredClone(expected);};
   const choose=async(name,label)=>{const control=page.locator('[data-admin-form-listbox]').filter({has:field(name)}).getByRole('combobox');await control.click();await page.getByRole('option',{name:label,exact:true}).click();await expect(control).toBeFocused();};
+  if (process.argv.includes('--page-blocks-batch02-fields-browser')) {
+    await captureBatch02(page, 'feed', async (width, output) => {
+      await open(family[1]);
+      const selector = name => page.locator('[data-admin-form-listbox]').filter({ has: field(name) });
+      const type = selector('feed_type').getByRole('combobox', { name: 'نوع الخلاصة', exact: true });
+      await expect(type).toBeVisible();
+      assert.equal(await type.evaluate(node => node.getBoundingClientRect().width), 224);
+      const activate = async () => {
+        const trigger = page.locator('[data-admin-tab-id="presentation"]');
+        await trigger.focus();
+        await trigger.press('Enter');
+        await expect(trigger).toHaveAttribute('aria-selected', 'true');
+        await expect(trigger).toBeFocused();
+      };
+      for (const kind of feedTypes.TOPICS_FEED_TYPES) {
+        await choose('feed_type', feedTypes.TOPICS_FEED_TYPE_LABELS_AR[kind]);
+        await activate();
+        await expect(selector(kind + '_layout').getByRole('combobox', { name: /طريقة العرض/u })).toBeVisible();
+        await page.locator('[data-admin-tab-id="content"]').click();
+      }
+      const kind = width === 1440 ? 'latest' : 'series';
+      await choose('feed_type', feedTypes.TOPICS_FEED_TYPE_LABELS_AR[kind]);
+      await activate();
+      await choose(kind + '_layout', 'Grid');
+      await expect(field(kind + '_list_items_per_group')).not.toBeVisible();
+      await choose(kind + '_layout', 'List');
+      const fields = ['limit', kind + '_list_items_per_group', kind + '_list_interval_seconds'];
+      for (const [index, name] of fields.entries()) await field(name).fill(['9', '3', '8'][index]);
+      const geometry = await inspectBatch02Fields(page, fields);
+      await captureEvidenceScreenshot(page.locator('[data-admin-tabs-owner="AdminModuleTabs"]'),{ path: path.join(output, `feed-presentation-${width}.png`) });
+      const native = await entries();
+      const persisted = await save();
+      assert.equal(persisted.query.limit, 9);
+      assert.equal(persisted.presentation.variants[kind].list.itemsPerGroup, 3);
+      assert.equal(persisted.presentation.variants[kind].list.intervalSeconds, 8);
+      await expect(field(kind + '_layout')).toHaveValue('list');
+      return { geometry, native, isolatedSaveReadback: true };
+    });
+    assert.deepEqual(errors, []);
+    return;
+  }
   const rowControl=name=>page.locator('[data-module-editor-control-row]').filter({has:field('show_'+name)});
   const setSwitch=async(locator,value)=>{await locator.focus();if(await locator.isChecked()!==value)await page.keyboard.press('Space');await expect(locator).toBeChecked({checked:value});};
   const publicView=async(type,config,count=9)=>{feedPayloadCount=count;feedExpectedRead={kind:type==='latest'||type==='popular'?'articles':type,input:type==='latest'||type==='popular'?{contentTypes:['article'],categorySlugs:config.query.categorySlugs,seriesSlugs:config.query.seriesSlugs,page:1,pageSize:config.query.limit,sort:type==='popular'?'most-viewed':'newest',excludeIds:[991]}:{limit:config.query.limit,categorySlugs:config.query.categorySlugs,seriesSlugs:config.query.seriesSlugs}};await page.evaluate(data=>window.showFeedPublic(data),{type,config,excludeIds:[991]});await ready();const payload=await page.evaluate(()=>window.feedResolved);assert.equal(payload.kind,feedExpectedRead.kind);assert.equal(payload.items.length,Math.min(count,config.query.limit));await layout();return payload;};
@@ -1215,23 +1831,23 @@ async function verifyFeedFamily(){
         if(feedPremiumOnly){for(const name of expected){const numeric=page.locator('input[type="number"][name="'+name+'"]');if(await numeric.count()){await numeric.focus();await expect(numeric).toBeFocused();}const checkbox=page.locator('input[type="checkbox"][name="'+name+'"]');if(await checkbox.count()){const checked=await checkbox.isChecked();await checkbox.focus();await page.keyboard.press('Space');await expect(checkbox).toBeChecked({checked:!checked});await page.keyboard.press('Space');await expect(checkbox).toBeChecked({checked});if(!baseline){const label=checkbox.locator('xpath=ancestor::label[1]'),card=checkbox.locator('xpath=ancestor::section[1]'),text=card.locator('[data-admin-form-control-header] .font-semibold');await text.click();await expect(checkbox).toBeChecked({checked:!checked});await text.click();await expect(checkbox).toBeChecked({checked});await expect(card.getByText((await text.textContent()).trim(),{exact:true})).toHaveCount(1);const described=await checkbox.getAttribute('aria-describedby');if(described)await expect(page.locator('[id="'+described+'"]')).toBeVisible();if(feedToggleOnly){const title=(await text.textContent()).trim();await expect(checkbox).toHaveAccessibleName(title);await expect(label).toHaveAttribute('data-admin-form-switch-surface','embedded');if(described)await expect(checkbox).toHaveAccessibleDescription((await page.locator('[id="'+described+'"]').textContent()).trim());const measures=await checkbox.evaluate(input=>{const label=input.closest('label'),card=input.closest('section'),track=input.closest('span.relative'),row=track.parentElement,thumb=track.lastElementChild,header=label.querySelector('[data-admin-form-control-header]'),title=header.querySelector('.font-semibold'),style=getComputedStyle(label),rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom,right:r.right};};return {label:rect(label),card:rect(card),track:rect(track),row:rect(row),thumb:rect(thumb),header:rect(header),font:getComputedStyle(title).fontSize,weight:getComputedStyle(title).fontWeight,border:style.borderWidth,background:style.backgroundColor};});assert.deepEqual([measures.track.width,measures.track.height],[36,20]);assert.deepEqual([measures.thumb.width,measures.thumb.height],[16,16]);assert.equal(measures.font,'14px');assert.equal(measures.weight,'600');assert.equal(measures.border,'0px');assert.equal(measures.background,'rgba(0, 0, 0, 0)');assert.ok(measures.label.width>=44&&measures.label.height>=44,'Native label provides the full card hit area');assert.ok(measures.row.height>=44,'Toggle shares standard control-row height');assert.ok(measures.row.y>=measures.header.bottom,'Header precedes the separate control row');assert.ok(Math.abs(measures.row.bottom-measures.label.bottom)<2,'Control row is bottom aligned inside the card');assert.ok(Math.abs(measures.row.right-measures.label.right)<2,'Control starts at RTL edge');}}}}
           if(!baseline){const scope=page.locator('[data-feed-presentation-controls]');await expect(scope.locator('label label')).toHaveCount(0);const mountedNames=await scope.locator('[name]').evaluateAll(nodes=>new Set(nodes.map(node=>node.name)).size);await expect(scope.locator('[data-admin-form-grid] section')).toHaveCount(mountedNames);await expect(scope.locator('[data-admin-form-control-header]')).toHaveCount(mountedNames);assert.equal(grids[0].items.length,expected.length,'Every actual setting gets exactly one visible shared card');for(const item of grids[0].items){assert.equal(item.tag,'SECTION');for(const token of ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME.split(' '))assert.ok(item.classes.split(' ').includes(token),'Card consumes the exact shared premium surface token');assert.equal(item.headers,1,'Exactly one shared header per setting');assert.equal(item.nestedSections,0,'No nested setting card');}for(let index=1;index<grids[0].items.length;index++){if(index%grids[0].columns)assert.ok(Math.abs(grids[0].items[index].height-grids[0].items[index-1].height)<2,'Cards in each row share natural stretched height');}}
         }
-        if(width===1440)console.log('Feed '+(feedHeadBaseline?'HEAD':baseline?'BEFORE':'AFTER')+' '+type+'/'+mode+' controls='+expected.join(',')+' grids='+grids.map(grid=>grid.columns+'cols/'+grid.items.length+'items').join(';'));
-        if(!feedHeadBaseline&&type==='latest'&&mode==='list'&&width!==900)await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/'+(baseline?'before':'after')+(feedToggleOnly?'-feed-toggle-refinement-':feedPremiumOnly?'-feed-premium-settings-':'-feed-layout-')+width+'.png')});
+        if(width===1440)storyMessage('Feed '+(feedHeadBaseline?'HEAD':baseline?'BEFORE':'AFTER')+' '+type+'/'+mode+' controls='+expected.join(',')+' grids='+grids.map(grid=>grid.columns+'cols/'+grid.items.length+'items').join(';'));
+        if(!feedHeadBaseline&&type==='latest'&&mode==='list'&&width!==900)await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),''+(baseline?'before':'after')+(feedToggleOnly?'-feed-toggle-refinement-':feedPremiumOnly?'-feed-premium-settings-':'-feed-layout-')+width+'.png')});
         if(!feedHeadBaseline)await tab('تنسيق عناصر المحتوى');for(const name of allDisplayNames){await expect(rowControl(name)).toBeVisible({visible:displayNames[type].includes(name)});}if(type==='categories'){for(const name of ['category','count']){await setSwitch(rowControl(name).getByRole('switch'),true);await rowControl(name).getByRole('button',{name:'محاذاة للوسط',exact:true}).click();}}
-        const draft=stable(await entries()),canonical=await saveFeedConfig(new MapFormData(draft));const digest=createHash('sha256').update(JSON.stringify(canonical)).digest('hex');assert.equal(digest,canonicalModeHashes[type+'/'+mode],'Exact canonical payload matches actual pre-adoption HEAD interaction');if(width===1440)console.log('Feed reconciliation '+type+'/'+mode+' canonical='+digest);
+        const draft=stable(await entries()),canonical=await saveFeedConfig(new MapFormData(draft));const digest=createHash('sha256').update(JSON.stringify(canonical)).digest('hex');assert.equal(digest,canonicalModeHashes[type+'/'+mode],'Exact canonical payload matches actual pre-adoption HEAD interaction');if(width===1440)storyMessage('Feed reconciliation '+type+'/'+mode+' canonical='+digest);
         if(!baseline){await tab('مصدر المحتوى');await choose('feed_type',feedTypes.TOPICS_FEED_TYPE_LABELS_AR[type==='series'?'latest':'series']);await choose('feed_type',feedTypes.TOPICS_FEED_TYPE_LABELS_AR[type]);assert.deepEqual(stable(await entries()),draft);await tab('الظهور');const config=await save();assert.deepEqual(config,canonical);await publicView(type,config);publicRenders++;await expect(page.locator('[data-feed-presentation]')).toHaveAttribute('data-feed-presentation',mode);const groupSize=mode==='list'?2:mode==='grid'?9:type==='series'?1:2;await expect(publicCards(type)).toHaveCount(groupSize);if(mode==='list'){await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-group-count','5');const last=page.locator('[data-feed-carousel-dots] button').last();await last.focus();await page.keyboard.press('Enter');await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','4');await expect(publicCards(type)).toHaveCount(1);}if(type==='categories'){await expect(page.locator('[data-feed-category-name]').first()).toBeVisible();await expect(page.locator('[data-feed-category-count]').first()).toBeVisible();assert.equal(await page.locator('[data-feed-category-name]').first().evaluate(e=>getComputedStyle(e).textAlign),'center');assert.equal(await page.locator('[data-feed-category-count]').first().evaluate(e=>getComputedStyle(e).textAlign),'center');}}
         if(feedToggleOnly&&!baseline&&expected.some(name=>name.includes('_show_'))){if(mode==='slider')await expect(page.locator('[data-feed-carousel-navigation]')).toHaveCount(1);if(mode==='list'||type==='latest')await expect(page.locator('[data-feed-carousel-dots]')).toHaveCount(1);await open({block:saved.block,config:saved.config,pages:savedPageIds},'presentation');const toggles=expected.filter(name=>name.includes('_show_'));for(const name of toggles){await expect(switchField(name)).toBeChecked();await setSwitch(switchField(name),false);}const inactiveDraft=stable(await entries());await tab('النصوص');await tab('إعدادات العرض');assert.deepEqual(stable(await entries()),inactiveDraft);const off=await save();for(const name of toggles)await expect(switchField(name)).not.toBeChecked();if(mode==='list')assert.equal(off.presentation.variants[type].list.showDots,false);else {assert.equal(off.presentation.variants[type].showArrows,false);if(type==='latest')assert.equal(off.presentation.variants[type].showDots,false);}await publicView(type,off);publicRenders++;await expect(page.locator('[data-feed-carousel-navigation]')).toHaveCount(0);await expect(page.locator('[data-feed-carousel-dots]')).toHaveCount(0);}
-        if(!baseline&&!feedPremiumOnly&&width===1440&&mode==='list'){for(const seconds of [7,3]){await page.clock.resume();await page.emulateMedia({reducedMotion:'reduce'});await open({block:saved.block,config:saved.config,pages:savedPageIds},'presentation');await field(type+'_list_interval_seconds').fill(String(seconds));const timed=await save();assert.equal(timed.presentation.variants[type].list.intervalSeconds,seconds);await page.emulateMedia({reducedMotion:'no-preference'});await publicView(type,timed);publicRenders++;await page.clock.pauseAt(await page.evaluate(()=>Date.now()+100));await page.clock.runFor(seconds*1000-300);await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','0');await page.clock.runFor(500);await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','1');await page.locator('[data-feed-carousel-dots] button').first().focus();await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-autoplay','stopped');await page.clock.runFor(seconds*1000+100);await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','1');}await page.clock.resume();await page.emulateMedia({reducedMotion:'reduce'});console.log('Feed '+type+' List saved durations7s/3s change actual autoplay timing; focus stops both PASS');}
+        if(!baseline&&!feedPremiumOnly&&width===1440&&mode==='list'){for(const seconds of [7,3]){await page.clock.resume();await page.emulateMedia({reducedMotion:'reduce'});await open({block:saved.block,config:saved.config,pages:savedPageIds},'presentation');await field(type+'_list_interval_seconds').fill(String(seconds));const timed=await save();assert.equal(timed.presentation.variants[type].list.intervalSeconds,seconds);await page.emulateMedia({reducedMotion:'no-preference'});await publicView(type,timed);publicRenders++;await page.clock.pauseAt(await page.evaluate(()=>Date.now()+100));await page.clock.runFor(seconds*1000-300);await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','0');await page.clock.runFor(500);await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','1');await page.locator('[data-feed-carousel-dots] button').first().focus();await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-autoplay','stopped');await page.clock.runFor(seconds*1000+100);await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','1');}await page.clock.resume();await page.emulateMedia({reducedMotion:'reduce'});storyMessage('Feed '+type+' List saved durations7s/3s change actual autoplay timing; focus stops both PASS');}
         modes++;
       }
     }
 
-    if(feedPremiumOnly){if(process.argv.includes('--feed-default-only'))await open(family[1]);for(const width of widths){await page.setViewportSize({width,height:1100});const topics={collection:{type:'all'},presentation:'grid',itemsPerRow:3,itemLimit:6,display:mediaHubFormatting.resolveCollectionModuleDisplayFormatting({})};await page.evaluate(config=>window.mount('topics-default',config),topics);await ready();const consumer=page.locator('[data-collection-module-editor]'),rows=consumer.locator('[data-module-editor-control-row]');await expect(rows).toHaveCount(7);await expect(consumer.locator('[data-admin-form-control-header]')).toHaveCount(0);await expect(consumer.getByText('إعدادات القائمة',{exact:true})).toHaveCount(1);await expect(consumer.getByText('إعدادات العرض',{exact:true})).toHaveCount(1);assert.equal(await consumer.locator('[data-collection-display-settings]').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=768?3:1);const initial=stable(await entries());await choose('presentation','قائمة');await expect(page.locator('input[name="items_per_row"]')).toHaveValue('3');await choose('presentation','شبكة');await expect(page.locator('select[name="items_per_row"]')).toHaveValue('3');assert.deepEqual(stable(await entries()),initial);const titleSwitch=rows.filter({has:field('show_title_on_page')}).getByRole('switch');await titleSwitch.focus();await page.keyboard.press('Space');await expect(titleSwitch).not.toBeChecked();await page.keyboard.press('Space');await expect(titleSwitch).toBeChecked();assert.deepEqual(stable(await entries()),initial);await layout();const signature=await consumer.evaluate(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(value=>typeof value==='string'?value:value.className)}));const defaultHash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(defaultHash,'901bdd1dfa1bcea1127a231794b2fff10b15393af13af99b9f00b2b27c456425','Actual Topics default composition and text match before baseline');console.log('Feed premium non-adopter Topics '+(baseline?'BEFORE':'AFTER')+' @'+width+' signature='+defaultHash+' default layout + Grid/List + keyboard + FormData PASS');}}
-    if(feedToggleOnly){for(const width of widths){await page.setViewportSize({width,height:1100});for(const checked of [true,false]){await page.evaluate(data=>window.mount('feed-switch-default',data),{checked});await ready();const controls=page.locator('input[type="checkbox"]');await expect(controls).toHaveCount(3);const signature=await controls.evaluateAll(inputs=>inputs.map(input=>{const label=input.closest('label'),track=input.closest('span.relative'),style=getComputedStyle(label),box=track.getBoundingClientRect();return {name:input.name,classes:label.className,kind:label.dataset.adminFormSwitchSurface,trackClasses:track.className,track:[box.width,box.height],font:style.fontSize,border:style.borderWidth,background:style.backgroundColor};}));const hash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(hash,'b60144218ea44c582f8dd24bc4adf508b08496985feff4094ab636ab19ce7642','Actual compact/card/disabled switch appearance matches frozen before owner');console.log('Feed shared switch defaults '+(baseline?'BEFORE':'AFTER')+' @'+width+' checked='+checked+' signature='+hash);for(const name of ['default_compact','default_surface']){const control=field(name);await expect(control).toBeChecked({checked});const label=control.locator('xpath=ancestor::label[1]');await label.click();await expect(control).toBeChecked({checked:!checked});await control.focus();await page.keyboard.press('Space');await expect(control).toBeChecked({checked});}await expect(field('default_disabled')).toBeDisabled();const form=new MapFormData(await entries());assert.deepEqual(form.getAll('default_compact'),checked?['on']:[]);assert.deepEqual(form.getAll('default_surface'),checked?['on']:[]);assert.deepEqual(form.getAll('default_disabled'),[]);await layout();}}}
-    assert.deepEqual(errors,[]);console.log('PASS Feed layout reconciliation '+(feedHeadBaseline?'HEAD':baseline?'BEFORE':'AFTER')+': '+records+' actual row/viewport + '+modes+' mode/viewport; '+publicRenders+' real public renders; '+saves+' isolated saves; '+widths.join('/')+' RTL.');return;
+    if(feedPremiumOnly){if(process.argv.includes('--feed-default-only'))await open(family[1]);for(const width of widths){await page.setViewportSize({width,height:1100});const topics={collection:{type:'all'},presentation:'grid',itemsPerRow:3,itemLimit:6,display:mediaHubFormatting.resolveCollectionModuleDisplayFormatting({})};await page.evaluate(config=>window.mount('topics-default',config),topics);await ready();const consumer=page.locator('[data-collection-module-editor]'),rows=consumer.locator('[data-module-editor-control-row]');await expect(rows).toHaveCount(7);await expect(consumer.locator('[data-admin-form-control-header]')).toHaveCount(0);await expect(consumer.getByText('إعدادات القائمة',{exact:true})).toHaveCount(1);await expect(consumer.getByText('إعدادات العرض',{exact:true})).toHaveCount(1);assert.equal(await consumer.locator('[data-collection-display-settings]').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=768?3:1);const initial=stable(await entries());await choose('presentation','قائمة');await expect(page.locator('input[name="items_per_row"]')).toHaveValue('3');await choose('presentation','شبكة');await expect(page.locator('select[name="items_per_row"]')).toHaveValue('3');assert.deepEqual(stable(await entries()),initial);const titleSwitch=rows.filter({has:field('show_title_on_page')}).getByRole('switch');await titleSwitch.focus();await page.keyboard.press('Space');await expect(titleSwitch).not.toBeChecked();await page.keyboard.press('Space');await expect(titleSwitch).toBeChecked();assert.deepEqual(stable(await entries()),initial);await layout();const signature=await consumer.evaluate(e=>({text:e.textContent,classes:[e.className,...e.querySelectorAll('section,[data-admin-form-grid],[data-collection-display-settings],[data-module-editor-control-row]')].map(value=>typeof value==='string'?value:value.className)}));const defaultHash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(defaultHash,'901bdd1dfa1bcea1127a231794b2fff10b15393af13af99b9f00b2b27c456425','Actual Topics default composition and text match before baseline');storyMessage('Feed premium non-adopter Topics '+(baseline?'BEFORE':'AFTER')+' @'+width+' signature='+defaultHash+' default layout + Grid/List + keyboard + FormData PASS');}}
+    if(feedToggleOnly){for(const width of widths){await page.setViewportSize({width,height:1100});for(const checked of [true,false]){await page.evaluate(data=>window.mount('feed-switch-default',data),{checked});await ready();const controls=page.locator('input[type="checkbox"]');await expect(controls).toHaveCount(3);const signature=await controls.evaluateAll(inputs=>inputs.map(input=>{const label=input.closest('label'),track=input.closest('span.relative'),style=getComputedStyle(label),box=track.getBoundingClientRect();return {name:input.name,classes:label.className,kind:label.dataset.adminFormSwitchSurface,trackClasses:track.className,track:[box.width,box.height],font:style.fontSize,border:style.borderWidth,background:style.backgroundColor};}));const hash=createHash('sha256').update(JSON.stringify(signature)).digest('hex');assert.equal(hash,'b60144218ea44c582f8dd24bc4adf508b08496985feff4094ab636ab19ce7642','Actual compact/card/disabled switch appearance matches frozen before owner');storyMessage('Feed shared switch defaults '+(baseline?'BEFORE':'AFTER')+' @'+width+' checked='+checked+' signature='+hash);for(const name of ['default_compact','default_surface']){const control=field(name);await expect(control).toBeChecked({checked});const label=control.locator('xpath=ancestor::label[1]');await label.click();await expect(control).toBeChecked({checked:!checked});await control.focus();await page.keyboard.press('Space');await expect(control).toBeChecked({checked});}await expect(field('default_disabled')).toBeDisabled();const form=new MapFormData(await entries());assert.deepEqual(form.getAll('default_compact'),checked?['on']:[]);assert.deepEqual(form.getAll('default_surface'),checked?['on']:[]);assert.deepEqual(form.getAll('default_disabled'),[]);await layout();}}}
+    assert.deepEqual(errors,[]);storyMessage('PASS Feed layout reconciliation '+(feedHeadBaseline?'HEAD':baseline?'BEFORE':'AFTER')+': '+records+' actual row/viewport + '+modes+' mode/viewport; '+publicRenders+' real public renders; '+saves+' isolated saves; '+widths.join('/')+' RTL.');return;
   }
-  if(process.argv.includes('--feed-validation-only')){await open(family[1],baseline?'content':'text');await field('widget_title').fill('');const before=saves;await tab(baseline?'الظهور':'مصدر المحتوى');await page.getByRole('button',{name:'حفظ الموديول',exact:true}).click();assert.equal(saves,before);assert.equal(await field('widget_title').evaluate(e=>e.validity.valueMissing),true);const focused=await field('widget_title').evaluate(e=>e===document.activeElement),visible=await field('widget_title').isVisible();console.log('Feed hidden required title '+(baseline?'BEFORE pages':'AFTER content')+': submission blocked='+String(saves===before)+', visible='+visible+', focused='+focused);assert.deepEqual(errors,[]);return;}
-  if(baseline){for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveCount(2);const before=new MapFormData(await entries()),output=await saveFeedConfig(before);assert.equal(output.query.limit,Math.min(60,row.config.query.limit));assert.deepEqual(output.query.seriesSlugs,feedContract.parseFeedModuleConfig(row.config,row.block.feed_type).query.seriesSlugs);for(const type of feedTypes.TOPICS_FEED_TYPES)await expect(field(type+'_layout')).toHaveCount(1);for(const name of allDisplayNames)await expect(field('show_'+name)).toHaveCount(1);console.log('Feed baseline canonical row '+row.block.id+' '+createHash('sha256').update(JSON.stringify(output)).digest('hex'));}for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open(family[1]);await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/before-feed-family-'+width+'.png')});}assert.deepEqual(errors,[]);console.log('PASS Feed baseline: all5 actual records, all capabilities reachable; raw94 normalizes60 under existing parser; screenshots2; no DB writes.');return;}
+  if(process.argv.includes('--feed-validation-only')){await open(family[1],baseline?'content':'text');await field('widget_title').fill('');const before=saves;await tab(baseline?'الظهور':'مصدر المحتوى');await page.getByRole('button',{name:'حفظ الموديول',exact:true}).click();assert.equal(saves,before);assert.equal(await field('widget_title').evaluate(e=>e.validity.valueMissing),true);const focused=await field('widget_title').evaluate(e=>e===document.activeElement),visible=await field('widget_title').isVisible();storyMessage('Feed hidden required title '+(baseline?'BEFORE pages':'AFTER content')+': submission blocked='+String(saves===before)+', visible='+visible+', focused='+focused);assert.deepEqual(errors,[]);return;}
+  if(baseline){for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveCount(2);const before=new MapFormData(await entries()),output=await saveFeedConfig(before);assert.equal(output.query.limit,Math.min(60,row.config.query.limit));assert.deepEqual(output.query.seriesSlugs,feedContract.parseFeedModuleConfig(row.config,row.block.feed_type).query.seriesSlugs);for(const type of feedTypes.TOPICS_FEED_TYPES)await expect(field(type+'_layout')).toHaveCount(1);for(const name of allDisplayNames)await expect(field('show_'+name)).toHaveCount(1);storyMessage('Feed baseline canonical row '+row.block.id+' '+createHash('sha256').update(JSON.stringify(output)).digest('hex'));}for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open(family[1]);await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'before-feed-family-'+width+'.png')});}assert.deepEqual(errors,[]);storyMessage('PASS Feed baseline: all5 actual records, all capabilities reachable; raw94 normalizes60 under existing parser; screenshots2; no DB writes.');return;}
 
   const recordOnly=process.argv.includes('--feed-records-only'),matrixOnly=process.argv.includes('--feed-matrix-only'),extrasOnly=process.argv.includes('--feed-extras-only'),widths=(process.argv.find(arg=>arg.startsWith('--feed-widths='))?.split('=')[1]||'1440,900,390').split(',').map(Number);assert.ok(widths.length&&widths.every(w=>[1440,900,390].includes(w)));
   const beforeHashes=['26db410c11c0fb1aa207bb1d57615e5a6eb0ad0b83b4936167a7d6fe95191152','baa41840db544196f3e292b5b2fd060a2b7333e8e0f2efe5e385c82b2b1b3162','736ea2f89598e98ecfec0eace32521ec818e703253df3801b9d3bbd34488174f','1ab566170401129f67a51a9a06944814511feba938ef12ed4085195a8d45729e','1e2c9472fa4af71a40523eea428bcf3f4cb70236dc58f742e84484081a29727d'];
@@ -1265,8 +1881,8 @@ async function verifyFeedFamily(){
       for(const id of row.pages){const assigned=page.locator('[data-module-page-row="'+id+'"]');await expect(assigned.getByRole('checkbox')).toBeChecked();await expect(assigned.getByRole('link',{name:'إدارة الموضع'})).toHaveAttribute('href','/admin/pages-blocks/pages/'+id);}
       await view(row.block.feed_type,canonical);const beforePublic=await snapshot();await open(row,'pages');const noOp=await save();await view(row.block.feed_type,noOp);assert.deepEqual(await snapshot(),beforePublic);
       await open(row,'text');await field('widget_title').fill('عنوان '+row.block.id+' *حرفي* <tag> &');await field('eyebrow').fill('تمهيد '+width);await rowControl('title').getByRole('button',{name:'محاذاة للوسط',exact:true}).click();await tab('إعدادات العرض');await field('limit').fill(String(row.block.id===1?60:row.block.id));await tab('الظهور');const edited=await save();assert.equal(edited.presentation.title,'عنوان '+row.block.id+' *حرفي* <tag> &');assert.equal(edited.presentation.titleAlignment,'center');assert.equal(edited.presentation.eyebrow,'تمهيد '+width);await view(row.block.feed_type,edited);await expect(page.getByRole('heading',{name:edited.presentation.title,exact:true})).toBeVisible();
-      if(row.block.id===2&&width!==900){await open(row,'presentation');await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-feed-family-presentation-'+width+'.png')});if(width===1440){await tab('مصدر المحتوى');await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-feed-family-source-1440.png')});await tab('تنسيق عناصر المحتوى');await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-feed-family-formatting-1440.png')});}}
-      recordCases++;console.log('Feed record '+row.block.id+' @'+width+' canonical before/after + tabs + 2 saves + public PASS');
+      if(row.block.id===2&&width!==900){await open(row,'presentation');await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-feed-family-presentation-'+width+'.png')});if(width===1440){await tab('مصدر المحتوى');await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-feed-family-source-1440.png')});await tab('تنسيق عناصر المحتوى');await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-feed-family-formatting-1440.png')});}}
+      recordCases++;storyMessage('Feed record '+row.block.id+' @'+width+' canonical before/after + tabs + 2 saves + public PASS');
     }
     if(!recordOnly&&!extrasOnly)for(const type of feedTypes.TOPICS_FEED_TYPES){for(const mode of type==='popular'||type==='categories'?['grid','list']:['slider','grid','list']){
       await open(family[1]);await choose('feed_type',feedTypes.TOPICS_FEED_TYPE_LABELS_AR[type]);await tab('إعدادات العرض');await expect(page.locator('[data-feed-presentation-controls-active="true"]')).toHaveAttribute('data-feed-presentation-controls-for',type);await choose(type+'_layout',mode[0].toUpperCase()+mode.slice(1));await field('limit').fill('9');
@@ -1278,14 +1894,14 @@ async function verifyFeedFamily(){
       for(const name of displayNames[type]){await setSwitch(rowControl(name).getByRole('switch'),true);if(name!=='image'){const bold=rowControl(name).getByRole('button',{name:'تنسيق عريض',exact:true});if(await bold.getAttribute('aria-pressed')!=='true')await bold.click();await rowControl(name).getByRole('button',{name:'محاذاة لليسار',exact:true}).click();}}
       if(type==='series')await field('link_text').fill('اقرأ السلسلة');const draft=stable(await entries());await tab('مصدر المحتوى');await choose('feed_type',feedTypes.TOPICS_FEED_TYPE_LABELS_AR[type==='latest'?'series':'latest']);await choose('feed_type',feedTypes.TOPICS_FEED_TYPE_LABELS_AR[type]);assert.deepEqual(stable(await entries()),draft);await tab('الظهور');const config=await save();assert.equal(config.presentation.variants[type].layout,mode);assert.equal(config.query.limit,9);
       for(const count of [1,4,9]){await view(type,config,count);await expect(page.locator('[data-feed-presentation]')).toHaveAttribute('data-feed-presentation',mode);await navigateAll(type,config,count);const markers={article_title:'article-title',article_excerpt:'article-excerpt',article_date:'article-date',category:'category-name',count:'category-count',series:'series-title',description:'series-description',details:'series-details'};for(const name of displayNames[type].filter(name=>name!=='image')){const element=page.locator('[data-feed-'+markers[name]+']').first();await expect(element).toBeVisible();assert.equal(await element.evaluate(e=>getComputedStyle(e).fontWeight),'700');assert.equal(await element.evaluate(e=>getComputedStyle(e).textAlign),'left');}if(type==='series')await expect(page.locator('[data-feed-series-details]').first()).toHaveText('اقرأ السلسلة');}
-      modeCases++;console.log('Feed '+type+'/'+mode+' @'+width+' controls + Save/Reload + capacity1/4/9/navigation PASS');
+      modeCases++;storyMessage('Feed '+type+'/'+mode+' @'+width+' controls + Save/Reload + capacity1/4/9/navigation PASS');
     }}
     if(!recordOnly&&!matrixOnly){
       await open(family[3]);const category=slug=>page.locator('input[type="checkbox"][name="category_slugs"][value="'+slug+'"]');await setSwitch(category('topics'),true);await setSwitch(category('bait-al-watan'),true);await setSwitch(category('akhtbar-tsnyf'),true);const actualSeries=feedActualFilterRows.series;await expect(page.locator('[data-feed-series-option]')).toHaveCount(actualSeries.length);const first=actualSeries.find(item=>item.category_id===2).slug,other=actualSeries.find(item=>item.category_id===1313).slug;await setSwitch(page.locator('[data-feed-series-option="'+first+'"]'),true);await setSwitch(page.locator('[data-feed-series-option="'+other+'"]'),true);await setSwitch(category('bait-al-watan'),false);await expect(page.locator('[data-feed-series-option="'+first+'"]')).toBeChecked();await setSwitch(category('topics'),false);await expect(page.locator('[data-feed-series-option="'+first+'"]')).toHaveCount(0);await expect(page.locator('[data-feed-series-option="'+other+'"]')).toBeChecked();let config=await save();assert.deepEqual(config.query.categorySlugs,['akhtbar-tsnyf']);assert.deepEqual(config.query.seriesSlugs,[other]);await tab('مصدر المحتوى');await setSwitch(page.locator('[data-feed-series-all]'),true);config=await save();assert.deepEqual(config.query.seriesSlugs,[]);await tab('مصدر المحتوى');await setSwitch(category('akhtbar-tsnyf'),false);config=await save();assert.deepEqual(config.query.categorySlugs,[]);assert.deepEqual(config.query.seriesSlugs,[]);await view('series',config);
       for(const type of feedTypes.TOPICS_FEED_TYPES){await open(family[3]);await choose('feed_type',feedTypes.TOPICS_FEED_TYPE_LABELS_AR[type]);await tab('تنسيق عناصر المحتوى');for(const name of displayNames[type])await setSwitch(rowControl(name).getByRole('switch'),false);const hiddenConfig=await save();await view(type,hiddenConfig);await expect(page.locator('[data-feed-article-title],[data-feed-article-excerpt],[data-feed-article-date],[data-feed-category-name],[data-feed-category-count],[data-feed-series-title],[data-feed-series-description],[data-feed-series-details],#root img')).toHaveCount(0);await view(type,hiddenConfig,0);await expect(page.locator('[data-feed-presentation]')).toHaveCount(0);}
       await open({...family[1],pages:[2,4]},'pages');await expect(page.getByText('تنبيه: موديول مشترك بين عدة صفحات',{exact:true})).toBeVisible();await expect(page.getByRole('link',{name:'مدير الصفحة',exact:true})).toHaveCount(2);const about=page.locator('[data-module-page-row="2"]').getByRole('checkbox');await about.focus();await page.keyboard.press('Space');await save();assert.deepEqual(savedPageIds,[4]);await tab('الظهور');await about.focus();await page.keyboard.press('Space');await save();assert.deepEqual(savedPageIds,[2,4]);
       await open(family[4],'text');await field('widget_title').focus();await expect(field('widget_title')).toBeFocused();await field('widget_title').fill('');assert.equal(await field('widget_title').evaluate(e=>e.checkValidity()),false);await page.getByRole('button',{name:'حفظ الموديول',exact:true}).click();await expect(field('widget_title')).toBeFocused();await field('widget_title').fill('عنوان صالح');await tab('إعدادات العرض');for(const invalid of ['0','61','1.5']){await field('limit').fill(invalid);assert.equal(await field('limit').evaluate(e=>e.checkValidity()),false);const invalidData=new MapFormData(await entries());await assert.rejects(()=>saveFeedConfig(invalidData),/./);}await field('limit').fill('1');await save();assert.equal(saved.config.query.limit,1);await tab('إعدادات العرض');await field('limit').fill('60');await save();assert.equal(saved.config.query.limit,60);
-      const tabs=page.getByRole('tab');await tabs.first().focus();await page.keyboard.press('End');await expect(tabs.last()).toBeFocused();await page.keyboard.press('Home');await expect(tabs.first()).toBeFocused();await layout();console.log('Feed filter pruning/dedup/all, all9 formatting off, assignment banner, boundaries + keyboard @'+width+' PASS');
+      const tabs=page.getByRole('tab');await tabs.first().focus();await page.keyboard.press('End');await expect(tabs.last()).toBeFocused();await page.keyboard.press('Home');await expect(tabs.first()).toBeFocused();await layout();storyMessage('Feed filter pruning/dedup/all, all9 formatting off, assignment banner, boundaries + keyboard @'+width+' PASS');
     }
   }
 
@@ -1297,9 +1913,9 @@ async function verifyFeedFamily(){
       await open({block:saved.block,config,pages:savedPageIds},'presentation');await field(type+'_list_items_per_group').fill('2');config=await save();await page.emulateMedia({reducedMotion:'no-preference'});await view(type,config);await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-active-group','1',{timeout:6000});await page.locator('[data-feed-carousel-dots] button').first().focus();await expect(page.locator('[data-feed-grouped-list]')).toHaveAttribute('data-feed-autoplay','stopped');await page.emulateMedia({reducedMotion:'reduce'});
     }
     for(const type of ['latest','series']){await open(family[3]);await choose('feed_type',feedTypes.TOPICS_FEED_TYPE_LABELS_AR[type]);await tab('إعدادات العرض');await choose(type+'_layout','Slider');await field('limit').fill('9');await setSwitch(fieldSwitch(type+'_show_arrows'),false);if(type==='latest')await setSwitch(fieldSwitch('latest_show_dots'),false);const config=await save();await page.emulateMedia({reducedMotion:'no-preference'});await view(type,config);await expect(page.locator('[data-feed-carousel-navigation],[data-feed-carousel-dots]')).toHaveCount(0);const current=publicCards(type).first();const original=await current.textContent();await expect.poll(()=>current.textContent(),{timeout:11000}).not.toBe(original);await page.emulateMedia({reducedMotion:'reduce'});}
-    console.log('Feed empty filters, list grouping1/12, interval3/60, dots/arrows off and all6 autoplay owners PASS');
+    storyMessage('Feed empty filters, list grouping1/12, interval3/60, dots/arrows off and all6 autoplay owners PASS');
   }
-  assert.deepEqual(errors,[]);console.log('PASS Feed family: '+recordCases+' actual-row viewport cases; '+modeCases+' type/layout viewport cases; '+publicCases+' actual resolver/public renders; '+saves+' isolated saves; widths '+widths.join('/')+' RTL; no DB writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Feed family: '+recordCases+' actual-row viewport cases; '+modeCases+' type/layout viewport cases; '+publicCases+' actual resolver/public renders; '+saves+' isolated saves; widths '+widths.join('/')+' RTL; no DB writes.');
 
 }
 
@@ -1324,6 +1940,39 @@ async function verifyCardsFamily(){
   const layout=async()=>{assert.equal(await page.locator('#root').evaluate(e=>getComputedStyle(e).direction),'rtl');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);};
   const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
   const save=async()=>{const input=new MapFormData(await entries()),identity={...saved.block},expected=saveCardsConfig(input),pages=parsePageIds(input),returnPageId=new URL(page.url()).searchParams.get('returnPageId');await page.evaluate(()=>window.saved=false);await page.getByRole('button',{name:'حفظ الموديول',exact:true}).click();await page.waitForFunction(()=>window.saved===true);await page.reload();await ready();assert.deepEqual(saved.config,expected);assert.deepEqual(savedPageIds,pages);assert.equal(saved.block.status,parseFormStatus(input));for(const key of ['id','slug','variant','style_preset'])assert.equal(saved.block[key],identity[key]);assert.equal(new URL(page.url()).searchParams.get('returnPageId'),returnPageId);assert.deepEqual(saveCardsConfig(new MapFormData(await entries())),expected);return structuredClone(expected);};
+  if (process.argv.includes('--page-blocks-batch02-fields-browser')) {
+    await captureBatch02(page, 'cards', async width => {
+      await open(family[0]);
+      const trigger = page.locator('[data-admin-tab-id="cards"]');
+      await trigger.focus();
+      await trigger.press('Enter');
+      await expect(trigger).toHaveAttribute('aria-selected', 'true');
+      await expect(trigger).toBeFocused();
+      const names = ['item_0_icon', 'item_0_title', 'item_0_body'];
+      const cards = page.locator('[data-module-editor-repeater-card]');
+      await expect(cards).toHaveCount(family[0].config.items.length);
+      await expect(cards.first().getByRole('heading', { name: 'بطاقة 1', exact: true })).toBeVisible();
+      await expect(cards.first().locator('header [data-admin-form-control-header] svg')).toBeVisible();
+      const geometry = await inspectBatch02Fields(page, names, { hasSectionHeaders: false });
+      const title = field('item_0_title');
+      const label = title.locator('xpath=ancestor::label[@data-admin-form-field][1]').locator('[data-admin-form-label-text]');
+      await label.click();
+      await expect(title).toBeFocused();
+      await title.fill(`عنوان البطاقة ${width}`);
+      await field('item_0_body').fill(`وصف البطاقة ${width}`);
+      const native = await entries();
+      const persisted = await save();
+      assert.equal(persisted.items[0].title, `عنوان البطاقة ${width}`);
+      assert.equal(persisted.items[0].body, `وصف البطاقة ${width}`);
+      await expect(title).toHaveValue(persisted.items[0].title);
+      await trigger.focus();
+      await trigger.press('Enter');
+      await expect(trigger).toHaveAttribute('aria-selected', 'true');
+      return { geometry, native, isolatedSaveReadback: true };
+    });
+    assert.deepEqual(errors, []);
+    return;
+  }
   const resolve=async config=>cardsPublicResolver.resolveCardsBlockConfigLinks(mediaHubFormatting.asCardsConfig(JSON.parse(JSON.stringify(config))));
   const projection=config=>(config.items||[]).map(item=>({title:item.title||'',body:item.body||'',icon:item.icon||'',href:item.href||''}));
   const publicView=async(row,config)=>{const renderer=['generic','about','trust','reasons','departments','faq'][row.block.id-1],value=await resolve(config);await page.evaluate(data=>window.mount('cards-public',data),{renderer,value});await ready();const rootNode=page.locator('#root');await layout();
@@ -1332,8 +1981,8 @@ async function verifyCardsFamily(){
     if(renderer==='departments'){const images=rootNode.locator('img');await expect(images).toHaveCount(value.items.length);for(const image of await images.all())await expect.poll(()=>image.evaluate(e=>e.complete&&e.naturalWidth>0)).toBe(true);}
     await expect(rootNode.locator('script,[onclick],[onerror]')).toHaveCount(0);return {text:await rootNode.innerText(),links:await rootNode.locator('a').evaluateAll(nodes=>nodes.map(e=>e.getAttribute('href'))),images:await rootNode.locator('img').evaluateAll(nodes=>nodes.map(e=>({alt:e.alt,src:e.getAttribute('src')})))};
   };
-  if(baseline){for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveCount(2);await expect(field('columns')).toHaveValue(String(row.config.columns));await expect(page.locator('[data-module-editor-repeater-card]')).toHaveCount(row.config.items.length);const built=saveCardsConfig(new MapFormData(await entries()));assert.deepEqual(projection(await resolve(built)),projection(await resolve(row.config)));console.log('Cards baseline canonical row '+row.block.id+' '+digest(built));}
-    for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open(family[2]);await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/before-cards-family-'+width+'.png')});}assert.deepEqual(errors,[]);console.log('PASS Cards before: all6 actual records, existing canonical output and 2 screenshots; no writes.');return;}
+  if(baseline){for(const row of family){await open(row);await expect(page.getByRole('tab')).toHaveCount(2);await expect(field('columns')).toHaveValue(String(row.config.columns));await expect(page.locator('[data-module-editor-repeater-card]')).toHaveCount(row.config.items.length);const built=saveCardsConfig(new MapFormData(await entries()));assert.deepEqual(projection(await resolve(built)),projection(await resolve(row.config)));storyMessage('Cards baseline canonical row '+row.block.id+' '+digest(built));}
+    for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open(family[2]);await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'before-cards-family-'+width+'.png')});}assert.deepEqual(errors,[]);storyMessage('PASS Cards before: all6 actual records, existing canonical output and 2 screenshots; no writes.');return;}
   const chooseColumns=async value=>{const control=page.locator('[data-admin-form-listbox]').filter({has:field('columns')});await control.getByRole('combobox').click();await page.getByRole('option',{name:String(value),exact:true}).click();await expect(field('columns')).toHaveValue(String(value));};
   const geometry=async(width,count)=>{const boxes=await page.locator('[data-module-editor-repeater-card]').evaluateAll(nodes=>nodes.map(e=>{const b=e.getBoundingClientRect();return {x:Math.round(b.x),y:Math.round(b.y),width:b.width};}));assert.equal(boxes.length,count);const columns=width>=1280?3:width>=768?2:1;assert.equal(new Set(boxes.map(b=>b.x)).size,Math.min(columns,count));for(const box of boxes)assert.ok(box.width>200);if(columns>1)assert.ok(boxes[0].x>boxes[1].x,'RTL first card is rightmost');await layout();};
   let publicCases=0;
@@ -1343,13 +1992,13 @@ async function verifyCardsFamily(){
       for(const name of ['eyebrow','title','description'])await expect(field(name)).toHaveValue(row.config[name]||'');for(const [index,item]of row.config.items.entries()){for(const key of ['title','body','icon'])await expect(field('item_'+index+'_'+key)).toHaveValue(item[key]||'');await expect(link(index)).toHaveCount(1);}
       const initial=stable(await entries());for(const [index,label]of labels.entries()){await tab(label);await expect(page.getByRole('tab',{name:label,exact:true})).toHaveAttribute('data-admin-tab-id',ids[index]);await expect(field('module_editor_tab')).toHaveValue(ids[index]);assert.deepEqual(stable(await entries()),initial);await layout();}
       for(const id of row.pages){const assigned=page.locator('[data-module-page-row="'+id+'"]');await expect(assigned.getByRole('checkbox')).toBeChecked();await expect(assigned.getByRole('link',{name:'إدارة الموضع'})).toHaveAttribute('href','/admin/pages-blocks/pages/'+id);assert.equal(assignmentContext().assignments[0].is_visible,row.block.id!==5);assert.equal(assignmentContext().assignments[0].sort_order,{3:10,4:50,5:60,6:70}[row.block.id]);}
-      const noOp=saveCardsConfig(new MapFormData(await entries()));if(width===1440)console.log('Cards after canonical row '+row.block.id+' '+digest(noOp));await save();assert.deepEqual(projection(await resolve(saved.config)),projection(await resolve(row.config)));
+      const noOp=saveCardsConfig(new MapFormData(await entries()));if(width===1440)storyMessage('Cards after canonical row '+row.block.id+' '+digest(noOp));await save();assert.deepEqual(projection(await resolve(saved.config)),projection(await resolve(row.config)));
       const originalPublic=await publicView(row,row.config),savedPublic=await publicView(row,saved.config);assert.deepEqual(savedPublic,originalPublic,'Exact original public output survives editor roundtrip row '+row.block.id);publicCases+=2;
       await page.reload();await ready();await tab('البطاقات');await geometry(width,row.config.items.length);await expect(page.getByRole('button',{name:'تحريك البطاقة 1 لأعلى',exact:true})).toBeDisabled();await expect(page.getByRole('button',{name:'تحريك البطاقة '+row.config.items.length+' لأسفل',exact:true})).toBeDisabled();
-      if(row.block.id===3&&width!==900){await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-cards-family-cards-'+width+'.png')});console.log('Cards representative '+width+' screenshot ready');}
+      if(row.block.id===3&&width!==900){await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-cards-family-cards-'+width+'.png')});storyMessage('Cards representative '+width+' screenshot ready');}
       await tab('النصوص');for(const [index,name]of ['eyebrow','title','description'].entries()){await field(name).fill('نص '+name+' *حرفي* <tag> & '+row.block.id+(name==='description'?'\nفقرة ثانية':''));const controls=page.locator('[data-module-editor-control-row]').filter({has:field('show_'+name)});await controls.getByRole('switch').focus();await page.keyboard.press('Space');await expect(controls.getByRole('switch')).not.toBeChecked();const bold=controls.getByRole('button',{name:'تنسيق عريض',exact:true});if(await bold.getAttribute('aria-pressed')!==String(index%2===0))await bold.click();for(const [label,value]of [['محاذاة للوسط','center'],['محاذاة لليسار','left'],['محاذاة لليمين','right']]){await controls.getByRole('button',{name:label,exact:true}).click();await expect(field(name+'_alignment')).toHaveValue(value);}}
       await tab('البطاقات');await field('item_0_title').fill('عنوان '+row.block.id+' *حرفي* <tag>');await field('item_0_body').fill('سطر أول *حرفي* <tag> &\nسطر ثانٍ '+row.block.id);await field('item_0_icon').fill('01');const dirty=stable(await entries());for(const label of labels){await tab(label);assert.deepEqual(stable(await entries()),dirty);}await save();assert.equal(saved.config.items[0].body,'سطر أول *حرفي* <tag> &\nسطر ثانٍ '+row.block.id);assert.equal(saved.config.items[0].title,'عنوان '+row.block.id+' *حرفي* <tag>');for(const [index,name]of ['eyebrow','title','description'].entries()){assert.equal(saved.config['show'+name[0].toUpperCase()+name.slice(1)],false);assert.equal(saved.config[name+'Bold'],index%2===0);}
-      await publicView(row,saved.config);publicCases++;console.log('Cards row '+row.block.id+' @'+width+': all fields/tabs, original+edited canonical save/reload, specialized public PASS');
+      await publicView(row,saved.config);publicCases++;storyMessage('Cards row '+row.block.id+' @'+width+': all fields/tabs, original+edited canonical save/reload, specialized public PASS');
     }
     if(recordOnly)continue;
     await open(family[0],'presentation');
@@ -1369,11 +2018,11 @@ async function verifyCardsFamily(){
     for(const columns of [2,3,4]){await tab('البطاقات');await chooseColumns(columns);await save();assert.equal(saved.config.columns,columns);await tab('البطاقات');await geometry(width,3);}
     await tab('الظهور');const about=page.locator('[data-module-page-row="2"] input[type="checkbox"]'),contact=page.locator('[data-module-page-row="5"] input[type="checkbox"]');await about.focus();await page.keyboard.press('Space');await contact.focus();await page.keyboard.press('Space');await expect(page.getByRole('status',{name:'اختيارات الصفحات الرئيسية',exact:true})).toHaveText('2 محددة');await save();assert.deepEqual(savedPageIds,[2,5]);await tab('الظهور');await expect(page.getByText('تنبيه: موديول مشترك بين عدة صفحات',{exact:true})).toBeVisible();const managers=page.getByRole('link',{name:'مدير الصفحة',exact:true});await expect(managers).toHaveCount(2);await expect(managers.nth(0)).toHaveAttribute('href','/admin/pages-blocks/pages/2');await expect(managers.nth(1)).toHaveAttribute('href','/admin/pages-blocks/pages/5');await expect(page.getByText('المحتوى الرئيسي',{exact:true})).toHaveCount(2);await about.focus();await page.keyboard.press('Space');await save();assert.deepEqual(savedPageIds,[5]);
     const status=page.getByRole('switch',{name:'حالة النشر',exact:true});await status.focus();await page.keyboard.press('Space');await save();assert.equal(saved.block.status,'unpublished');await status.focus();await page.keyboard.press('Space');await save();assert.equal(saved.block.status,'published');
-    await page.evaluate(()=>window.mount('cards-create-default',{items:[]}));await ready();await expect(page.locator('[data-module-editor-repeater-card]')).toHaveCount(1);await expect(page.locator('[data-admin-form-control-presentation="leading-icon"]')).toHaveCount(0);await expect(page.locator('[data-admin-link-field]')).toHaveCount(0);const defaultAdd=page.getByRole('button',{name:'إضافة بطاقة',exact:true});await expect(defaultAdd).toHaveClass(/rounded-2xl.*px-4 py-2/);await expect(page.getByRole('button',{name:'حذف البطاقة 1',exact:true})).toBeDisabled();await field('item_0_title').fill('عنوان افتراضي');await field('item_0_body').fill('وصف افتراضي');await defaultAdd.click();await expect(page.locator('[data-module-editor-repeater-card]')).toHaveCount(2);const defaultGrid=page.locator('[data-module-editor-repeater-grid]');assert.equal(await defaultGrid.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=1280?3:width>=1024?2:1);await expect(defaultGrid).toHaveClass('grid gap-4 lg:grid-cols-2 xl:grid-cols-3');await field('item_1_title').fill('ثانٍ');await field('item_1_body').fill('وصف ثانٍ');if(width!==900)await defaultGrid.locator('..').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-cards-create-default-'+width+'.png')});await page.getByRole('button',{name:'تحريك البطاقة 2 لأعلى',exact:true}).click();await expect(field('item_0_title')).toHaveValue('ثانٍ');await page.getByRole('button',{name:'حذف البطاقة 1',exact:true}).click();await expect(field('item_0_title')).toHaveValue('عنوان افتراضي');await layout();console.log('Cards shared interactions + unchanged create-default @'+width+' PASS');
+    await page.evaluate(()=>window.mount('cards-create-default',{items:[]}));await ready();await expect(page.locator('[data-module-editor-repeater-card]')).toHaveCount(1);await expect(page.getByRole('heading',{name:'البطاقات',exact:true})).toBeVisible();await expect(page.locator('[data-admin-link-field]')).toHaveCount(0);const defaultAdd=page.getByRole('button',{name:'إضافة بطاقة',exact:true});await expect(defaultAdd).toHaveAttribute('data-admin-action-presentation','cinematic');await expect(page.getByRole('button',{name:'حذف البطاقة 1',exact:true})).toBeDisabled();await field('item_0_title').fill('عنوان افتراضي');await field('item_0_body').fill('وصف افتراضي');await defaultAdd.click();await expect(page.locator('[data-module-editor-repeater-card]')).toHaveCount(2);const defaultGrid=page.locator('[data-module-editor-repeater-grid] > [data-admin-form-grid]');assert.equal(await defaultGrid.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=1280?3:width>=768?2:1);await expect(defaultGrid).toHaveAttribute('data-admin-form-grid','plain');await field('item_1_title').fill('ثانٍ');await field('item_1_body').fill('وصف ثانٍ');if(width!==900)await captureEvidenceScreenshot(defaultGrid.locator('..'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-cards-create-default-'+width+'.png')});await page.getByRole('button',{name:'تحريك البطاقة 2 لأعلى',exact:true}).click();await expect(field('item_0_title')).toHaveValue('ثانٍ');await page.getByRole('button',{name:'حذف البطاقة 1',exact:true}).click();await expect(field('item_0_title')).toHaveValue('عنوان افتراضي');await layout();storyMessage('Cards shared interactions + canonical Create panel @'+width+' PASS');
   }
   if(!recordOnly){await page.setViewportSize({width:1440,height:1100});await open(family[0],'cards');while(await page.locator('[data-module-editor-repeater-card]').count()>1)await page.getByRole('button',{name:'حذف البطاقة 1',exact:true}).click();await expect(page.getByRole('button',{name:'حذف البطاقة 1',exact:true})).toBeDisabled();await save();assert.equal(saved.config.items.length,1);await tab('البطاقات');for(let index=1;index<12;index++){await page.getByRole('button',{name:'إضافة بطاقة',exact:true}).click();await field('item_'+index+'_title').fill('بطاقة '+index);await field('item_'+index+'_body').fill('وصف '+index);}await expect(page.getByRole('button',{name:'إضافة بطاقة',exact:true})).toBeDisabled();await expect(page.locator('[data-module-editor-repeater-card]')).toHaveCount(12);await save();assert.equal(saved.config.items.length,12);
   const complete=await entries();for(const name of ['item_0_title','item_0_body']){const invalid=new MapFormData(complete);invalid.set(name,' ');assert.throws(()=>saveCardsConfig(invalid),/البطاقة 1 تحتاج عنوانًا ووصفًا مختصرًا/);}assert.throws(()=>saveCardsConfig(new FormData()),/أضف بطاقة واحدة على الأقل/);for(const value of ['0','1','5','invalid']){const invalid=new MapFormData(complete);invalid.set('columns',value);assert.equal(saveCardsConfig(invalid).columns,3);}}
-  assert.deepEqual(errors,[]);console.log('PASS Cards family scope ('+(recordOnly?'records':interactionOnly?'interactions':'complete')+') @'+widths.join('/')+' RTL; '+saves+' isolated canonical saves/reloads; '+publicCases+' actual public renders; '+(recordOnly?'actual-record preservation complete.':'min1/max12, invalid title/body, columns, real link picker/target/anchor/reorder, defaults preserved.')+' Known active-resource picker and old /images/111.png availability gaps remain outside this test; placeholder media is isolated.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Cards family scope ('+(recordOnly?'records':interactionOnly?'interactions':'complete')+') @'+widths.join('/')+' RTL; '+saves+' isolated canonical saves/reloads; '+publicCases+' actual public renders; '+(recordOnly?'actual-record preservation complete.':'min1/max12, invalid title/body, columns, real link picker/target/anchor/reorder, defaults preserved.')+' Known active-resource picker and old /images/111.png availability gaps remain outside this test; placeholder media is isolated.');
 }
 
 async function verifyCtaFamily(){
@@ -1384,13 +2033,13 @@ async function verifyCtaFamily(){
     {block:{id:3,name:'Topics — Insight CTA',slug:'topics-insight-cta',variant:'band',style_preset:'premium-dark',status:'published'},config:{title:'محتوى موثوق من مطور عقاري يعمل على الأرض.',eyebrow:'Venesia Insight',description:'اسأل، افهم، وقارن قبل أي قرار.',primaryCta:{link:{link_kind:'static_route',linked_type:'static_routes',href:'/contact',meta:{route_key:'contact'},target:'_self'},target:'_self',label:'تواصل معنا'},backgroundImage:'',backgroundStyle:'gold',showEyebrow:true,showTitle:true,showDescription:true,showHighlight:true,showCta:true,eyebrowAlignment:'right',titleAlignment:'right',descriptionAlignment:'right',highlightAlignment:'right',ctaAlignment:'right',descriptionBold:false},pages:[4]},
     {block:{id:4,name:'Track — Contact CTA',slug:'track-contact-cta',variant:'band',style_preset:'premium-dark',status:'published'},config:{title:'هل تحتاج مساعدة في متابعة مشروعك؟',eyebrow:'Venesia Developments',description:'تواصل مع فريق فينيسيا للاستفسار عن مراحل التنفيذ والتحديثات.',primaryCta:{href:'/contact',label:'تواصل معنا ↗'},backgroundImage:'/images/venesia-1.png',backgroundStyle:'dark'},pages:[24]}
   ];
-  const open=async(row,active='content')=>{saved={block:structuredClone(row.block),config:mediaHubFormatting.asCtaConfig(row.config)};savedPageIds=[...row.pages];await page.goto(url+'?mode=cta-family&tab='+active+(row.pages[0]?'&returnPageId='+row.pages[0]:''));await ready();};
+  const open=async(row,active='content')=>{saved={block:structuredClone(row.block),config:mediaHubFormatting.asCtaConfig(row.config,row.block)};savedPageIds=[...row.pages];await page.goto(url+'?mode=cta-family&tab='+active+(row.pages[0]?'&returnPageId='+row.pages[0]:''));await ready();};
   if(baseline){
     let imageLoss=0;
-    for(const row of family){await open(row);const entries=await page.locator('form').evaluate(e=>[...new FormData(e)]),built=saveCtaConfig(new MapFormData(entries));await expect(page.locator('[name="background_image"]')).toHaveCount(0);if(row.config.backgroundImage){assert.equal(built.backgroundImage,'');imageLoss++;}console.log('CTA before row '+row.block.id+': existing fields reachable; background image omission '+Boolean(row.config.backgroundImage));}
+    for(const row of family){await open(row);const entries=await page.locator('form').evaluate(e=>[...new FormData(e)]),built=saveCtaConfig(new MapFormData(entries));await expect(page.locator('[name="background_image"]')).toHaveCount(0);if(row.config.backgroundImage){assert.equal(built.backgroundImage,'');imageLoss++;}storyMessage('CTA before row '+row.block.id+': existing fields reachable; background image omission '+Boolean(row.config.backgroundImage));}
     assert.equal(imageLoss,3);
-    for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open(family[3]);await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/before-cta-family-'+width+'.png')});}
-    assert.deepEqual(errors,[]);console.log('CTA BASELINE PASS: existing3 populated images would be cleared by the canonical save builder; no data written.');return;
+    for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await open(family[3]);await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'before-cta-family-'+width+'.png')});}
+    assert.deepEqual(errors,[]);storyMessage('CTA BASELINE PASS: existing3 populated images would be cleared by the canonical save builder; no data written.');return;
   }
   const labels=['النصوص','الصور','الزر والرابط','إعدادات العرض','الظهور'],ids=['content','images','cta','presentation','pages'];
   const entries=()=>page.locator('form').evaluate(e=>[...new FormData(e)]);
@@ -1405,9 +2054,9 @@ async function verifyCtaFamily(){
   if(process.argv.includes('--cta-media-unavailable-only')){
     await page.setViewportSize({width:1440,height:1100});
     for(const status of ['missing','deleted','unavailable']){
-      referenceStatus=status;await open(family[3],'images');const field=page.locator('[data-admin-media-image-field="background_image"]');await expect(field.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',status);await expect(field.locator('img')).toHaveCount(0);await expect(field.locator('[name="background_image"]')).toHaveValue(family[3].config.backgroundImage);await save();assert.equal(saved.config.backgroundImage,family[3].config.backgroundImage);await expect(field.locator('[name="background_image"]')).toHaveValue(family[3].config.backgroundImage);await expect(field.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',status);console.log('CTA unavailable original: '+status+' URL preserved through Save/Reload PASS');
+      referenceStatus=status;await open(family[3],'images');const field=page.locator('[data-admin-media-image-field="background_image"]');await expect(field.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',status);await expect(field.locator('img')).toHaveCount(0);await expect(field.locator('[name="background_image"]')).toHaveValue(family[3].config.backgroundImage);await save();assert.equal(saved.config.backgroundImage,family[3].config.backgroundImage);await expect(field.locator('[name="background_image"]')).toHaveValue(family[3].config.backgroundImage);await expect(field.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',status);storyMessage('CTA unavailable original: '+status+' URL preserved through Save/Reload PASS');
     }
-    referenceStatus='active';assert.deepEqual(errors,[]);console.log('PASS CTA unavailable-media scope: '+saves+' isolated saves, 1440 RTL, no data writes.');return;
+    referenceStatus='active';assert.deepEqual(errors,[]);storyMessage('PASS CTA unavailable-media scope: '+saves+' isolated saves, 1440 RTL, no data writes.');return;
   }
   for(const width of [1440,900,390]){
     await page.setViewportSize({width,height:1100});
@@ -1416,7 +2065,7 @@ async function verifyCtaFamily(){
       for(const name of ['eyebrow','title','description','highlight','primary_cta_label','secondary_cta_label','background_image','background_style','show_cta','cta_alignment'])await expect(page.locator('[name="'+name+'"]')).toHaveCount(1);
       await expect(page.locator('[name="cta_bold"]')).toHaveCount(0);
       for(const name of ['eyebrow','title','description','highlight'])await expect(page.locator('[name="'+name+'"]')).toHaveValue(row.config[name]||'');
-      if(row.block.id===4&&width!==900){for(const [label,key]of [['النصوص','content'],['الصور','images'],['الزر والرابط','cta']]){await tab(label);if(key==='images')await loaded(page.locator('[data-admin-media-image-field="background_image"] img'));await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-cta-family-'+key+'-'+width+'.png')});}await tab('النصوص');console.log('CTA representative screenshots available at '+width);}
+      if(row.block.id===4&&width!==900){for(const [label,key]of [['النصوص','content'],['الصور','images'],['الزر والرابط','cta']]){await tab(label);if(key==='images')await loaded(page.locator('[data-admin-media-image-field="background_image"] img'));await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-cta-family-initial-'+key+'-'+width+'.png')});}await tab('النصوص');storyMessage('CTA representative screenshots available at '+width);}
       const initialValues=stable(await entries());
       for(const [index,label]of labels.entries()){await tab(label);await expect(page.getByRole('tab',{name:label,exact:true})).toHaveAttribute('aria-selected','true');await expect(page.locator('[name="module_editor_tab"]')).toHaveValue(ids[index]);await expect(page.getByRole('tab',{name:label,exact:true})).toHaveAttribute('data-admin-tab-id',ids[index]);assert.deepEqual(stable(await entries()),initialValues);await layout();}
       await expect(page.locator('[data-module-editor-pages]')).not.toContainText('هذا الموديول مستخدم في');
@@ -1441,9 +2090,9 @@ async function verifyCtaFamily(){
       await cta.getByRole('button',{name:'محاذاة للوسط',exact:true}).click();await page.locator('[name="primary_cta_label"]').fill('زر رئيسي '+row.block.id);await page.locator('[name="secondary_cta_label"]').fill('زر ثانوي '+row.block.id);await save();assert.equal(saved.config.ctaBold,true);assert.equal(saved.config.ctaAlignment,'center');const authoredBoldOn=structuredClone(saved.config);
       await tab('الزر والرابط');await setBold('cta',false);await cta.getByRole('switch').focus();await page.keyboard.press('Space');await expect(cta.getByRole('switch')).not.toBeChecked();await page.keyboard.press('Space');await expect(cta.getByRole('switch')).toBeChecked();await cta.getByRole('button',{name:'محاذاة لليسار',exact:true}).click();await save();assert.equal(saved.config.ctaBold,false);assert.equal(saved.config.showCta,true);assert.equal(saved.config.ctaAlignment,'left');await tab('الزر والرابط');await expect(cta.locator('[name="cta_bold"]')).toHaveValue('false');await expect(cta.getByRole('switch')).toBeChecked();await layout();
       const renderer=row.block.id===1?'about':row.block.id===3?'topics':'contact';
-      for(const authored of [authoredBoldOn,structuredClone(saved.config)]){const resolved=await ctaPublicResolver.resolveCtaBlockConfigLinks(mediaHubFormatting.asCtaConfig(JSON.parse(JSON.stringify(authored))));await page.evaluate(args=>window.mount('cta-public',args),{renderer,value:resolved});await ready();const buttons=page.locator('#root a');await expect(buttons.first()).toHaveText('زر رئيسي '+row.block.id);await expect(buttons).toHaveCount(['about','topics'].includes(renderer)?1:2);for(const button of await buttons.all())assert.equal(await button.evaluate(e=>getComputedStyle(e).fontWeight),authored.ctaBold?'700':'400');}
-      for(const bold of [undefined,true,false]){const raw=bold===undefined?row.config:{...row.config,ctaBold:bold};const prepared=mediaHubFormatting.asCtaConfig(raw);await page.evaluate(value=>window.mount('cta-family',value),{block:row.block,config:prepared});await ready();await tab('الزر والرابط');const output=saveCtaConfig(new MapFormData(await entries())),resolved=await ctaPublicResolver.resolveCtaBlockConfigLinks(mediaHubFormatting.asCtaConfig(JSON.parse(JSON.stringify(output))));assert.equal(output.ctaBold,bold);await page.evaluate(args=>window.mount('cta-public',args),{renderer,value:resolved});await ready();const links=page.locator('#root a');await expect(links).toHaveCount(row.block.id===2?2:1);for(const link of await links.all())assert.equal(await link.evaluate(e=>getComputedStyle(e).fontWeight),bold===undefined?(['about','topics'].includes(renderer)?'500':'600'):bold?'700':'400');await expect(links.first()).toHaveText(row.config.primaryCta.label);await expect(links.first()).toHaveAttribute('href',row.config.primaryCta.href||'/contact');}
-      console.log('CTA family row '+row.block.id+' '+width+': tabs, inactive FormData, plain copy/formatting, legacy absence and explicit Bold save/reload PASS');
+      for(const authored of [authoredBoldOn,structuredClone(saved.config)]){const resolved=await ctaPublicResolver.resolveCtaBlockConfigLinks(mediaHubFormatting.asCtaConfig(JSON.parse(JSON.stringify(authored)),row.block));await page.evaluate(args=>window.mount('cta-public',args),{renderer,value:resolved});await ready();const buttons=page.locator('#root a');await expect(buttons.first()).toHaveText('زر رئيسي '+row.block.id);await expect(buttons).toHaveCount(['about','topics'].includes(renderer)?1:2);for(const button of await buttons.all())assert.equal(await button.evaluate(e=>getComputedStyle(e).fontWeight),authored.ctaBold?'700':'400');}
+      for(const bold of [undefined,true,false]){const raw=bold===undefined?row.config:{...row.config,ctaBold:bold};const prepared=mediaHubFormatting.asCtaConfig(raw,row.block);await page.evaluate(value=>window.mount('cta-family',value),{block:row.block,config:prepared});await ready();await tab('الزر والرابط');const output=saveCtaConfig(new MapFormData(await entries())),resolved=await ctaPublicResolver.resolveCtaBlockConfigLinks(mediaHubFormatting.asCtaConfig(JSON.parse(JSON.stringify(output)),row.block));assert.equal(output.ctaBold,bold);await page.evaluate(args=>window.mount('cta-public',args),{renderer,value:resolved});await ready();const links=page.locator('#root a');await expect(links).toHaveCount(row.block.id===2?2:1);for(const link of await links.all())assert.equal(await link.evaluate(e=>getComputedStyle(e).fontWeight),bold===undefined?(['about','topics'].includes(renderer)?'500':'600'):bold?'700':'400');await expect(links.first()).toHaveText(row.config.primaryCta.label);await expect(links.first()).toHaveAttribute('href',row.config.primaryCta.href||'/contact');}
+      storyMessage('CTA family row '+row.block.id+' '+width+': tabs, inactive FormData, plain copy/formatting, legacy absence and explicit Bold save/reload PASS');
     }
     await open(family[3],'cta');
     for(const prefix of ['primary_cta','secondary_cta']){
@@ -1460,12 +2109,12 @@ async function verifyCtaFamily(){
     await tab('الظهور');const added=page.locator('[data-module-page-row="2"]').getByRole('checkbox');await added.focus();await page.keyboard.press('Space');await expect(page.getByRole('status',{name:'اختيارات الصفحات الرئيسية'})).toHaveText('2 محددة');await save();assert.deepEqual(savedPageIds,[2,24]);await tab('الظهور');await page.locator('[data-module-page-row="2"]').getByRole('checkbox').uncheck();await save();assert.deepEqual(savedPageIds,[24]);
     await setSwitch(page.getByRole('switch',{name:'حالة النشر',exact:true}),false);await save();assert.equal(saved.block.status,'unpublished');await setSwitch(page.getByRole('switch',{name:'حالة النشر',exact:true}),true);await save();assert.equal(saved.block.status,'published');
     await open(family[3]);const firstTab=page.getByRole('tab',{name:'النصوص',exact:true});await firstTab.focus();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:'الظهور',exact:true})).toBeFocused();await page.keyboard.press('Home');await expect(firstTab).toBeFocused();await page.keyboard.press('ArrowLeft');await expect(page.getByRole('tab',{name:'الصور',exact:true})).toBeFocused();await page.keyboard.press('Enter');await layout();
-    if(width!==900)for(const [label,key]of [['النصوص','content'],['الصور','images'],['الزر والرابط','cta']]){await tab(label);if(key==='images')await loaded(page.locator('[data-admin-media-image-field="background_image"] img'));await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-cta-family-'+key+'-'+width+'.png')});}
-    console.log('CTA '+width+': real Link Picker/anchors/external target/clear, image preview/replace/remove/add, backgrounds, status, page counters/position and keyboard PASS');
+    if(width!==900)for(const [label,key]of [['النصوص','content'],['الصور','images'],['الزر والرابط','cta']]){await tab(label);if(key==='images')await loaded(page.locator('[data-admin-media-image-field="background_image"] img'));await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-cta-family-'+key+'-'+width+'.png')});}
+    storyMessage('CTA '+width+': real Link Picker/anchors/external target/clear, image preview/replace/remove/add, backgrounds, status, page counters/position and keyboard PASS');
   }
   await verifyCtaPublic();
   saved=structuredClone(initial);savedPageIds=[];await page.goto(url);await ready();await expect(page.locator('[name="description_bold"]')).toHaveValue('false');await page.evaluate(()=>window.mount('about-cta-default',{title:'عنوان افتراضي',description:'وصف',button:{label:'زر',href:'/projects'}}));await ready();await expect(page.locator('[name="description_bold"]')).toHaveValue('false');await expect(page.locator('[name="cta_bold"]')).toHaveCount(0);
-  assert.deepEqual(errors,[]);console.log('PASS CTA family'+(process.argv.includes('--cta-family-interactions-only')?' interactions scope':' 4 actual records × 3 viewports')+': '+saves+' isolated canonical saves/reloads; public weight matrix and outside-family defaults; no DB writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS CTA family'+(process.argv.includes('--cta-family-interactions-only')?' interactions scope':' 4 actual records × 3 viewports')+': '+saves+' isolated canonical saves/reloads; public weight matrix and outside-family defaults; no DB writes.');
 }
 
 async function verifyMediaSidebar(){
@@ -1483,6 +2132,70 @@ async function verifyMediaSidebar(){
   const save=async()=>{const identity={...saved},input=new MapFormData(await entries()),status=parseFormStatus(input),widget=mediaSidebarContract.parseMediaSidebarWidgetKey(String(input.get('widget_key'))),expected=buildMediaSidebarModuleConfig(widget,input);await page.evaluate(()=>window.saved=false);await page.getByRole('button',{name:'حفظ الموديول',exact:true}).click();await page.waitForFunction(()=>window.saved===true);await page.reload();await ready();assert.equal(saved.widget_key,widget);assert.deepEqual(saved.config,expected);assert.deepEqual(parseMediaSidebarModuleConfig(saved.config,widget),expected);assert.equal(saved.id,identity.id);assert.equal(saved.name,String(input.get('name')));assert.equal(saved.description,identity.description);assert.equal(saved.status,status);assert.equal(saved.slug,identity.slug);assert.equal(new URL(page.url()).searchParams.get('returnPageId'),'13');return expected;};
   const layout=async()=>{assert.equal(await page.locator('form').evaluate(e=>getComputedStyle(e).direction),'rtl');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);};
   const flagsValue=async()=>Object.fromEntries(await Promise.all(flags.map(async([key,,label])=>[key,await page.getByRole('switch',{name:label,exact:true,includeHidden:true}).isChecked()])));
+  if (process.argv.includes('--page-blocks-batch02-fields-browser')) {
+    savedPageIds = [...linked];
+    await captureBatch02(page, 'media-sidebar', async width => {
+      await open();
+      for (const tabId of ['pages', 'content']) {
+        const tab = page.locator(`[data-admin-tab-id="${tabId}"]`);
+        await tab.focus();
+        await tab.press('Enter');
+        await expect(tab).toBeFocused();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+      }
+      const trigger = field('widget_key').getByRole('combobox');
+      await trigger.focus();
+      await trigger.press('Enter');
+      await expect(page.getByRole('option')).toHaveText(Object.values(MEDIA_SIDEBAR_WIDGET_LABELS));
+      await trigger.press('Escape');
+      await expect(trigger).toBeFocused();
+      await expect(page.locator('input[name="limit"]')).toHaveCount(0);
+      await choose('widget_key', MEDIA_SIDEBAR_WIDGET_LABELS.latest);
+      await expect(field('content_type').getByRole('combobox')).toBeVisible();
+      await expect(page.locator('select[name="category_slug"]')).toHaveCount(0);
+      const mediaSourceGeometry = await inspectBatch02Fields(page, ['source_kind', 'content_type', 'widget_key', 'limit', 'presentation']);
+      await choose('source_kind', 'التصنيفات');
+      await choose('category_slug', '— تصنيف فرعي');
+      await expect(page.locator('select[name="content_type"]')).toHaveCount(0);
+      const names = ['source_kind', 'category_slug', 'widget_key', 'limit', 'presentation'];
+      const geometry = await inspectBatch02Fields(page, names);
+      assert.equal(geometry.grids[0].tracks, width === 1440 ? 2 : 1);
+      assert.equal(mediaSourceGeometry.grids[0].tracks, geometry.grids[0].tracks);
+      for (const { name, field, control } of [...geometry.fields, ...mediaSourceGeometry.fields]) {
+        assert.equal(field.padding, '6px 12px', `${name}: compact vertical padding only`);
+        assert.equal(control.height, 44, `${name}: standard control height`);
+      }
+      const display = page.locator('[data-content-display-settings]');
+      const switches = display.getByRole('switch');
+      await expect(switches).toHaveCount(6);
+      const displayCards = await switches.evaluateAll(inputs => inputs.map(input => {
+        const card = input.closest('section');
+        const control = input.parentElement.getBoundingClientRect();
+        return { name: input.name, height: card.getBoundingClientRect().height, padding: getComputedStyle(card).padding, track: [control.width, control.height] };
+      }));
+      for (const card of displayCards) {
+        assert.equal(card.padding, '6px 12px', `${card.name}: compact display card`);
+        assert.deepEqual(card.track, [36, 20], `${card.name}: original switch track`);
+      }
+      const title = display.getByRole('switch', { name: 'إظهار العنوان', exact: true });
+      const titleWasChecked = await title.isChecked();
+      await title.press('Space');
+      assert.equal(await title.isChecked(), !titleWasChecked);
+      await page.locator('input[name="limit"]').fill('5');
+      await choose('presentation', MEDIA_SIDEBAR_PRESENTATION_LABELS.list);
+      const native = await entries();
+      const persisted = await save();
+      assert.deepEqual(persisted.source, { kind: 'categories', categorySlug: 'fixtures-child' });
+      assert.equal(persisted.limit, 5);
+      assert.equal(persisted.presentation, 'list');
+      assert.equal(persisted.display.title, !titleWasChecked);
+      assert.equal(await title.isChecked(), !titleWasChecked);
+      await expect(page.locator('input[name="limit"]')).toHaveValue('5');
+      return { geometry, mediaSourceGeometry, displayCards, native, isolatedSaveReadback: true };
+    });
+    assert.deepEqual(errors, []);
+    return;
+  }
   const checkFlags=async expected=>{for(const [key,,label]of flags)await expect(page.getByRole('switch',{name:label,exact:true})).toBeChecked({checked:expected[key]});};
   const displayGeometry=async(width)=>{
     const control=page.locator('[data-content-display-settings]');await expect(control.getByRole('switch')).toHaveCount(6);
@@ -1514,7 +2227,7 @@ async function verifyMediaSidebar(){
     const addedRow=page.locator('[data-module-page-row="2"]');await addedRow.getByRole('checkbox').focus();await page.keyboard.press('Space');await expect(page.getByRole('status',{name:'اختيارات الصفحات الرئيسية'})).toHaveText('1 محددة');await expect(addedRow.getByRole('link')).toHaveCount(0);
     const chosen=fields(await entries());await tab(labels[0]);assert.deepEqual(fields(await entries()),chosen);await tab(labels[1]);await save();assert.deepEqual(savedPageIds,[2,...linked]);await tab(labels[1]);await expect(addedRow.getByRole('link')).toHaveAttribute('href','/admin/pages-blocks/pages/2');
     await addedRow.getByRole('checkbox').uncheck();await save();assert.deepEqual(savedPageIds,linked);await tab(labels[1]);
-    if(width!==900)await page.locator('[data-module-editor-pages]').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-media-sidebar-pages-'+width+'.png')});
+    if(width!==900)await captureEvidenceScreenshot(page.locator('[data-module-editor-pages]'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-media-sidebar-pages-'+width+'.png')});
     await tab(labels[0]);await page.getByRole('tab',{name:labels[0],exact:true}).focus();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:labels[1],exact:true})).toBeFocused();await page.keyboard.press('Home');await expect(page.getByRole('tab',{name:labels[0],exact:true})).toBeFocused();
     for(const widget of ['latest','popular']){
       await choose('widget_key',MEDIA_SIDEBAR_WIDGET_LABELS[widget]);await expect(page.locator('input[name="limit"]')).toHaveValue(String(MEDIA_SIDEBAR_WIDGET_DEFAULTS[widget].defaultLimit));
@@ -1545,9 +2258,9 @@ async function verifyMediaSidebar(){
     await choose('widget_key',MEDIA_SIDEBAR_WIDGET_LABELS.latest);await checkFlags(unsavedFlags);await expect(page.locator('select[name="category_slug"]')).toHaveValue('fixtures-child');await expect(page.locator('select[name="presentation"]')).toHaveValue('group-carousel');await expect(page.locator('input[name="limit"]')).toHaveValue('3');
     await page.locator('input[name="limit"]').fill('60');await save();assert.deepEqual(saved.config.display,unsavedFlags);
     await tab(labels[0]);await layout();
-    if(width!==900)await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-media-sidebar-content-'+width+'.png')});
+    if(width!==900)await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-media-sidebar-content-'+width+'.png')});
     await choose('widget_key',MEDIA_SIDEBAR_WIDGET_LABELS.sections);await save();assert.deepEqual(saved.config,base.config);
-    console.log('Media Sidebar actual controls, source/presentation matrix, draft preservation, page assignments, RTL/keyboard PASS '+width);
+    storyMessage('Media Sidebar actual controls, source/presentation matrix, draft preservation, page assignments, RTL/keyboard PASS '+width);
   }
   await page.setViewportSize({width:1440,height:1100});await open();
   for(const widget of ['latest','popular']){
@@ -1587,8 +2300,8 @@ async function verifyMediaSidebar(){
       const publication=page.getByRole('switch',{name:'حالة النشر',exact:true});await publication.focus();await page.keyboard.press('Space');await expect(publication).not.toBeChecked();await save();assert.equal(saved.status,'unpublished');assert.deepEqual(saved.config.display,expectedDisplay);assert.equal(saved.config.limit,60);assert.deepEqual(savedPageIds,[7,8,9,10,11]);
       await publication.focus();await page.keyboard.press('Space');await tab(labels[1]);await changedPage.focus();await page.keyboard.press('Space');await save();assert.equal(saved.status,'published');assert.deepEqual(savedPageIds,linked);
       await tab(labels[0]);await checkFlags(expectedDisplay);await displayGeometry(width);await page.getByRole('tab',{name:labels[0],exact:true}).focus();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:labels[1],exact:true})).toBeFocused();await page.keyboard.press('Home');
-      if(record.id!==1&&width!==900)await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-media-sidebar-'+record.id+'-'+width+'.png')});
-      console.log('Media Sidebar family '+record.id+': legacy/config roundtrip, dynamic controls, status, assignments, grid/RTL PASS '+width);
+      if(record.id!==1&&width!==900)await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-media-sidebar-'+record.id+'-'+width+'.png')});
+      storyMessage('Media Sidebar family '+record.id+': legacy/config roundtrip, dynamic controls, status, assignments, grid/RTL PASS '+width);
     }
   }
   // Outside-family consumers keep the shared PagesTab notice and the original display-settings defaults.
@@ -1606,18 +2319,18 @@ async function verifyMediaSidebar(){
       for(const [key,,label]of flags)await expect(page.getByRole('switch',{name:label,exact:true})).toBeChecked({checked:expected[key]});
       await expect(page.getByRole('switch',{name:'إظهار بطاقة مقدمة الموضوع',exact:true})).toBeChecked({checked:expected.introCard});
       await expect(page.getByRole('textbox',{name:'حقل تابع'})).toHaveValue('قيمة محفوظة');await layout();
-      if(mode==='display-default-article'&&width===1440)await shared.screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-media-sidebar-display-default.png')});
+      if(mode==='display-default-article'&&width===1440)await captureEvidenceScreenshot(shared,{path:path.join(storyEvidenceDirectory('story-adoption'),'after-media-sidebar-display-default.png')});
     }
   }
-  assert.deepEqual(errors,[]);console.log('PASS Media Sidebar family: three live records across three viewports; '+cases+' shared widget/source/presentation/viewport cases; '+saves+' isolated saves/reloads; all three widget choices, two sources, six media filters, three presentations, six switches, page assignments and defaults preserved; no DB writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Media Sidebar family: three live records across three viewports; '+cases+' shared widget/source/presentation/viewport cases; '+saves+' isolated saves/reloads; all three widget choices, two sources, six media filters, three presentations, six switches, page assignments and defaults preserved; no DB writes.');
 }
 
 async function verifyMediaHub(){
   const {parseMediaHubModuleConfig,MEDIA_HUB_SECTION_DEFAULTS}=mediaHubContract;
   const base={id:11,name:'Media Center — News Listing Presentation',slug:'media-listing-presentation-news',description:'Listing presentation for /media-center/news',status:'published',section_key:'featured',config:{placement:'listing',type:'news',source:'topics',presentation:{title:'عنوان محفوظ *حرفي* <tag>',eyebrow:'تمهيد محفوظ',description:'وصف محفوظ & رموز',ctaText:'استكشف',showTitle:false,titleBold:false,titleAlignment:'left',showDescription:false,descriptionAlignment:'center',collectionView:{layout:'editorial',itemsPerRow:2,cardVariant:'default'}},listing:{presentation:'list',itemLimit:6,itemsPerRow:2,display:{title:true,image:true,category:true,series:true,excerpt:true,date:true,details:{visible:true,text:'اقرأ المزيد',bold:true,alignment:'right'}}}}};
-  const labels=['إعدادات القائمة','إعدادات العرض','الظهور'],ids=['content','presentation','pages'];
+  const labels=['إعدادات القائمة','تنسيق عناصر المحتوى','الظهور'],ids=['content','presentation','pages'];
   const listPanel=()=>page.getByRole('tabpanel',{name:'إعدادات القائمة',exact:true,includeHidden:true});
-  const displayPanel=()=>page.getByRole('tabpanel',{name:'إعدادات العرض',exact:true,includeHidden:true});
+  const displayPanel=()=>page.getByRole('tabpanel',{name:'تنسيق عناصر المحتوى',exact:true,includeHidden:true});
   const entries=()=>page.locator('form').evaluate(e=>[...new FormData(e)]);
   const fields=values=>values.filter(([key])=>!['module_editor_tab','$ACTION_KEY'].includes(key)&&!key.startsWith('$ACTION')).sort(([a],[b])=>a.localeCompare(b));
   const open=async(row=base,active='content')=>{saved=structuredClone(row);await page.goto(url+'?mode=media-hub&tab='+active+'&returnPageId=13');await ready();};
@@ -1639,10 +2352,10 @@ async function verifyMediaHub(){
     await expect(listHeader.getByText('حرّر نصوص السكشن مع بقاء إعدادات العرض في قسمها المستقل.',{exact:true})).toHaveCount(1);
     await expect(listHeader.locator('svg')).toHaveCount(1);
     await expect(listPanel().locator('[data-collection-module-editor] [data-admin-form-control-header]')).toHaveCount(0);
-    await expect(displayPanel().locator('[data-admin-tab-section-heading]')).toHaveCount(0);
-    const displayHeader=displayPanel().locator('[data-collection-display-settings]').locator('..').locator(':scope > [data-admin-form-control-header]');
+    await expect(displayPanel().locator('[data-admin-tab-section-heading]')).toHaveCount(1);
+    const displayHeader=displayPanel().locator('[data-admin-tab-section-heading="collection-display-formatting"]');
     await expect(displayHeader).toHaveCount(1);
-    await expect(displayHeader).toHaveText('إعدادات العرض');
+    await expect(displayHeader).toHaveText('تنسيق عناصر المحتوى');
     await expect(displayHeader.locator('svg')).toHaveCount(1);
     await expect(listPanel().locator('[data-collection-display-settings]')).toHaveCount(0);
     await expect(displayPanel().locator('[data-collection-display-settings]')).toHaveCount(1);
@@ -1662,7 +2375,7 @@ async function verifyMediaHub(){
     for(const [index,label] of labels.entries()){
       await tab(label);assert.deepEqual(fields(await entries()),initialEntries);
       await expect(page.locator('input[name="module_editor_tab"]')).toHaveValue(ids[index]);
-      if(label==='إعدادات العرض'){
+      if(label==='تنسيق عناصر المحتوى'){
         await expect(rows().getByRole('switch')).toHaveCount(7);
         await expect(rows().locator('[data-admin-form-control-header]')).toHaveText(['العنوان','الصورة','التصنيف','السلسلة','المقتطف','التاريخ','زر التفاصيل']);
       }
@@ -1683,7 +2396,7 @@ async function verifyMediaHub(){
     await choose('items_per_row','4');await choose('presentation','قائمة');await expect(page.locator('input[type="hidden"][name="items_per_row"]')).toHaveValue('4');
     await choose('presentation','شبكة');await expect(page.locator('select[name="items_per_row"]')).toHaveValue('4');
     const unsavedConfiguration=fields(await entries());
-    await tab('إعدادات العرض');assert.deepEqual(fields(await entries()),unsavedConfiguration);
+    await tab('تنسيق عناصر المحتوى');assert.deepEqual(fields(await entries()),unsavedConfiguration);
     if(!baseline){
       await expect(rows().locator('[data-admin-form-control-header]')).toHaveCount(7);
       const grid=page.locator('[data-collection-display-settings] [data-admin-form-grid]');assert.equal(await grid.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=1280?3:width>=768?2:1);
@@ -1698,15 +2411,15 @@ async function verifyMediaHub(){
     }
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await tab('إعدادات القائمة');assert.deepEqual(fields(await entries()),unsavedConfiguration);
-    if(width!==1024)await page.locator('#root').screenshot({path:path.join(root,'.tmp-qa/story-adoption/'+(baseline?'before':'after')+'-media-hub-'+width+'.png')});
-    console.log('Media Hub three flat tabs / exact field placement / hidden values / keyboard / RTL PASS '+width);
+    if(width!==1024)await captureEvidenceScreenshot(page.locator('#root'),{path:path.join(storyEvidenceDirectory('story-adoption'),''+(baseline?'before':'after')+'-media-hub-'+width+'.png')});
+    storyMessage('Media Hub three flat tabs / exact field placement / hidden values / keyboard / RTL PASS '+width);
   }
   await page.setViewportSize({width:1440,height:1100});await open();
   const built=await saveMediaHub(new MapFormData(await entries()));await save();
   assert.deepEqual(saved.config,built.config);assert.equal(saved.description,base.description);assert.equal(saved.section_key,'featured');
   const originalPresentation=structuredClone(saved.config.presentation);
   await choose('presentation','شبكة');await choose('items_per_row','4');await choose('item_limit','12');
-  await tab('إعدادات العرض');
+  await tab('تنسيق عناصر المحتوى');
   await page.getByRole('textbox',{name:'نص زر التفاصيل',exact:true}).fill('تفاصيل محفوظة *حرفي* <tag> &');
   for(const row of await rows().all()){
     const toggle=row.getByRole('switch');await toggle.focus();await page.keyboard.press('Space');
@@ -1717,7 +2430,7 @@ async function verifyMediaHub(){
   for(const label of labels){await tab(label);assert.deepEqual(fields(await entries()),dirtyValues,'Unsubmitted values survive tab navigation');}
   const edited=await saveMediaHub(new MapFormData(await entries()));
   await tab('الظهور');await page.locator('[data-module-page-row="2"]').getByRole('checkbox').check();
-  for(const active of ['الظهور','إعدادات العرض','إعدادات القائمة']){await tab(active);await save();assert.deepEqual(saved.config,edited.config);assert.deepEqual(savedPageIds,[2,7]);assert.equal(new URL(page.url()).searchParams.get('returnPageId'),'13');}
+  for(const active of ['الظهور','تنسيق عناصر المحتوى','إعدادات القائمة']){await tab(active);await save();assert.deepEqual(saved.config,edited.config);assert.deepEqual(savedPageIds,[2,7]);assert.equal(new URL(page.url()).searchParams.get('returnPageId'),'13');}
   assert.deepEqual(Object.fromEntries(Object.entries(saved.config.presentation).filter(([key])=>key!=="collectionView")),Object.fromEntries(Object.entries(originalPresentation).filter(([key])=>key!=="collectionView")));assert.equal(saved.config.listing.display.details.text,'تفاصيل محفوظة *حرفي* <tag> &');
   for(const [type,label]of [['news','أخبار'],['video','فيديوهات'],['gallery','معرض الصور'],['press','بيانات صحفية'],['site_update','تحديثات الموقع']]){
     await choose('content_type',label);await save();assert.equal(saved.config.type,type);
@@ -1726,7 +2439,7 @@ async function verifyMediaHub(){
   await choose('presentation','قائمة');await save();assert.equal(saved.config.listing.itemsPerRow,4);assert.equal(saved.config.listing.presentation,'list');
   await choose('presentation','شبكة');await expect(page.locator('select[name="items_per_row"]')).toHaveValue('4');
   // Required controls still prevent an invalid save, even in the inactive panel.
-  await tab('إعدادات العرض');
+  await tab('تنسيق عناصر المحتوى');
   await page.getByRole('textbox',{name:'نص زر التفاصيل',exact:true}).fill('');
   await tab('الظهور');const priorSaves=saves;await page.getByRole('button',{name:'حفظ الموديول',exact:true}).click();
   assert.equal(await page.locator('input[name="details_text"]').evaluate(e=>e.validity.valueMissing),true);assert.equal(saves,priorSaves);
@@ -1763,7 +2476,7 @@ async function verifyMediaHub(){
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS Media Hub isolated action Save/Reload: '+saves+' saves, five media types, all seven formatting groups, inactive values, required validation, page assignments; Topics/non-listing Hub defaults preserved; no DB writes.');
+  storyMessage('PASS Media Hub isolated action Save/Reload: '+saves+' saves, five media types, all seven formatting groups, inactive values, required validation, page assignments; Topics/non-listing Hub defaults preserved; no DB writes.');
 }
 function MapFormData(entries){const result=new FormData();for(const [key,value]of entries)result.append(key,value);return result;}
 
@@ -1807,7 +2520,7 @@ async function verifyContact(){
     for(const b of await cards().getByRole('button',{name:/تحريك الصف/}).all()){const r=await b.boundingBox();assert.equal(r.height,44);assert.equal(r.width,44);}
     await expect(page.locator('input[name="contact_0_secondary_value"]')).toHaveValue(base.contacts[0].secondaryValue);
     await expect(cards().first().locator('[data-admin-link-field]')).toHaveCount(0);
-    if(width!==1024)await page.getByRole('tabpanel').filter({visible:true}).screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-contact-cards-'+width+'.png')});
+    if(width!==1024)await captureEvidenceScreenshot(page.getByRole('tabpanel').filter({visible:true}),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-contact-cards-'+width+'.png')});
     await tab('الصور');await expect(media().locator('img')).toBeVisible();assert.equal(await media().locator('img').evaluate(e=>getComputedStyle(e).objectFit),'contain');
     await tab('الزر والرابط');await expect(buttonLink()).toHaveCount(1);
     const actions=buttonLink().locator('[data-admin-link-actions]');await expect(actions).toHaveCount(1);
@@ -1817,7 +2530,7 @@ async function verifyContact(){
     await row(2).getByRole('checkbox').focus();await page.keyboard.press('Space');await expect(page.getByRole('status',{name:'اختيارات الصفحات الرئيسية'})).toHaveText('2 محددة');await page.keyboard.press('Space');
     const position=row(1).getByRole('link',{name:'إدارة الموضع'});await expect(position).toHaveAttribute('href','/admin/pages-blocks/pages/1');await position.focus();await expect(position).toBeFocused();
     await tab('النصوص');await page.getByRole('tab',{name:'النصوص',exact:true}).focus();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:'الظهور',exact:true})).toBeFocused();await page.keyboard.press('Home');
-    console.log('Contact actual tabs / shared premium owners / four fixed contacts / responsive RTL / focus PASS '+width);
+    storyMessage('Contact actual tabs / shared premium owners / four fixed contacts / responsive RTL / focus PASS '+width);
   }
   await page.setViewportSize({width:1440,height:1100});await open();const before=canonical(await entries());await save();assert.deepEqual(saved,before);assert.equal(saved.description,base.description);assert.equal(saved.title,base.title);
   await page.getByRole('textbox',{name:'الوصف',exact:true}).fill('نص معدل *حرفي* <tag> &\nسطر ثانٍ\n\nفقرة ثانية');
@@ -1876,7 +2589,7 @@ async function verifyContact(){
     await tab('الظهور');await expect(groups().locator('[data-admin-form-grid]')).toHaveCount(0);for(const r of await page.locator('[data-module-page-row]').all())assert.equal(await r.getAttribute('class'),defaultAssignmentRowClass);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
-  assert.deepEqual(errors,[]);console.log('PASS Contact: '+saves+' isolated saves, plain literals/multiline preservation, inactive fields, links/anchor, media states, four contacts/reorder/WhatsApp and About CTA defaults; no DB or Storage writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Contact: '+saves+' isolated saves, plain literals/multiline preservation, inactive fields, links/anchor, media states, four contacts/reorder/WhatsApp and About CTA defaults; no DB or Storage writes.');
 }
 
 async function verifyTrust(){
@@ -1928,7 +2641,7 @@ async function verifyTrust(){
       await expect(media(i)).toHaveCount(1);
     }
     await expect(page.getByRole('button',{name:/^(إضافة عنصر|حذف|نسخ|↑|↓)$/})).toHaveCount(0);
-    if(width===1440||width===390)await page.getByRole('tabpanel').filter({visible:true}).screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-trust-cards-'+width+'.png')});
+    if(width===1440||width===390)await captureEvidenceScreenshot(page.getByRole('tabpanel').filter({visible:true}),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-trust-cards-'+width+'.png')});
     await tab('الظهور');
     await expect(page.locator('[data-module-page-groups] [data-admin-form-grid]')).toHaveCount(1);await expect(page.locator('[data-module-page-groups] [data-admin-form-control-header]')).toHaveCount(2);
     await expect(count('اختيارات الصفحات الرئيسية')).toHaveText('1 محددة');
@@ -1941,8 +2654,8 @@ async function verifyTrust(){
     await tab('النصوص');await page.getByRole('tab',{name:'النصوص',exact:true}).focus();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:'الظهور',exact:true})).toBeFocused();await page.keyboard.press('Home');
     await scope.getByRole('button',{name:'تنسيق عريض',exact:true}).focus();await page.keyboard.press('Tab');assert.ok(await scope.evaluate(e=>e.contains(document.activeElement)));
     for(const b of await scope.getByRole('toolbar').getByRole('button').all()){const r=await b.boundingBox(),area=await scope.boundingBox();assert.ok(r.height>=32&&r.x>=area.x&&r.x+r.width<=area.x+area.width+1);}
-    if(width===1440)await page.getByRole('tabpanel').filter({visible:true}).screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-trust-text-1440.png')});
-    console.log('Trust actual tabs / full toolbar / four premium cards / optional images / counts / focus / RTL PASS at '+width);
+    if(width===1440)await captureEvidenceScreenshot(page.getByRole('tabpanel').filter({visible:true}),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-trust-text-1440.png')});
+    storyMessage('Trust actual tabs / full toolbar / four premium cards / optional images / counts / focus / RTL PASS at '+width);
   }
   await page.setViewportSize({width:1440,height:1100});await open();
   await page.locator('input[name="eyebrow"]').fill('نص تمهيدي محفوظ');await page.locator('input[name="title"]').fill('عنوان محفوظ');
@@ -1962,7 +2675,7 @@ async function verifyTrust(){
   await tab('البطاقات');await media(0).getByRole('button',{name:'إزالة',exact:true}).click();await save();assert.equal(saved.items[0].image,undefined);assert.equal(saved.items[0].imageAlt,undefined);
   await render();await expect(page.locator('.home-trust-card')).toHaveCount(4);await expect(page.locator('[data-home-trust-flip-card]')).toHaveCount(0);
   for(const active of ['content','cards','pages']){await open(base,active);await expect(page.locator('input[name="module_editor_tab"]')).toHaveValue(active);}
-  console.log('Trust edited text/cards/media/assignments survive saves from every tab; removal and legacy deep links PASS');
+  storyMessage('Trust edited text/cards/media/assignments survive saves from every tab; removal and legacy deep links PASS');
 
   for(const legacy of ['نص قديم *حرفي* & رموز _ + [نص]\nسطر داخل الفقرة\n\nفقرة ثانية',base.description,'']){
     await open({...base,description:legacy,descriptionBold:true,descriptionAlignment:'center'});
@@ -2006,7 +2719,7 @@ async function verifyTrust(){
     assert.equal(await legacyGrid.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=1280?3:width>=1024?2:1);
     await page.evaluate(()=>window.mount('default-pages'));await ready();for(const r of await page.locator('[data-module-page-row]').all())assert.equal(await r.getAttribute('class'),defaultAssignmentRowClass);
   }
-  assert.deepEqual(errors,[]);console.log('PASS Trust: '+saves+' isolated actual-owner saves; full formats, legacy literals/paragraphs, safe public rendering, unchanged legacy paragraph/card appearance, About Principles/default assignments preserved; no DB or Storage writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Trust: '+saves+' isolated actual-owner saves; full formats, legacy literals/paragraphs, safe public rendering, unchanged legacy paragraph/card appearance, About Principles/default assignments preserved; no DB or Storage writes.');
 }
 
 async function verifyGrid(){
@@ -2028,7 +2741,7 @@ async function verifyGrid(){
     const title=cards.first().getByLabel('عنوان البطاقة',{exact:true});await title.focus();await expect(title).toBeFocused();await title.fill('عنوان معدل');await expect(page.locator('input[name="principle_0_title"]')).toHaveValue('عنوان معدل');
     await cards.first().getByRole('textbox',{name:'وصف البطاقة',exact:true}).fill('وصف معدل');await expect(page.locator('input[name="principle_0_description"]')).toHaveValue('وصف معدل');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    if(width===1440||width===390)await wrapper.screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-trust-grid-'+width+'.png')});
+    if(width===1440||width===390)await captureEvidenceScreenshot(wrapper,{path:path.join(storyEvidenceDirectory('story-adoption'),'after-trust-grid-'+width+'.png')});
 
     await page.evaluate(c=>window.mount('principles-grid',c),config);await ready();
     const legacy=page.locator('[data-module-editor-repeater-grid]');
@@ -2051,7 +2764,7 @@ async function verifyGrid(){
     await page.evaluate(()=>window.mount('grid-contract',{columns:3,presentation:'aligned-fields'}));await ready();
     assert.equal(await countTracks(page.locator('[data-admin-form-grid]')),width>=768?3:1);
   }
-  assert.deepEqual(errors,[]);console.log('PASS Grid: Content 26 four unchanged cards in 2x2 / RTL / tablet / mobile; About Principles legacy layout preserved; 1,2,3,4,5,6,12 columns and existing breakpoint boundaries; no writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Grid: Content 26 four unchanged cards in 2x2 / RTL / tablet / mobile; About Principles legacy layout preserved; 1,2,3,4,5,6,12 columns and existing breakpoint boundaries; no writes.');
 }
 
 async function verifyTabNames(){
@@ -2072,10 +2785,10 @@ async function verifyTabNames(){
         assert.equal(await control.evaluate(e=>e.scrollWidth>e.clientWidth),false,'Tab label must not clip: '+label);
       }
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-      if(family.kind==='hero'&&!family.slug&&width!==1024)await page.getByRole('tablist').screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-tab-labels-'+width+'.png')});
+      if(family.kind==='hero'&&!family.slug&&width!==1024)await captureEvidenceScreenshot(page.getByRole('tablist'),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-tab-labels-'+width+'.png')});
     }
   }
-  console.log('Shared metadata tab families: Hero / Hub / Contact / About CTA / Breadcrumb; labels, distinct functions, IDs and responsive RTL PASS');
+  storyMessage('Shared metadata tab families: Hero / Hub / Contact / About CTA / Breadcrumb; labels, distinct functions, IDs and responsive RTL PASS');
   assert.deepEqual(errors,[]);
 }
 
@@ -2112,9 +2825,9 @@ async function verifyAboutRich(){
     await tab('النصوص');await page.getByRole('tab',{name:'النصوص',exact:true}).focus();await page.keyboard.press('End');await expect(page.getByRole('tab',{name:'الظهور',exact:true})).toBeFocused();await page.keyboard.press('Home');
     const bold=scope.getByRole('button',{name:'تنسيق عريض',exact:true});await bold.focus();await expect(bold).toBeFocused();await page.keyboard.press('Tab');assert.ok(await scope.evaluate(e=>e.contains(document.activeElement)));
     for(const button of await scope.getByRole('toolbar').getByRole('button').all()){const b=await button.boundingBox(),t=await scope.boundingBox();assert.ok(b.x>=t.x&&b.x+b.width<=t.x+t.width+1&&b.height>=32);}
-    if(width!==1024)await page.getByRole('tabpanel').filter({visible:true}).screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-about-text-'+width+'.png')});
+    if(width!==1024)await captureEvidenceScreenshot(page.getByRole('tabpanel').filter({visible:true}),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-about-text-'+width+'.png')});
     await page.goto(aboutUrl+'&tab=cards&returnPageId=2');await ready();await expect(page.getByRole('tab',{name:'البطاقات',exact:true})).toHaveAttribute('aria-selected','true');assert.equal(new URL(page.url()).searchParams.get('returnPageId'),'2');
-    console.log('About rich toolbar equivalence / tabs IDs / query / keyboard / fixed textareas / RTL PASS at '+width);
+    storyMessage('About rich toolbar equivalence / tabs IDs / query / keyboard / fixed textareas / RTL PASS at '+width);
   }
 
   await page.setViewportSize({width:1440,height:1100});
@@ -2140,7 +2853,7 @@ async function verifyAboutRich(){
     await expect(body.locator(tag)).toHaveText('نص *حرفي* <tag> & [رموز]');await submit();await expect(body.locator(tag)).toHaveText('نص *حرفي* <tag> & [رموز]');assert.deepEqual(protectedValues(await form()),other);assert.deepEqual(saved.beats,base.beats);assert.deepEqual(saved.images,base.images);
     await render();await expect(publicBody().locator(publicTag)).toHaveText('نص *حرفي* <tag> & [رموز]');await expect(publicBody().locator('h1,tag')).toHaveCount(0);
     if(tag==='a'){await expect(publicBody().locator('a')).toHaveAttribute('href','/about');await expect(publicBody().locator('a')).toHaveAttribute('rel','noopener noreferrer');}
-    console.log('About edit / format / isolated save / reload / public '+tag+' PASS');
+    storyMessage('About edit / format / isolated save / reload / public '+tag+' PASS');
   }
   for(const [label,alignment] of [['محاذاة للوسط','center'],['محاذاة لليسار','left'],['ضبط النص من الجانبين','justify'],['محاذاة لليمين','right']]){
     await open({...base,body:'<p>فقرة</p>'});await body.fill('فقرة أولى');await body.press('Enter');await page.keyboard.insertText('فقرة ثانية');await body.press('Shift+Enter');await page.keyboard.insertText('سطر ثالث');await scope.getByRole('button',{name:label,exact:true}).click();await submit();
@@ -2154,7 +2867,7 @@ async function verifyAboutRich(){
     await expect(publicBody().locator('h3')).toHaveText('عنوان ثانٍ');await expect(publicBody().locator('h4')).toHaveText('عنوان فرعي');await expect(publicBody().locator('u')).toHaveText('تحتها خط');
     assert.equal(await publicBody().locator('ul').evaluate(e=>getComputedStyle(e).listStyleType),'disc');assert.equal(await publicBody().locator('ol').evaluate(e=>getComputedStyle(e).listStyleType),'decimal');
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    if(width!==1024)await publicBody().screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-about-rich-public-'+width+'.png')});
+    if(width!==1024)await captureEvidenceScreenshot(publicBody(),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-about-rich-public-'+width+'.png')});
   }
   const unsafe='<h2 onclick="alert(1)">عنوان</h2><p><a href="javascript:alert(1)">رابط</a><img src=x onerror="alert(1)"><script>alert(1)</script>نص آمن</p>';
   for(const mode of ['about-public','rich-default']){
@@ -2164,7 +2877,7 @@ async function verifyAboutRich(){
   await page.goto(url+'?mode=about');await ready();await expect(scope.getByRole('toolbar')).toHaveCount(0);
 
   await verifyTabNames();
-  assert.deepEqual(errors,[]);console.log('PASS About Rich Text: '+saves+' isolated saves; unchanged card/media/assignment fields, legacy HTML/plain text, safe rendering, shared scale and default consumers. No DB writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS About Rich Text: '+saves+' isolated saves; unchanged card/media/assignment fields, legacy HTML/plain text, safe rendering, shared scale and default consumers. No DB writes.');
 }
 
 async function verifyAbout(){
@@ -2200,7 +2913,7 @@ async function verifyAbout(){
         await expect(cards).toHaveCount(3);const [a,b,c]=await Promise.all((await cards.all()).map(x=>x.boundingBox()));
         if(width>=1280){assert.ok(a.x>b.x&&b.x>c.x&&Math.abs(a.y-c.y)<1);assert.ok(Math.abs(a.width-c.width)<1&&Math.abs(a.height-c.height)<1);}else if(width>=768){assert.ok(a.x>b.x&&Math.abs(a.y-b.y)<1&&c.y>=a.y+a.height);}else assert.ok(b.y>=a.y+a.height&&c.y>=b.y+b.height);
         await expect(panel.getByRole('switch')).toHaveCount(0);await expect(panel.locator('[contenteditable]')).toHaveCount(0);
-        if(name==='البطاقات'){await expect(panel.getByRole('textbox')).toHaveCount(9);await expect(panel.locator('textarea')).toHaveCount(3);await expect(panel.getByRole('button')).toHaveCount(0);if(width!==1024)await panel.screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-about-cards-'+width+'.png')});}
+        if(name==='البطاقات'){await expect(panel.getByRole('textbox')).toHaveCount(9);await expect(panel.locator('textarea')).toHaveCount(3);await expect(panel.getByRole('button')).toHaveCount(0);if(width!==1024)await captureEvidenceScreenshot(panel,{path:path.join(storyEvidenceDirectory('story-adoption'),'after-about-cards-'+width+'.png')});}
         else {
           await expect(panel.getByRole('button',{name:/نقل إلى الموضع/})).toHaveCount(0);
           for(const slot of ['main','secondary','accent']){
@@ -2212,10 +2925,10 @@ async function verifyAbout(){
         }
       }
       assert.deepEqual(canonical(await readEntries()),legacyContent,'Switching tabs must not drop hidden fields');
-      if(width!==1024&&(name==='النصوص'||name==='الصور'))await panel.screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-about-'+(name==='النصوص'?'text':'images')+'-'+width+'.png')});
+      if(width!==1024&&(name==='النصوص'||name==='الصور'))await captureEvidenceScreenshot(panel,{path:path.join(storyEvidenceDirectory('story-adoption'),'after-about-'+(name==='النصوص'?'text':'images')+'-'+width+'.png')});
     }
     await page.getByRole('tab',{name:'الظهور',exact:true}).focus();await page.keyboard.press('Home');await expect(page.getByRole('tab',{name:'النصوص',exact:true})).toBeFocused();await page.keyboard.press('ArrowLeft');await expect(page.getByRole('tab',{name:'الصور',exact:true})).toBeFocused();
-    console.log('About Intro four flat tabs/complete inactive FormData/premium headers/three fixed cards+media/RTL PASS at '+width);
+    storyMessage('About Intro four flat tabs/complete inactive FormData/premium headers/three fixed cards+media/RTL PASS at '+width);
   }
   await page.setViewportSize({width:1440,height:1100});await page.goto(aboutUrl);await ready();
   await field('eyebrow').fill('نص تمهيدي معدل');await field('title').fill('عنوان معدل');await field('subtitle').fill('عنوان فرعي معدل');
@@ -2278,8 +2991,8 @@ async function verifyAbout(){
     }
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
-  console.log('Content 17 actual default repeater / fields / Desktop-Tablet-Mobile-RTL preservation PASS');
-  assert.deepEqual(errors,[]);console.log('PASS About Intro: '+saves+' isolated saves; all inactive fields, plain card descriptions, existing rich body, formatting, three image roles, missing references, page assignments and public card conditions preserved. Default repeater unchanged; no DB writes.');
+  storyMessage('Content 17 actual default repeater / fields / Desktop-Tablet-Mobile-RTL preservation PASS');
+  assert.deepEqual(errors,[]);storyMessage('PASS About Intro: '+saves+' isolated saves; all inactive fields, plain card descriptions, existing rich body, formatting, three image roles, missing references, page assignments and public card conditions preserved. Default repeater unchanged; no DB writes.');
 }
 
 async function verifyPages() {
@@ -2308,7 +3021,7 @@ async function verifyPages() {
     const selected=await row(1).evaluate(e=>({border:getComputedStyle(e).borderTopColor,bg:getComputedStyle(e).backgroundColor}));
     const neutral=await row(2).evaluate(e=>({border:getComputedStyle(e).borderTopColor,bg:getComputedStyle(e).backgroundColor}));
     assert.notDeepEqual(selected,neutral);await row(2).hover();await expect.poll(()=>row(2).evaluate(e=>getComputedStyle(e).borderTopColor)).not.toBe(neutral.border);
-    if(width!==1024)await page.getByRole('tabpanel').filter({visible:true}).screenshot({path:path.join(root,'.tmp-qa/story-adoption/after-pages-'+width+'.png')});
+    if(width!==1024)await captureEvidenceScreenshot(page.getByRole('tabpanel').filter({visible:true}),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-pages-'+width+'.png')});
     await row(1).getByText('الرئيسية',{exact:true}).click();await expect(choice(1)).toBeChecked();
     await choice(1).focus();await page.keyboard.press('Space');await expect(choice(1)).not.toBeChecked();await expect(counts()[0]).toHaveText('0 محددة');
     assert.equal(await choice(1).evaluate(e=>getComputedStyle(e).outlineStyle),'solid');assert.notEqual(await row(1).evaluate(e=>getComputedStyle(e).boxShadow),'none');
@@ -2322,7 +3035,7 @@ async function verifyPages() {
     const position=row(2).getByRole('link',{name:'إدارة الموضع'});await position.focus();await expect(position).toBeFocused();await Promise.all([page.waitForURL(url+'/admin/pages-blocks/pages/2'),page.keyboard.press('Enter')]);await page.goto(url);await ready();await tab('الظهور');
     await choice(3).check();await expect(counts()[0]).toHaveText('2 محددة');await page.locator('form').evaluate(e=>e.reset());await expect(choice(3)).not.toBeChecked();await expect(counts()[0]).toHaveText('1 محددة');await expect(choice(7)).toBeChecked();
     await choice(2).uncheck();await choice(7).uncheck();await submit();assert.deepEqual(savedPageIds,[]);await tab('الظهور');await expect(counts()[0]).toHaveText('0 محددة');await expect(counts()[1]).toHaveText('0 محددة');await expect(groups.getByRole('link')).toHaveCount(0);
-    console.log('Pages selection/counts/position links/keyboard/reset/empty and populated isolated save-reload/RTL PASS at '+width);
+    storyMessage('Pages selection/counts/position links/keyboard/reset/empty and populated isolated save-reload/RTL PASS at '+width);
   }
   savedPageIds=[1];
   for(const width of [1440,1024,390]){
@@ -2335,19 +3048,19 @@ async function verifyPages() {
     await expect(choice(1)).toBeChecked();await choice(2).focus();await page.keyboard.press('Space');await expect(choice(2)).toBeChecked();
     await expect(row(2).getByRole('link')).toHaveCount(0);await page.locator('form').evaluate(e=>e.reset());await expect(choice(2)).not.toBeChecked();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    if(width!==1024)await groups.screenshot({path:path.join(root,'.tmp-qa/story-adoption/before-pages-'+width+'.png')});
+    if(width!==1024)await captureEvidenceScreenshot(groups,{path:path.join(storyEvidenceDirectory('story-adoption'),'before-pages-'+width+'.png')});
   }
   const data=new FormData();data.append('page_ids','2');data.append('page_ids','2');assert.deepEqual(parsePageIds(data),[2]);
   for(const invalid of ['0','-1','1.5','NaN','9007199254740992']){const bad=new FormData();bad.append('page_ids',invalid);assert.throws(()=>parsePageIds(bad));}
   await page.goto(url+'?mode=empty-pages');await ready();await expect(page.getByText('لا توجد صفحات رئيسية.',{exact:true})).toBeVisible();await expect(page.getByText('لا توجد مجموعات صفحات.',{exact:true})).toBeVisible();await expect(counts()[0]).toHaveText('0 محددة');await expect(counts()[1]).toHaveText('0 محددة');
-  assert.deepEqual(errors,[]);console.log('PASS Page Visibility: '+saves+' isolated saves; default assignment presentation/grouping/selection preserved; actual page_ids parser boundaries; no DB writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Page Visibility: '+saves+' isolated saves; default assignment presentation/grouping/selection preserved; actual page_ids parser boundaries; no DB writes.');
 }
 
 try{
   if(heroFamilyOnly){await verifyHeroFamily();}else if(searchFamilyOnly){await verifySearchFamily();}else if(feedFamilyOnly){await verifyFeedFamily();}else if(cardsFamilyOnly){await verifyCardsFamily();}else if(ctaFamilyOnly){await verifyCtaFamily();}else if(mediaSidebarOnly){await verifyMediaSidebar();}else if(featuredOnly){await verifyFeatured();}else if(mediaHubOnly){await verifyMediaHub();}else if(contactOnly){await verifyContact();}else if(trustOnly){await verifyTrust();}else if(gridOnly){await verifyGrid();}else if(tabsOnly){await page.goto(url);await ready();await verifyTabNames();}else if(aboutRichOnly){await verifyAboutRich();}else if(aboutOnly){await verifyAbout();}else if(pagesOnly){await verifyPages();}else{
   await page.goto(url);await ready();await expect(body).toBeVisible();
   for(const name of (ctaOnly?['الزر والرابط']:['النصوص','الصور','الزر والرابط'])){
-    await tab(name);console.log((baseline?'BEFORE':'AFTER')+' '+name+' '+JSON.stringify(await page.getByRole('tabpanel').filter({visible:true}).evaluate(e=>{const r=e.getBoundingClientRect();return {width:r.width,height:r.height,overflow:document.documentElement.scrollWidth>innerWidth}})));
+    await tab(name);storyMessage((baseline?'BEFORE':'AFTER')+' '+name+' '+JSON.stringify(await page.getByRole('tabpanel').filter({visible:true}).evaluate(e=>{const r=e.getBoundingClientRect();return {width:r.width,height:r.height,overflow:document.documentElement.scrollWidth>innerWidth}})));
   }
   if(!baseline&&!process.argv.includes('--visual-only')){
     if(!mediaOnly&&!ctaOnly){
@@ -2403,9 +3116,9 @@ try{
     await expect(page.locator('.rich-text-content p')).toHaveText(['فقرة أولى','فقرة ثانية *حرفي* <tag>']);
     await expect(page.locator('.rich-text-content p').last().locator('strong')).toContainText('فقرة ثانية');
     assert.equal(await page.locator('.rich-text-content p').first().evaluate(e=>getComputedStyle(e).fontWeight),'400');
-    console.log('Partial inherited bold, literal text, underline and undo/redo preservation PASS');
+    storyMessage('Partial inherited bold, literal text, underline and undo/redo preservation PASS');
     saved=structuredClone(initial);await page.goto(url);await ready();
-    console.log('Dynamic saved header/fallback, sole editor formatting, visibility and inherited bold/alignment preservation PASS');
+    storyMessage('Dynamic saved header/fallback, sole editor formatting, visibility and inherited bold/alignment preservation PASS');
     const firstText=await body.innerText();await submit();assert.equal(await body.innerText(),firstText);
     const preservedButton=structuredClone(saved.button);
     for(const [name,key] of [['eyebrow','Eyebrow'],['title','Title']]){
@@ -2417,13 +3130,13 @@ try{
       assert.equal(saved[name],initial[name]);await expect(row.getByRole('switch')).not.toBeChecked();
       await row.getByRole('switch').focus();await page.keyboard.press('Space');await submit();assert.equal(saved['show'+key],true);
     }
-    assert.deepEqual(saved.button,preservedButton);console.log('Short-copy visibility/bold/alignment/keyboard/save preservation PASS');
+    assert.deepEqual(saved.button,preservedButton);storyMessage('Short-copy visibility/bold/alignment/keyboard/save preservation PASS');
     saved=structuredClone(initial);
     for(const [button,tag,publicTag]of [['عنوان رئيسي داخل المقال','h2','h3'],['عنوان فرعي داخل المقال','h3','h4'],['تنسيق عريض','strong','strong'],['مائل','em','em'],['تحته خط','u','u'],['قائمة نقطية','ul','ul'],['قائمة مرقمة','ol','ol'],['رابط','a','a']]){
       saved={...saved,body:'<p>نص محفوظ</p>'};await page.goto(url);await ready();await expect(body).toBeVisible();await body.fill('نص *حرفي* <tag>');await body.press('Control+A');await scope.getByRole('button',{name:button,exact:true}).click();
       if(tag==='a'){await scope.getByRole('textbox',{name:'عنوان الرابط',exact:true}).fill('/about');await scope.getByRole('button',{name:'تطبيق الرابط',exact:true}).click();}
       await expect(body.locator(tag)).toHaveText('نص *حرفي* <tag>');await submit();await expect(body.locator(tag)).toHaveText('نص *حرفي* <tag>');
-      await page.evaluate(c=>window.mount('public',c),saved);await ready();await expect(page.locator('.rich-text-content '+publicTag)).toHaveText('نص *حرفي* <tag>');assert.equal(await page.locator('.rich-text-content h1').count(),0);console.log('Story edit/save/reload/public '+tag+' PASS');
+      await page.evaluate(c=>window.mount('public',c),saved);await ready();await expect(page.locator('.rich-text-content '+publicTag)).toHaveText('نص *حرفي* <tag>');assert.equal(await page.locator('.rich-text-content h1').count(),0);storyMessage('Story edit/save/reload/public '+tag+' PASS');
     }
     for(const [button,align]of [['محاذاة للوسط','center'],['محاذاة لليسار','left'],['ضبط النص من الجانبين','justify'],['محاذاة لليمين','right']]){
       saved={...saved,body:'<p>فقرة أولى</p>'};await page.goto(url);await ready();await expect(body).toBeVisible();await body.fill('فقرة أولى');await body.press('Enter');await page.keyboard.insertText('فقرة ثانية');await body.press('Shift+Enter');await page.keyboard.insertText('سطر تالٍ');await scope.getByRole('button',{name:button,exact:true}).click();await submit();
@@ -2434,7 +3147,7 @@ try{
     await page.evaluate(c=>window.mount('public',c),saved);await ready();await expect(page.locator('.rich-text-content p')).toHaveText(['فقرة قديمة *حرفي*سطر داخل الفقرة','فقرة قديمة ثانية']);
     const unsafe='<h2 onclick="alert(1)">عنوان</h2><p><a href="javascript:alert(1)">رابط</a><img src=x onerror="alert(1)"><script>alert(1)</script>نص آمن</p>';
     for(const mode of ['public','rich-default']){await page.evaluate(([mode,body])=>window.mount(mode,{...window.initialConfig,body}),[mode,unsafe]);await ready();const rendered=page.locator('.rich-text-content');assert.equal(await rendered.locator('script,img,[onclick],[onerror],[href^="javascript:"]').count(),0);await expect(rendered.locator(mode==='public'?'h3':'h2')).toHaveText('عنوان');}
-    console.log('Legacy plain text, safe HTML rendering and default heading semantics PASS');
+    storyMessage('Legacy plain text, safe HTML rendering and default heading semantics PASS');
     }
     if(!textOnly&&!ctaOnly){
     saved=structuredClone(initial);await page.goto(url);await ready();await tab('الصور');
@@ -2464,7 +3177,7 @@ try{
     await tab('الصور');await second.getByRole('button',{name:'إزالة',exact:true}).focus();await page.keyboard.press('Space');await expect(page.getByRole('dialog')).toHaveCount(0);await expect(second.getByLabel('النص البديل للصورة (Alt Text)',{exact:true})).toHaveValue('');await submit();assert.equal(saved.images.secondary,undefined);assert.equal(saved.images.secondaryAlt,undefined);
     for(const status of ['deleted','missing','unavailable']){referenceStatus=status;await page.goto(url);await ready();await tab('الصور');await expect(first.locator('[data-admin-media-preview-state]')).toHaveAttribute('data-admin-media-preview-state',status);await expect(first.locator('img')).toHaveCount(0);await expect(first.locator('input[name="image_main"]')).toHaveValue('/two.svg');}
     referenceStatus='active';
-    assert.ok(requests.some(r=>r.method==='GET'&&r.query.includes('folder=images%2Fhome')));console.log('Actual Media Picker replace/remove/reorder/alt/preview/save/reload PASS; transport is isolated');
+    assert.ok(requests.some(r=>r.method==='GET'&&r.query.includes('folder=images%2Fhome')));storyMessage('Actual Media Picker replace/remove/reorder/alt/preview/save/reload PASS; transport is isolated');
     }
   }
   if(!baseline&&!process.argv.includes('--visual-only')&&!mediaOnly&&!textOnly){
@@ -2497,7 +3210,7 @@ try{
     await page.evaluate(()=>window.qaLinkFailure=true);await choose.click();await expect(page.getByText('تعذر تحميل الموارد التجريبية',{exact:true})).toBeVisible();await page.getByRole('button',{name:'إلغاء',exact:true}).click();await expect(field.locator('input[name="button_link_kind"]')).toHaveValue('none');await expect(choose).toBeFocused();await page.evaluate(()=>window.qaLinkFailure=false);
     await choose.click();await page.getByRole('dialog').getByRole('button',{name:/^من نحن/}).click();await page.getByRole('button',{name:'اعتماد الرابط',exact:true}).click();await field.getByRole('textbox').fill('restored');await saveCta();assert.equal(saved.button.link.link_kind,'internal');assert.equal(saved.button.link.linked_id,2);assert.equal(saved.button.link.anchor,'restored');
     assert.deepEqual({eyebrow:saved.eyebrow,title:saved.title,body:saved.body,images:saved.images},originalText);
-    console.log('Story CTA selections / conditional icon position / target / keyboard / real Link Picker / cancel / error / clear / Anchor / save-reload PASS; persistence and reads are isolated');
+    storyMessage('Story CTA selections / conditional icon position / target / keyboard / real Link Picker / cancel / error / clear / Anchor / save-reload PASS; persistence and reads are isolated');
   }
   saved=structuredClone(initial);await page.goto(url);await ready();await expect(body).toBeVisible();
   for(const width of [1440,1024,390]){
@@ -2525,7 +3238,7 @@ try{
           assert.ok(await header.evaluate(e=>e.scrollWidth<=e.clientWidth),'Header text fits its available width');
           await row.getByRole('switch').focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await expect(row.getByRole('switch')).toBeFocused();
         }
-        console.log('Story headers: single leading icon / gold divider / centered copy and visibility / official scale / keyboard PASS at '+width);
+        storyMessage('Story headers: single leading icon / gold divider / centered copy and visibility / official scale / keyboard PASS at '+width);
       }
       if(!baseline){
         const panel=page.getByRole('tabpanel').filter({visible:true}),headers=panel.locator('[data-admin-form-control-header]');
@@ -2546,7 +3259,7 @@ try{
           const card=panel.locator('[data-admin-media-image-field="'+fieldName+'"]').locator('..');const header=card.locator('[data-admin-form-control-header]');await expect(header).toHaveText(label);
           const order=card.getByRole('button',{name:/^نقل إلى الموضع/}),action=await order.boundingBox(),headerBox=await header.boundingBox();assert.ok(action.x+action.width<headerBox.x);assert.ok(Math.abs(action.y+action.height/2-headerBox.y-headerBox.height/2)<1);
         }
-        console.log('Shared single-icon headers, gold dividers, official type/spacing and preserved metadata PASS: '+name+' at '+width);
+        storyMessage('Shared single-icon headers, gold dividers, official type/spacing and preserved metadata PASS: '+name+' at '+width);
       }if(name==='الصور'&&!textOnly){await expect(page.locator('[data-admin-media-image-field="image_main"] img')).toBeVisible();if(!baseline){const firstCard=page.locator('[data-admin-media-image-field="image_main"]'),secondCard=page.locator('[data-admin-media-image-field="image_secondary"]');const a=await firstCard.boundingBox(),b=await secondCard.boundingBox();if(width>=768){assert.ok(Math.abs(a.y-b.y)<2);assert.ok(Math.abs(a.width-b.width)<2);assert.ok(a.x>b.x);assert.ok(Math.abs(a.height-b.height)<2);}else assert.ok(b.y>=a.y+a.height);
 
         for(const field of [firstCard,secondCard]){
@@ -2599,10 +3312,10 @@ try{
           await action.focus();await page.keyboard.press('Tab');await page.keyboard.press('Shift+Tab');await expect(action).toBeFocused();assert.equal(await action.evaluate(e=>e.matches(':focus-visible')),true);assert.notEqual(await action.evaluate(e=>getComputedStyle(e).outlineStyle),'none');
         }
         await page.evaluate(()=>document.activeElement?.blur());
-        if(ctaOnly&&width!==1024)await page.getByRole('tabpanel').filter({visible:true}).screenshot({path:'.tmp-qa/story-adoption/after-cta-'+width+'.png'});
-        console.log('CTA 4/8 / original card icons / compact choices / bare 22px actions with 44px hit areas and 4px gap / hover and focus / RTL PASS at '+width);
+        if(ctaOnly&&width!==1024)await captureEvidenceScreenshot(page.getByRole('tabpanel').filter({visible:true}),{path:path.join(storyEvidenceDirectory('story-adoption'),'after-cta-'+width+'.png')});
+        storyMessage('CTA 4/8 / original card icons / compact choices / bare 22px actions with 44px hit areas and 4px gap / hover and focus / RTL PASS at '+width);
       }
-      if(width!==1024&&name!=='الزر والرابط'&&(!mediaOnly||name==='الصور')&&(!textOnly||name==='النصوص'))await page.getByRole('tabpanel').filter({visible:true}).screenshot({path:'.tmp-qa/story-adoption/'+(baseline?'before':'after')+'-'+(name==='النصوص'?'text':'images')+'-'+width+'.png'});
+      if(width!==1024&&name!=='الزر والرابط'&&(!mediaOnly||name==='الصور')&&(!textOnly||name==='النصوص'))await captureEvidenceScreenshot(page.getByRole('tabpanel').filter({visible:true}),{path:path.join(storyEvidenceDirectory('story-adoption'),''+(baseline?'before':'after')+'-'+(name==='النصوص'?'text':'images')+'-'+width+'.png')});
     }
   }
 
@@ -2612,7 +3325,7 @@ try{
   await expect.poll(()=>page.locator('[data-admin-media-image-field="image_main"] [data-admin-media-image-frame]').evaluate(e=>{const r=e.getBoundingClientRect();return Math.abs(r.width/r.height-1.5);})).toBeLessThan(0.01);
   await expect(page.locator('input[name="image_main"]')).toHaveValue('/replacement.svg');
   }omitDimensions=false;
-  console.log('Natural landscape/portrait ratios, image-load fallback, aligned footers and official icon sizes PASS');
+  storyMessage('Natural landscape/portrait ratios, image-load fallback, aligned footers and official icon sizes PASS');
 
   if(!baseline){
     saved={...initial,images:{...initial.images,main:'/tall.svg',secondary:'/wide.svg'}};
@@ -2635,7 +3348,7 @@ try{
       }
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     }
-    console.log('Extreme portrait/panorama retain complete images and accessible, independent overlay controls PASS');
+    storyMessage('Extreme portrait/panorama retain complete images and accessible, independent overlay controls PASS');
   }
   }
   for(const mode of (ctaOnly?[]:textOnly?['about']:['default-media','compact-media','about'])){await page.goto(url+'?mode='+mode);await ready();if(mode!=='about'){await expect(page.locator('[data-admin-media-image-field] img')).toBeVisible();const card=page.locator('[data-admin-media-image-field] img').first();assert.equal(await card.evaluate(e=>getComputedStyle(e).objectFit),'cover');if(mode==='default-media')assert.ok((await card.boundingBox()).width<=384);}else {await expect(body).toBeVisible();assert.equal(await scope.getByRole('toolbar').count(),0);assert.equal(await page.locator('[data-admin-form-control-presentation="leading-icon"]').count(),0);}}
@@ -2644,21 +3357,25 @@ try{
       const header=page.locator('[data-admin-tab-section-heading]'),identity=header.locator('[data-admin-form-control-header][data-admin-form-control-presentation="leading-icon"]'),title=header.getByRole('heading',{level:2,name:'عنوان افتراضي',exact:true});assert.equal(await header.locator('[data-admin-form-control-header]').count(),1);assert.equal(await identity.count(),1);assert.equal(await header.locator('svg').count(),1);await expect(title).toBeVisible();
       assert.deepEqual(await title.evaluate(e=>({size:getComputedStyle(e).fontSize,weight:getComputedStyle(e).fontWeight})),{size:'14px',weight:'600'});assert.equal(await identity.locator(':scope > span').first().evaluate(e=>e.getBoundingClientRect().width),40);assert.equal(await identity.locator(':scope > span').first().evaluate(e=>e.getBoundingClientRect().height),40);assert.equal(await identity.locator('svg').evaluate(e=>e.getBoundingClientRect().width),20);assert.equal(await identity.locator('svg').evaluate(e=>e.getBoundingClientRect().height),20);assert.equal(await identity.locator(':scope > span').last().locator(':scope > span').nth(1).evaluate(e=>getComputedStyle(e).fontSize),'12px');
       await header.getByRole('button',{name:'إجراء افتراضي',exact:true}).focus();await expect(header.getByRole('button')).toBeFocused();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    }console.log('Default tab section headers share the canonical leading-icon identity and preserve summary controls on Desktop/Mobile PASS');
+    }storyMessage('Default tab section headers share the canonical leading-icon identity and preserve summary controls on Desktop/Mobile PASS');
   }
   if(ctaOnly){
     for(const width of [1440,390]){await page.setViewportSize({width,height:1100});await page.goto(url+'?mode=default-link');await ready();
       const field=page.locator('[data-admin-link-field]');for(const button of await field.getByRole('button').all()){assert.equal((await button.boundingBox()).width,44);assert.equal(await button.locator('svg').evaluate(e=>e.getBoundingClientRect().width),20);assert.notEqual(await button.evaluate(e=>getComputedStyle(e).backgroundColor),'rgba(0, 0, 0, 0)');assert.notEqual(await button.evaluate(e=>getComputedStyle(e).borderTopColor),'rgba(0, 0, 0, 0)');}
       assert.equal((await page.getByRole('button',{name:'اختيار افتراضي',exact:true}).boundingBox()).height,44);await expect(page.getByRole('button',{name:'اختيار معطل',exact:true})).toBeDisabled();assert.equal(await page.getByRole('button',{name:'اختيار معطل',exact:true}).evaluate(e=>getComputedStyle(e).cursor),'not-allowed');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    }console.log('Default Link Field frames / 20px icons / 44px choices and compact disabled state preserved PASS');
+    }storyMessage('Default Link Field frames / 20px icons / 44px choices and compact disabled state preserved PASS');
   }
-  assert.deepEqual(errors,[]);console.log('PASS Story '+(ctaOnly?'CTA':textOnly?'text headers':'presentation')+': '+saves+' isolated saves; '+(ctaOnly?'default Link Field and Choice':textOnly?'default CTA/image headers and About':'default Media/About')+' consumers preserved; no DB or Storage writes.');
+  assert.deepEqual(errors,[]);storyMessage('PASS Story '+(ctaOnly?'CTA':textOnly?'text headers':'presentation')+': '+saves+' isolated saves; '+(ctaOnly?'default Link Field and Choice':textOnly?'default CTA/image headers and About':'default Media/About')+' consumers preserved; no DB or Storage writes.');
 }
-}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
+ }finally{
+  const cleanup=await Promise.allSettled([browser.close(),new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()))]);
+  const failures=cleanup.filter(result=>result.status==='rejected').map(result=>result.reason);
+  if(failures.length)throw new AggregateError(failures,'Story fixture cleanup failed; success evidence remains unpublished');
+}
 if (searchApplyClearOnly) {
   const manifest = path.join(searchEvidenceDirectory, 'bundle-source.json');
-  console.log(JSON.stringify({
+  storyMessage(JSON.stringify({
     family: 'search-apply-clear', status: 'PASS',
     nonce: process.env.VENESIA_SEARCH_APPLY_CLEAR_NONCE, args: process.argv.slice(2),
     cases: searchApplyClearCases, browser: browser.version(), browserExecutable: searchBrowserExecutable, styles: searchStyles,
@@ -2669,7 +3386,7 @@ if (searchApplyClearOnly) {
 
 async function verifyContentPanelGalleryAdoption(context) {
   const { fixtureRoot, page, browser, open, errors, forbidden, seoReads, iframeReads, panelGalleryEvidenceRoot: output, panelGallerySourceHashesAtStart: sourceHashesAtStart, readPanelGallerySourceHashes, recordPanelGallerySourceIdentity, getHarness, setHarness, setMode, savedSlugRows, slugSaveResults } = context;
-  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { mkdir } = await import('node:fs/promises');
   const { createTopicSlugSaveHarness, createRemainingContentOwnerHarness } = await import('./fixtures/remaining-content-owner-harness.mjs');
   await mkdir(output, { recursive: true });
   const cases = [], referenceCases = [], defaultCases = [], publicCases = [], noticeCases = [], screenshots = [];
@@ -2690,7 +3407,7 @@ async function verifyContentPanelGalleryAdoption(context) {
     const seed = await page.evaluate(() => window.topicFixtureSeed), type = await form.locator('[name="content_type"]').inputValue();
     setHarness(await createTopicSlugSaveHarness(fixtureRoot, { rows: mode.endsWith('edit') ? [{ ...seed, content_type: type }] : [], categories: [{ id: 17, name: 'تصنيف تجريبي', slug: 'fixture', parent_id: null, is_active: true, status: 'published', deleted_at: null }], series: [{ id: 187, name: 'سلسلة تجريبية', slug: 'fixture-series', category_id: 17, status: 'published', deleted_at: null }] }));
   };
-  const shot = async (owner, type, mode, width, state) => { const file = path.join(output, `${type}-${mode}-${width}-${state}.png`); await owner.screenshot({ path: file }); screenshots.push({ type, mode, width, state, path: file }); };
+  const shot = async (owner, type, mode, width, state) => { const file = path.join(output, `${type}-${mode}-${width}-${state}.png`); await captureEvidenceScreenshot(owner,{ path: file }); screenshots.push({ type, mode, width, state, path: file }); };
   const verifyPanels = async (type, mode, width) => {
     await tab('seo').click(); const seo = form.locator('[data-admin-entity-seo-panel]'); await expect(seo).toHaveAttribute('data-admin-entity-seo-presentation', 'panel');
     for (const name of await page.evaluate(() => Object.values(window.seoFixture.names))) await expect(form.locator('[name="' + name + '"]')).toHaveCount(1);
@@ -2732,7 +3449,7 @@ async function verifyContentPanelGalleryAdoption(context) {
     const dragGeometry = await gallery.evaluate(root => { const box = node => { const r = node.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { x: r.x, y: r.y, width: r.width, height: r.height, centerHit: hit?.tagName, centerHitName: hit?.getAttribute('name'), centerHitRow: hit?.closest('[data-admin-media-gallery-card]')?.getAttribute('data-admin-media-gallery-index') }; }; return { scrollY, viewport: { width: innerWidth, height: innerHeight }, cards: [...root.querySelectorAll('[data-admin-media-gallery-card="image"]')].map(node => ({ card: box(node), handle: box(node.querySelector('[data-admin-grid-reorder-handle]')) })) }; });
     await handle(0).dragTo(handle(3), { sourcePosition: { x: 16, y: 16 }, targetPosition: { x: 16, y: 16 } }); await settle(); const dragAfter = await galleryNative(), dragTrace = await page.evaluate(() => window.galleryDragTrace);
     assert.ok(dragTrace.some(event => event.type === 'dragstart' && event.trusted)); assert.ok(dragTrace.some(event => event.type === 'drop' && event.trusted)); assert.deepEqual(dragAfter, [...original.slice(1), original[0]], 'Trusted native HTML5 drop moves the whole URL/Alt/Caption tuple');
-    await writeFile(path.join(output, `gallery-drag-${mode}-${width}.json`), JSON.stringify({ status: 'PASS', actualTrustedNativeMouseDrag: true, before: original, after: dragAfter, geometry: dragGeometry, events: dragTrace }, null, 2));
+    await writeStoryEvidence(path.join(output, `gallery-drag-${mode}-${width}.json`), JSON.stringify({ status: 'PASS', actualTrustedNativeMouseDrag: true, before: original, after: dragAfter, geometry: dragGeometry, events: dragTrace }, null, 2));
     }
     const dropped = await galleryNative();
     const assetNames = { '/fixture.svg': 'SEO fixture original', '/fixture-replacement.svg': 'SEO fixture replacement', '/fixture-no-dimensions.svg': 'SEO fixture absent dimensions', '/fixture-fourth.svg': 'SEO fixture fourth' };
@@ -2748,9 +3465,9 @@ async function verifyContentPanelGalleryAdoption(context) {
   const projectionOwner = createRemainingContentOwnerHarness(fixtureRoot, { additionalPorts: new Map([['src/lib/admin/media-catalog/deleted-reference-state', {}], ['src/lib/cache/public-cache-generation', {}], ['node:fs', { ...actualFs, existsSync: file => finitePublicAssets.has(String(file)) || actualFs.existsSync(file) }]]) });
   const { mapDetailRow } = projectionOwner.load(path.join(fixtureRoot, 'src/lib/content/public-content-read/owner.ts'), ['mapDetailRow']);
   const { adaptPublicContentToMediaItem } = projectionOwner.load(path.join(fixtureRoot, 'src/lib/media-center/adapt-topic-row.ts'));
-  const progress = () => writeFile(path.join(output, 'browser-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', recordedAt: new Date().toISOString(), cases, referenceCases, defaultCases, publicCases, noticeCases, screenshots, sourceSaveResults: slugSaveResults, sourceHashesAtStart, globalClosed: false }, null, 2));
+  const progress = () => writeStoryEvidence(path.join(output, 'browser-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', recordedAt: new Date().toISOString(), cases, referenceCases, defaultCases, publicCases, noticeCases, screenshots, sourceSaveResults: slugSaveResults, sourceHashesAtStart, globalClosed: false }, null, 2));
   for (const width of [1440, 390]) for (const type of ['news', 'press', 'site_update', 'gallery']) for (const mode of ['create', 'edit']) {
-    console.log('Content Panel/Gallery case ' + type + ' ' + mode + ' RTL ' + width); await page.setViewportSize({ width, height: 1100 }); await fresh(`${type}-${mode}`); const savesBefore = slugSaveResults.length;
+    storyMessage('Content Panel/Gallery case ' + type + ' ' + mode + ' RTL ' + width); await page.setViewportSize({ width, height: 1100 }); await fresh(`${type}-${mode}`); const savesBefore = slugSaveResults.length;
     await tab('basic').click(); const title = `اعتماد ${type} ${mode}`, slug = `panel-${type.replaceAll('_', '-')}-${mode}`; await form.locator('[name="title"]').fill(title); await form.locator('[name="slug"]').fill('manual-'); await expect(form.locator('[name="slug"]')).toHaveValue('manual-'); await form.locator('[name="slug"]').fill(slug); await form.locator('[name="title"]').fill(title + ' محفوظ'); await expect(form.locator('[name="slug"]')).toHaveValue(slug); await form.locator('[name="excerpt"]').fill('مقتطف ثابت لاختبار الحفاظ على بيانات النموذج.');
     await form.locator('#content-category-listbox').press('Home'); await form.locator('#content-category-listbox').press('Enter'); await chooseSingle('image', 'SEO fixture replacement'); await form.locator('[name="image_alt"]').fill('Explicit cover alt'); assert.equal(await form.locator('[name="image_alt"]').inputValue(), 'Explicit cover alt', 'Explicit cover Alt must be present immediately after the existing fill.'); if (type !== 'gallery') await page.getByRole('textbox', { name: 'نص المقال', exact: true }).fill('محتوى Markdown محفوظ عند اعتماد التبويبات.');
     if (['news', 'site_update'].includes(type)) await form.locator('[name="media_project"]').fill('PRESERVED TEXT');
@@ -2770,10 +3487,10 @@ async function verifyContentPanelGalleryAdoption(context) {
       const detail = mapDetailRow(saved), item = adaptPublicContentToMediaItem(detail); assert.equal(detail.metadataImage, '/fixture-replacement.svg', 'The explicitly saved image retains its existing metadata role'); assert.equal(item.image, gallery.items[0].url, 'The public Gallery summary retains its existing payload-first cover priority'); assert.deepEqual(item.galleryImages, gallery.items); const fallback = mapDetailRow({ ...saved, image: null, media_gallery_cover: null }); assert.equal(fallback.image, gallery.items[0].url, 'Without an explicit image the same public first-image cover applies');
       await page.evaluate(item => window.mountGalleryPublicProjection(item), item); const publicGallery = page.locator('[data-public-media-gallery]'); await expect(publicGallery).toHaveAttribute('data-public-media-gallery-count', '4'); const rendered = await publicGallery.locator('[data-public-media-gallery-item]').evaluateAll(nodes => nodes.map(node => ({ url: node.dataset.publicMediaGalleryUrl, alt: node.querySelector('img').getAttribute('alt'), caption: node.querySelector('[data-public-media-gallery-caption]')?.textContent.trim() ?? '' }))); assert.deepEqual(rendered, gallery.items, 'Actual public read projection, Media adapter and mounted renderer preserve persisted order/Alt/Caption'); await shot(publicGallery, type, mode, width, 'public-gallery'); publicCases.push({ mode, width, persistedImages: gallery.items, renderedImages: rendered, actualSourceMapperAdapterAndMountedRenderer: true, coverPriorityAndFallback: true, boundary: 'Persisted isolated row projected by real public owner; no authenticated/public hosted request or publication.' });
     }
-    cases.push({ type, mode, width, status: 'PASS', panels, gallery, nativeFieldCount: before.length, dirtyCloseNavigationBeforeUnload: true, draftExplicitRestoreAndNativeParity: true, slugCanonicalAndSeoPreview: true, actualSaveFailureRetainsDraft: true, actualSaveRetryReadback: true, noAutosave: true, mediaProjectPreserved: ['news', 'site_update'].includes(type) }); await progress(); console.log('PASS Content Panel/Gallery ' + type + ' ' + mode + ' RTL ' + width);
+    cases.push({ type, mode, width, status: 'PASS', panels, gallery, nativeFieldCount: before.length, dirtyCloseNavigationBeforeUnload: true, draftExplicitRestoreAndNativeParity: true, slugCanonicalAndSeoPreview: true, actualSaveFailureRetainsDraft: true, actualSaveRetryReadback: true, noAutosave: true, mediaProjectPreserved: ['news', 'site_update'].includes(type) }); await progress(); storyMessage('PASS Content Panel/Gallery ' + type + ' ' + mode + ' RTL ' + width);
   }
   for (const { type, mode, width } of [{ type: 'article', mode: 'create', width: 1440 }, { type: 'article', mode: 'edit', width: 390 }, { type: 'gallery', mode: 'create', width: 390 }, { type: 'gallery', mode: 'edit', width: 1440 }]) {
-    console.log('Compact Draft notice case ' + type + ' ' + mode + ' RTL ' + width); await page.setViewportSize({ width, height: 1100 }); const fixtureMode = type === 'article' ? mode : `${type}-${mode}`; await fresh(fixtureMode); const baseline = await native(), title = `اختبار الإشعار ${type} ${mode}`, savesBefore = slugSaveResults.length;
+    storyMessage('Compact Draft notice case ' + type + ' ' + mode + ' RTL ' + width); await page.setViewportSize({ width, height: 1100 }); const fixtureMode = type === 'article' ? mode : `${type}-${mode}`; await fresh(fixtureMode); const baseline = await native(), title = `اختبار الإشعار ${type} ${mode}`, savesBefore = slugSaveResults.length;
     await form.locator('[name="title"]').fill(title); await expect(form).toHaveAttribute('data-admin-form-dirty', 'true'); const changed = await native(); await expect.poll(async () => (await records()).some(({ draft }) => draft.fields.title?.[0] === title)).toBe(true); await reload();
     const candidate = page.locator('[data-topic-form-draft-key]').first(), frame = candidate.locator('[data-admin-notice-dismissible="true"]'), restore = candidate.locator('[data-topic-form-draft-restore]'); await expect(frame).toBeVisible(); const key = await candidate.getAttribute('data-topic-form-draft-key'); assert.ok(key); const raw = await page.evaluate(key => localStorage.getItem(key), key); assert.ok(raw);
     const geometry = await frame.evaluate(root => {
@@ -2786,7 +3503,7 @@ async function verifyContentPanelGalleryAdoption(context) {
     await tab('publish').click(); await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await settle(); const beforeRevealScrollY = await page.evaluate(() => scrollY), beforeRevealTop = await candidate.evaluate(node => node.getBoundingClientRect().top); assert.ok(beforeRevealTop < 0, 'The unresolved candidate starts above the viewport when Save is attempted from the end of the form'); const attemptsBefore = await page.evaluate(() => window.topicSaveAttempts ?? 0); await form.evaluate(form => form.requestSubmit()); await expect(frame).toBeVisible(); await expect(restore).toBeFocused(); await expect(frame).toBeInViewport({ ratio: 1 }); await expect(restore).toBeInViewport({ ratio: 1 }); assert.equal(await page.evaluate(() => window.topicSaveAttempts ?? 0), attemptsBefore); assert.equal(slugSaveResults.length, savesBefore); assert.equal(await page.evaluate(key => localStorage.getItem(key), key), raw); assert.deepEqual(await native(), baseline);
     await frame.getByRole('button', { name: 'إغلاق الإشعار', exact: true }).click(); await reload(); await expect(frame).toBeVisible(); assert.equal(await page.evaluate(key => localStorage.getItem(key), key), raw); await restore.click(); await expect(page.locator('[data-topic-form-draft="restored"]')).toBeVisible(); await settle(); assert.deepEqual(await native(), changed); await expect(form).toHaveAttribute('data-admin-form-dirty', 'true');
     await fresh(fixtureMode); const discardBaseline = await native(); await form.locator('[name="title"]').fill(title + ' تجاهل'); await expect.poll(async () => (await records()).some(({ draft }) => draft.fields.title?.[0] === title + ' تجاهل')).toBe(true); await page.evaluate(() => localStorage.setItem('unrelated-notice-probe', 'retain-exact-unrelated-byte-string')); await reload(); assert.deepEqual(await native(), discardBaseline); const discardCandidate = page.locator('[data-topic-form-draft-key]').first(), discardKey = await discardCandidate.getAttribute('data-topic-form-draft-key'); assert.ok(discardKey); await form.locator('[name="title"]').fill(title + ' بيانات حالية مستقلة'); const currentBeforeDiscard = await native(); await expect(form).toHaveAttribute('data-admin-form-dirty', 'true'); await discardCandidate.locator('[data-topic-form-draft-discard]').click(); await expect.poll(() => page.evaluate(key => localStorage.getItem(key), discardKey)).toBe(null); assert.deepEqual(await native(), currentBeforeDiscard); await expect(form).toHaveAttribute('data-admin-form-dirty', 'true'); assert.equal(await page.evaluate(() => localStorage.getItem('unrelated-notice-probe')), 'retain-exact-unrelated-byte-string'); assert.equal(slugSaveResults.length, savesBefore);
-    noticeCases.push({ type, mode, width, status: 'PASS', geometry, compactDesktopRow: width >= 1280, physicalLeftClose: true, mobileNoOverflow: width === 390, closeNoStorageOrFieldMutation: true, closeRetainsDirtyState: true, saveRevealsUnresolvedChoiceWithoutSave: true, saveRevealsChoiceFromBottom: true, beforeRevealScrollY, restoreActionFocusedAfterBlockedSave: true, wholeNoticeAndRestoreVisibleAfterBlockedSave: true, reopenStillRecoverable: true, restoreAndDiscardDistinct: true, explicitRestoreNativeParityAndDirty: true, discardOnlyEligibleSnapshotKeepsCurrentFields: true }); await progress(); console.log('PASS Compact Draft notice ' + type + ' ' + mode + ' RTL ' + width);
+    noticeCases.push({ type, mode, width, status: 'PASS', geometry, compactDesktopRow: width >= 1280, physicalLeftClose: true, mobileNoOverflow: width === 390, closeNoStorageOrFieldMutation: true, closeRetainsDirtyState: true, saveRevealsUnresolvedChoiceWithoutSave: true, saveRevealsChoiceFromBottom: true, beforeRevealScrollY, restoreActionFocusedAfterBlockedSave: true, wholeNoticeAndRestoreVisibleAfterBlockedSave: true, reopenStillRecoverable: true, restoreAndDiscardDistinct: true, explicitRestoreNativeParityAndDirty: true, discardOnlyEligibleSnapshotKeepsCurrentFields: true }); await progress(); storyMessage('PASS Compact Draft notice ' + type + ' ' + mode + ' RTL ' + width);
   }
   for (const width of [1440, 390]) for (const type of ['article', 'video']) {
     await page.setViewportSize({ width, height: 1100 }); await fresh(type === 'article' ? 'edit' : 'video-edit'); const before = await native(); const panels = await verifyPanels(type, 'reference-edit', width); assert.deepEqual(await native(), before); if (type === 'video') { await tab('video').click(); const owner = form.locator('[data-admin-media-video-presentation="panel"]'); await expect(owner).toBeVisible(); await expect(form.locator('[name="video_url"]')).toHaveValue('https://www.youtube.com/watch?v=dQw4w9WgXcQ'); await page.evaluate(() => { window.metaReadOutcome = 'ready'; }); await owner.getByRole('option', { name: 'Facebook', exact: true }).click(); await owner.locator('[name="video_url"]').fill('https://www.facebook.com/watch?v=10153231379946729'); await expect(owner.locator('[data-meta-video-embed] iframe')).toHaveCount(1); const pauses = await page.evaluate(() => window.metaSdkStats.pauses); await tab('seo').click(); await expect(owner.locator('[data-meta-video-embed] iframe')).toHaveCount(0); await expect.poll(() => page.evaluate(() => window.metaSdkStats.pauses)).toBeGreaterThan(pauses); await tab('video').click(); await expect(owner.locator('[data-meta-video-embed] iframe')).toHaveCount(1); }
@@ -2800,12 +3517,12 @@ async function verifyContentPanelGalleryAdoption(context) {
   for (const [port, selector] of portCases) { await page.evaluate(({ port }) => window.mountGalleryDefaults('items', { presentation: 'panel', enableDragDrop: true, [port]: false }), { port }); const root = page.locator('[data-gallery-default-probe="items"]'); await expect(root.locator(selector)).toHaveCount(0); assert.deepEqual(await root.evaluate(form => { const data = new FormData(form); return { urls: data.getAll('default_gallery'), alt: data.getAll('default_alt'), caption: data.getAll('default_caption') }; }), { urls: ['/fixture.svg', '/fixture-replacement.svg'], alt: ['Alt A', 'Alt B'], caption: ['Caption A', 'Caption B'] }); defaultCases.push({ port, status: 'PASS', hiddenIndependently: true, serializedFullTuplesPreserved: true }); }
   assert.deepEqual(errors, []); assert.deepEqual(forbidden, []); const sourceHashesAtEnd = await readPanelGallerySourceHashes(); assert.deepEqual(sourceHashesAtEnd, sourceHashesAtStart); await recordPanelGallerySourceIdentity(sourceHashesAtEnd);
   const receipt = { status: 'PASS', browser: 'Chromium ' + browser.version(), browserCases: cases, referenceCases, defaultCases, publicCases, noticeCases, sourceSaveResults: slugSaveResults, screenshots, screenshotCount: screenshots.length, finiteMediaReads: seoReads, finiteIframeReads: iframeReads, sourceHashesAtStart, sourceHashesAtEnd, sourceIdentity: path.join(output, 'browser-source-identity.json'), transport: 'Existing actual-editor browser memory fixture and source save owners with disposable PGlite; actual public projection/adapter/renderer; finite media/Auth/cache/SDK ports only.', serverStarted: false, hostedDatabaseWrites: 0, globalClosed: false };
-  await writeFile(path.join(output, 'content-panel-gallery-browser.json'), JSON.stringify(receipt, null, 2)); console.log('PASS Final Content Panel/Gallery ' + JSON.stringify({ cases: cases.length, references: referenceCases.length, defaults: defaultCases.length, public: publicCases.length, sourceSaves: slugSaveResults.length, screenshots: screenshots.length }));
+  await writeStoryEvidence(path.join(output, 'content-panel-gallery-browser.json'), JSON.stringify(receipt, null, 2)); storyMessage('PASS Final Content Panel/Gallery ' + JSON.stringify({ cases: cases.length, references: referenceCases.length, defaults: defaultCases.length, public: publicCases.length, sourceSaves: slugSaveResults.length, screenshots: screenshots.length }));
 }
 
 async function verifyUnifiedImageSystem(context) {
   const { fixtureRoot, page, browser, open, errors, forbidden, seoReads, output, sourceHashesAtStart, readSourceHashes, recordSourceIdentity, getHarness, setHarness, setMode, savedSlugRows, slugSaveResults, holdReferences, releaseReferences } = context;
-  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { mkdir } = await import('node:fs/promises');
   const { createTopicSlugSaveHarness } = await import('./fixtures/remaining-content-owner-harness.mjs');
   await mkdir(output, { recursive: true });
   const cases = [], defaults = [], noticeCases = [], screenshots = [], form = page.locator('form[data-admin-form-runtime]'), tab = id => form.locator('[data-admin-tab-id="' + id + '"]');
@@ -2814,7 +3531,7 @@ async function verifyUnifiedImageSystem(context) {
   const tuples = (owner = form, names = ['gallery_image_url', 'gallery_image_alt', 'gallery_image_caption']) => owner.evaluate((form, names) => { const data = new FormData(form); return data.getAll(names[0]).map((url, index) => ({ url, alt: data.getAll(names[1])[index], caption: data.getAll(names[2])[index] })); }, names);
   const records = () => page.evaluate(() => Object.keys(localStorage).flatMap(key => { try { const draft = JSON.parse(localStorage.getItem(key)); return draft?.version === 2 && draft.fields ? [{ key, draft }] : []; } catch { return []; } }));
   const reload = async () => { const leave = dialog => dialog.accept(); page.on('dialog', leave); try { await page.reload(); } finally { page.off('dialog', leave); } await expect(form.locator('[name="title"]')).toBeEditable(); await settle(); };
-  const shot = async (owner, type, mode, width, state) => { await owner.scrollIntoViewIfNeeded(); const file = path.join(output, `${type}-${mode}-${width}-${state}.png`); await owner.screenshot({ path: file }); screenshots.push({ type, mode, width, state, path: file }); };
+  const shot = async (owner, type, mode, width, state) => { await owner.scrollIntoViewIfNeeded(); const file = path.join(output, `${type}-${mode}-${width}-${state}.png`); await captureEvidenceScreenshot(owner,{ path: file }); screenshots.push({ type, mode, width, state, path: file }); };
   const fresh = async mode => {
     await getHarness()?.close(); setHarness(undefined); setMode(mode); savedSlugRows.clear(); await open(mode); await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reload();
     const seed = await page.evaluate(() => window.topicFixtureSeed), type = await form.locator('[name="content_type"]').inputValue();
@@ -2851,14 +3568,14 @@ async function verifyUnifiedImageSystem(context) {
     for (const button of result) { assert.ok(button.label && button.title); assert.equal(button.text, ''); assert.equal(button.svg, 1); assert.equal(button.width, 44); assert.equal(button.height, 44); assert.equal(button.type, 'button'); } return result;
   };
   if (process.argv.includes('--unified-image-draft-before-only')) {
-    console.log('UNIFIED_IMAGE_BEFORE_BUNDLE_FROZEN'); await fresh('edit'); await form.locator('[name="title"]').fill('Duplicate logical draft baseline'); await expect.poll(async () => (await records()).length).toBe(1); const first = (await records())[0];
+    storyMessage('UNIFIED_IMAGE_BEFORE_BUNDLE_FROZEN'); await fresh('edit'); await form.locator('[name="title"]').fill('Duplicate logical draft baseline'); await expect.poll(async () => (await records()).length).toBe(1); const first = (await records())[0];
     const second = await page.evaluate(({ draft }) => { const { api } = window.topicDraftFixture, next = { ...draft, writerId: 'duplicate-baseline-writer', savedAt: new Date(Date.now() + 60000).toISOString() }, key = api.getTopicFormDraftKey(next.scope, next.writerId), raw = JSON.stringify(next); localStorage.setItem(key, raw); return { key, raw }; }, first);
-    await reload(); const notices = page.locator('[data-topic-form-draft-key]'); await expect(notices).toHaveCount(2); const before = { status: 'REPRODUCED', expectedDefect: 'Two exact logical drafts under different writer keys render duplicate decision notices', pendingNotices: await notices.count(), storageRecords: await records(), first, second, native: await native(), sourceHashesAtStart, hostedDatabaseWrites: 0, sourceSaves: slugSaveResults.length, globalClosed: false }; await shot(form, 'draft', 'before', 1440, 'two-identical-pending-notices'); await writeFile(path.join(output, 'draft-duplicate-before.json'), JSON.stringify({ ...before, screenshots }, null, 2)); console.log('PASS BEFORE duplicate logical drafts reproduced: notices=2; saves=0'); return;
+    await reload(); const notices = page.locator('[data-topic-form-draft-key]'); await expect(notices).toHaveCount(2); const before = { status: 'REPRODUCED', expectedDefect: 'Two exact logical drafts under different writer keys render duplicate decision notices', pendingNotices: await notices.count(), storageRecords: await records(), first, second, native: await native(), sourceHashesAtStart, hostedDatabaseWrites: 0, sourceSaves: slugSaveResults.length, globalClosed: false }; await shot(form, 'draft', 'before', 1440, 'two-identical-pending-notices'); await writeStoryEvidence(path.join(output, 'draft-duplicate-before.json'), JSON.stringify({ ...before, screenshots }, null, 2)); storyMessage('PASS BEFORE duplicate logical drafts reproduced: notices=2; saves=0'); return;
   }
-  const recordDefault = async result => { defaults.push(result); await writeFile(path.join(output, 'remaining-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', defaults, noticeCases, screenshots, sourceSaveResults: slugSaveResults, sourceHashesAtStart, globalClosed: false }, null, 2)); console.log('PASS Unified Image default ' + JSON.stringify(result)); };
+  const recordDefault = async result => { defaults.push(result); await writeStoryEvidence(path.join(output, 'remaining-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', defaults, noticeCases, screenshots, sourceSaveResults: slugSaveResults, sourceHashesAtStart, globalClosed: false }, null, 2)); storyMessage('PASS Unified Image default ' + JSON.stringify(result)); };
   if (process.argv.includes('--unified-image-post-consumer-only') || process.argv.includes('--unified-image-draft-after-only')) await fresh('edit');
   for (const width of process.argv.includes('--unified-image-draft-after-only') || process.argv.includes('--unified-image-post-consumer-only') ? [] : [1440, 390]) for (const type of ['article', 'gallery']) for (const mode of ['create', 'edit']) {
-    console.log(`Unified Image case ${type} ${mode} RTL ${width}`); await page.setViewportSize({ width, height: 1100 }); const fixtureMode = type === 'article' ? mode : `${type}-${mode}`; await fresh(fixtureMode); const saveStart = slugSaveResults.length;
+    storyMessage(`Unified Image case ${type} ${mode} RTL ${width}`); await page.setViewportSize({ width, height: 1100 }); const fixtureMode = type === 'article' ? mode : `${type}-${mode}`; await fresh(fixtureMode); const saveStart = slugSaveResults.length;
     await tab('basic').click(); await form.locator('[name="title"]').fill(`توحيد الصور ${type} ${mode}`); await form.locator('[name="slug"]').fill(`image-${type}-${mode}`); await form.locator('[name="excerpt"]').fill('مقتطف محفوظ لاختبار توحيد الصورة وبياناتها.'); await form.locator('#content-category-listbox').press('Home'); await form.locator('#content-category-listbox').press('Enter');
     const main = form.locator('[data-admin-media-image-field="image"]'); await chooseSingle(main, 'SEO fixture original', true); await form.locator('[name="image_alt"]').fill('وصف الصورة الرئيسية المستقل');
     if (type === 'article') await page.getByRole('textbox', { name: 'نص المقال', exact: true }).fill('محتوى المقال المحفوظ لاختبار بيانات الصورة.');
@@ -2888,7 +3605,7 @@ async function verifyUnifiedImageSystem(context) {
       if (width === 390) { await cards.first().locator('[data-admin-media-gallery-action="move-down"]').tap(); assert.deepEqual(await tuples(), [before[1], before[0], ...before.slice(2)]); await cards.nth(1).locator('[data-admin-media-gallery-action="move-up"]').tap(); assert.deepEqual(await tuples(), before); }
       if (width >= 1280) {
         await page.evaluate(() => { window.unifiedImageDragTrace = []; for (const type of ['dragstart', 'dragenter', 'dragover', 'drop', 'dragend']) document.addEventListener(type, event => { const target = event.target instanceof Element ? event.target : null; window.unifiedImageDragTrace.push({ type, trusted: event.isTrusted, surface: Boolean(target?.closest('[data-admin-media-gallery-drag-surface]')), dragging: [...document.querySelectorAll('[data-gallery-item-dragging]')].map(node => node.getAttribute('data-admin-media-gallery-index')), dropTargets: [...document.querySelectorAll('[data-gallery-item-drop-target]')].map(node => ({ index: node.getAttribute('data-admin-media-gallery-index'), border: getComputedStyle(node).borderColor })) }); }, true); });
-        await gallery.scrollIntoViewIfNeeded(); const sourceBox = await surface(0).boundingBox(), targetBox = await surface(3).boundingBox(); assert.ok(sourceBox && targetBox); await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2); await page.mouse.down(); await page.mouse.move(sourceBox.x + sourceBox.width / 2 - 18, sourceBox.y + sourceBox.height / 2, { steps: 4 }); await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 18 }); await expect(gallery.locator('[data-gallery-item-drop-target="true"]')).toHaveCount(1); const dragShot = path.join(output, `${type}-${mode}-${width}-image-area-drag-active-gold-drop.png`); await page.screenshot({ path: dragShot }); screenshots.push({ type, mode, width, state: 'image-area-drag-active-gold-drop', path: dragShot }); await page.mouse.up(); await settle(); const trace = await page.evaluate(() => window.unifiedImageDragTrace); assert.ok(trace.some(event => event.type === 'dragstart' && event.trusted && event.surface), 'Trusted drag begins from image area, not only grip'); assert.ok(trace.some(event => event.type === 'drop' && event.trusted)); assert.ok(trace.some(event => event.dragging.length > 0)); assert.ok(trace.some(event => event.dropTargets.length > 0)); assert.deepEqual(await tuples(), [...before.slice(1), before[0]], 'Image area drop preserves complete URL/Alt/Caption tuples'); reorder = { trace, before, after: await tuples(), trustedImageAreaDrag: true };
+        await gallery.scrollIntoViewIfNeeded(); const sourceBox = await surface(0).boundingBox(), targetBox = await surface(3).boundingBox(); assert.ok(sourceBox && targetBox); await page.mouse.move(sourceBox.x + sourceBox.width / 2, sourceBox.y + sourceBox.height / 2); await page.mouse.down(); await page.mouse.move(sourceBox.x + sourceBox.width / 2 - 18, sourceBox.y + sourceBox.height / 2, { steps: 4 }); await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 18 }); await expect(gallery.locator('[data-gallery-item-drop-target="true"]')).toHaveCount(1); const dragShot = path.join(output, `${type}-${mode}-${width}-image-area-drag-active-gold-drop.png`); await captureEvidenceScreenshot(page,{ path: dragShot }); screenshots.push({ type, mode, width, state: 'image-area-drag-active-gold-drop', path: dragShot }); await page.mouse.up(); await settle(); const trace = await page.evaluate(() => window.unifiedImageDragTrace); assert.ok(trace.some(event => event.type === 'dragstart' && event.trusted && event.surface), 'Trusted drag begins from image area, not only grip'); assert.ok(trace.some(event => event.type === 'drop' && event.trusted)); assert.ok(trace.some(event => event.dragging.length > 0)); assert.ok(trace.some(event => event.dropTargets.length > 0)); assert.deepEqual(await tuples(), [...before.slice(1), before[0]], 'Image area drop preserves complete URL/Alt/Caption tuples'); reorder = { trace, before, after: await tuples(), trustedImageAreaDrag: true };
       }
       const final = await tuples(); await cards.last().locator('[data-admin-media-gallery-action="remove"]').click(); await expect(cards).toHaveCount(3); await imageChoice(gallery.locator('[data-admin-media-gallery-card="add"]'), final[3].url === '/fixture.svg' ? 'SEO fixture original' : 'SEO fixture fourth'); await cards.last().locator('[name="gallery_image_alt"]').fill(final[3].alt); await cards.last().locator('[name="gallery_image_caption"]').fill(final[3].caption); assert.deepEqual(await tuples(), final);
       const geometry = await gallery.evaluate(root => ({ direction: getComputedStyle(root).direction, columns: getComputedStyle(root.querySelector('[data-admin-media-gallery-density]')).gridTemplateColumns.split(' ').length, overflow: document.documentElement.scrollWidth > innerWidth + 1, cards: [...root.querySelectorAll('[data-admin-media-gallery-card="image"]')].map(node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, right: r.right }; }) })); assert.equal(geometry.columns, width >= 1280 ? 4 : 1); assert.equal(geometry.overflow, false); if (width >= 1280) for (const card of geometry.cards) assert.ok(Math.abs(card.y - geometry.cards[0].y) <= 1); reorder = { ...reorder, keyboardHomeEnd: true, mobileArrowTaps: width === 390, normalImageClickNoReorderOrPicker: true, layout: geometry }; await shot(gallery, type, mode, width, 'after-image-area-reorder');
@@ -2899,7 +3616,7 @@ async function verifyUnifiedImageSystem(context) {
     await page.evaluate(() => { window.topicSourceSaveOutcome = 'database-error'; }); await form.evaluate(form => form.requestSubmit()); await expect.poll(() => slugSaveResults.length, { timeout: 30000 }).toBe(saveStart + 1); assert.equal(slugSaveResults.at(-1).result.status, 'error'); await expect(form.locator('[name="title"]')).toBeEnabled(); assert.deepEqual(await native(), beforeSave); await expect(form).toHaveAttribute('data-admin-form-dirty', 'true'); assert.ok((await records()).length > 0);
     await page.evaluate(() => { window.topicSourceSaveOutcome = 'success'; }); await form.evaluate(form => form.requestSubmit()); await expect.poll(() => slugSaveResults.length, { timeout: 30000 }).toBe(saveStart + 2); const saved = slugSaveResults.at(-1); assert.equal(saved.result.status, 'success'); assert.equal(saved.row.slug, `image-${type}-${mode}`); assert.equal(saved.row.canonical_url, `https://example.test/image-${type}-${mode}`); if (savedImages) assert.deepEqual(saved.row.media_payload.images, savedImages); await expect.poll(() => page.evaluate(key => localStorage.getItem(key), draftKey)).toBe(null);
     const editMode = type === 'article' ? 'edit' : 'gallery-edit'; setMode(editMode); await open(editMode); await expect(form).toHaveAttribute('data-admin-form-dirty', 'false'); assert.deepEqual(await native(), beforeSave, 'Actual source save and disposable PGlite readback hydrate real Edit fields');
-    cases.push({ type, mode, width, status: 'PASS', metadata, dimensions, actions, reorder, dimensionsLoadingUnavailable: true, sharedImageOwner: true, nativeFieldParity: true, explicitDraftRestore: true, dirtyCloseNavigation: true, noAutosave: true, actualSourceFailedSaveRetainsDraftAndFields: true, actualSourceSuccessfulSaveReadback: true, slugCanonicalPreserved: true }); await writeFile(path.join(output, 'browser-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', cases, defaults, screenshots, sourceSaveResults: slugSaveResults, globalClosed: false }, null, 2)); console.log(`PASS Unified Image ${type} ${mode} RTL ${width}`);
+    cases.push({ type, mode, width, status: 'PASS', metadata, dimensions, actions, reorder, dimensionsLoadingUnavailable: true, sharedImageOwner: true, nativeFieldParity: true, explicitDraftRestore: true, dirtyCloseNavigation: true, noAutosave: true, actualSourceFailedSaveRetainsDraftAndFields: true, actualSourceSuccessfulSaveReadback: true, slugCanonicalPreserved: true }); await writeStoryEvidence(path.join(output, 'browser-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', cases, defaults, screenshots, sourceSaveResults: slugSaveResults, globalClosed: false }, null, 2)); storyMessage(`PASS Unified Image ${type} ${mode} RTL ${width}`);
   }
   for (const width of process.argv.includes('--unified-image-draft-after-only') ? [] : [1440, 390]) {
     await page.setViewportSize({ width, height: 1100 });
@@ -2933,12 +3650,12 @@ async function verifyUnifiedImageSystem(context) {
   }
   assert.deepEqual(errors, []); assert.deepEqual(forbidden, []); const sourceHashesAtEnd = await readSourceHashes(); assert.deepEqual(sourceHashesAtEnd, sourceHashesAtStart); await recordSourceIdentity(sourceHashesAtEnd);
   const receipt = { status: 'PASS', browser: 'Chromium ' + browser.version(), cases, defaults, noticeCases, sourceSaveResults: slugSaveResults, screenshots, screenshotCount: screenshots.length, sourceHashesAtStart, sourceHashesAtEnd, finiteMediaReads: seoReads, transport: 'Existing actual Article/Gallery consumers compiled in memory; existing source save owners and disposable PGlite; finite media read responses only.', hostedDatabaseWrites: 0, serverStarted: false, ownerApproval: 'PENDING', globalClosed: false };
-  await writeFile(path.join(output, 'unified-image-browser.json'), JSON.stringify(receipt, null, 2)); console.log('PASS Unified Image System ' + JSON.stringify({ cases: cases.length, defaults: defaults.length, sourceSaves: slugSaveResults.length, screenshots: screenshots.length }));
+  await writeStoryEvidence(path.join(output, 'unified-image-browser.json'), JSON.stringify(receipt, null, 2)); storyMessage('PASS Unified Image System ' + JSON.stringify({ cases: cases.length, defaults: defaults.length, sourceSaves: slugSaveResults.length, screenshots: screenshots.length }));
 }
 
 async function verifyDraftNoticeUnification(context) {
   const { page, browser, open, errors, forbidden, output, sourceHashesAtStart, readSourceHashes, recordSourceIdentity, slugSaveResults } = context;
-  const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(output, { recursive: true });
+  const { mkdir } = await import('node:fs/promises'); await mkdir(output, { recursive: true });
   const cases = [], defaults = [], screenshots = [], form = page.locator('form[data-admin-form-runtime]');
   const compact = wrapper => wrapper.locator('[data-admin-notice-presentation="compact"]');
   const pending = () => page.locator('[data-topic-form-draft-key]').first();
@@ -2949,7 +3666,7 @@ async function verifyDraftNoticeUnification(context) {
   const reload = async () => { const leave = dialog => dialog.accept(); page.on('dialog', leave); try { await page.reload(); } finally { page.off('dialog', leave); } await expect(form).toHaveCount(1); await settle(); };
   const fresh = async () => { await page.clock.setFixedTime('2026-10-24T12:00:00.000Z'); await open('edit'); await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await reload(); await expect(form.locator('[name="title"]')).toBeEditable(); };
   const seedPending = async (title = 'Local notice candidate') => { await fresh(); await form.locator('[name="title"]').fill(title); await expect.poll(async () => (await records()).some(({ record }) => record.fields.title?.[0] === title)).toBe(true); const candidate = (await records()).find(({ record }) => record.fields.title?.[0] === title); await reload(); await expect(pending()).toHaveAttribute('data-topic-form-draft', 'pending'); return candidate; };
-  const shot = async (notice, state, width) => { await notice.scrollIntoViewIfNeeded(); const file = path.join(output, `${state}-${width}-rtl.png`); await notice.screenshot({ path: file }); screenshots.push({ state, width, direction: 'rtl', path: file }); };
+  const shot = async (notice, state, width) => { await notice.scrollIntoViewIfNeeded(); const file = path.join(output, `${state}-${width}-rtl.png`); await captureEvidenceScreenshot(notice,{ path: file }); screenshots.push({ state, width, direction: 'rtl', path: file }); };
   const geometry = async (notice, state, width) => {
     await expect(notice).toBeVisible(); await expect(notice.locator('[data-admin-notice-icon]')).toHaveCount(1); await expect(notice.locator('[data-admin-notice-message]')).toHaveCount(1);
     const result = await notice.evaluate(root => {
@@ -2962,7 +3679,7 @@ async function verifyDraftNoticeUnification(context) {
     await shot(notice, state, width); return result;
   };
   const closeOnly = async (notice, target = form) => { const before = await snapshot(target); await notice.getByRole('button', { name: 'إغلاق الإشعار', exact: true }).click(); await expect(notice).toHaveCount(0); await settle(); assert.deepEqual(await snapshot(target), before, 'Visual Close does not mutate local bytes, native values, Dirty, URL or save attempts'); return true; };
-  const record = async (state, width, notice, extra = {}, target = form) => { console.log('Draft notice targeted ' + state + ' RTL ' + width); const measured = await geometry(notice, state, width); await closeOnly(notice, target); cases.push({ state, width, direction: 'rtl', status: 'PASS', geometry: measured, closeOnlyPreservesStorageNativeDirtyUrlAndSaveAttempts: true, ...extra }); await writeFile(path.join(output, 'browser-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', cases, defaults, screenshots, sourceHashesAtStart, globalClosed: false }, null, 2)); };
+  const record = async (state, width, notice, extra = {}, target = form) => { storyMessage('Draft notice targeted ' + state + ' RTL ' + width); const measured = await geometry(notice, state, width); await closeOnly(notice, target); cases.push({ state, width, direction: 'rtl', status: 'PASS', geometry: measured, closeOnlyPreservesStorageNativeDirtyUrlAndSaveAttempts: true, ...extra }); await writeStoryEvidence(path.join(output, 'browser-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', cases, defaults, screenshots, sourceHashesAtStart, globalClosed: false }, null, 2)); };
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1100 });
     const candidate = await seedPending(); await record('pending', width, compact(pending()), { identityBoundCandidate: true });
@@ -2993,7 +3710,7 @@ async function verifyDraftNoticeUnification(context) {
   }
   assert.equal(cases.length, 24); assert.equal(defaults.length, 6); assert.equal(slugSaveResults.length, 0); assert.deepEqual(errors, []); assert.deepEqual(forbidden, []); const sourceHashesAtEnd = await readSourceHashes(); assert.deepEqual(sourceHashesAtEnd, sourceHashesAtStart, 'Notice sources remain frozen from pre-webpack capture'); await recordSourceIdentity(sourceHashesAtEnd);
   const receipt = { status: 'PASS', browser: 'Chromium/Chrome ' + browser.version(), browserCases: cases, defaultCases: defaults, screenshots, screenshotCount: screenshots.length, sourceSaveResults: slugSaveResults, sourceHashesAtStart, sourceHashesAtEnd, sourceIdentity: path.join(output, 'browser-source-identity.json'), transport: 'Existing canonical in-memory fixture mounts actual Article Edit and the retained Markdown-only mode from TopicMarkdownEditor. Browser storage and finite media reads only; no save transport invoked, no DB writes, no Auth/RLS changes.', serverStarted: false, hostedDatabaseWrites: 0, fullDraftMatrixRerun: false, globalClosed: false };
-  await writeFile(path.join(output, 'draft-notice-browser.json'), JSON.stringify(receipt, null, 2)); console.log('PASS Draft notice unification ' + JSON.stringify({ cases: cases.length, defaults: defaults.length, screenshots: screenshots.length, sourceSaves: slugSaveResults.length }));
+  await writeStoryEvidence(path.join(output, 'draft-notice-browser.json'), JSON.stringify(receipt, null, 2)); storyMessage('PASS Draft notice unification ' + JSON.stringify({ cases: cases.length, defaults: defaults.length, screenshots: screenshots.length, sourceSaves: slugSaveResults.length }));
 }
 
 async function verifyTopicContentPresentation() {
@@ -3009,6 +3726,24 @@ async function verifyTopicContentPresentation() {
   const draftFirstCaseOnly = fullFormDraftOnly && process.argv.includes('--draft-first-case');
   const draftBoundariesOnly = fullFormDraftOnly && process.argv.includes('--draft-boundaries-only');
   const videoOnly = process.argv.includes('--video-panel-only'), mediaTabsOnly = process.argv.includes('--media-tabs-only'), slugAuditOnly = process.argv.includes('--slug-audit-only') || process.argv.includes('--slug-system-only'), videoTransport = videoOnly || mediaTabsOnly || slugAuditOnly || recoveryFixture, mediaFixture = seoOnly || videoTransport;
+  const compactCardsOnly = process.argv.includes('--compact-field-cards-only');
+  assert.ok(!compactCardsOnly || fieldsOnly !== videoOnly, 'Compact field-card proof selects Topic fields or the Video panel');
+  const compactBaselinePath = compactCardsOnly ? process.argv.find(value => value.startsWith('--baseline-file='))?.slice('--baseline-file='.length) : undefined;
+  const compactBaselineSources = new Map();
+  if (compactBaselinePath) {
+    const { entries } = JSON.parse(await readFile(compactBaselinePath, 'utf8'));
+    for (const entry of entries) compactBaselineSources.set(entry.path, Buffer.from(entry.content, 'base64').toString('utf8'));
+    assert.ok(compactBaselineSources.has('src/components/admin/ui/AdminFormRuntime.tsx'), 'Compact baseline includes the real Grid owner');
+  }
+  const readOwnerSource = file => compactBaselineSources.get(path.relative(fixtureRoot, file).replaceAll('\\', '/')) ?? readFile(file, 'utf8');
+  const compactOutputPath = compactCardsOnly ? process.argv.find(value => value.startsWith('--content-premium-output-dir='))?.slice('--content-premium-output-dir='.length) : undefined;
+  const compactOutput = compactOutputPath ? storyEvidenceDirectory('content-compact-cards',compactOutputPath) : null;
+  if (compactCardsOnly) {
+    assert.ok(compactOutput?.startsWith(path.join(fixtureRoot, '.tmp-qa') + path.sep), 'Compact field-card proof requires a bounded evidence directory');
+    await mkdir(compactOutput, { recursive: true });
+  }
+  const fieldBlockPadding = compactBaselinePath ? 12 : 6;
+  const fieldPadding = fieldBlockPadding === 12 ? '12px' : '6px 12px';
   const slugRegressionProbe = process.argv.find(value => value.startsWith('--slug-regression-probe='))?.slice('--slug-regression-probe='.length);
   const slugMountedSaveOnly = process.argv.includes('--slug-mounted-save-probe');
   if (slugRegressionProbe) assert.ok(slugAuditOnly && ['typing', 'observers', 'conflict', 'finalization'].includes(slugRegressionProbe), 'Choose an existing Slug regression probe');
@@ -3016,50 +3751,50 @@ async function verifyTopicContentPresentation() {
   const slugOwnerFiles = ['scripts/qa-home-story-presentation.mjs', 'scripts/fixtures/remaining-content-owner-harness.mjs', 'src/lib/admin/slug.ts', 'src/lib/admin/content/topic-write-errors.ts', 'src/components/admin/content/editors/article/TopicSlugInput.tsx', 'src/components/admin/content/editors/ContentEditorShell.tsx', 'src/components/admin/content/editors/ContentBasicDataPanel.tsx', 'src/components/admin/content/editors/ArticleCreateEditor.tsx', 'src/components/admin/content/editors/ArticleEditor.tsx', 'src/components/admin/content/editors/media/MediaContentForm.tsx', 'src/components/admin/ui/AdminFormRuntime.tsx', 'src/components/admin/seo/AdminEntitySeoPanel.tsx', 'src/lib/admin/content/topic-revision.ts', 'src/app/admin/content/topics/article-actions/helpers.ts', 'src/app/admin/content/topics/article-actions/save.ts', 'src/app/admin/content/topics/article-actions/create-domain.ts', 'src/app/admin/content/topics/article-actions/validation.ts', 'src/app/admin/content/topics/media-actions/helpers.ts', 'src/app/admin/content/topics/media-actions/save.ts', 'src/app/admin/content/topics/media-actions/validation.ts'];
   const readSlugSourceHashes = async () => Object.fromEntries(await Promise.all(slugOwnerFiles.map(async file => [file, createHash('sha256').update(await readFile(path.join(fixtureRoot, file))).digest('hex')])));
   const slugSourceHashesAtStart = slugAuditOnly ? await readSlugSourceHashes() : undefined;
-  const slugSourceIdentityRoot = path.join(fixtureRoot, '.tmp-qa/admin-development-batch-01/slug-system-repair-20261023');
-  const slugSourceIdentityPath = path.join(slugSourceIdentityRoot, (slugRegressionProbe ? 'negative-' + slugRegressionProbe : slugMountedSaveOnly ? 'mounted-save' : 'positive') + '-source-identity.json');
+  const slugSourceIdentityRoot = slugAuditOnly ? storyEvidenceDirectory('slug-system-repair') : null;
+  const slugSourceIdentityPath = slugSourceIdentityRoot ? path.join(slugSourceIdentityRoot, (slugRegressionProbe ? 'negative-' + slugRegressionProbe : slugMountedSaveOnly ? 'mounted-save' : 'positive') + '-source-identity.json') : null;
   const slugStartedAt = new Date().toISOString();
   const recordSlugSourceIdentity = async end => {
-    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(slugSourceIdentityRoot, { recursive: true });
+    const { mkdir } = await import('node:fs/promises'); await mkdir(slugSourceIdentityRoot, { recursive: true });
     const stable = end ? JSON.stringify(end) === JSON.stringify(slugSourceHashesAtStart) : null;
-    await writeFile(slugSourceIdentityPath, JSON.stringify({ status: end ? stable ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: slugStartedAt, endedAt: end ? new Date().toISOString() : null, mutation: slugRegressionProbe ?? null, sourceHashesAtStart: slugSourceHashesAtStart, sourceHashesAtEnd: end ?? null, sourceIdentityStable: stable, globalClosed: false }, null, 2));
+    await writeStoryEvidence(slugSourceIdentityPath, JSON.stringify({ status: end ? stable ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: slugStartedAt, endedAt: end ? new Date().toISOString() : null, mutation: slugRegressionProbe ?? null, sourceHashesAtStart: slugSourceHashesAtStart, sourceHashesAtEnd: end ?? null, sourceIdentityStable: stable, globalClosed: false }, null, 2));
   };
   if (slugAuditOnly) await recordSlugSourceIdentity();
-  const draftEvidenceRoot = path.join(fixtureRoot, '.tmp-qa/admin-development-batch-01/full-form-draft-recovery-20261024');
+  const draftEvidenceRoot = fullFormDraftOnly ? storyEvidenceDirectory('full-form-draft-recovery') : null;
   const draftOwnerFiles = [...new Set([...slugOwnerFiles, 'src/components/admin/content/editors/article/TopicMarkdownEditor.tsx', 'src/components/admin/content/editors/media/MediaVideoFields.tsx', 'src/components/admin/media/AdminMediaGalleryField.tsx', 'src/components/admin/content/editors/article/FaqEditor.tsx', 'src/components/admin/content/editors/article/TopicDateLabelField.tsx', 'src/components/admin/content/editors/ContentPublishingOptions.tsx', 'src/components/admin/content/editors/content-form-definition.ts', 'src/components/admin/content-workflow/ContentReviewPanel.tsx', 'src/components/admin/AdminShell.tsx', 'src/lib/admin/content/topic-draft-session.ts', 'src/components/admin/AdminNotice.tsx', 'src/components/admin/AdminNoticeDismissibleFrame.tsx', 'package.json', 'scripts/verify-unified-content-editors-adoption.mts'])];
   const readDraftSourceHashes = async () => Object.fromEntries(await Promise.all(draftOwnerFiles.map(async file => [file, createHash('sha256').update(await readFile(path.join(fixtureRoot, file))).digest('hex')])));
   const draftStartedAt = new Date().toISOString(), draftSourceHashesAtStart = fullFormDraftOnly ? await readDraftSourceHashes() : null;
   const recordDraftSourceIdentity = async end => {
-    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(draftEvidenceRoot, { recursive: true });
+    const { mkdir } = await import('node:fs/promises'); await mkdir(draftEvidenceRoot, { recursive: true });
     const stable = end ? JSON.stringify(end) === JSON.stringify(draftSourceHashesAtStart) : null;
-    await writeFile(path.join(draftEvidenceRoot, draftFirstCaseOnly ? 'draft-first-case-source-identity.json' : draftBoundariesOnly ? 'draft-boundaries-source-identity.json' : 'draft-browser-source-identity.json'), JSON.stringify({ status: end ? stable ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: draftStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: draftSourceHashesAtStart, sourceHashesAtEnd: end ?? null, sourceIdentityStable: stable, globalClosed: false }, null, 2));
+    await writeStoryEvidence(path.join(draftEvidenceRoot, draftFirstCaseOnly ? 'draft-first-case-source-identity.json' : draftBoundariesOnly ? 'draft-boundaries-source-identity.json' : 'draft-browser-source-identity.json'), JSON.stringify({ status: end ? stable ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: draftStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: draftSourceHashesAtStart, sourceHashesAtEnd: end ?? null, sourceIdentityStable: stable, globalClosed: false }, null, 2));
   };
   if (fullFormDraftOnly) await recordDraftSourceIdentity();
-  const panelGalleryEvidenceRoot = path.join(fixtureRoot, '.tmp-qa/admin-development-batch-01/content-panel-gallery-final-20261024');
+  const panelGalleryEvidenceRoot = contentPanelGalleryOnly ? storyEvidenceDirectory('content-panel-gallery') : null;
   const panelGalleryOwnerFiles = [...new Set([...draftOwnerFiles, 'src/components/admin/content/editors/media/MediaEntitySeoPanel.tsx', 'src/components/admin/review/AdminEntityReviewPanel.tsx', 'src/components/admin/ui/AdminDataGrid.tsx', 'src/components/admin/media/AdminMediaImageField.tsx', 'src/components/admin/media/AdminMediaPickerModal.tsx', 'src/lib/admin/media-topic-payload.ts', 'src/lib/content/public-content-read/owner.ts', 'src/lib/media-center/adapt-topic-row.ts', 'src/components/media-center/MediaDetailArticle.tsx', 'src/components/media-center/MediaVideoPlayback.tsx', 'src/components/admin/page-blocks/AdminImagePathListField.tsx', 'src/components/admin/projects/tracking/TrackingForms.tsx', 'src/app/globals.css'])];
   const readPanelGallerySourceHashes = async () => Object.fromEntries(await Promise.all(panelGalleryOwnerFiles.map(async file => [file, createHash('sha256').update(await readFile(path.join(fixtureRoot, file))).digest('hex')])));
   const panelGalleryStartedAt = new Date().toISOString(), panelGallerySourceHashesAtStart = contentPanelGalleryOnly ? await readPanelGallerySourceHashes() : null;
   const recordPanelGallerySourceIdentity = async end => {
-    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(panelGalleryEvidenceRoot, { recursive: true });
-    await writeFile(path.join(panelGalleryEvidenceRoot, 'browser-source-identity.json'), JSON.stringify({ status: end ? JSON.stringify(end) === JSON.stringify(panelGallerySourceHashesAtStart) ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: panelGalleryStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: panelGallerySourceHashesAtStart, sourceHashesAtEnd: end ?? null, globalClosed: false }, null, 2));
+    const { mkdir } = await import('node:fs/promises'); await mkdir(panelGalleryEvidenceRoot, { recursive: true });
+    await writeStoryEvidence(path.join(panelGalleryEvidenceRoot, 'browser-source-identity.json'), JSON.stringify({ status: end ? JSON.stringify(end) === JSON.stringify(panelGallerySourceHashesAtStart) ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: panelGalleryStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: panelGallerySourceHashesAtStart, sourceHashesAtEnd: end ?? null, globalClosed: false }, null, 2));
   };
   if (contentPanelGalleryOnly) await recordPanelGallerySourceIdentity();
-  const draftNoticeEvidenceRoot = path.join(fixtureRoot, '.tmp-qa/admin-development-batch-01/draft-notice-unification-20261024');
+  const draftNoticeEvidenceRoot = draftNoticeOnly ? storyEvidenceDirectory('draft-notice-unification') : null;
   const draftNoticeOwnerFiles = [...new Set([...draftOwnerFiles, 'src/lib/admin/form-system/adoption-manifest.ts', 'scripts/verify-admin-form-system.mts', 'scripts/fixtures/admin-form-section-contract.mts', 'scripts/verify-admin-entity-list.mjs'])];
   const readDraftNoticeSourceHashes = async () => Object.fromEntries(await Promise.all(draftNoticeOwnerFiles.map(async file => [file, createHash('sha256').update(await readFile(path.join(fixtureRoot, file))).digest('hex')])));
   const draftNoticeStartedAt = new Date().toISOString(), draftNoticeSourceHashesAtStart = draftNoticeOnly ? await readDraftNoticeSourceHashes() : null;
   const recordDraftNoticeSourceIdentity = async end => {
-    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(draftNoticeEvidenceRoot, { recursive: true });
-    await writeFile(path.join(draftNoticeEvidenceRoot, 'browser-source-identity.json'), JSON.stringify({ status: end ? JSON.stringify(end) === JSON.stringify(draftNoticeSourceHashesAtStart) ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: draftNoticeStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: draftNoticeSourceHashesAtStart, sourceHashesAtEnd: end ?? null, globalClosed: false }, null, 2));
+    const { mkdir } = await import('node:fs/promises'); await mkdir(draftNoticeEvidenceRoot, { recursive: true });
+    await writeStoryEvidence(path.join(draftNoticeEvidenceRoot, 'browser-source-identity.json'), JSON.stringify({ status: end ? JSON.stringify(end) === JSON.stringify(draftNoticeSourceHashesAtStart) ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: draftNoticeStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: draftNoticeSourceHashesAtStart, sourceHashesAtEnd: end ?? null, globalClosed: false }, null, 2));
   };
   if (draftNoticeOnly) await recordDraftNoticeSourceIdentity();
-  const unifiedImageEvidenceRoot = path.join(fixtureRoot, '.tmp-qa/admin-development-batch-01/unified-image-system-20261024', ...(process.argv.includes('--unified-image-draft-before-only') ? ['draft-duplicate-before'] : []));
+  const unifiedImageEvidenceRoot = unifiedImageOnly ? storyEvidenceDirectory('unified-image-system') : null;
   const unifiedImageOwnerFiles = [...new Set([...panelGalleryOwnerFiles, 'src/components/admin/content/editors/article/TopicImageField.tsx', 'src/components/admin/media/AdminMediaSlotGuidance.tsx', 'src/components/admin/media/AdminDeletedMediaNotice.tsx', 'src/lib/media/media-slot-contract.ts', 'src/lib/media-center/detail-page-config.ts', 'src/lib/admin/admin-ui-styles.ts', 'scripts/verify-page-block-editor-presentation.mts', 'scripts/fixtures/admin-form-section-contract.mts', 'scripts/verify-topic-editor-basic-data.mjs'])];
   const readUnifiedImageSourceHashes = async () => Object.fromEntries(await Promise.all(unifiedImageOwnerFiles.map(async file => [file, createHash('sha256').update(await readFile(path.join(fixtureRoot, file))).digest('hex')])));
   const unifiedImageStartedAt = new Date().toISOString(), unifiedImageSourceHashesAtStart = unifiedImageOnly ? await readUnifiedImageSourceHashes() : null;
   const recordUnifiedImageSourceIdentity = async end => {
-    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(unifiedImageEvidenceRoot, { recursive: true });
-    await writeFile(path.join(unifiedImageEvidenceRoot, 'browser-source-identity.json'), JSON.stringify({ status: end ? JSON.stringify(end) === JSON.stringify(unifiedImageSourceHashesAtStart) ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: unifiedImageStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: unifiedImageSourceHashesAtStart, sourceHashesAtEnd: end ?? null, globalClosed: false }, null, 2));
+    const { mkdir } = await import('node:fs/promises'); await mkdir(unifiedImageEvidenceRoot, { recursive: true });
+    await writeStoryEvidence(path.join(unifiedImageEvidenceRoot, 'browser-source-identity.json'), JSON.stringify({ status: end ? JSON.stringify(end) === JSON.stringify(unifiedImageSourceHashesAtStart) ? 'STABLE' : 'SOURCE_CHANGED' : 'STARTED_BEFORE_WEBPACK', startedAt: unifiedImageStartedAt, endedAt: end ? new Date().toISOString() : null, sourceHashesAtStart: unifiedImageSourceHashesAtStart, sourceHashesAtEnd: end ?? null, globalClosed: false }, null, 2));
   };
   if (unifiedImageOnly) await recordUnifiedImageSourceIdentity();
   const dataModule = source => 'data:text/javascript;base64,' + Buffer.from(ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText).toString('base64');
@@ -3127,7 +3862,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
           const locals = {}; result.root.walkRules(':export', rule => { rule.walkDecls(decl => { locals[decl.prop] = decl.value; }); rule.remove(); }); moduleCss.set(file, result.root.toString()); return 'export default ' + JSON.stringify(locals) + ';';
         }
         if (/\.[jt]sx?$/.test(file) && !file.includes('node_modules')) {
-          let source = await readFile(file, 'utf8');
+          let source = await readOwnerSource(file);
           // Negative proof changes only this in-memory bundle. These restore the
           // observed defects and must fail the ordinary consumer assertions.
           if (file.replaceAll('\\', '/').endsWith('/article/TopicSlugInput.tsx')) {
@@ -3141,8 +3876,8 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
   });
   let bundle;
   await new Promise((resolve, reject) => compiler.run((error, stats) => { if (!error && !stats.hasErrors()) bundle = Buffer.from(stats.compilation.assets['fixture.js'].source()); compiler.close(closeError => error || closeError || stats.hasErrors() ? reject(error || closeError || Error(stats.toString({ all: false, errors: true }))) : resolve()); }));
-  console.log('Topic Content fixture: actual Article/Media consumers compiled in memory');
-  const css = (await fixtureRequire('postcss')([fixtureRequire('@tailwindcss/postcss')({ base: fixtureRoot })]).process(await readFile(path.join(fixtureRoot, 'src/app/globals.css'), 'utf8'), { from: path.join(fixtureRoot, 'src/app/globals.css') })).css;
+  storyMessage('Topic Content fixture: actual Article/Media consumers compiled in memory');
+  const css = (await fixtureRequire('postcss')([fixtureRequire('@tailwindcss/postcss')({ base: fixtureRoot })]).process(await readOwnerSource(path.join(fixtureRoot, 'src/app/globals.css')), { from: path.join(fixtureRoot, 'src/app/globals.css') })).css;
   const fonts = [300, 400, 500, 600, 700].map(weight => `@font-face{font-family:FixtureArabic;src:url('/font-${weight}.woff2');font-weight:${weight};font-display:block}`).join('') + ':root{--font-arabic:FixtureArabic;--font-inter:Arial}';
   const iframeReads = [], seoReads = [], existingSeoAsset = mediaFixture ? await readFile(path.join(fixtureRoot, 'public/next.svg')) : null;
   const seoAsset = (id, url, displayName, dimensions = true) => ({ id, provider: 'filesystem', bucket: 'public', objectKey: url.slice(1), publicUrl: url, originalFilename: url.slice(1), displayName, kind: 'image', mimeType: 'image/svg+xml', extension: 'svg', sizeBytes: existingSeoAsset.length, width: dimensions ? 394 : null, height: dimensions ? 80 : null, checksum: createHash('sha256').update(existingSeoAsset).digest('hex'), folderPath: 'images/topics/seo', status: 'active', uploadedBy: null, defaultAltText: null, defaultTitle: null, defaultCaption: null, reconciliationState: 'synced', missingObject: false, catalogRegistered: true, source: 'catalog', createdAt: '2026-10-23T00:00:00Z', updatedAt: '2026-10-23T00:00:00Z', referenceCount: 0 });
@@ -3177,7 +3912,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       queueMicrotask(()=>window.fbAsyncInit?.());
     }else window.instgrm={Embeds:{process(){document.querySelectorAll('blockquote.instagram-media:not(:has(iframe))').forEach(mount)}}};
   })();`;
-  const nativeVideoFixture = videoTransport && !slugAuditOnly && !recoveryFixture ? await page.evaluate(async () => {
+  const nativeVideoFixture = videoTransport && !slugAuditOnly && !recoveryFixture && !compactCardsOnly ? await page.evaluate(async () => {
     const canvas=document.createElement('canvas'); canvas.width=32; canvas.height=18;
     const stream=canvas.captureStream(10), chunks=[], recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
     recorder.ondataavailable=event=>chunks.push(event.data);
@@ -3199,8 +3934,8 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
     }
     return receipt.result;
   });
-  if (mediaTabsOnly) await page.exposeBinding('topicMemoryPersist', (_source, mode, entries) => { savedMediaRows.set(mode.replace(/create$/, 'edit'), entries); });
-  page.on('pageerror', error => { errors.push(error.message); if (fullFormDraftOnly) console.log('DRAFT_BROWSER_PAGEERROR ' + error.stack); if (unifiedImageOnly) console.log('UNIFIED_IMAGE_PAGEERROR ' + error.stack); });
+  if (mediaTabsOnly || (compactCardsOnly && videoOnly)) await page.exposeBinding('topicMemoryPersist', (_source, mode, entries) => { savedMediaRows.set(mode.replace(/create$/, 'edit'), entries); });
+  page.on('pageerror', error => { errors.push(error.message); if (fullFormDraftOnly) storyMessage('DRAFT_BROWSER_PAGEERROR ' + error.stack); if (unifiedImageOnly) storyMessage('UNIFIED_IMAGE_PAGEERROR ' + error.stack); });
   const unifiedImageHeldReferences = []; let unifiedImageHoldReferences = false;
   const releaseUnifiedImageReferences = async () => { unifiedImageHoldReferences = false; await Promise.all(unifiedImageHeldReferences.splice(0).map(release => release())); };
   const routeTopicFixture = async route => {
@@ -3288,12 +4023,13 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       assert.equal(geometry.columns, width >= 768 ? 3 : 1); assert.equal(geometry.gap, 16); assert.equal(geometry.overflow, false); assert.equal(geometry.fields.length, 3);
       assert.deepEqual(geometry.fields.map(field => field.label), ['نوع المحتوى', 'التصنيف *', 'السلسلة (اختياري)']);
       assert.ok(geometry.parentSurface.image.includes('linear-gradient'), 'Transparent field frames expose the existing canonical main-Card Charcoal surface');
-      for (const field of geometry.fields) { assert.equal(field.surface, 'rgba(0, 0, 0, 0)'); assert.equal(field.surfaceImage, 'none'); assert.equal(field.display, 'flex'); assert.equal(field.flexDirection, 'column'); assert.equal(field.gridRowEnd, 'auto'); assert.deepEqual(field.border, ['1px', '1px', '1px', '1px']); assert.equal(field.borderColor, canonicalBorderColor); assert.equal(field.radius, '16px'); assert.deepEqual(field.padding, ['12px', '12px', '12px', '12px']); assert.equal(field.rowGap, '8px'); assert.equal(field.labelInset, '12px'); assert.equal(field.font, '12px'); assert.equal(field.weight, '500'); assert.equal(field.trigger.h, 44); assert.ok(Math.abs(field.labelControlGap - 8) <= 1, 'Label-control gap stays8px: ' + JSON.stringify(field)); assert.equal(field.controlsInside, true); assert.equal(field.errorClipped, false); assert.ok(Math.abs(field.w - geometry.fields[0].w) <= 1); }
-      assert.ok(Math.abs(Math.min(...geometry.fields.map(field => field.trailingSpace)) - 13) <= 1, 'Longest real field content ends at balanced12px padding plus1px border with no reserved empty row');
+      for (const field of geometry.fields) { assert.equal(field.surface, 'rgba(0, 0, 0, 0)'); assert.equal(field.surfaceImage, 'none'); assert.equal(field.display, 'flex'); assert.equal(field.flexDirection, 'column'); assert.equal(field.gridRowEnd, 'auto'); assert.deepEqual(field.border, ['1px', '1px', '1px', '1px']); assert.equal(field.borderColor, canonicalBorderColor); assert.equal(field.radius, '16px'); assert.deepEqual(field.padding, [`${fieldBlockPadding}px`, '12px', `${fieldBlockPadding}px`, '12px']); assert.equal(field.rowGap, '8px'); assert.equal(field.labelInset, '12px'); assert.equal(field.font, '12px'); assert.equal(field.weight, '500'); assert.equal(field.trigger.h, 44); assert.ok(Math.abs(field.labelControlGap - 8) <= 1, 'Label-control gap stays8px: ' + JSON.stringify(field)); assert.equal(field.controlsInside, true); assert.equal(field.errorClipped, false); assert.ok(Math.abs(field.w - geometry.fields[0].w) <= 1); }
+      const trailingInset = fieldBlockPadding + 1;
+      assert.ok(Math.abs(Math.min(...geometry.fields.map(field => field.trailingSpace)) - trailingInset) <= 1, 'Longest real field content ends at its vertical padding plus 1px border with no reserved empty row');
       if (width >= 768) { for (const field of geometry.fields) { assert.ok(Math.abs(field.h - geometry.fields[0].h) <= 1); assert.ok(Math.abs(field.y - geometry.fields[0].y) <= 1); } assert.ok(geometry.fields[0].x > geometry.fields[1].x && geometry.fields[1].x > geometry.fields[2].x); }
-      else for (let index = 0; index < geometry.fields.length; index++) { assert.ok(Math.abs(geometry.fields[index].trailingSpace - 13) <= 1); if (index) assert.ok(geometry.fields[index].y >= geometry.fields[index - 1].y + geometry.fields[index - 1].h + 15); }
+      else for (let index = 0; index < geometry.fields.length; index++) { assert.ok(Math.abs(geometry.fields[index].trailingSpace - trailingInset) <= 1); if (index) assert.ok(geometry.fields[index].y >= geometry.fields[index - 1].y + geometry.fields[index - 1].h + 15); }
     };
-    const before = await measure(); if (mode === 'create' && width === 1440) console.log('SELECT_FIELD_GEOMETRY ' + JSON.stringify(before)); checkGeometry(before);
+    const before = await measure(); if (mode === 'create' && width === 1440) storyMessage('SELECT_FIELD_GEOMETRY ' + JSON.stringify(before)); checkGeometry(before);
     if (mode.endsWith('create')) { assert.equal(before.fields[2].supporting.length, 1); assert.equal(before.fields[2].supporting[0].role, 'status'); assert.equal(before.fields[2].supporting[0].h, 16); }
     const portal = async trigger => {
       await trigger.scrollIntoViewIfNeeded(); await trigger.focus(); await trigger.press('ArrowDown'); await expect(trigger).toHaveAttribute('aria-expanded', 'true');
@@ -3329,16 +4065,58 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       const box = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; }, grid = root.querySelector('[data-admin-form-grid]');
       const headers = [...root.querySelectorAll('[data-admin-tab-section-heading]')].map(header => { const identity = header.querySelector('[data-admin-form-control-header]'), frame = identity.querySelector(':scope > span[aria-hidden="true"]'), accent = header.querySelector('[data-admin-tab-section-accent]'), heading = header.querySelector('[role="heading"]'); return { id: header.dataset.adminTabSectionHeading, ...box(header), title: heading.textContent.trim(), presentation: header.dataset.adminTabSectionPresentation, font: getComputedStyle(heading).fontSize, weight: getComputedStyle(heading).fontWeight, icon: box(frame.querySelector('svg')), frame: box(frame), accent: box(accent), background: getComputedStyle(header).backgroundImage }; });
       const cards = ['video-settings', 'video-preview', 'video-thumbnail'].map(id => { const marker = root.querySelector('[data-admin-tab-section-heading="' + id + '"]'), card = marker.closest('section'); return { id, ...box(card), border: parseFloat(getComputedStyle(card).borderTopWidth), radius: parseFloat(getComputedStyle(card).borderTopRightRadius) }; });
-      return { direction: getComputedStyle(root).direction, headers, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length, cards, labels: [...root.querySelectorAll('[data-admin-form-label-text]')].map(node => ({ text: node.textContent.trim(), inset: getComputedStyle(node).paddingInlineStart })), containers: [...root.querySelectorAll('[data-admin-form-grid]')].filter(grid => grid.className.includes('[&>*]:rounded-2xl')).flatMap(grid => [...grid.children].map(node => ({ border: parseFloat(getComputedStyle(node).borderTopWidth), radius: parseFloat(getComputedStyle(node).borderTopRightRadius), padding: getComputedStyle(node).paddingTop }))), fields: [...root.querySelectorAll('input:not([type="hidden"])')].map(node => ({ name: node.name, naturalHeight: Math.max(parseFloat(getComputedStyle(node).minHeight), ['lineHeight', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].map(key => parseFloat(getComputedStyle(node)[key])).reduce((sum, value) => sum + value, 0)), ...box(node) })), overflow: document.documentElement.scrollWidth > innerWidth + 1, clipped: [...root.querySelectorAll('input:not([type="hidden"]),button,[role="heading"]')].filter(node => node.getBoundingClientRect().width > 0).map(box).some(node => node.x < -1 || node.right > innerWidth + 1) };
+      const settingsGrid = root.querySelector('[data-admin-tab-section-heading="video-settings"]').closest('section').querySelector('[data-admin-form-grid]');
+      const containers = [...settingsGrid.children].map(node => {
+        const style = getComputedStyle(node);
+        return { name: node.querySelector('[name]').name, border: parseFloat(style.borderTopWidth), radius: parseFloat(style.borderTopRightRadius), padding: style.padding, ...box(node) };
+      });
+      return { direction: getComputedStyle(root).direction, headers, columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length, cards, labels: [...root.querySelectorAll('[data-admin-form-label-text]')].map(node => ({ text: node.textContent.trim(), inset: getComputedStyle(node).paddingInlineStart })), containers, fields: [...root.querySelectorAll('input:not([type="hidden"])')].map(node => ({ name: node.name, naturalHeight: Math.max(parseFloat(getComputedStyle(node).minHeight), ['lineHeight', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].map(key => parseFloat(getComputedStyle(node)[key])).reduce((sum, value) => sum + value, 0)), ...box(node) })), overflow: document.documentElement.scrollWidth > innerWidth + 1, clipped: [...root.querySelectorAll('input:not([type="hidden"]),button,[role="heading"]')].filter(node => node.getBoundingClientRect().width > 0).map(box).some(node => node.x < -1 || node.right > innerWidth + 1) };
     });
     const check = geometry => {
       assert.equal(geometry.direction, 'rtl'); assert.equal(geometry.overflow, false); assert.equal(geometry.clipped, false); assert.deepEqual(geometry.headers.map(header => header.id), ['content-video-fields', 'video-settings', 'video-preview', 'video-thumbnail']); assert.equal(geometry.headers[0].title, 'الفيديو والصورة المصغّرة');
       for (const header of geometry.headers) { assert.equal(header.presentation, 'premium'); assert.equal(header.font, '14px'); assert.equal(header.weight, '600'); assert.equal(header.icon.w, 20); assert.equal(header.icon.h, 20); assert.equal(header.frame.w, 40); assert.equal(header.frame.h, 40); assert.equal(header.accent.w, 8); assert.ok(header.accent.x > header.frame.x); assert.ok(header.background.includes('linear-gradient')); }
-      assert.ok(geometry.labels.some(label => label.text === 'مزود الفيديو')); assert.ok(geometry.labels.some(label => label.text === 'رابط فيديو YouTube')); for (const label of geometry.labels) assert.equal(label.inset, label.text === 'مزود الفيديو' ? '0px' : '12px'); assert.equal(geometry.columns, width >= 768 ? 2 : 1); assert.ok(geometry.containers.length >= 2); for (const cell of geometry.containers) { assert.equal(cell.border, 1); assert.equal(cell.radius, 16); assert.equal(cell.padding, '12px'); }
+      assert.ok(geometry.labels.some(label => label.text === 'مزود الفيديو')); assert.ok(geometry.labels.some(label => label.text === 'رابط فيديو YouTube')); for (const label of geometry.labels) assert.equal(label.inset, label.text === 'مزود الفيديو' ? '0px' : '12px'); assert.equal(geometry.columns, width >= 768 ? 2 : 1);
+      assert.deepEqual(geometry.containers.map(cell => [cell.name, cell.padding]), [
+        ['video_provider', '12px'], ['video_url', fieldPadding], ['video_start_seconds', fieldPadding],
+      ], 'Video keeps the specialized provider tiles at standard padding and compacts its ordinary field siblings');
+      for (const cell of geometry.containers) { assert.equal(cell.border, 1); assert.equal(cell.radius, 16); }
       const [settings, preview, thumb] = geometry.cards; for (const card of geometry.cards) { assert.equal(card.border, 1); assert.equal(card.radius, 16); } if (width >= 768) { assert.ok(Math.abs(settings.y - preview.y) <= 1); assert.ok(settings.x > preview.x, 'Settings stay at physical right in RTL'); } else assert.ok(preview.y >= settings.bottom, 'Mobile naturally stacks settings before preview'); assert.ok(thumb.y >= preview.bottom, 'Thumbnail is beneath preview'); for (const field of geometry.fields) assert.ok(Math.abs(field.h - field.naturalHeight) <= 1, 'Fields retain natural shared control height: ' + JSON.stringify(field));
     };
     const before = await measure(); check(before); const initialValues = await values(); await expect(form).toHaveAttribute('data-admin-form-dirty', 'false');
     const menu=panel.getByRole('listbox'), start=panel.locator('input[name="video_start_seconds"]');
+    if (compactCardsOnly) {
+      await expect(provider).toBeVisible();
+      await url.fill('https://youtu.be/dQw4w9WgXcQ');
+      await start.fill('13');
+      await expect(panel.locator('iframe')).toHaveAttribute('src', 'https://www.youtube.com/embed/dQw4w9WgXcQ?start=13');
+      const changedValues = await values();
+      await page.locator('[data-admin-tab-id="basic"]').click();
+      await form.locator('input[name="title"]').fill('اختبار معزول لحقول الفيديو');
+      if (mode.endsWith('create')) {
+        const category = form.locator('#content-category-listbox');
+        await category.press('Home'); await category.press('Enter');
+      }
+      await page.locator('[data-admin-tab-id="video"]').click();
+      assert.deepEqual(await values(), changedValues);
+      await page.evaluate(() => { window.topicFixtureFieldErrors = { video_url: ['رفض تجريبي لرابط الفيديو'] }; });
+      await form.evaluate(form => form.requestSubmit());
+      await expect(panel.getByText('رفض تجريبي لرابط الفيديو', { exact: true })).toBeVisible();
+      const error = await measure(); check(error);
+      assert.deepEqual(await values(), changedValues);
+      await page.evaluate(() => { window.topicSaveOutcome = 'success'; });
+      await form.evaluate(form => form.requestSubmit());
+      await expect(form).toHaveAttribute('data-admin-form-dirty', 'false');
+      const submitted = await page.evaluate(fields => Object.fromEntries(fields.map(name => [name, window.topicSubmitted[name]])), Object.keys(changedValues));
+      assert.deepEqual(submitted, changedValues);
+      await open('video-edit');
+      await page.locator('[data-admin-tab-id="video"]').click();
+      await expect(url).toHaveValue(changedValues.video_url);
+      await expect(start).toHaveValue(changedValues.video_start_seconds);
+      assert.deepEqual(await values(), changedValues);
+      const readback = await measure(); check(readback);
+      savedMediaRows.delete('video-edit');
+      return { before, error, readback, initialValues, changedValues, isolatedSaveReadback: true };
+    }
     await expect(menu.getByRole('option')).toHaveCount(6);
     await provider.focus(); await provider.press('ArrowLeft'); await expect(menu.getByRole('option',{name:'Vimeo',exact:true})).toBeFocused(); await expect(form.locator('select[name="video_provider"]')).toHaveValue('vimeo');
     await menu.getByRole('option',{name:'Vimeo',exact:true}).press('ArrowLeft'); await expect(menu.getByRole('option',{name:'Facebook',exact:true})).toBeFocused();
@@ -3466,7 +4244,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
     await player().evaluate(node => { node.style.width = '200px'; }); await expect(player()).toHaveAttribute('data-meta-embed-state', 'narrow'); await expect(panel.locator('[data-meta-video-embed] iframe')).toHaveCount(0); await sourceAction(sourceC);
     await player().evaluate(node => { node.style.width = ''; }); await expect(player()).toHaveAttribute('data-meta-embed-state', 'mounted'); await noOverflow();
     const result = { mode, width, officialSdkTransport: 'finite mock; actual official playback proven separately', officialSdkOrder: approvedFacebook.loads, deniedAndMismatchedIdentitySourceFallback: true, rejectedReadSourceFallback: true, approvedFacebookNoAutoplay: true, sdkErrorPausesAndClears: true, failedIdentityStaysInertAcrossResizeAndTabReturn: true, explicitSourceAndProviderIdentityRetry: true, lateUrlAndProviderResponsesIgnored: true, lateSdkCompletionIgnored: true, cleanupPauseReleaseUnsubscribe: true, sdkFailureStates, instagramWidth, instagramState: instagramWidth >= 326 ? 'mounted' : 'narrow', narrowProviderFallbackAndResizeRecovery: true, noOverflow: true, noFormMutationOrAutosave: true };
-    console.log('PASS finite Meta SDK failure/race/cleanup/no-autoplay/RTL ' + mode + ' ' + width); return result;
+    storyMessage('PASS finite Meta SDK failure/race/cleanup/no-autoplay/RTL ' + mode + ' ' + width); return result;
   };
   const verifyMediaTabs = async (mode, width) => {
     const video = mode.startsWith('video-'), type = video ? 'video' : 'gallery', editMode = mode.endsWith('edit');
@@ -3654,7 +4432,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       return;
     }
     if (fullFormDraftOnly) {
-      const { mkdir, writeFile } = await import('node:fs/promises');
+      const { mkdir } = await import('node:fs/promises');
       const { createTopicSlugSaveHarness } = await import('./fixtures/remaining-content-owner-harness.mjs');
       await mkdir(draftEvidenceRoot, { recursive: true });
       const draftCases = [], screenshots = [], boundaryCases = [], noticeCases = [];
@@ -3668,10 +4446,10 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       const reload = async () => {
         const accept = async dialog => { assert.equal(dialog.type(), 'beforeunload'); await dialog.accept(); };
         const debugSnapshot = () => page.evaluate(() => { const { api, session } = window.topicDraftFixture, scope = { ...session, contentType: new FormData(document.querySelector('form')).get('content_type'), entity: String(window.topicFixtureSeed.id) }; return { now: new Date().toISOString(), scope, records: Object.keys(localStorage).map(key => { const raw = localStorage.getItem(key); let record; try { record = JSON.parse(raw); } catch {} return { key, recordScope: record?.scope, parseStatus: api.parseTopicFormDraft(raw, scope).status, title: record?.fields?.title, baselineTitle: record?.baselineFields?.title }; }), owner: document.querySelector('[data-topic-form-draft-owner]')?.outerHTML }; });
-        if (draftFirstCaseOnly) console.log('DRAFT_BEFORE_RELOAD ' + JSON.stringify(await debugSnapshot()));
+        if (draftFirstCaseOnly) storyMessage('DRAFT_BEFORE_RELOAD ' + JSON.stringify(await debugSnapshot()));
         page.on('dialog', accept); try { await page.reload(); } finally { page.off('dialog', accept); }
         await expect(form).toHaveCount(1); await settle();
-        if (draftFirstCaseOnly) console.log('DRAFT_AFTER_RELOAD ' + JSON.stringify(await debugSnapshot()));
+        if (draftFirstCaseOnly) storyMessage('DRAFT_AFTER_RELOAD ' + JSON.stringify(await debugSnapshot()));
       };
       const restore = async () => { await expect(notice()).toHaveAttribute('data-topic-form-draft', /pending|conflict/); const selectedKey = await notice().getAttribute('data-topic-form-draft-key'); await notice().locator('[data-topic-form-draft-restore]').first().click(); await expect(notice()).toHaveAttribute('data-topic-form-draft', 'restored'); await settle(); return selectedKey; };
       const discard = async () => { await expect(notice()).toHaveAttribute('data-topic-form-draft', /pending|conflict/); await notice().locator('[data-topic-form-draft-discard]').first().click(); await settle(); };
@@ -3694,11 +4472,11 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       };
       const populate = async (type, actionMode) => {
         const title = 'مسودة كاملة ' + type + ' ' + actionMode, slug = 'recovered-' + type.replaceAll('_', '-') + '-' + actionMode;
-        if (draftFirstCaseOnly) console.log('DRAFT_STAGE populate basic');
+        if (draftFirstCaseOnly) storyMessage('DRAFT_STAGE populate basic');
         await tab('basic').click(); await form.locator('input[name="title"]').fill(title); await form.locator('input[name="slug"]').fill(slug); await form.locator('textarea[name="excerpt"]').fill('مقتطف المسودة الكاملة ' + type);
         const category = form.locator('#content-category-listbox'); await category.press('Home'); await category.press('Enter'); await expect(form.locator('select[name="category_id"]')).toHaveValue('17');
         const series = form.locator('#content-series-listbox'); await series.press('End'); await series.press('Enter'); await expect(form.locator('select[name="series_id"]')).toHaveValue('187');
-        if (draftFirstCaseOnly) console.log('DRAFT_STAGE populate image');
+        if (draftFirstCaseOnly) storyMessage('DRAFT_STAGE populate image');
         await selectImage(form.locator('[data-admin-media-image-field="image"]'), 'SEO fixture original'); await form.locator('[name="image_alt"]').fill('وصف الصورة الرئيسية في المسودة');
         assert.equal(await form.locator('[name="image_alt"]').inputValue(), 'وصف الصورة الرئيسية في المسودة', 'Manual primary Alt must be present immediately after the existing fill.');
         if (!['video', 'gallery'].includes(type)) { await editor().fill('نص Markdown محفوظ في المسودة الكاملة ' + type); await expect(content()).toHaveValue(/Markdown/); }
@@ -3715,22 +4493,22 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
           await cards.nth(1).locator('[name="gallery_image_alt"]').fill('Alt الثاني'); await cards.nth(1).locator('[name="gallery_image_caption"]').fill('Caption الثاني');
           await cards.nth(0).locator('[data-admin-media-gallery-action="move-down"]').click(); await expect(cards.nth(0).locator('[name="gallery_image_url"]')).toHaveValue('/fixture-replacement.svg');
         }
-        if (draftFirstCaseOnly) console.log('DRAFT_STAGE populate display');
+        if (draftFirstCaseOnly) storyMessage('DRAFT_STAGE populate display');
         await tab('display').click(); for (const name of fields) await setSwitch(name, !['show_image_on_page', 'show_series_on_page'].includes(name));
         if (type === 'article') { await tab('faq').click(); await form.getByRole('button', { name: 'إضافة سؤال جديد', exact: true }).click(); await form.locator('input[name="faq_question"]').fill('هل تستعاد الأسئلة؟'); await form.locator('textarea[name="faq_answer"]').fill('نعم، مع ترتيبها وبياناتها.'); await setSwitch('show_faq_on_page', false); await setSwitch('show_faq_title_on_page', false); }
-        if (draftFirstCaseOnly) console.log('DRAFT_STAGE populate seo');
+        if (draftFirstCaseOnly) storyMessage('DRAFT_STAGE populate seo');
         await tab('seo').click(); await form.locator('input[name="seo_title"]').fill('عنوان SEO للمسودة ' + type); await form.locator('textarea[name="seo_description"]').fill('وصف البحث للمسودة الكاملة مع بيانات المشاركة والحقول الاختيارية.'); await form.locator('input[name="focus_keyword"]').fill('مسودة');
         const keywords = form.locator('#content-seo-keywords input[type="text"]'); await keywords.fill('استعادة'); await keywords.press('Enter'); await form.locator('input[name="canonical_url"]').fill('https://example.test/recovered-canonical-' + type);
         for (const [id, option] of [['content-robots-index', 'Noindex'], ['content-robots-follow', 'Nofollow']]) { await form.locator('#' + id).press('ArrowDown'); await page.getByRole('option', { name: option, exact: true }).click(); }
         await selectImage(form.locator('[data-admin-media-image-field="og_image"]'), 'SEO fixture replacement'); await form.locator('input[name="og_image_alt"]').fill('وصف صورة مشاركة المسودة');
-        if (draftFirstCaseOnly) console.log('DRAFT_STAGE populate publishing');
+        if (draftFirstCaseOnly) storyMessage('DRAFT_STAGE populate publishing');
         await tab('publish').click(); await setSwitch('content_publication_toggle', true); await setSwitch('is_featured', true); await setSwitch('is_popular', true); await form.locator('input[name="published_at"]').fill('2026-10-20');
         await tab('basic').click(); await expect(form.locator('input[name="slug"]')).toHaveValue(slug); await expect(form).toHaveAttribute('data-admin-form-dirty', 'true');
         return { title, slug };
       };
-      const writeProgress = async () => { await writeFile(path.join(draftEvidenceRoot, draftBoundariesOnly ? 'draft-boundaries-progress.json' : 'draft-matrix-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', browser: draftBrowserProduct + ' ' + browser.version(), recordedAt: new Date().toISOString(), browserCases: draftCases, boundaryCases, noticeCases, sourceSaveResults: slugSaveResults, screenshots, sourceHashesAtStart: draftSourceHashesAtStart, globalClosed: false }, null, 2)); };
+      const writeProgress = async () => { await writeStoryEvidence(path.join(draftEvidenceRoot, draftBoundariesOnly ? 'draft-boundaries-progress.json' : 'draft-matrix-progress.json'), JSON.stringify({ status: 'IN_PROGRESS', browser: draftBrowserProduct + ' ' + browser.version(), recordedAt: new Date().toISOString(), browserCases: draftCases, boundaryCases, noticeCases, sourceSaveResults: slugSaveResults, screenshots, sourceHashesAtStart: draftSourceHashesAtStart, globalClosed: false }, null, 2)); };
       for (const width of draftBoundariesOnly ? [] : draftFirstCaseOnly ? [1440] : [1440, 390]) for (const type of draftFirstCaseOnly ? ['article'] : ['article', 'news', 'press', 'site_update', 'video', 'gallery']) for (const actionMode of draftFirstCaseOnly ? ['edit'] : ['create', 'edit']) {
-        console.log('Full Draft fixture case ' + type + ' ' + actionMode + ' RTL ' + width);
+        storyMessage('Full Draft fixture case ' + type + ' ' + actionMode + ' RTL ' + width);
         const mode = type === 'article' ? actionMode : `${type}-${actionMode}`; await page.setViewportSize({ width, height: 1100 }); await fresh(mode);
         const sourceSavesBeforeAuthoring = slugSaveResults.length, sourceAttemptsBeforeAuthoring = await page.evaluate(() => window.topicSaveAttempts ?? 0), baseline = await native(), values = await populate(type, actionMode), before = await native();
         await expect.poll(async () => (await records()).some(({ record }) => record.fields.title?.[0] === values.title)).toBe(true);
@@ -3739,12 +4517,12 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         // renders the saved source baseline until the user explicitly restores.
         await page.evaluate(() => window.dispatchEvent(new Event('pagehide'))); await reload(); await expect(notice()).toHaveAttribute('data-topic-form-draft', 'pending'); assert.deepEqual(await native(), baseline, 'Pending draft never silently replaces saved/default fields'); await expect(form).toHaveAttribute('data-admin-form-dirty', 'false');
         await form.evaluate(form => form.requestSubmit()); await settle(); assert.equal(await page.evaluate(() => window.topicSaveAttempts ?? 0), sourceAttemptsBeforeAuthoring, 'Unresolved recovery choices do not invoke the action'); assert.equal(slugSaveResults.length, sourceSavesBeforeAuthoring, 'Unresolved recovery choices block saving until an explicit decision');
-        const pendingShot = path.join(draftEvidenceRoot, `${type}-${actionMode}-${width}-pending.png`); await notice().screenshot({ path: pendingShot }); screenshots.push({ type, mode: actionMode, width, state: 'Explicit Restore/Discard choice', path: pendingShot });
+        const pendingShot = path.join(draftEvidenceRoot, `${type}-${actionMode}-${width}-pending.png`); await captureEvidenceScreenshot(notice(),{ path: pendingShot }); screenshots.push({ type, mode: actionMode, width, state: 'Explicit Restore/Discard choice', path: pendingShot });
         await restore(); assert.deepEqual(await native(), before, 'Restore rehydrates every applicable native field and repeated metadata tuple'); await expect(form).toHaveAttribute('data-admin-form-dirty', 'true');
         await form.locator('input[name="title"]').fill(values.title + ' تعديل'); await expect(form.locator('input[name="slug"]')).toHaveValue(values.slug); await form.locator('input[name="title"]').fill(values.title); assert.deepEqual(await native(), before, 'Restored manual Slug remains protected from title-only edits');
         await form.locator('[data-admin-form-action="close"]').click(); await cancelLeave(); await page.locator('[data-slug-navigation]').click(); await cancelLeave(); assert.equal(await page.evaluate(() => { const event = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; }), true);
         await tab('seo').click(); await expect(page.locator('[data-admin-entity-seo-search-preview] p').first()).toHaveText('https://example.test/recovered-canonical-' + type); await expect(page.locator('[data-admin-entity-seo-search-preview] p').nth(1)).toHaveText('عنوان SEO للمسودة ' + type + ' | الموقع'); await tab('publish').click(); await expect(form.locator('input[name="content_publication_toggle"]')).toBeChecked();
-        const restoredShot = path.join(draftEvidenceRoot, `${type}-${actionMode}-${width}-restored.png`); await notice().screenshot({ path: restoredShot }); screenshots.push({ type, mode: actionMode, width, state: 'Restored full form is dirty', path: restoredShot });
+        const restoredShot = path.join(draftEvidenceRoot, `${type}-${actionMode}-${width}-restored.png`); await captureEvidenceScreenshot(notice(),{ path: restoredShot }); screenshots.push({ type, mode: actionMode, width, state: 'Restored full form is dirty', path: restoredShot });
         // Publish-field recovery is proved above. Retain the repository's draft
         // save policy: explicitly return to Unpublished before the isolated save.
         await setSwitch('content_publication_toggle', false); await form.locator('input[name="published_at"]').fill('2026-10-24'); await tab('basic').click(); const saveValues = await native();
@@ -3762,9 +4540,9 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false); assert.equal(await form.evaluate(node => getComputedStyle(node).direction), 'rtl');
         draftCases.push({ type, mode: actionMode, width, actualConsumer: await form.locator('[name="content_type"]').inputValue(), baselineFieldCount: baseline.length, recoveredFieldCount: before.length, recoveredNames: [...new Set(before.map(([name]) => name))], explicitChoiceBeforeHydration: true, fullNativeParity: true, manualSlugAndCanonicalPreserved: true, dirtyCloseNavigationBeforeUnload: true, seoObserved: true, publicationFieldsRecovered: true, pagehideAndTwoReloads: true, failedActualSavePreservesDraft: true, successfulActualSaveClearsRecoveredDraftAndReadback: true, discardKeepsSavedBaselineClean: true, galleryOrderMetadata: type === 'gallery', videoProviderUrlStartThumbnail: type === 'video' });
         await writeProgress();
-        console.log('PASS Full Draft ' + type + ' ' + actionMode + ' RTL ' + width);
+        storyMessage('PASS Full Draft ' + type + ' ' + actionMode + ' RTL ' + width);
       }
-      if (!draftBoundariesOnly && !draftFirstCaseOnly) { const sourceHashesAtEnd = await readDraftSourceHashes(); assert.deepEqual(sourceHashesAtEnd, draftSourceHashesAtStart); await writeFile(path.join(draftEvidenceRoot, 'full-form-draft-matrix.json'), JSON.stringify({ status: 'PASS', browser: draftBrowserProduct + ' ' + browser.version(), browserDate: slugBrowserDate, browserCases: draftCases, sourceSaveResults: slugSaveResults, screenshots, sourceHashesAtStart: draftSourceHashesAtStart, sourceHashesAtEnd, sourceIdentityStable: true, capturedBeforeBoundaryTests: true, globalClosed: false }, null, 2)); }
+      if (!draftBoundariesOnly && !draftFirstCaseOnly) { const sourceHashesAtEnd = await readDraftSourceHashes(); assert.deepEqual(sourceHashesAtEnd, draftSourceHashesAtStart); await writeStoryEvidence(path.join(draftEvidenceRoot, 'full-form-draft-matrix.json'), JSON.stringify({ status: 'PASS', browser: draftBrowserProduct + ' ' + browser.version(), browserDate: slugBrowserDate, browserCases: draftCases, sourceSaveResults: slugSaveResults, screenshots, sourceHashesAtStart: draftSourceHashesAtStart, sourceHashesAtEnd, sourceIdentityStable: true, capturedBeforeBoundaryTests: true, globalClosed: false }, null, 2)); }
       // These focused integration boundaries use the same mounted recovery
       // owner as the six-type matrix; no replacement recovery hook is used.
       if (!draftFirstCaseOnly) {
@@ -3793,12 +4571,12 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
           const buttonBox = box(button), textRects = [...range.getClientRects()].map(r => ({ x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom })), style = getComputedStyle(node);
           return { direction: style.direction, className: node.className, paddingInlineStart: style.paddingInlineStart, paddingInlineEnd: style.paddingInlineEnd, box: box(node), button: buttonBox, textRects, closeOverlapsMessage: textRects.some(r => r.x < buttonBox.right && r.right > buttonBox.x && r.y < buttonBox.bottom && r.bottom > buttonBox.y) };
         });
-        const image = path.join(draftEvidenceRoot, `restored-notice-geometry-${width}-rtl.png`); await restoredNotice.screenshot({ path: image }); screenshots.push({ width, direction: 'rtl', state: 'Existing canonical restored notice visual diagnostic', path: image });
+        const image = path.join(draftEvidenceRoot, `restored-notice-geometry-${width}-rtl.png`); await captureEvidenceScreenshot(restoredNotice,{ path: image }); screenshots.push({ width, direction: 'rtl', state: 'Existing canonical restored notice visual diagnostic', path: image });
         assert.equal(geometry.closeOverlapsMessage, false, 'Canonical restored notice reserves the physical close-button side in RTL');
         noticeVisualFindings.push({ width, fixtureCssIncludesPs14: css.includes('.ps-14'), geometry });
       }
       const noticeSources = {}; for (const file of ['src/components/admin/AdminNotice.tsx', 'src/components/admin/AdminNoticeDismissibleFrame.tsx']) noticeSources[file] = createHash('sha256').update(await readFile(path.join(fixtureRoot, file))).digest('hex');
-      await writeFile(path.join(draftEvidenceRoot, 'restored-notice-visual-diagnostic.json'), JSON.stringify({ status: 'OBSERVED', observations: noticeVisualFindings, sourceHashes: noticeSources, productEdited: false, boundary: 'Actual computed styles and text-range geometry; preexisting shared AdminNotice default, Owner visual assessment remains required.' }, null, 2));
+      await writeStoryEvidence(path.join(draftEvidenceRoot, 'restored-notice-visual-diagnostic.json'), JSON.stringify({ status: 'OBSERVED', observations: noticeVisualFindings, sourceHashes: noticeSources, productEdited: false, boundary: 'Actual computed styles and text-range geometry; preexisting shared AdminNotice default, Owner visual assessment remains required.' }, null, 2));
       await page.setViewportSize({ width: 1440, height: 1100 });
       await fresh('edit'); await form.locator('input[name="title"]').fill('Original pending local draft'); await expect.poll(async () => (await records()).length).toBe(1); const pendingOriginal = (await records())[0]; await reload(); await expect(notice()).toHaveAttribute('data-topic-form-draft', 'pending'); const pendingOriginalRaw = (await allStorage())[pendingOriginal.key];
       await form.locator('input[name="title"]').fill('New current edits while older choice pending'); await expect.poll(async () => (await records()).some(({ record }) => record.fields.title?.[0] === 'New current edits while older choice pending')).toBe(true); assert.equal((await allStorage())[pendingOriginal.key], pendingOriginalRaw); await reload(); await expect(page.locator('[data-topic-form-draft-key]')).toHaveCount(2); await expect(form.locator('input[name="title"]')).toHaveValue('موضوع الاختبار'); await restore(); await expect(form.locator('input[name="title"]')).toHaveValue('New current edits while older choice pending');
@@ -3814,8 +4592,8 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       await page.locator('[data-topic-form-draft-opaque]').first().locator('[data-topic-form-draft-discard]').click(); await expect(page.locator('[data-topic-form-draft-opaque]')).toHaveCount(1); await page.locator('[data-topic-form-draft-opaque]').first().locator('[data-topic-form-draft-discard]').click(); await expect(page.locator('[data-topic-form-draft-opaque]')).toHaveCount(0);
       boundaryCases.push({ name: 'legacy-and-future-version-opaque', status: 'PASS', noPayloadExposure: true, noAutomaticRestore: true, explicitDiscardOnly: true }); await writeProgress();
       for (const width of [1440, 390]) {
-        await page.setViewportSize({ width, height: 1100 }); await fresh('edit'); const opaqueKey = 'venesia-topic-editor-draft:topic:article:991'; await page.evaluate(key => localStorage.setItem(key, 'OLDER_OPAQUE_PRIVATE_BODY'), opaqueKey); await reload(); const opaque = page.locator('[data-topic-form-draft-opaque]'); await expect(opaque).toHaveCount(1); const beforeImage = path.join(draftEvidenceRoot, `opaque-choice-${width}-rtl.png`); await opaque.screenshot({ path: beforeImage }); screenshots.push({ width, direction: 'rtl', state: 'Opaque legacy choice with no payload exposure', path: beforeImage });
-        await page.evaluate(key => localStorage.setItem(key, 'NEWER_UNSEEN_OPAQUE_BODY'), opaqueKey); await opaque.locator('[data-topic-form-draft-discard]').click(); await expect(page.locator('[data-topic-form-draft="unavailable"]')).toHaveCount(1); assert.equal((await allStorage())[opaqueKey], 'NEWER_UNSEEN_OPAQUE_BODY', 'Opaque discard fences the exact displayed raw snapshot'); await expect(form.locator('input[name="title"]')).toHaveValue('موضوع الاختبار'); assert.equal((await page.locator('body').innerText()).includes('NEWER_UNSEEN_OPAQUE_BODY'), false); const afterImage = path.join(draftEvidenceRoot, `opaque-replacement-protected-${width}-rtl.png`); await page.locator('[data-topic-form-draft="unavailable"]').screenshot({ path: afterImage }); screenshots.push({ width, direction: 'rtl', state: 'Unseen newer opaque version is preserved', path: afterImage });
+        await page.setViewportSize({ width, height: 1100 }); await fresh('edit'); const opaqueKey = 'venesia-topic-editor-draft:topic:article:991'; await page.evaluate(key => localStorage.setItem(key, 'OLDER_OPAQUE_PRIVATE_BODY'), opaqueKey); await reload(); const opaque = page.locator('[data-topic-form-draft-opaque]'); await expect(opaque).toHaveCount(1); const beforeImage = path.join(draftEvidenceRoot, `opaque-choice-${width}-rtl.png`); await captureEvidenceScreenshot(opaque,{ path: beforeImage }); screenshots.push({ width, direction: 'rtl', state: 'Opaque legacy choice with no payload exposure', path: beforeImage });
+        await page.evaluate(key => localStorage.setItem(key, 'NEWER_UNSEEN_OPAQUE_BODY'), opaqueKey); await opaque.locator('[data-topic-form-draft-discard]').click(); await expect(page.locator('[data-topic-form-draft="unavailable"]')).toHaveCount(1); assert.equal((await allStorage())[opaqueKey], 'NEWER_UNSEEN_OPAQUE_BODY', 'Opaque discard fences the exact displayed raw snapshot'); await expect(form.locator('input[name="title"]')).toHaveValue('موضوع الاختبار'); assert.equal((await page.locator('body').innerText()).includes('NEWER_UNSEEN_OPAQUE_BODY'), false); const afterImage = path.join(draftEvidenceRoot, `opaque-replacement-protected-${width}-rtl.png`); await captureEvidenceScreenshot(page.locator('[data-topic-form-draft="unavailable"]'),{ path: afterImage }); screenshots.push({ width, direction: 'rtl', state: 'Unseen newer opaque version is preserved', path: afterImage });
         boundaryCases.push({ name: 'opaque-discard-unseen-newer-version-' + width, status: 'PASS', newerRawBytesPreserved: true, payloadNeverExposed: true }); await writeProgress();
       }
       await page.setViewportSize({ width: 1440, height: 1100 });
@@ -3838,7 +4616,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       await open('edit', { 'server-revision': '2026-10-24T13:00:00Z', 'server-title': 'Newer saved conflicting title' }); await expect(notice()).toHaveAttribute('data-topic-form-draft', 'conflict'); const titleConflict = page.locator('[data-topic-form-draft-field-conflict="title"]'); await expect(titleConflict).toHaveCount(1); await expect(titleConflict.getByRole('combobox')).toHaveText('الاحتفاظ بالبيانات الحالية');
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 1100 }); await notice().scrollIntoViewIfNeeded(); const geometry = await titleConflict.getByRole('combobox').evaluate(element => { const r = element.getBoundingClientRect(); return { direction: getComputedStyle(element).direction, x: r.x, right: r.right, overflow: document.documentElement.scrollWidth > innerWidth + 1 }; }); assert.equal(geometry.direction, 'rtl'); assert.equal(geometry.overflow, false); assert.ok(geometry.x >= -1 && geometry.right <= width + 1);
-        const closed = path.join(draftEvidenceRoot, `field-conflict-closed-${width}-rtl.png`); await notice().screenshot({ path: closed }); screenshots.push({ width, direction: 'rtl', state: 'Three-way conflict defaults to current saved field', path: closed }); await titleConflict.getByRole('combobox').focus(); await titleConflict.getByRole('combobox').press('ArrowDown'); const listbox = page.getByRole('listbox'); await expect(listbox).toBeVisible(); const menu = await listbox.boundingBox(); assert.ok(menu.x >= -1 && menu.x + menu.width <= width + 1); const openImage = path.join(draftEvidenceRoot, `field-conflict-open-${width}-rtl.png`); await page.screenshot({ path: openImage }); screenshots.push({ width, direction: 'rtl', state: 'Canonical conflict Listbox keyboard-open options', path: openImage }); await page.keyboard.press('Escape'); await expect(titleConflict.getByRole('combobox')).toBeFocused(); boundaryCases.push({ name: 'canonical-conflict-listbox-visual-keyboard-' + width, status: 'PASS', geometry, keyboardEscapeReturnsFocus: true }); await writeProgress();
+        const closed = path.join(draftEvidenceRoot, `field-conflict-closed-${width}-rtl.png`); await captureEvidenceScreenshot(notice(),{ path: closed }); screenshots.push({ width, direction: 'rtl', state: 'Three-way conflict defaults to current saved field', path: closed }); await titleConflict.getByRole('combobox').focus(); await titleConflict.getByRole('combobox').press('ArrowDown'); const listbox = page.getByRole('listbox'); await expect(listbox).toBeVisible(); const menu = await listbox.boundingBox(); assert.ok(menu.x >= -1 && menu.x + menu.width <= width + 1); const openImage = path.join(draftEvidenceRoot, `field-conflict-open-${width}-rtl.png`); await captureEvidenceScreenshot(page,{ path: openImage }); screenshots.push({ width, direction: 'rtl', state: 'Canonical conflict Listbox keyboard-open options', path: openImage }); await page.keyboard.press('Escape'); await expect(titleConflict.getByRole('combobox')).toBeFocused(); boundaryCases.push({ name: 'canonical-conflict-listbox-visual-keyboard-' + width, status: 'PASS', geometry, keyboardEscapeReturnsFocus: true }); await writeProgress();
       }
       await page.setViewportSize({ width: 1440, height: 1100 }); const conflictRaw = (await allStorage())[conflictRecord.key]; await restore(); await expect(form.locator('input[name="title"]')).toHaveValue('Newer saved conflicting title'); assert.equal((await allStorage())[conflictRecord.key], conflictRaw, 'Saved-default choice retains unresolved original candidate');
       boundaryCases.push({ name: 'same-field-conflict-default-keeps-saved-and-original', status: 'PASS' }); await writeProgress();
@@ -3897,7 +4675,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         assert.equal(stacked.paddingLeft, '56px'); assert.equal(stacked.paddingRight, '20px'); assert.equal(stacked.dismissible, 'true'); assert.equal(stacked.layout, 'stacked');
         assert.equal(inline.display, 'flex'); assert.equal(inline.layout, 'inline'); assert.equal(inline.paddingLeft, '16px'); assert.equal(inline.paddingRight, '16px'); assert.equal(inline.messageOverflow, 'ellipsis'); assert.equal(inline.messageWhiteSpace, 'nowrap');
         assert.equal(fixed.dismissible, 'false'); assert.equal(fixed.button, null); assert.equal(fixed.paddingLeft, '20px'); assert.equal(fixed.paddingRight, '20px');
-        const image = path.join(draftEvidenceRoot, `canonical-notice-${width}-${direction}.png`); await probes.screenshot({ path: image }); screenshots.push({ width, direction, state: 'Actual shared Notice stacked, inline and nondismissible defaults', path: image });
+        const image = path.join(draftEvidenceRoot, `canonical-notice-${width}-${direction}.png`); await captureEvidenceScreenshot(probes,{ path: image }); screenshots.push({ width, direction, state: 'Actual shared Notice stacked, inline and nondismissible defaults', path: image });
         for (const id of ['stacked-dismissible', 'inline-dismissible']) { await probes.locator('[data-topic-notice-probe="' + id + '"]').getByRole('button', { name: 'إغلاق الإشعار', exact: true }).click(); await expect(probes.locator('[data-topic-notice-probe="' + id + '"] [data-admin-notice-dismissible]')).toHaveCount(0); }
         await expect(probes.locator('[data-topic-notice-probe="stacked-nondismissible"] [data-admin-notice-dismissible="false"]')).toBeVisible();
         noticeCases.push({ width, direction, status: 'PASS', actualCanonicalOwner: 'AdminNotice', geometry, dismissBehavior: true, unaffectedInlineAndNondismissible: true }); await writeProgress();
@@ -3908,8 +4686,8 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       const sourceHashesAtEnd = await readDraftSourceHashes(); assert.deepEqual(sourceHashesAtEnd, draftSourceHashesAtStart, 'Draft owners changed after pre-webpack capture');
       const receipt = { status: 'PASS', browser: draftBrowserProduct + ' ' + browser.version(), browserDate: slugBrowserDate, browserCases: draftCases, boundaryCases, noticeCases, sourceSaveResults: slugSaveResults, screenshots, screenshotCount: screenshots.length, sourceHashesAtStart: draftSourceHashesAtStart, sourceHashesAtEnd, sourceIdentity: path.join(draftEvidenceRoot, draftFirstCaseOnly ? 'draft-first-case-source-identity.json' : draftBoundariesOnly ? 'draft-boundaries-source-identity.json' : 'draft-browser-source-identity.json'), transport: 'Actual six Create/Edit React consumers, current recovery owner and source Article/Media save adapters; disposable PGlite with finite Auth/cache/media ports. No hosted persistence or provider network.', serverStarted: false, hostedDatabaseWrites: 0, globalClosed: false };
       const output = path.join(draftEvidenceRoot, draftFirstCaseOnly ? 'full-form-draft-first-case.json' : draftBoundariesOnly ? 'full-form-draft-boundaries.json' : 'full-form-draft-browser.json');
-      await writeFile(output, JSON.stringify(receipt, null, 2));
-      console.log(JSON.stringify({ status: receipt.status, cases: draftCases.length, boundaryCases: boundaryCases.length, realAdapterSaves: slugSaveResults.length, screenshots: screenshots.length, output, globalClosed: false }));
+      await writeStoryEvidence(output, JSON.stringify(receipt, null, 2));
+      storyMessage(JSON.stringify({ status: receipt.status, cases: draftCases.length, boundaryCases: boundaryCases.length, realAdapterSaves: slugSaveResults.length, screenshots: screenshots.length, output, globalClosed: false }));
       return;
     }
     if (slugAuditOnly) {
@@ -3919,7 +4697,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       const slugExpect = Object.assign((...args) => countedMatchers(expect(...args)), { poll: (...args) => countedMatchers(expect.poll(...args)) });
       const { createTopicSlugSaveHarness } = await import('./fixtures/remaining-content-owner-harness.mjs');
       const auditResults = [], evidenceRoot = path.join(fixtureRoot, '.tmp-qa/admin-development-batch-01/slug-system-repair-20261023');
-      const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(evidenceRoot, { recursive: true });
+      const { mkdir } = await import('node:fs/promises'); await mkdir(evidenceRoot, { recursive: true });
       const screenshots = [];
       const beforePath = path.join(fixtureRoot, '.tmp-qa/admin-development-batch-01/media-tabs-slug-audit-20261023/slug-audit.json');
       const immutableBefore = await readFile(beforePath), beforeHash = createHash('sha256').update(immutableBefore).digest('hex');
@@ -3943,7 +4721,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         const firstAssertion = assertionCount;
         const mode = type === 'article' ? actionMode : type === 'news' ? `media-${actionMode}` : `${type}-${actionMode}`;
         const editing = actionMode === 'edit';
-        console.log('Slug fixture case ' + type + ' ' + actionMode + ' RTL ' + width);
+        storyMessage('Slug fixture case ' + type + ' ' + actionMode + ' RTL ' + width);
         await page.setViewportSize({ width, height: 1100 }); await fresh(mode);
         const form = page.locator('form[data-admin-form-runtime]'), title = form.locator('input[name="title"]'), slug = form.locator('input[name="slug"]');
         const auto = form.locator('[data-topic-slug-field] button');
@@ -3978,7 +4756,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         if (!slugRegressionProbe && !slugMountedSaveOnly) {
           await page.locator('[data-admin-tab-id="seo"]').click();
           const preview = page.locator('[data-admin-entity-seo-search-preview]'); await slugExpect(preview.locator('p').first()).toHaveText(/\/automatic-follow-after-reset$/);
-          const screenshot = path.join(evidenceRoot, `${type}-${actionMode}-${width}-seo.png`); await preview.screenshot({ path: screenshot }); screenshots.push({ type, mode: actionMode, width, direction: 'rtl', state: 'Immediate SEO after explicit Auto', path: screenshot });
+          const screenshot = path.join(evidenceRoot, `${type}-${actionMode}-${width}-seo.png`); await captureEvidenceScreenshot(preview,{ path: screenshot }); screenshots.push({ type, mode: actionMode, width, direction: 'rtl', state: 'Immediate SEO after explicit Auto', path: screenshot });
           await page.locator('[data-admin-tab-id="basic"]').click();
         }
         if (!['video', 'gallery'].includes(type)) {
@@ -4018,7 +4796,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
           const receipt = slugSaveResults.at(-1); slugAssert.equal(receipt.result.status, 'error'); slugAssert.ok(receipt.writeAttempts > 0, 'Actual adapter reaches the declared write port');
           if (outcome === 'slug-conflict') { slugAssert.ok(receipt.writeErrors.some(error => error.code === '23505' && error.postgresConstraint === 'topics_slug_key')); slugAssert.ok(receipt.result.fieldErrors?.slug?.length, 'Actual PostgreSQL23505 must map to the Slug field'); slugAssert.equal(receipt.result.focusTarget, 'slug'); await slugExpect(page.locator('[data-admin-tab-id="basic"]')).toHaveAttribute('aria-selected', 'true'); await slugExpect(slug).toBeFocused(); }
           else slugAssert.equal(Boolean(receipt.result.fieldErrors?.slug?.length), false, 'Unrelated database error is not reported as a Slug conflict');
-          if (outcome === 'slug-conflict' && !slugRegressionProbe && !slugMountedSaveOnly) { const screenshot = path.join(evidenceRoot, `${type}-${actionMode}-${width}-slug-error.png`); await form.locator('[data-topic-slug-field]').locator('..').screenshot({ path: screenshot }); screenshots.push({ type, mode: actionMode, width, direction: 'rtl', state: 'Actual SQL23505 mapped field error and focus', path: screenshot }); }
+          if (outcome === 'slug-conflict' && !slugRegressionProbe && !slugMountedSaveOnly) { const screenshot = path.join(evidenceRoot, `${type}-${actionMode}-${width}-slug-error.png`); await captureEvidenceScreenshot(form.locator('[data-topic-slug-field]').locator('..'),{ path: screenshot }); screenshots.push({ type, mode: actionMode, width, direction: 'rtl', state: 'Actual SQL23505 mapped field error and focus', path: screenshot }); }
           await slugHarness.clearInjectedRows();
         }
         result.realSql23505AndGenericFailureKeepValuesAndDirty = true;
@@ -4064,15 +4842,15 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         await form.evaluate(form => form.requestSubmit()); await slugExpect.poll(() => slugSaveResults.length).toBe(beforeEmptySave + 1); slugAssert.equal(slugSaveResults.at(-1).result.status, 'success'); slugAssert.equal(await page.evaluate(() => window.topicSubmitted.slug), fallbackSlug, 'An empty manual Slug must finalize from the current title even after it has blurred'); slugAssert.equal(slugSaveResults.at(-1).row.slug, fallbackSlug);
         await slugExpect(slug).toHaveValue(fallbackSlug); await slugExpect(page.locator('[data-admin-entity-seo-search-preview] p').first()).toHaveText(/\/valid-system-save-title$/); await slugExpect(form).toHaveAttribute('data-admin-form-dirty', 'false'); slugAssert.deepEqual(await nativeValues(), fallbackValues);
         await slug.focus(); await title.focus(); await slugExpect(form).toHaveAttribute('data-admin-form-dirty', 'false'); await open(editMode); await slugExpect(slug).toHaveValue(fallbackSlug); await slugExpect(form).toHaveAttribute('data-admin-form-dirty', 'false'); slugAssert.deepEqual(await nativeValues(), fallbackValues); result.unfocusedEmptyManualSlugFinalizesFromTitleAndReadsBackClean = true;
-        result.assertionCount = assertionCount - firstAssertion; auditResults.push(result); console.log('PASS Slug ' + type + ' ' + actionMode + ' RTL ' + width + ' assertions=' + result.assertionCount);
+        result.assertionCount = assertionCount - firstAssertion; auditResults.push(result); storyMessage('PASS Slug ' + type + ' ' + actionMode + ' RTL ' + width + ' assertions=' + result.assertionCount);
       }
       slugAssert.deepEqual(errors, []); slugAssert.deepEqual(forbidden, []);
       const sourceHashes = await readSlugSourceHashes();
       slugAssert.deepEqual(sourceHashes, slugSourceHashesAtStart, 'Slug owners changed after pre-webpack capture; compiled evidence is invalid');
       slugAssert.equal(createHash('sha256').update(await readFile(beforePath)).digest('hex'), beforeHash, 'Historical Before audit is immutable');
       const audit = { status: 'PASS', browser: 'Chrome ' + browser.version(), browserDate: slugBrowserDate, viewports: [...new Set(auditResults.map(result => result.width))].map(width => ({ width, height: 1100, direction: 'rtl' })), historicalBefore: { path: beforePath, sha256: beforeHash, status: JSON.parse(immutableBefore).status }, sourceHashes, sourceHashesAtStart: slugSourceHashesAtStart, sourceHashesAtEnd: sourceHashes, sourceIdentity: slugSourceIdentityPath, assertions: { total: assertionCount, perCase: auditResults.map(({ type, mode, width, assertionCount }) => ({ type, mode, width, count: assertionCount })), scope: 'Executed logical Node assertions and Playwright matchers in this Slug branch; source-harness internal checks and bridge infrastructure assertions are separate.' }, browserCases: auditResults, sourceSaveResults: slugSaveResults, scope: (slugMountedSaveOnly ? 'Actual Article Edit mounted-save probe' : 'Actual six eligible editor consumers Create/Edit') + ' in the existing browser memory fixture, with actual Article/Media save adapters and shared harness PostgreSQL in-memory constraints. Authentication/cache/media coordination are finite infrastructure ports. No hosted persistence, public request, new runtime, or published URL change.', existingCapabilityBoundary: 'Local Draft Recovery retains Markdown content/revision only; unsaved title/slug recovery is absent. Video/Gallery retain no Markdown draft adapter.', screenshots, screenshotCount: screenshots.length, serverStarted: false, hostedDatabaseWrites: 0, productSlugChanges: false, globalClosed: false };
-      const evidence = path.join(evidenceRoot, slugMountedSaveOnly ? 'slug-mounted-save.json' : 'slug-system-browser.json'); await writeFile(evidence, JSON.stringify(audit, null, 2));
-      console.log(JSON.stringify({ status: audit.status, browserCases: auditResults.length, assertions: assertionCount, realAdapterSaves: slugSaveResults.length, evidence, screenshots: screenshots.length, hostedDatabaseWrites: 0, globalClosed: false }));
+      const evidence = path.join(evidenceRoot, slugMountedSaveOnly ? 'slug-mounted-save.json' : 'slug-system-browser.json'); await writeStoryEvidence(evidence, JSON.stringify(audit, null, 2));
+      storyMessage(JSON.stringify({ status: audit.status, browserCases: auditResults.length, assertions: assertionCount, realAdapterSaves: slugSaveResults.length, evidence, screenshots: screenshots.length, hostedDatabaseWrites: 0, globalClosed: false }));
       return;
     }
     if (!fieldsOnly && !reviewOnly && !seoOnly && !videoOnly && !mediaTabsOnly) for (const width of [1440, 390]) {
@@ -4084,18 +4862,29 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         else { assert.equal(row.presentation, null); assert.ok(row.backgroundImage.includes('linear-gradient')); assert.notEqual(row.shadow, 'none'); assert.equal(row.radius, '16px'); assert.deepEqual(row.border, ['1px', '1px', '1px', '1px']); assert.deepEqual(row.padding, ['12px', width < 640 ? '16px' : '20px', '12px', width < 640 ? '16px' : '20px']); assert.equal(row.minHeight, '76px'); }
         const action = page.getByRole('button', { name: 'إجراء ' + row.id.slice('fixture-'.length), exact: true }); await action.focus(); await expect(action).toBeFocused(); await page.keyboard.press('Enter');
       }
-      assert.equal(await page.evaluate(() => window.ownerSummaryClicks), 3); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false); console.log('PASS default/control/panel Section Headers remain unchanged RTL ' + width);
+      assert.equal(await page.evaluate(() => window.ownerSummaryClicks), 3); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false); storyMessage('PASS default/control/panel Section Headers remain unchanged RTL ' + width);
     }
     for (const width of [1440, 390]) for (const mode of mediaTabsOnly ? ['video-create', 'video-edit', 'gallery-create', 'gallery-edit'] : videoOnly ? ['video-create', 'video-edit'] : reviewOnly || seoOnly ? ['create', 'edit'] : ['create', 'edit', 'media-create', 'media-edit']) {
       await page.setViewportSize({ width, height: 1100 }); await open(mode); if (videoOnly) await page.locator('[data-admin-tab-id="video"]').click(); await expect(mediaTabsOnly ? page.locator('input[name="title"]') : videoOnly ? page.locator('input[name="video_url"]') : editor()).toBeEditable();
       await page.evaluate(() => localStorage.clear()); await page.reload(); if (videoOnly) await page.locator('[data-admin-tab-id="video"]').click(); await expect(mediaTabsOnly ? page.locator('input[name="title"]') : videoOnly ? page.locator('input[name="video_url"]') : editor()).toBeEditable();
-      if (mediaTabsOnly) { const result = await verifyMediaTabs(mode, width); results.push(result); console.log('PASS Media tab separation ' + mode + ' RTL ' + width + ' ' + JSON.stringify(result)); continue; }
+      if (compactCardsOnly) {
+        const surface = videoOnly
+          ? page.locator('[data-admin-tab-section-heading="video-settings"]').locator('xpath=ancestor::section[1]')
+          : page.locator('[data-content-basic-panel] [data-admin-form-grid="aligned-fields"]').filter({ has: page.locator('#topic-content-type-popover-trigger') });
+        const screenshot = `${mode}-${width}-rtl.png`;
+        await captureEvidenceScreenshot(surface,{ path: path.join(compactOutput, screenshot), timeout: 15000 });
+        const fields = videoOnly ? await verifyVideoFields(mode, width) : await verifySelectFields(mode, width);
+        results.push({ width, mode, screenshot, fields });
+        storyMessage(`PASS compact field cards ${mode} RTL ${width}`);
+        continue;
+      }
+      if (mediaTabsOnly) { const result = await verifyMediaTabs(mode, width); results.push(result); storyMessage('PASS Media tab separation ' + mode + ' RTL ' + width + ' ' + JSON.stringify(result)); continue; }
       if (videoOnly) {
         const video = await verifyVideoFields(mode, width), meta = await verifyMetaVideoFields(mode, width); await open(mode); const seo = await verifySeo(mode, width); await open(mode); const review = await verifyReview(mode, width);
-        results.push({ width, mode, video, meta, seo, review }); console.log('PASS Video canonical panel ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ specializedFields: video.before.labels.length, seoHeaders: seo.selectedGeometry.headers.length, equalOuterHeights: [seo.selectedGeometry.info.h, seo.selectedGeometry.imageCard.h], reviewHeaders: review.geometry.headers.length, score: review.score })); continue;
+        results.push({ width, mode, video, meta, seo, review }); storyMessage('PASS Video canonical panel ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ specializedFields: video.before.labels.length, seoHeaders: seo.selectedGeometry.headers.length, equalOuterHeights: [seo.selectedGeometry.info.h, seo.selectedGeometry.imageCard.h], reviewHeaders: review.geometry.headers.length, score: review.score })); continue;
       }
-      if (reviewOnly) { const result = await verifyReview(mode, width); results.push(result); console.log('PASS Article Review panel ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ headers: result.geometry.headers.length, score: result.score, blocking: result.blocking, notes: result.notes })); continue; }
-      if (seoOnly) { const result = await verifySeo(mode, width); results.push(result); console.log('PASS Article SEO composition ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ columns: result.selectedGeometry.columns, info: result.selectedGeometry.info.w, image: result.selectedGeometry.image.w, gap: result.selectedGeometry.gap, labels: result.selectedGeometry.labels.length, fields: 9 })); continue; }
+      if (reviewOnly) { const result = await verifyReview(mode, width); results.push(result); storyMessage('PASS Article Review panel ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ headers: result.geometry.headers.length, score: result.score, blocking: result.blocking, notes: result.notes })); continue; }
+      if (seoOnly) { const result = await verifySeo(mode, width); results.push(result); storyMessage('PASS Article SEO composition ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ columns: result.selectedGeometry.columns, info: result.selectedGeometry.info.w, image: result.selectedGeometry.image.w, gap: result.selectedGeometry.gap, labels: result.selectedGeometry.labels.length, fields: 9 })); continue; }
       const expectedCharcoalGradient = await page.evaluate(() => { const probe = document.createElement('span'); probe.style.backgroundImage = 'linear-gradient(180deg,rgba(255,255,255,0.035),rgba(255,255,255,0.012))'; document.body.append(probe); const value = getComputedStyle(probe).backgroundImage; probe.remove(); return value; });
       await expect(page.locator('[data-topic-stat]')).toHaveCount(6); await expect(page.getByText('نص المقال', { exact: true })).toHaveCount(0);
       const measurePresentation = (root, names) => {
@@ -4131,7 +4920,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
         assert.equal(geometry.excerpt.rows, 5); assert.equal(geometry.excerpt.h, 146);
         const selectFields = await verifySelectFields(mode, width);
         results.push({ width, mode, contentGeometry: geometry.equalHeight, trailingLayoutGap: geometry.trailingLayoutGap, excerpt: geometry.excerpt, selectFields });
-        console.log('PASS Topic selector containers ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ contentWidths: geometry.equalHeight.cards.map(card => card.w), contentHeights: geometry.equalHeight.cards.map(card => card.h), fieldWidths: selectFields.before.fields.map(field => field.w), fieldHeights: selectFields.before.fields.map(field => field.h), errorHeights: selectFields.error.fields.map(field => field.h), labelControlGap: selectFields.before.fields.map(field => field.labelControlGap), triggerHeights: selectFields.before.fields.map(field => field.trigger.h), portals: selectFields.portals.length }));
+        storyMessage('PASS Topic selector containers ' + mode + ' RTL ' + width + ' ' + JSON.stringify({ contentWidths: geometry.equalHeight.cards.map(card => card.w), contentHeights: geometry.equalHeight.cards.map(card => card.h), fieldWidths: selectFields.before.fields.map(field => field.w), fieldHeights: selectFields.before.fields.map(field => field.h), errorHeights: selectFields.error.fields.map(field => field.h), labelControlGap: selectFields.before.fields.map(field => field.labelControlGap), triggerHeights: selectFields.before.fields.map(field => field.trigger.h), portals: selectFields.portals.length }));
         continue;
       }
       await displayTab.click();
@@ -4148,7 +4937,7 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       geometry.headings.splice(2, 0, ...displayGeometry.headings);
       geometry.switches = displayGeometry.switches;
       await basicTab.click();
-      console.log('DISPLAY_TRANSFER_GEOMETRY ' + JSON.stringify({ mode, width, contentHeaders: 3, displayHeaders: 1, trailingLayoutGap: geometry.trailingLayoutGap, contentCardWidths: geometry.equalHeight.cards.map(card => card.w), contentCardHeights: geometry.equalHeight.cards.map(card => card.h), displayColumns: displayGeometry.displayColumns, displayRowCounts: displayRows.map(y => displayCards.filter(card => card.y === y).length), excerptHeight: geometry.excerpt.h }));
+      storyMessage('DISPLAY_TRANSFER_GEOMETRY ' + JSON.stringify({ mode, width, contentHeaders: 3, displayHeaders: 1, trailingLayoutGap: geometry.trailingLayoutGap, contentCardWidths: geometry.equalHeight.cards.map(card => card.w), contentCardHeights: geometry.equalHeight.cards.map(card => card.h), displayColumns: displayGeometry.displayColumns, displayRowCounts: displayRows.map(y => displayCards.filter(card => card.y === y).length), excerptHeight: geometry.excerpt.h }));
       assert.deepEqual(geometry.headings.map(row => row.title), mode.startsWith('media-') ? ['البيانات الأساسية والمحتوى', ...headers.slice(1)] : headers);
       for (const row of geometry.headings) {
         assert.equal(row.font, '14px'); assert.equal(row.weight, '600'); assert.equal(row.icon.w, 20); assert.equal(row.icon.h, 20); assert.equal(row.frame.w, 40); assert.equal(row.frame.h, 40); assert.equal(row.direction, 'rtl'); assert.equal(row.presentation, 'premium');
@@ -4216,19 +5005,19 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       await page.locator('input[name="title"]').fill('عنوان صالح للتحقق المحلي'); await page.locator('form').evaluate(form => form.requestSubmit()); await expect(page.locator('[data-topic-draft-restore]')).toBeFocused(); assert.equal(await page.evaluate(() => window.topicSaveAttempts || 0), 0);
       await page.keyboard.press('Enter'); await expect(editor()).toBeEditable(); await expect(content()).toHaveValue('مسودة من نسخة قديمة');
       await page.evaluate(({ key }) => localStorage.setItem(key, JSON.stringify({ version: 1, content: 'مسودة يجب تجاهلها', baselineRevision: 'old-revision', savedAt: '2026-10-22T00:00:00Z' })), { key: draftKey(mode) }); await page.reload(); const discard = page.locator('[data-topic-draft-discard]'); await discard.focus(); await page.keyboard.press('Enter'); await expect(editor()).toBeEditable(); await expect(page.locator('[data-topic-draft-conflict]')).toHaveCount(0); assert.equal((await content().inputValue()).includes('مسودة يجب تجاهلها'), false);
-      await page.evaluate(() => localStorage.clear()); results.push({ width, mode, headers: 4, premiumIntegratedHeaders: true, rightGoldAccent: true, preservedIdentityAndDivider: true, switches: 7, displayColumns: displayGeometry.displayColumns, displayRowCounts: displayRows.map(y => displayCards.filter(card => card.y === y).length), excerptRows: geometry.excerpt.rows, excerptHeight: geometry.excerpt.h, counters: 6, viewport: 300, rightScrollbar: physicalScrollbar.rightGutter, leftScrollbar: physicalScrollbar.leftGutter, keyboard: true, keyboardCaretVisibility: keyboardPositions.map(position => ({ step: position.step, visible: position.caretVisible })), nativeKeyboardAncestorPositioning: nativeAncestorMovement(keyboardPositions), mouseWheel: true, selection: true, mixedArabicListAndLink: true, formatting: true, independentWheelScroll: true, draftRestoreAndConflict: true, draftNoticeDismissal: { key: mode.endsWith('edit') ? 'Space' : 'Enter', sharedOwner: true, contentFormDataStorageDirtyAndUrlPreserved: true, editorFocus: true } }); console.log('PASS Topic Content ' + mode + ' RTL ' + width);
+      await page.evaluate(() => localStorage.clear()); results.push({ width, mode, headers: 4, premiumIntegratedHeaders: true, rightGoldAccent: true, preservedIdentityAndDivider: true, switches: 7, displayColumns: displayGeometry.displayColumns, displayRowCounts: displayRows.map(y => displayCards.filter(card => card.y === y).length), excerptRows: geometry.excerpt.rows, excerptHeight: geometry.excerpt.h, counters: 6, viewport: 300, rightScrollbar: physicalScrollbar.rightGutter, leftScrollbar: physicalScrollbar.leftGutter, keyboard: true, keyboardCaretVisibility: keyboardPositions.map(position => ({ step: position.step, visible: position.caretVisible })), nativeKeyboardAncestorPositioning: nativeAncestorMovement(keyboardPositions), mouseWheel: true, selection: true, mixedArabicListAndLink: true, formatting: true, independentWheelScroll: true, draftRestoreAndConflict: true, draftNoticeDismissal: { key: mode.endsWith('edit') ? 'Space' : 'Enter', sharedOwner: true, contentFormDataStorageDirtyAndUrlPreserved: true, editorFocus: true } }); storyMessage('PASS Topic Content ' + mode + ' RTL ' + width);
     }
     if (!fieldsOnly && !reviewOnly && !seoOnly && !videoOnly && !mediaTabsOnly) {
     await open('default-rich'); const defaultEditor = page.getByRole('textbox', { name: 'المحرر الافتراضي', exact: true }); await expect(defaultEditor).toBeEditable(); await expect(page.getByText('المحرر الافتراضي', { exact: true })).toBeVisible(); assert.deepEqual(await page.locator('.admin-rich-text-editor').evaluate(element => ({ min: element.style.minHeight, max: element.style.maxHeight, overflow: element.style.overflowY })), { min: '220px', max: '', overflow: '' });
     for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: 1100 }); await open('default-bounded-rich'); await expect(defaultEditor).toBeEditable(); const unchanged = await scrollGeometry(); assert.equal(unchanged.viewportDirection, 'rtl'); assert.equal(unchanged.contentDirection, 'rtl'); assert.equal(unchanged.wrapperDirection, 'rtl'); assert.ok(unchanged.leftGutter > 0); assert.equal(unchanged.rightGutter, 0); assert.equal(unchanged.horizontalOverflow, false); assert.equal(unchanged.contentOverflow, false); assert.equal(unchanged.nested, 0); console.log('PASS default bounded Rich Text retains native left scrollbar RTL ' + width);
+      await page.setViewportSize({ width, height: 1100 }); await open('default-bounded-rich'); await expect(defaultEditor).toBeEditable(); const unchanged = await scrollGeometry(); assert.equal(unchanged.viewportDirection, 'rtl'); assert.equal(unchanged.contentDirection, 'rtl'); assert.equal(unchanged.wrapperDirection, 'rtl'); assert.ok(unchanged.leftGutter > 0); assert.equal(unchanged.rightGutter, 0); assert.equal(unchanged.horizontalOverflow, false); assert.equal(unchanged.contentOverflow, false); assert.equal(unchanged.nested, 0); storyMessage('PASS default bounded Rich Text retains native left scrollbar RTL ' + width);
     }
     await open('default-display'); await expect(page.getByRole('switch')).toHaveCount(7); await expect(page.locator('[data-admin-form-switch-surface="premium-inline"]')).toHaveCount(0); await expect(page.locator('[data-admin-form-switch-surface="premium"]')).toHaveCount(0);
     await open('premium-display'); await expect(page.locator('[data-admin-form-switch-surface="premium"]')).toHaveCount(7); await expect(page.locator('[data-admin-form-switch-surface="premium-inline"]')).toHaveCount(0);
     }
-    if (videoOnly) {
+    if (videoOnly && !compactCardsOnly) {
       await page.setViewportSize({ width: 1440, height: 1100 }); await open('media-edit'); await page.locator('[data-admin-tab-id="seo"]').click(); await expect(page.locator('[data-admin-entity-seo-panel]')).toHaveAttribute('data-admin-entity-seo-presentation', 'premium'); await expect(page.locator('[data-admin-tab-section-heading="seo"]')).toHaveCount(1); await page.locator('[data-admin-tab-id="publish"]').click(); await expect(page.locator('[data-admin-entity-review="content"]')).toHaveAttribute('data-admin-entity-review-presentation', 'dashboard');
-      await open('edit'); await page.locator('[data-admin-tab-id="seo"]').click(); await expect(page.locator('[data-admin-entity-seo-panel]')).toHaveAttribute('data-admin-entity-seo-presentation', 'panel'); await page.locator('[data-admin-tab-id="publish"]').click(); await expect(page.locator('[data-admin-entity-review="content"]')).toHaveAttribute('data-admin-entity-review-presentation', 'panel'); console.log('PASS News omitted defaults and Article canonical reference preserved; no expanded Browser matrix');
+      await open('edit'); await page.locator('[data-admin-tab-id="seo"]').click(); await expect(page.locator('[data-admin-entity-seo-panel]')).toHaveAttribute('data-admin-entity-seo-presentation', 'panel'); await page.locator('[data-admin-tab-id="publish"]').click(); await expect(page.locator('[data-admin-entity-review="content"]')).toHaveAttribute('data-admin-entity-review-presentation', 'panel'); storyMessage('PASS News omitted defaults and Article canonical reference preserved; no expanded Browser matrix');
     }
     const sourceFiles = ['src/components/admin/content/editors/ArticleCreateEditor.tsx', 'src/components/admin/content/editors/ArticleEditor.tsx', 'src/components/admin/content/editors/media/MediaContentForm.tsx', 'src/components/admin/content/editors/ContentBasicDataPanel.tsx', 'src/components/admin/ui/AdminFormRuntime.tsx', 'src/components/admin/ui/AdminForm.tsx', 'src/components/admin/content/editors/TopicContentTypeControl.tsx', 'src/components/admin/content/editors/ContentCategorySelect.tsx', 'src/components/admin/content/editors/article/TopicSeriesFields.tsx', 'src/components/admin/ui/AdminListboxSelect.tsx', 'src/components/admin/ui/AdminFormListboxSelect.tsx', 'src/lib/admin/admin-ui-styles.ts', 'src/app/globals.css', 'scripts/qa-home-story-presentation.mjs', ...(reviewOnly || videoTransport ? ['src/components/admin/ui/AdminModuleTabs.tsx', 'src/components/admin/ui/AdminCard.tsx', 'src/components/admin/review/AdminEntityReviewPanel.tsx', 'src/components/admin/content-workflow/ContentReviewPanel.tsx', 'src/components/admin/content/editors/ContentPublishingOptions.tsx', 'src/components/admin/content/editors/article/TopicDateLabelField.tsx', 'src/components/admin/content/editors/ContentEditorShell.tsx', 'src/lib/admin/content-workflow/content-review-capability.ts', 'src/lib/admin/review/entity-review-presentation.ts'] : [])];
     if (mediaFixture) sourceFiles.push('src/components/admin/SeoPanel.tsx', 'src/components/admin/seo/AdminEntitySeoPanel.tsx', 'src/components/admin/ui/AdminModuleTabs.tsx', 'src/components/admin/ui/AdminCard.tsx', 'src/components/admin/ui/AdminSingleOpenAccordion.tsx', 'src/components/admin/media/AdminMediaImageField.tsx', 'src/components/admin/media/AdminMediaPickerModal.tsx', 'src/components/admin/media/MediaLibraryCore.tsx', 'src/components/admin/media/AdminDeletedMediaNotice.tsx', 'src/lib/seo/entity-seo-types.ts');
@@ -4260,13 +5049,23 @@ const fixtureReactRoot=createRoot(document.getElementById('root'));window.mountL
       'scripts/verify-content-publish-validation-truth.mts',
       'scripts/verify-seo-foundation.mts',
     );
+    if (compactCardsOnly) {
+      const sourceHashes = Object.fromEntries(await Promise.all([...new Set(sourceFiles)].map(async file => [file, createHash('sha256').update(await readOwnerSource(path.join(fixtureRoot, file))).digest('hex')])));
+      assert.deepEqual(errors, []); assert.deepEqual(forbidden, []);
+      await writeStoryEvidence(path.join(compactOutput, 'receipt.json'), JSON.stringify({ status: 'PASS', phase: compactBaselinePath ? 'before' : 'after', results, sourceHashes, hostedDatabaseWrites: 0, ownerApproval: 'pending' }, null, 2) + '\n');
+      return;
+    }
     const sourceHashes = fieldsOnly || reviewOnly || mediaFixture ? Object.fromEntries(await Promise.all([...new Set(sourceFiles)].map(async file => [file, createHash('sha256').update(await readFile(path.join(fixtureRoot, file))).digest('hex')]))) : undefined;
-    assert.deepEqual(errors, []); assert.deepEqual(forbidden, []); console.log(JSON.stringify({ status: 'PASS', browser: 'Chrome ' + browser.version(), scope: mediaTabsOnly ? 'Actual Video/Gallery Create/Edit at1440/390 RTL: dedicated ordered tabs, cross-type absence, retained mounted native fields, dirty/close/pending/error-focus/success and isolated reload parity; existing gallery picker/alt/caption/reorder/replace/remove, Meta hide/remount lifecycle; finite media/SDK transports and in-memory save substitutions only, no screenshots or real writes' : videoOnly ? 'Actual Video Create/Edit panel only at Desktop/MobileRTL: two RTL columns, shared provider selection, six canonical provider bindings and honest embed/native/source preview modes, native video decode/start and12px labels, hidden historical duration preserved, existing thumbnail owner picker/preview/replace/remove, retained finalOG composition and natural media dimensions, Review score/issues/details/toggles/date/display navigation, dirty/pending/error/success in-memory saves; News omitted defaults and Article reference checked once, finite media reads only; no screenshots or real writes' : seoOnly ? 'Actual Article Create/Edit SEO panel only: shared RTL2:1 information/media composition, nine unique fields and12px labels, native values/navigation/dirty/pending/error/success memory save, existing real media picker/preview/replace/remove plus known/absent dimensions and empty/unavailable states; finite read responses only, no real writes' : reviewOnly ? 'Actual Article Create/Edit Review panel only: current RTL12headers/rows, summaries, production scores/issues, independent inline details, publication/date/featured/popular, read-onlyDisplay navigation and dirty/pending/error/success memory save; defaults verified separately by SSR' : fieldsOnly ? 'Actual Article/Media Create/Edit: three canonical aligned Field Containers, current Content outer-height/ratio/excerpt geometry, shared Listbox portals/keyboard/disabled/errors and retained single-form dirty/value/memory-save behavior; earlier unchanged RichText/Display/Draft proof reused separately' : 'Actual Article/Media Create/Edit Content and independent Display tabs: shared premium composition, retained single-form fields/navigation/dirty/validation/memory-save behavior, panel excerpt and draft-notice refinements, native right scrollbar and omitted defaults', sourceHashes, results, ...(mediaFixture ? { finiteMediaReads: seoReads } : {}), ...(videoTransport ? { finiteIframeReads: iframeReads } : {}), screenshots: 0, filesWritten: 0, serverStarted: false, persistenceTransportExecuted: false, globalClosed: false }));
+    assert.deepEqual(errors, []); assert.deepEqual(forbidden, []); storyMessage(JSON.stringify({ status: 'PASS', browser: 'Chrome ' + browser.version(), scope: mediaTabsOnly ? 'Actual Video/Gallery Create/Edit at1440/390 RTL: dedicated ordered tabs, cross-type absence, retained mounted native fields, dirty/close/pending/error-focus/success and isolated reload parity; existing gallery picker/alt/caption/reorder/replace/remove, Meta hide/remount lifecycle; finite media/SDK transports and in-memory save substitutions only, no screenshots or real writes' : videoOnly ? 'Actual Video Create/Edit panel only at Desktop/MobileRTL: two RTL columns, shared provider selection, six canonical provider bindings and honest embed/native/source preview modes, native video decode/start and12px labels, hidden historical duration preserved, existing thumbnail owner picker/preview/replace/remove, retained finalOG composition and natural media dimensions, Review score/issues/details/toggles/date/display navigation, dirty/pending/error/success in-memory saves; News omitted defaults and Article reference checked once, finite media reads only; no screenshots or real writes' : seoOnly ? 'Actual Article Create/Edit SEO panel only: shared RTL2:1 information/media composition, nine unique fields and12px labels, native values/navigation/dirty/pending/error/success memory save, existing real media picker/preview/replace/remove plus known/absent dimensions and empty/unavailable states; finite read responses only, no real writes' : reviewOnly ? 'Actual Article Create/Edit Review panel only: current RTL12headers/rows, summaries, production scores/issues, independent inline details, publication/date/featured/popular, read-onlyDisplay navigation and dirty/pending/error/success memory save; defaults verified separately by SSR' : fieldsOnly ? 'Actual Article/Media Create/Edit: three canonical aligned Field Containers, current Content outer-height/ratio/excerpt geometry, shared Listbox portals/keyboard/disabled/errors and retained single-form dirty/value/memory-save behavior; earlier unchanged RichText/Display/Draft proof reused separately' : 'Actual Article/Media Create/Edit Content and independent Display tabs: shared premium composition, retained single-form fields/navigation/dirty/validation/memory-save behavior, panel excerpt and draft-notice refinements, native right scrollbar and omitted defaults', sourceHashes, results, ...(mediaFixture ? { finiteMediaReads: seoReads } : {}), ...(videoTransport ? { finiteIframeReads: iframeReads } : {}), screenshots: 0, filesWritten: 0, serverStarted: false, persistenceTransportExecuted: false, globalClosed: false }));
   } catch (error) {
-    if (fullFormDraftOnly) console.log('DRAFT_ORIGINAL_FAILURE ' + error.stack);
+    if (fullFormDraftOnly) storyMessage('DRAFT_ORIGINAL_FAILURE ' + error.stack);
     throw error;
   } finally {
-    try { await slugHarness?.close(); await browser.close(); } finally {
+    try {
+      const cleanup=await Promise.allSettled([slugHarness?.close(),browser.close()]);
+      const failures=cleanup.filter(result=>result.status==='rejected').map(result=>result.reason);
+      if(failures.length)throw new AggregateError(failures,'Topic fixture cleanup failed; success evidence remains unpublished');
+    } finally {
       if (unifiedImageOnly) { const end = await readUnifiedImageSourceHashes(); await recordUnifiedImageSourceIdentity(end); assert.deepEqual(end, unifiedImageSourceHashesAtStart, 'Unified Image sources changed after pre-webpack source capture'); }
       if (draftNoticeOnly) { const end = await readDraftNoticeSourceHashes(); await recordDraftNoticeSourceIdentity(end); assert.deepEqual(end, draftNoticeSourceHashesAtStart, 'Draft notice sources changed after pre-webpack source capture'); }
       if (contentPanelGalleryOnly) { const end = await readPanelGallerySourceHashes(); await recordPanelGallerySourceIdentity(end); assert.deepEqual(end, panelGallerySourceHashesAtStart, 'Panel/Gallery sources changed after pre-webpack source capture'); }
@@ -4323,19 +5122,20 @@ function premiumRenderedObservation(html) {
 
 async function verifyPremiumAdoptionAcceptance() {
   const fixtureRoot = process.cwd(), fixtureRequire = createRequire(import.meta.url);
-  const { mkdir, writeFile } = await import('node:fs/promises'), { existsSync } = await import('node:fs');
+  const { mkdir } = await import('node:fs/promises'), { existsSync } = await import('node:fs');
   const { createRemainingContentOwnerHarness } = await import('./fixtures/remaining-content-owner-harness.mjs');
   const React = fixtureRequire('react'), { renderToStaticMarkup } = fixtureRequire('react-dom/server');
   const outputArg = process.argv.find(value => value.startsWith('--content-premium-output-dir='));
-  const outputDirectory = path.resolve(fixtureRoot, outputArg ? outputArg.slice('--content-premium-output-dir='.length) : '.tmp-qa/adoption-intelligence');
+  const acceptanceInputDirectory = storyBaselineDirectory(fixtureRoot, outputArg ? outputArg.slice('--content-premium-output-dir='.length) : '.tmp-qa/adoption-intelligence');
+  const outputDirectory = storyEvidenceDirectory('premium-adoption-acceptance',process.argv.includes('--premium-adoption-validate-visual-only') ? undefined : outputArg?.slice('--content-premium-output-dir='.length));
   assert.ok(outputDirectory.startsWith(path.join(fixtureRoot, '.tmp-qa') + path.sep)); await mkdir(outputDirectory, { recursive: true });
   if (process.argv.includes('--premium-adoption-validate-visual-only')) {
     const visualArg = process.argv.find(value => value.startsWith('--premium-adoption-visual-receipt='));
     assert.ok(visualArg, 'Validate-only requires a concrete visual receipt');
-    const technicalBytes = await readFile(path.join(outputDirectory, 'acceptance.json')), technical = JSON.parse(technicalBytes);
-    const validation = await validatePremiumVisualReceipt(JSON.parse(await readFile(path.resolve(fixtureRoot, visualArg.slice('--premium-adoption-visual-receipt='.length)), 'utf8')), technical, { fixtureRoot, outputDirectory, technicalSha256: createHash('sha256').update(technicalBytes).digest('hex') });
-    await writeFile(path.join(outputDirectory, 'visual-validation.json'), JSON.stringify(validation, null, 2) + '\n');
-    console.log('PASS current source-bound Browser evidence; Owner approval pending.'); return;
+    const technicalBytes = await readFile(path.join(acceptanceInputDirectory, 'acceptance.json')), technical = JSON.parse(technicalBytes);
+    const validation = await validatePremiumVisualReceipt(JSON.parse(await readFile(path.resolve(fixtureRoot, visualArg.slice('--premium-adoption-visual-receipt='.length)), 'utf8')), technical, { fixtureRoot, outputDirectory: acceptanceInputDirectory, technicalSha256: createHash('sha256').update(technicalBytes).digest('hex') });
+    await writeStoryEvidence(path.join(outputDirectory, 'visual-validation.json'), JSON.stringify(validation, null, 2) + '\n');
+    storyMessage('PASS current source-bound Browser evidence; Owner approval pending.'); return;
   }
   const previousFetch = globalThis.fetch; globalThis.fetch = async () => { throw Error('Acceptance forbids network'); };
   try {
@@ -4489,8 +5289,8 @@ async function verifyPremiumAdoptionAcceptance() {
     const visualCases = [25, 28].flatMap(consumerId => [[1440, 900], [390, 844]].map(([width, height]) => ({ role: consumerId === 25 ? 'reference' : 'adopter', consumerId, state: 'cta-populated', viewport: { width, height }, direction: 'rtl', required: true, completeGroups: ['data', 'appearance'] })));
     if (blind) visualCases.push(...[[1440, 900], [390, 844]].map(([width, height]) => ({ role: 'blind', consumerId: 'blind', state: 'cta-inactive', viewport: { width, height }, direction: 'rtl', required: false })));
     const receipt = { schemaVersion: 1, technicalStatus: 'PASS', visualStatus: 'pending-captured-evidence', ownerApproval: 'pending-human-review', reference, sourceHashes, cases, visualCases, negativeProbes, hiddenStateContrast: { actualTabs: retained, observerAncestorDisabledProbe: inherited, actualMediaSidebar: { sourceFile: sidebarFile, states: sidebarStates } }, blind, saveRoute: { routeFile, client: 'src/components/admin/page-blocks/ContentModuleEditClient.tsx', actionFile, exportName: 'updateContentBlock', serializer: 'buildContentConfig', mutationExecuted: false }, boundary: { browser: false, network: false, database: false, server: false, computedVisibility: false, eventTransitions: false } };
-    const technicalPath = path.join(outputDirectory, 'acceptance.json'); await writeFile(technicalPath, JSON.stringify(receipt, null, 2) + '\n');
-    const technicalSha256 = createHash('sha256').update(await readFile(technicalPath)).digest('hex');
+    const technicalPath = path.join(outputDirectory, 'acceptance.json'); await writeStoryEvidence(technicalPath, JSON.stringify(receipt, null, 2) + '\n');
+    const technicalSha256 = createHash('sha256').update(JSON.stringify(receipt, null, 2) + '\n').digest('hex');
     const context = { fixtureRoot, outputDirectory, technicalSha256 }, visualArg = process.argv.find(value => value.startsWith('--premium-adoption-visual-receipt='));
     const template = { schemaVersion: 1, technicalReceipt: path.relative(fixtureRoot, technicalPath).replaceAll('\\', '/'), technicalReceiptSha256: technicalSha256, sourceHashes, reference, captures: [], ownerApproval: { status: 'pending' } };
     const evidenceNegativeProbes = [];
@@ -4519,11 +5319,11 @@ async function verifyPremiumAdoptionAcceptance() {
     const coverageCase = visualCases.find(value => value.required);
     assert.throws(() => assertPremiumVisualCoverage([coverageCase], [{ ...coverageCase, geometry: [{ group: 'data', y: 0, width: 300, height: 200 }, { group: 'appearance', y: 1000, width: 300, height: 200 }] }]), /Functional group missing/u);
     evidenceNegativeProbes.push({ name: 'Mounted groups outside captured frame', rejected: true });
-    await writeFile(path.join(outputDirectory, 'evidence-negative-probes.json'), JSON.stringify({ status: 'PASS', probes: evidenceNegativeProbes, boundary: 'Intentionally invalid descriptors/pixels, never visual proof' }, null, 2) + '\n');
+    await writeStoryEvidence(path.join(outputDirectory, 'evidence-negative-probes.json'), JSON.stringify({ status: 'PASS', probes: evidenceNegativeProbes, boundary: 'Intentionally invalid descriptors/pixels, never visual proof' }, null, 2) + '\n');
     const validation = visualArg ? await validatePremiumVisualReceipt(JSON.parse(await readFile(path.resolve(fixtureRoot, visualArg.slice('--premium-adoption-visual-receipt='.length)), 'utf8')), receipt, context) : { status: 'pending', reason: 'No Browser captures supplied; technical success is not visual proof', ownerApproval: 'pending-human-review' };
-    await writeFile(path.join(outputDirectory, 'visual-validation.json'), JSON.stringify(validation, null, 2) + '\n');
-    await writeFile(path.join(outputDirectory, 'visual-receipt-template.json'), JSON.stringify({ ...template, visualCases, captureContract: { requiredCaptureFields: ['role', 'consumerId', 'state', 'viewport', 'direction', 'ready', 'loading', 'screenshot', 'screenshotSha256', 'observed.groupOrder', 'observed.groups', 'observed.mountedFields', 'observed.visibleFields', 'observed.enabledFields', 'observed.submittedFields'], screenshot: 'relative to output directory', observation: 'Actual Browser DOM. Native hidden fields are mounted/submitted, not physically visible.' } }, null, 2) + '\n');
-    assert.equal(owners.state.writes, 0); console.log('PASS Premium adoption acceptance: ' + cases.length + ' actual rendered states; ' + negativeProbes.length + ' rejected wrong composition/route/serializer probes. Visual ' + validation.status + '; Owner pending. ' + path.relative(fixtureRoot, technicalPath));
+    await writeStoryEvidence(path.join(outputDirectory, 'visual-validation.json'), JSON.stringify(validation, null, 2) + '\n');
+    await writeStoryEvidence(path.join(outputDirectory, 'visual-receipt-template.json'), JSON.stringify({ ...template, visualCases, captureContract: { requiredCaptureFields: ['role', 'consumerId', 'state', 'viewport', 'direction', 'ready', 'loading', 'screenshot', 'screenshotSha256', 'observed.groupOrder', 'observed.groups', 'observed.mountedFields', 'observed.visibleFields', 'observed.enabledFields', 'observed.submittedFields'], screenshot: 'relative to output directory', observation: 'Actual Browser DOM. Native hidden fields are mounted/submitted, not physically visible.' } }, null, 2) + '\n');
+    assert.equal(owners.state.writes, 0); storyMessage('PASS Premium adoption acceptance: ' + cases.length + ' actual rendered states; ' + negativeProbes.length + ' rejected wrong composition/route/serializer probes. Visual ' + validation.status + '; Owner pending. ' + path.relative(fixtureRoot, technicalPath));
   } finally { globalThis.fetch = previousFetch; }
 }
 
@@ -4583,20 +5383,25 @@ async function assertPremiumCaptureRaster(bytes, capture) {
 async function serveContentPremiumFixture() {
   const fixtureRoot = process.cwd(), fixtureRequire = createRequire(import.meta.url);
   const adminModuleBatch = process.argv.includes('--admin-module-batch-controls-browser');
+  const panelBatch = process.argv.includes('--page-blocks-panel-batch01-browser') || batch02CompletionBrowser || batch03FieldsBrowser || projectsHubFeaturedPolishBrowser;
   const searchAdmin = adminModuleBatch && process.argv.includes('--search-family-only');
   const searchData = searchAdmin ? searchFamilyFixtureData() : null;
   const pendingSave = { hold: false, release: null };
-  const completionMode = process.argv.includes('--premium-completion-fixture');
+  const completionMode = panelBatch || process.argv.includes('--premium-completion-fixture');
   const familyMode = completionMode || process.argv.includes('--premium-family-fixture') || process.argv.includes('--premium-family-offline-only');
   const identityFamilyCoverage = adminModuleBatch && familyMode && !completionMode;
   assert.ok(!familyMode || !process.argv.includes('--content-premium-offline-only'), 'Family and Content offline modes are distinct fixture selections');
   const onlyArgument = process.argv.find(argument => argument.startsWith('--content-premium-only='));
   const onlyIds = onlyArgument ? new Set(onlyArgument.slice('--content-premium-only='.length).split(',').map(Number)) : null;
+  assert.ok(!panelBatch || (!onlyIds && !adminModuleBatch), 'Panel batch fixtures use their fixed consumers');
   if (onlyIds) assert.ok(onlyIds.size > 0 && [...onlyIds].every(Number.isInteger), 'Explicit fixture IDs must be integers');
   const outputArgument = process.argv.find(argument => argument.startsWith('--content-premium-output-dir='));
-  const outputDirectory = path.resolve(fixtureRoot, outputArgument ? outputArgument.slice('--content-premium-output-dir='.length) : '.tmp-qa/content-premium-20261019');
+  const baselineOutputDirectory = storyBaselineDirectory(fixtureRoot, outputArgument ? outputArgument.slice('--content-premium-output-dir='.length) : '.tmp-qa/content-premium-20261019');
+  const outputDirectory = storyEvidenceDirectory('content-premium',outputArgument?.slice('--content-premium-output-dir='.length));
   assert.ok(outputDirectory.startsWith(path.join(fixtureRoot, '.tmp-qa') + path.sep), 'QA evidence must stay inside .tmp-qa');
   const beforeMode = process.argv.includes('--content-premium-before');
+  assert.ok(!batch02CompletionBrowser || !beforeMode, 'Batch 02 checks current terminology and field adoption');
+  assert.ok(!projectsHubFeaturedPolishBrowser || (!batch02CompletionBrowser && !batch03FieldsBrowser && !process.argv.includes('--page-blocks-panel-batch01-browser')), 'Projects Hub Featured polish has its own Browser scope');
   const fixtureOverrides = new Map();
   if (beforeMode) {
     const baselineArgument = process.argv.find(argument => argument.startsWith('--baseline-file='));
@@ -4666,14 +5471,23 @@ async function serveContentPremiumFixture() {
   if (legacyCta) assert.ok(onlyIds?.has(28), 'Legacy CTA fixture requires an explicit selection containing 28');
   const definitions = [
     ...(searchAdmin ? searchData.records.map(row => [row.id, row.name, row.slug, row.config]) : []),
-    ...(adminModuleBatch && !searchAdmin ? [
+    ...(batch02CompletionBrowser || (adminModuleBatch && !searchAdmin) ? [
       [107, 'Projects — Hero', 'projects-hub-hero', {}],
       [108, 'Projects — Featured', 'projects-hub-featured', {}],
       [109, 'Projects — Listing', 'projects-hub-listing', {}],
     ] : []),
+    ...(projectsHubFeaturedPolishBrowser ? [[108, 'Projects — Featured', 'projects-hub-featured', {}]] : []),
     ...(familyMode || onlyIds?.has(25) ? [[25, 'قصة فينيسيا — المرجع', 'home-story', homeStory]] : []),
     [115, 'محتوى وصورة واحدة', 'about-intro-single-image', { ...text, images: { main: '/one.svg', mainAlt: 'صورة واحدة' }, beats, imagePosition: 'left' }],
     [174, 'قائمة الموضوعات', 'topics-listing', { collection: { type: 'all' }, presentation: 'grid', itemsPerRow: 3, itemLimit: 9, display: { title: true, image: true, category: true, series: true, excerpt: true, date: true, details: { visible: true, text: 'اقرأ المزيد', bold: false, alignment: 'right' } } }],
+    ...(panelBatch ? [[26, 'الثقة', 'home-trust', { eyebrow: text.eyebrow, title: text.title, items: beats.map(beat => ({ icon: 'shield', title: beat.title, description: beat.text })) }]] : []),
+    ...(batch03FieldsBrowser ? [
+      [2, 'مقدمة من نحن', 'about-intro', intro],
+      [20, 'المبادئ', 'about-principles', { ...text, items: [{ icon: 'land', title: 'عنوان المبدأ', description: 'وصف المبدأ' }] }],
+      [22, 'دعوة للتواصل', 'about-cta', { ...text, button: { label: 'تواصل معنا' }, note: 'ملاحظة محفوظة', contacts: [{ icon: 'phone', label: 'اتصل بنا', value: '01012345678' }] }],
+      [27, 'تواصل الرئيسية', 'home-contact', { ...text, contacts: [{ icon: 'whatsapp', label: 'واتساب', value: '01012345678', secondaryValue: '01112345678' }, { icon: 'phone', label: 'هاتف', value: '01055555555' }] }],
+      [110, 'خريطة المشروعات', 'projects-hub-map', { title: 'الخريطة', mapImage: '/images/projects/fixture-map.svg', mapPins: [{ code: 'P101', district: 'الحي', right: '20%', top: '50%' }] }],
+    ] : []),
     [17, 'الرؤية والأهداف', 'vision-goals', { ...text, intro: ['فقرة أولى محفوظة.', 'فقرة ثانية محفوظة.'], image: '/one.svg', imageAlt: 'صورة الرؤية', vision: { title: 'رؤيتنا', items: beats.map(item => ({ title: item.title, text: item.text })) }, goals: { title: 'أهدافنا', items: beats.map(item => ({ title: item.title, text: item.text })) } }],
     [3, 'محتوى الرؤية العام', 'about-vision', text],
     [102, 'نسخة غلاف معرض الصور', 'fixture-gallery-shell-copy', text],
@@ -4687,13 +5501,19 @@ async function serveContentPremiumFixture() {
     const target = definitions.find(([id]) => id === 28);
     target[3] = { ...target[3], showFooterCta: false, footerCta: structuredClone(legacyFooter) };
   }
-  const rows = new Map(definitions.filter(([id]) => !familyMode || completionMode || id === 25).map(([id, name, slug, config]) => [familyMode ? `content:${id}` : id, { ...(familyMode ? { kind: 'content', fixtureKey: `content:${id}`, ...(id === 25 ? { referenceScope: 'pages' } : {}) } : {}), block: { id, name: `${name} — بيانات معزولة`, slug, description: 'Synthetic isolated fixture', variant: null, style_preset: 'premium-dark', status: 'unpublished', updated_at: '2026-10-19T00:00:00.000Z' }, config: structuredClone(config), pages: [id === 28 || familyMode ? 1 : 2], saves: 0, failures: 0 }]));
+  const panelIds = projectsHubFeaturedPolishBrowser ? [108] : batch03FieldsBrowser ? [2, 17, 20, 22, 26, 27, 28, 110, 115] : batch02CompletionBrowser ? [108, 109, 174] : [26, 28, 174];
+  const rows = new Map(definitions.filter(([id]) => (!familyMode || completionMode || id === 25) && (!panelBatch || panelIds.includes(id))).map(([id, name, slug, config]) => [familyMode ? `content:${id}` : id, { ...(familyMode ? { kind: 'content', fixtureKey: `content:${id}`, ...(id === 25 ? { referenceScope: 'pages' } : {}) } : {}), block: { id, name: `${name} — بيانات معزولة`, slug, description: 'Synthetic isolated fixture', variant: null, style_preset: 'premium-dark', status: 'unpublished', updated_at: '2026-10-19T00:00:00.000Z' }, config: structuredClone(config), pages: [id === 28 || familyMode ? 1 : 2], saves: 0, failures: 0 }]));
   if (searchAdmin) {
     assert.deepEqual([...rows.keys()], searchData.records.map(row => row.id), 'Search editor selection retains exactly the existing seven fixtures');
     for (const [id, row] of rows) { const original = searchData.records.find(record => record.id === id), { config: originalConfig, ...block } = original; assert.ok(originalConfig); row.block = structuredClone(block); row.pages = searchData.assignments.filter(assignment => assignment.template_id === id).map(assignment => assignment.page_id); }
   }
   const editorOptions = { categories: [{ id: 1, slug: 'reference-category', name: 'تصنيف معزول', parentId: null, depth: 0, scopeSlugs: ['reference-category', 'child-category'] }], items: [{ id: 701, contentType: 'article', title: 'موضوع متاح', categorySlug: 'child-category', publishedAt: '2026-10-20T00:00:00Z' }, ...['news', 'press', 'site_update', 'video', 'gallery'].map((contentType, index) => ({ id: 801 + index, contentType, title: contentType, categorySlug: '', publishedAt: '2026-10-20T00:00:00Z' }))] };
-  if (completionMode) {
+  if (panelBatch && !projectsHubFeaturedPolishBrowser && !batch03FieldsBrowser) {
+    const hub = await fixtureJiti.import('../src/lib/media-hub-modules/parse-config.ts');
+    const config = { placement: 'listing', type: 'news', listing: hub.getDefaultMediaListingPresentation() };
+    const fixtureKey = 'media-hub:11';
+    rows.set(fixtureKey, { kind: 'media-hub', fixtureKey, block: { id: 11, name: 'قائمة الأخبار — بيانات معزولة', slug: 'media-listing-presentation-news', status: 'unpublished', section_key: 'site-updates' }, config: hub.parseMediaHubModuleConfig(config, 'site-updates'), pages: [1], saves: 0, failures: 0 });
+  } else if (!panelBatch && completionMode) {
     assert.ok(!onlyIds && !legacyCta, 'Completion fixture uses explicit kind:id keys');
     for (const [kind, file] of [['content', 'content-fixture-definitions.json'], ['media-hub', 'hub-fixture-definitions.json']]) {
       const added = JSON.parse(await readFile(path.join(fixtureRoot, '.tmp-qa/premium-completion-20261020', file), 'utf8'));
@@ -4704,7 +5524,7 @@ async function serveContentPremiumFixture() {
         rows.set(key, { kind, fixtureKey: key, block: { id: row.id, name: row.name, slug: row.slug, description: 'Synthetic isolated completion fixture', variant: null, style_preset: 'premium-dark', status: 'unpublished', updated_at: '2026-10-20T00:00:00.000Z', ...(kind === 'media-hub' ? { section_key: row.section_key } : {}) }, config: structuredClone(row.config), pages: [1], saves: 0, failures: 0 });
       }
     }
-  } else if (familyMode) {
+  } else if (!panelBatch && familyMode) {
     assert.ok(!onlyIds && !legacyCta, 'Family fixture uses explicit kind:id keys rather than Content-only flags');
     const link = { link_kind: 'static_route', linked_type: 'static_routes', href: '/about', anchor: 'retained-anchor', target: '_blank', meta: { route_key: 'about' } };
     const add = (kind, id, name, slug, config, extra = {}) => rows.set(`${kind}:${id}`, { kind, fixtureKey: `${kind}:${id}`, block: { id, name, slug, description: 'Synthetic isolated fixture', variant: null, style_preset: 'premium-dark', status: 'unpublished', updated_at: '2026-10-20T00:00:00.000Z', ...extra }, config, pages: [1], saves: 0, failures: 0 });
@@ -4787,10 +5607,12 @@ ${adminModuleBatch ? `let auditMount=0;window.fixtureMountProjectsFilterAudit=as
   const assetNames = completionMode ? ['one', 'two', 'replacement', 'map'] : ['one', 'two', 'replacement'];
   const assets = assetNames.map((name, index) => ({ id: name, provider: 'filesystem', bucket: 'public', objectKey: name + '.svg', publicUrl: completionMode && name === 'map' ? '/images/projects/fixture-map.svg' : '/' + name + '.svg', originalFilename: name + '.svg', displayName: 'صورة ' + name, kind: 'image', mimeType: 'image/svg+xml', extension: 'svg', sizeBytes: 1234, width: 800 + index * 100, height: 600, folderPath: name === 'map' ? 'images/projects' : 'images/home', status: 'active', missingObject: false, catalogRegistered: true, source: 'catalog_storage', createdAt: '2026-10-19T00:00:00Z', updatedAt: '2026-10-19T00:00:00Z', referenceCount: 0 }));
   const json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
-  const fixtureKeyFor = address => familyMode ? address.searchParams.get('fixture') || (address.searchParams.has('kind') && address.searchParams.has('id') ? `${address.searchParams.get('kind')}:${address.searchParams.get('id')}` : completionMode ? 'content:4' : 'breadcrumb:3') : Number(address.searchParams.get('fixture') || address.searchParams.get('id') || definitions[0][0]);
+  const firstFamilyFixture = projectsHubFeaturedPolishBrowser ? 'content:108' : batch03FieldsBrowser ? 'content:26' : panelBatch ? 'content:174' : completionMode ? 'content:4' : 'breadcrumb:3';
+  const fixtureKeyFor = address => familyMode ? address.searchParams.get('fixture') || (address.searchParams.has('kind') && address.searchParams.has('id') ? `${address.searchParams.get('kind')}:${address.searchParams.get('id')}` : firstFamilyFixture) : Number(address.searchParams.get('fixture') || address.searchParams.get('id') || definitions[0][0]);
   const sourceIdentity = familyMode ? { familyFixture: true, completionFixture: completionMode, ...(completionMode ? { processId: process.pid, blindFixtureImported: false } : {}), keys: [...rows.keys()], referenceScope: { 'content:25': 'pages' }, transport: 'isolated-memory; real editors/config builders/page-id parsing; no auth, DB, assignment-conflict, storage mutation or public rendering proof', builders: completionMode ? { content: 'src/app/admin/pages-blocks/blocks/content/actions.ts#buildContentConfig', mediaHub: 'src/app/admin/pages-blocks/blocks/media-hub/actions.ts#updateMediaHubModule (real action with isolated auth/audit/cache/media coordination/composition save ports)', assignments: 'src/lib/page-blocks/sync-module-page-assignments.ts#parsePageIdsFromForm' } : { breadcrumb: 'src/app/admin/pages-blocks/blocks/breadcrumb/actions.ts#buildBreadcrumbConfig', featured: 'src/lib/featured-modules/config.ts#buildFeaturedModuleConfig', hero: 'src/app/admin/pages-blocks/blocks/hero/actions.ts#buildHeroConfig', assignments: 'src/lib/page-blocks/sync-module-page-assignments.ts#parsePageIdsFromForm', heroAssignments: 'src/app/admin/pages-blocks/blocks/hero/actions.ts#updateHeroTemplateDetails.pageIds' }, sources: [...loadedSources].sort(([a], [b]) => a.localeCompare(b)).map(([file, source]) => ({ file, sha256: createHash('sha256').update(source).digest('hex') })) } : {};
   if (completionMode) {
-    const files = ['scripts/qa-home-story-presentation.mjs', 'scripts/fixtures/remaining-content-owner-harness.mjs', 'package.json', 'package-lock.json', 'postcss.config.mjs', 'src/app/globals.css', ...[300, 400, 500, 600, 700].map(weight => `src/assets/fonts/ibm-plex-sans-arabic-${weight}.woff2`), '.tmp-qa/premium-completion-20261020/content-fixture-definitions.json', '.tmp-qa/premium-completion-20261020/hub-fixture-definitions.json'];
+    const files = ['scripts/qa-home-story-presentation.mjs', 'scripts/fixtures/remaining-content-owner-harness.mjs', 'package.json', 'package-lock.json', 'postcss.config.mjs', 'src/app/globals.css', ...[300, 400, 500, 600, 700].map(weight => `src/assets/fonts/ibm-plex-sans-arabic-${weight}.woff2`)];
+    if (!panelBatch) files.push('.tmp-qa/premium-completion-20261020/content-fixture-definitions.json', '.tmp-qa/premium-completion-20261020/hub-fixture-definitions.json');
     for (const specifier of ['next/dist/compiled/webpack/webpack', '@tailwindcss/postcss', 'postcss', 'typescript', 'jiti']) files.push(path.relative(fixtureRoot, fixtureRequire.resolve(specifier)).replaceAll('\\', '/'));
     const referenceAsset = 'docs/references/admin/compact-inline-settings.png'; if (existsSync(path.join(fixtureRoot, referenceAsset))) files.push(referenceAsset);
     sourceIdentity.buildInputs = await Promise.all(files.map(async file => { const bytes = await readFile(path.join(fixtureRoot, file)); return { file, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), ...(file === 'postcss.config.mjs' ? { role: 'context; fixture invokes @tailwindcss/postcss inline' } : {}) }; }));
@@ -4866,18 +5688,653 @@ ${adminModuleBatch ? `let auditMount=0;window.fixtureMountProjectsFilterAudit=as
   assert.ok(Number.isInteger(port) && port >= 1024 && port < 65536);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   if (completionMode) {
-    const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(outputDirectory, { recursive: true });
+    const { mkdir } = await import('node:fs/promises'); await mkdir(outputDirectory, { recursive: true });
     const mode = beforeMode ? 'before' : 'after';
-    await writeFile(path.join(outputDirectory, `fixture-${mode}-source.json`), JSON.stringify({ mode, port, ...sourceIdentity, overrides: [...fixtureOverrides].map(([file, source]) => ({ file, sha256: createHash('sha256').update(source).digest('hex') })) }, null, 2) + '\n');
-    await writeFile(path.join(outputDirectory, `fixture-${mode}-initial-state.json`), JSON.stringify([...rows.values()], null, 2) + '\n');
+    await writeStoryEvidence(path.join(outputDirectory, `fixture-${mode}-source.json`), JSON.stringify({ mode, port, ...sourceIdentity, overrides: [...fixtureOverrides].map(([file, source]) => ({ file, sha256: createHash('sha256').update(source).digest('hex') })) }, null, 2) + '\n');
+    await writeStoryEvidence(path.join(outputDirectory, `fixture-${mode}-initial-state.json`), JSON.stringify([...rows.values()], null, 2) + '\n');
   }
-  process.once('SIGINT', () => { globalThis.fetch = previousFetch; server.close(() => process.exit(0)); });
-  console.log('CUA isolated ' + (completionMode ? 'Premium completion' : familyMode ? 'Premium family' : 'Content') + ' fixture (' + (beforeMode ? 'before' : 'after') + '): http://127.0.0.1:' + port + '/?fixture=' + (completionMode ? 'content:4&returnPageId=1' : familyMode ? 'breadcrumb:3&returnPageId=1' : definitions[0][0] + '&returnPageId=2'));
-  console.log(rows.size + ' synthetic target records; real ' + (completionMode ? 'Content/MediaHub clients, canonical Content builder and actual isolated MediaHub action' : familyMode ? 'Breadcrumb/Featured/Hero/Content clients, canonical config builders and page-id parser' : 'ContentModuleEditClient/AdminFormRuntime/buildContentConfig') + (adminModuleBatch ? '. Media/link reads are isolated. Bounded browser verification follows; no DB writes, Auth claims or public-page proof.' : '. Media/link reads are isolated. No browser launched, DB writes, Auth claims or public-page proof.'));
-  if (adminModuleBatch) {
+  process.once('SIGINT', () => { globalThis.fetch = previousFetch; server.close(async error => { if(error)throw error; await publishStoryEvidence(); process.exit(0); }); });
+  storyMessage('Isolated ' + (projectsHubFeaturedPolishBrowser ? 'Projects Hub Featured polish' : batch03FieldsBrowser ? 'Page Blocks Batch 03' : batch02CompletionBrowser ? 'Page Blocks Batch 02' : panelBatch ? 'Page Blocks Panel Batch 01' : completionMode ? 'Premium completion' : familyMode ? 'Premium family' : 'Content') + ' fixture (' + (beforeMode ? 'before' : 'after') + '): http://127.0.0.1:' + port + '/?fixture=' + (familyMode ? firstFamilyFixture + '&returnPageId=1' : definitions[0][0] + '&returnPageId=2'));
+  storyMessage(rows.size + ' synthetic target records; real ' + (completionMode ? 'Content/MediaHub clients, canonical Content builder and actual isolated MediaHub action' : familyMode ? 'Breadcrumb/Featured/Hero/Content clients, canonical config builders and page-id parser' : 'ContentModuleEditClient/AdminFormRuntime/buildContentConfig') + (panelBatch || adminModuleBatch ? '. Media/link reads are isolated. Bounded browser verification follows; no DB writes, Auth claims or public-page proof.' : '. Media/link reads are isolated. No browser launched, DB writes, Auth claims or public-page proof.'));
+  if (panelBatch || adminModuleBatch) {
     const searchPorts = searchAdmin ? { rows, pendingSave, owners, registry, sourceHashes: await Promise.all([...new Set([...loadedSources.keys(), 'scripts/qa-home-story-presentation.mjs', 'src/app/globals.css', 'package.json', 'package-lock.json'])].sort().map(async file => ({ file, absolute: path.join(fixtureRoot, file), sha256: createHash('sha256').update(loadedSources.get(file) ?? await readFile(path.join(fixtureRoot, file))).digest('hex') }))) } : undefined;
-    try { await verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedIds: onlyIds, searchPorts, identityRows: identityFamilyCoverage ? [...rows.values()] : undefined }); }
-    finally { await new Promise(resolve => server.close(resolve)); globalThis.fetch = previousFetch; }
+    try {
+      if (projectsHubFeaturedPolishBrowser) await verifyProjectsHubFeaturedPolish({ port, outputDirectory, beforeMode });
+      else if (batch03FieldsBrowser) await verifyPageBlocksBatch03Fields({ port, outputDirectory, baselineOutputDirectory, beforeMode });
+      else if (batch02CompletionBrowser) await verifyPageBlocksBatch02Completion({ port, outputDirectory });
+      else if (panelBatch) await verifyPageBlocksPanelBatch01({ port, outputDirectory, baselineOutputDirectory, beforeMode });
+      else await verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedIds: onlyIds, searchPorts, identityRows: identityFamilyCoverage ? [...rows.values()] : undefined });
+    }
+    finally { try { await new Promise((resolve,reject) => server.close(error=>error?reject(error):resolve())); } finally { globalThis.fetch = previousFetch; } }
+  }
+}
+
+async function verifyPageBlocksBatch03Fields({ port, outputDirectory, beforeMode }) {
+  const beats = ['beat_0_num', 'beat_0_title', 'beat_0_text'];
+  const cta = ['button_label', 'note'];
+  const contact = ['contact_0_label', 'contact_0_value'];
+  const cases = [
+    { id: 2, tab: 'cards', fields: beats, edit: 1 },
+    { id: 115, tab: 'cards', fields: beats, edit: 2 },
+    { id: 17, tab: 'vision', fields: ['vision_title', 'vision_item_0_title', 'vision_item_0_text'], edit: 1 },
+    { id: 17, tab: 'goals', fields: ['goals_title', 'goals_item_0_title', 'goals_item_0_text'], edit: 2 },
+    { id: 20, tab: 'content', fields: ['principle_0_title', 'principle_0_description'], labels: ['عنوان العنصر', 'وصف العنصر'], edit: 0 },
+    { id: 26, tab: 'cards', fields: ['principle_0_title', 'principle_0_description'], labels: ['عنوان البطاقة', 'وصف البطاقة'], edit: 1 },
+    { id: 22, tab: 'cta', fields: cta, edit: 0 },
+    { id: 22, tab: 'contacts', fields: contact, edit: 0 },
+    { id: 27, tab: 'cta', fields: cta, edit: 1 },
+    { id: 27, tab: 'contacts', fields: [...contact, 'contact_0_secondary_value'], edit: 0 },
+    { id: 28, tab: 'projects', fields: ['projects_limit', 'card_cta_label'], edit: 1 },
+    { id: 110, tab: 'content', fields: ['pin_0_code', 'pin_0_district', 'pin_0_right', 'pin_0_top'], edit: 1 },
+  ];
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const evidence = [], saves = [], errors = [];
+  const phase = beforeMode ? 'before' : 'after';
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.on('pageerror', error => errors.push(error.message));
+    const form = page.locator('#root form');
+    const tabs = page.locator('[data-admin-tabs-owner="AdminModuleTabs"]');
+    const panel = page.locator('[role="tabpanel"]:visible');
+    const native = () => form.evaluate(node => [...new FormData(node)].filter(([name, value]) => name !== 'module_editor_tab' && typeof value === 'string'));
+    const getField = (item, index) => item.labels
+      ? panel.getByRole('textbox', { name: item.labels[index], exact: true }).first()
+      : panel.locator(`[name="${item.fields[index]}"]`);
+    const open = async item => {
+      await page.goto(`http://127.0.0.1:${port}/?fixture=content:${item.id}&returnPageId=1`);
+      await page.evaluate(() => document.fonts.ready);
+      const trigger = tabs.locator(`[data-admin-tab-id="${item.tab}"]`);
+      const before = await native();
+      await trigger.focus();
+      await trigger.press('Enter');
+      await expect(trigger).toHaveAttribute('aria-selected', 'true');
+      await expect(trigger).toBeFocused();
+      assert.deepEqual(await native(), before, 'Switching tabs preserves the native payload');
+      return trigger;
+    };
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1100 });
+      for (const item of cases) {
+        await open(item);
+        const fields = [];
+        for (const [index, name] of item.fields.entries()) {
+          const input = getField(item, index);
+          await expect(input).toBeVisible();
+          const label = input.locator('xpath=ancestor::label[1]');
+          if (!beforeMode) await expect(label).toHaveAttribute('data-admin-form-field', '');
+          await label.locator('[data-admin-form-label-text], [data-admin-form-control-header]').first().click();
+          await expect(input).toBeFocused();
+          fields.push({ name, ...await input.evaluate(control => {
+            const label = control.closest('label');
+            const caption = label.firstElementChild;
+            const bounds = control.getBoundingClientRect(), frame = label.getBoundingClientRect();
+            return {
+              controlWidth: bounds.width, controlHeight: bounds.height, fieldWidth: frame.width, fieldHeight: frame.height,
+              gap: bounds.top - caption.getBoundingClientRect().bottom,
+              caption: caption.textContent.trim(), value: control.value, direction: getComputedStyle(control).direction,
+            };
+          }) });
+        }
+        if (item.tab === 'contacts') {
+          await expect(panel.locator('[name="contact_0_secondary_value"]')).toHaveCount(item.id === 27 ? 1 : 0);
+          await expect(panel.locator('[name="contact_1_secondary_value"]')).toHaveCount(0);
+        }
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        const layout = await panel.evaluate(node => ({
+          direction: getComputedStyle(node).direction,
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 || node.scrollWidth > node.clientWidth + 1,
+          tabsMargin: getComputedStyle(node.closest('[data-admin-tabs-owner="AdminModuleTabs"]')).marginBottom,
+          headers: [...node.querySelectorAll('header[data-admin-tab-section-heading]')].map(header => ({
+            id: header.dataset.adminTabSectionHeading, text: header.textContent.trim(),
+            gold: Boolean(header.querySelector('[data-admin-tab-section-accent="premium"]')),
+            icon: Boolean(header.querySelector('svg')),
+          })),
+          grids: [...node.querySelectorAll('[data-admin-form-grid]')].map(grid => ({
+            tracks: getComputedStyle(grid).gridTemplateColumns.split(' ').length, gap: getComputedStyle(grid).gap,
+          })),
+        }));
+        assert.equal(layout.direction, 'rtl');
+        assert.equal(layout.overflow, false);
+        assert.equal(layout.tabsMargin, '20px');
+        assert.ok(layout.headers.every(header => header.gold && header.icon));
+        const screenshot = `${phase}-content-${item.id}-${item.tab}-${width}.png`;
+        await captureEvidenceScreenshot(tabs,{ path: path.join(outputDirectory, screenshot) });
+        evidence.push({ id: item.id, tab: item.tab, width, fields, layout, payload: await native(), screenshot });
+      }
+    }
+    if (!beforeMode) {
+      const before = JSON.parse(await readFile(path.join(baselineOutputDirectory, 'batch03-before.json'), 'utf8'));
+      const comparable = rows => rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'screenshot')));
+      assert.deepEqual(
+        comparable(evidence),
+        comparable(before.evidence),
+        'Shared Fields retain computed geometry, labels, field order, native payload and functional panels',
+      );
+      for (const item of cases) {
+        const trigger = await open(item);
+        const value = `قيمة اختبار ${item.id} ${item.tab}`;
+        await getField(item, item.edit).fill(value);
+        const name = item.fields[item.edit];
+        assert.deepEqual((await native()).filter(([key]) => key === name), [[name, value]]);
+        const count = Number(await page.locator('[data-fixture-save-count]').getAttribute('data-fixture-save-count'));
+        await page.getByRole('button', { name: /^(حفظ الموديول|حفظ التعديلات)$/u }).click();
+        await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', String(count + 1));
+        await expect(trigger).toHaveAttribute('aria-selected', 'true');
+        await expect(getField(item, item.edit)).toHaveValue(value);
+        assert.deepEqual((await native()).filter(([key]) => key === name), [[name, value]]);
+        saves.push({ id: item.id, tab: item.tab, name, value });
+      }
+    }
+    assert.deepEqual(errors, []);
+    const source = await (await page.request.get(`http://127.0.0.1:${port}/fixture-source`)).json();
+    await writeStoryEvidence(path.join(outputDirectory, `batch03-${phase}.json`), JSON.stringify({ status: 'PASS', phase, evidence, saves, source, hostedDatabaseWrites: 0, ownerApproval: 'pending' }, null, 2) + '\n');
+    storyMessage(`PASS Batch 03 ${phase}: ${evidence.length} RTL geometry observations and ${saves.length} isolated save/readbacks.`);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function verifyProjectsHubFeaturedPolish({ port, outputDirectory, beforeMode }) {
+  const base = 'http://127.0.0.1:' + port;
+  const fixture = 'content:108';
+  const title = 'إعدادات عرض المشروعات المميزة';
+  const names = ['selection_mode', 'limit', 'autoplay_ms'];
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const evidence = [], errors = [];
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.on('pageerror', error => errors.push(error.message));
+    const tabs = page.locator('#root [data-admin-tabs-owner="AdminModuleTabs"]');
+    const panel = tabs.locator('[role="tabpanel"]:visible');
+    const form = page.locator('#root form');
+    const native = () => form.evaluate(node => [...new FormData(node)].filter(([name, value]) => name !== 'module_editor_tab' && typeof value === 'string'));
+    const headings = {
+      content: 'النصوص',
+      cards: 'البيانات الظاهرة داخل المشروع المميز',
+      pages: 'الظهور في الصفحات',
+      presentation: title,
+    };
+    const headerGeometry = async headingText => {
+      const heading = panel.getByRole('heading', { name: headingText, exact: true });
+      await expect(heading).toHaveCount(1);
+      return heading.evaluate(node => {
+        const header = node.closest('header[data-admin-tab-section-presentation="premium"]');
+        const control = header.querySelector('[data-admin-form-control-presentation="leading-icon"]');
+        const icon = control.querySelector(':scope > span[aria-hidden="true"]');
+        const accent = header.querySelector('[data-admin-tab-section-accent="premium"]');
+        const size = element => [element.getBoundingClientRect().width, element.getBoundingClientRect().height];
+        const { fontSize, fontWeight } = getComputedStyle(node);
+        const { paddingInlineStart, paddingInlineEnd, borderBottomWidth, direction } = getComputedStyle(header);
+        return {
+          header: size(header), direction, fontSize, fontWeight, paddingInlineStart, paddingInlineEnd, borderBottomWidth,
+          icon: size(icon), glyph: size(icon.querySelector('svg')), accent: size(accent), accentColor: getComputedStyle(accent).backgroundColor,
+        };
+      });
+    };
+    const sectionSpacing = () => panel.evaluate(activePanel => {
+      const describe = node => {
+        const { top, bottom, x, right, width, height } = node.getBoundingClientRect();
+        const { display, margin, padding, minHeight, rowGap, gridTemplateRows, alignItems, borderBottomWidth } = getComputedStyle(node);
+        return { tag: node.tagName, className: node.className, top, bottom, x, right, width, height, display, margin, padding, minHeight, rowGap, gridTemplateRows, alignItems, borderBottomWidth, empty: !node.childNodes.length };
+      };
+      const header = activePanel.querySelector('header[data-admin-tab-section-presentation="premium"]');
+      const section = header.closest('section');
+      const grid = section.querySelector('[data-admin-form-grid]');
+      const cards = [...(grid?.children ?? [])].map(node => node.querySelector('section') ?? node).filter(node => node.getBoundingClientRect().height > 0);
+      const ancestors = [];
+      for (let current = grid ?? section; current && current !== activePanel; current = current.parentElement) {
+        ancestors.push({ self: describe(current), children: [...current.children].map(describe) });
+      }
+      const cardRects = cards.map(describe);
+      const bottom = section.getBoundingClientRect().bottom - parseFloat(getComputedStyle(section).borderBottomWidth);
+      return { panel: describe(activePanel), header: describe(header), section: describe(section), cards: cardRects, gridMode: grid?.dataset.adminFormGrid, topSpace: cardRects.length ? Math.min(...cardRects.map(card => card.top)) - header.getBoundingClientRect().bottom : null, bottomSpace: cardRects.length ? bottom - Math.max(...cardRects.map(card => card.bottom)) : null, ancestors };
+    });
+    const fieldCardRuler = () => panel.evaluate(activePanel => {
+      const rect = node => {
+        const { x, y, right, bottom, width, height } = node.getBoundingClientRect();
+        return { x, y, right, bottom, width, height };
+      };
+      const insets = (node, card) => ({ fromRight: card.right - node.right, fromTop: node.y - card.y });
+      const grids = [...activePanel.querySelectorAll('[data-admin-form-grid]')];
+      const cards = grids.flatMap(grid => [...grid.children].map(card => {
+        const bounds = rect(card);
+        const titleRow = card.querySelector('[data-admin-form-control-header]');
+        const icon = rect(titleRow.querySelector(':scope > span[aria-hidden="true"]'));
+        const label = rect(titleRow.querySelector(':scope > span:last-child > span:first-child'));
+        const native = card.querySelector('select[name], input[name]');
+        const visible = native.matches('[role="switch"]') ? native.parentElement : card.querySelector('[role="combobox"]') ?? native;
+        const control = rect(visible);
+        const { padding, borderWidth, borderStyle, borderColor, borderRadius, backgroundImage, backgroundColor, boxShadow } = getComputedStyle(card);
+        return { name: native.name, tag: card.tagName, bounds, frame: { padding, borderWidth, borderStyle, borderColor, borderRadius, backgroundImage, backgroundColor, boxShadow }, icon: { ...icon, ...insets(icon, bounds) }, label: { ...label, ...insets(label, bounds) }, control: { ...control, ...insets(control, bounds) } };
+      }));
+      const rows = [];
+      for (const card of cards) {
+        const row = rows.find(row => Math.abs(row.top - card.bounds.y) < 1);
+        if (row) { row.bottom = Math.max(row.bottom, card.bounds.bottom); row.fields.push(card.name); }
+        else rows.push({ top: card.bounds.y, bottom: card.bounds.bottom, fields: [card.name] });
+      }
+      const gaps = rows.slice(1).map((row, i) => row.top - rows[i].bottom);
+      return { cards, rows, gaps, computedGridRowGaps: grids.map(grid => getComputedStyle(grid).rowGap) };
+    });
+    for (const [index, width] of [1440, 390].entries()) {
+      await page.setViewportSize({ width, height: 1100 });
+      await page.goto(base + '/?fixture=' + fixture + '&returnPageId=1');
+      await page.evaluate(() => document.fonts.ready);
+      await expect(tabs.getByRole('tab')).toHaveText(['النصوص', 'بيانات المشروعات', 'العرض والاختيار', 'الظهور']);
+      const original = await native(), headers = {}, spacing = {}, screenshots = {};
+      let reference;
+      for (const [tab, heading] of Object.entries(headings)) {
+        const trigger = tabs.locator(`[data-admin-tab-id="${tab}"]`);
+        await trigger.focus();
+        await trigger.press('Enter');
+        await expect(trigger).toBeFocused();
+        await expect(trigger).toHaveAttribute('aria-selected', 'true');
+        await expect(panel.getByText('يتحكّم في عنوان قسم القائمة فقط، وليس في بيانات المشروعات.', { exact: true })).toHaveCount(0);
+        assert.deepEqual(await native(), original);
+        headers[tab] = await headerGeometry(heading);
+        spacing[tab] = await sectionSpacing();
+        if (tab === 'cards' || tab === 'presentation') {
+          screenshots[tab] = `content108-${tab}-${width}-rtl.png`;
+          await captureEvidenceScreenshot(panel,{ path: path.join(outputDirectory, screenshots[tab]) });
+        }
+        if (tab === 'cards') reference = await fieldCardRuler();
+      }
+      for (const header of Object.values(headers)) assert.deepEqual(header, headers.content, 'Section headers share the actual Content108 geometry');
+      assert.equal(headers.presentation.direction, 'rtl');
+      assert.equal(headers.presentation.fontSize, '14px');
+      assert.equal(headers.presentation.fontWeight, '600');
+      assert.deepEqual(headers.presentation.icon, [40, 40]);
+      assert.deepEqual(headers.presentation.glyph, [20, 20]);
+      assert.equal(headers.presentation.accent[0], 8);
+      assert.ok(headers.presentation.accent[1] > 0);
+      const text = spacing.content;
+      assert.equal(text.gridMode, 'plain');
+      assert.equal(text.cards.length, 2);
+      assert.ok(Math.abs(text.topSpace - text.bottomSpace) < 1, 'The Text panel has equal internal space above and below the cards');
+      assert.ok(Math.abs(text.bottomSpace - spacing.cards.bottomSpace) < 1, 'Text card spacing matches the sibling Cards panel');
+      assert.ok(Math.abs(text.cards[0].width - text.cards[1].width) < 1, 'The Text cards retain equal widths');
+      if (width === 1440) assert.ok(Math.abs(text.cards[0].top - text.cards[1].top) < 1 && text.cards[1].right <= text.cards[0].x);
+      else assert.ok(text.cards[1].top >= text.cards[0].bottom);
+
+      const section = panel.getByRole('heading', { name: title, exact: true }).locator('xpath=ancestor::section[1]');
+      const grid = section.locator('[data-admin-form-grid]').filter({ has: page.locator('select[name="selection_mode"]') });
+      const selection = grid.getByRole('combobox', { name: 'قاعدة الاختيار', exact: true });
+      const limit = grid.locator('input[name="limit"]');
+      const autoplay = grid.locator('input[name="autoplay_ms"]');
+      const dots = section.getByRole('switch', { name: 'إظهار مؤشر السلايد', exact: true });
+      await expect(grid.locator('select[name="selection_mode"]')).toHaveValue('featured_flag');
+      await expect(selection).toHaveText('Featured');
+      await expect(autoplay).toHaveAccessibleName('التشغيل التلقائي (مللي ثانية)');
+      await expect(section.getByText(/الاختيار يعتمد|ليس اختياراً يدوياً/u)).toHaveCount(0);
+      await expect(section.locator('header[data-admin-tab-section-presentation] input[name="show_slider_dots"]')).toHaveCount(0);
+      await expect(dots).toBeVisible();
+      const geometry = await grid.evaluate((node, fieldNames) => {
+        const rect = element => {
+          const { x, y, width, height, right, bottom } = element.getBoundingClientRect();
+          return { x, y, width, height, right, bottom };
+        };
+        const textGeometry = label => {
+          const labelRect = rect(label);
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          const textRects = [...range.getClientRects()].filter(box => box.width > 0);
+          return { labelLines: new Set(textRects.map(box => box.y)).size, labelFits: textRects.every(box => box.x >= labelRect.x - 1 && box.right <= labelRect.right + 1) };
+        };
+        const title = '[data-admin-form-control-header] > span:last-child > span:first-child';
+        const cards = fieldNames.map(name => {
+          const input = node.querySelector(`[name="${name}"]`);
+          const card = input.closest('[data-admin-form-grid] > *');
+          const field = input.closest('[data-admin-form-field]');
+          const label = field.querySelector('[data-admin-form-label-text]');
+          const control = input.tagName === 'SELECT' ? field.querySelector('[role="combobox"]') : input;
+          const { appearance, padding, borderWidth, borderStyle, borderColor, borderRadius, textAlign, direction } = getComputedStyle(control);
+          return { name: input.name, card: rect(card), label: rect(label), control: rect(control), ...textGeometry(label.querySelector(title)), fieldDisplay: getComputedStyle(field).display, appearance, direction: getComputedStyle(field).direction, controlStyle: { padding, borderWidth, borderStyle, borderColor, borderRadius, textAlign, direction } };
+        });
+        const section = node.closest('section');
+        const header = section.querySelector('header[data-admin-tab-section-presentation]');
+        const dots = section.querySelector('input[name="show_slider_dots"]').closest('[data-admin-form-switch-surface]');
+        const style = getComputedStyle(node);
+        const dotsLabel = dots.querySelector(title), dotsControl = dots.querySelector(':scope > span:last-child');
+        return { cards, grid: rect(node), dots: { card: rect(dots.closest('[data-admin-form-grid] > *')), label: rect(dotsLabel), control: rect(dotsControl), ...textGeometry(dotsLabel) }, header: rect(header), tracks: style.gridTemplateColumns.split(' ').length, gap: style.gap, horizontalOverflow: document.documentElement.scrollWidth > innerWidth || [node, ...node.children, dots.parentElement, dots].some(card => card.scrollWidth > card.clientWidth) };
+      }, names);
+      assert.deepEqual(geometry.cards.map(item => item.name), names);
+      assert.equal(geometry.horizontalOverflow, false);
+      assert.equal(geometry.tracks, width === 1440 ? 3 : 1);
+      assert.equal(geometry.gap, '16px');
+      assert.ok(geometry.grid.y >= geometry.header.bottom && geometry.dots.card.y >= Math.max(...geometry.cards.map(({ card }) => card.bottom)), 'Slider dots remain in the Panel body below the fields');
+      assert.ok(Math.abs(geometry.dots.card.right - geometry.grid.right) < 1, 'Slider dots align with RTL start of the field row');
+      for (const card of [...geometry.cards, geometry.dots]) {
+        assert.ok(card.labelFits, 'Field title fits within its card');
+      }
+      assert.ok(geometry.dots.label.x >= geometry.dots.control.right - 1 && Math.abs(geometry.dots.label.y + geometry.dots.label.height / 2 - geometry.dots.control.y - geometry.dots.control.height / 2) < 1, 'Slider dots label and control remain inline RTL');
+      const [selectionCard, limitCard, autoplayCard] = geometry.cards;
+      const presentation = await fieldCardRuler();
+      assert.equal(reference.cards.length, 7, 'The sibling Project Data reference mounts its actual seven visibility cards');
+      assert.deepEqual(presentation.cards.map(card => card.name), [...names, 'show_slider_dots']);
+      const [ruler] = reference.cards;
+      const padding = beforeMode ? '12px' : '6px 12px';
+      const switchHeight = beforeMode ? 58 : 46;
+      assert.ok(reference.cards.every(card => card.frame.padding === padding && card.bounds.height === switchHeight), 'Project Data visibility cards share the measured card density');
+      assert.ok(presentation.cards.every(card => card.frame.padding === padding), 'The four Presentation cards compact their vertical padding only');
+      assert.deepEqual(presentation.cards.map(card => card.bounds.height), [...names.map(() => switchHeight + 12), switchHeight], 'The visible control and compact header retain their natural heights');
+      if (!beforeMode) {
+        assert.equal(presentation.cards[3].bounds.height, ruler.bounds.height, 'Slider toggle retains the sibling toggle card height');
+        for (const card of presentation.cards) {
+          assert.deepEqual(card.frame, ruler.frame, 'Each presentation card uses the same Project Data frame');
+          assert.ok(Math.abs(card.bounds.width - ruler.bounds.width) < 1, 'Every card occupies a column of the same sibling grid ruler');
+          assert.ok(Math.abs(card.icon.fromRight - ruler.icon.fromRight) < 1, 'Compact icons keep the reference logical inset');
+          assert.ok(Math.abs(card.label.fromRight - ruler.label.fromRight) < 1, 'Labels start at the same inset after the reference icon and divider');
+          assert.ok(Math.abs(card.control.x - card.bounds.x - (ruler.control.x - ruler.bounds.x)) < 1, 'Controls align at the reference card end');
+        }
+        assert.ok(presentation.gaps.every(gap => Math.abs(gap - reference.gaps[0]) < 1), 'Rows share the actual sibling row spacing');
+      }
+      assert.equal(selectionCard.control.height, 44, 'The selector keeps its original height');
+      assert.deepEqual([geometry.dots.control.width, geometry.dots.control.height], [ruler.control.width, ruler.control.height], 'The switch keeps the original track size');
+      assert.equal(autoplayCard.control.width, 80);
+      assert.equal(autoplayCard.control.height, 44);
+      assert.equal(limitCard.control.width, autoplayCard.control.width);
+      assert.equal(limitCard.control.height, autoplayCard.control.height);
+      assert.deepEqual(limitCard.controlStyle, autoplayCard.controlStyle);
+      assert.ok(Math.abs(limitCard.control.x - limitCard.card.x - (autoplayCard.control.x - autoplayCard.card.x)) < 1);
+      assert.ok(Math.abs(limitCard.control.y - limitCard.card.y - (autoplayCard.control.y - autoplayCard.card.y)) < 1);
+      assert.ok(autoplayCard.labelFits, 'Autoplay label stays within its available space');
+      if (width === 1440) {
+        assert.equal(autoplayCard.labelLines, 1, 'Autoplay label is on a single desktop line');
+        assert.ok(geometry.cards.every(({ card }) => Math.abs(card.width - selectionCard.card.width) < 1), 'Desktop field cards retain equal widths');
+      }
+      for (const [cardIndex, item] of geometry.cards.entries()) {
+        assert.equal(item.fieldDisplay, 'grid');
+        assert.equal(item.direction, 'rtl');
+        assert.ok(item.label.x >= item.control.right - 1 && Math.abs(item.label.y + item.label.height / 2 - item.control.y - item.control.height / 2) < 1, 'Label and control are horizontally aligned RTL');
+        if (cardIndex > 0) {
+          const previous = geometry.cards[cardIndex - 1].card;
+          if (width === 1440) assert.ok(Math.abs(item.card.y - previous.y) < 1 && item.card.right <= previous.x);
+          else assert.ok(Math.abs(item.card.right - previous.right) < 1 && item.card.y >= previous.bottom);
+        }
+        if (cardIndex > 0) assert.equal(item.appearance, 'textfield');
+      }
+
+      await selection.focus();
+      await selection.press('Enter');
+      await expect(page.getByRole('option')).toHaveText(['Featured']);
+      await selection.press('Escape');
+      await expect(selection).toBeFocused();
+      await expect(limit).toHaveAttribute('type', 'number');
+      await expect(limit).toHaveAttribute('min', '1');
+      await expect(limit).toHaveAttribute('max', '48');
+      await expect(limit).not.toHaveAttribute('required', '');
+      await limit.fill('49');
+      assert.equal(await limit.evaluate(input => input.validity.rangeOverflow), true);
+      await limit.fill('6');
+      await limit.press('ArrowDown');
+      await expect(limit).toHaveValue('5');
+      if (index) await limit.clear();
+      await expect(autoplay).toHaveAttribute('type', 'number');
+      await expect(autoplay).toHaveAttribute('min', '1000');
+      await expect(autoplay).toHaveAttribute('max', '60000');
+      await expect(autoplay).toHaveAttribute('step', '500');
+      await autoplay.fill('1250');
+      assert.equal(await autoplay.evaluate(input => input.validity.stepMismatch), true);
+      await autoplay.fill(index ? '6500' : '5000');
+      await autoplay.press('ArrowUp');
+      const autoplayValue = index ? '7000' : '5500';
+      await expect(autoplay).toHaveValue(autoplayValue);
+      await expect(dots).toBeChecked({ checked: index === 0 });
+      await dots.focus();
+      await dots.press('Space');
+      await expect(dots).toBeChecked({ checked: index === 1 });
+      const payload = await native();
+      assert.deepEqual(payload.filter(([name]) => [...names, 'show_slider_dots'].includes(name)), [
+        ['selection_mode', 'featured_flag'], ['limit', index ? '' : '5'], ['autoplay_ms', autoplayValue], ...(index ? [['show_slider_dots', 'true']] : []),
+      ]);
+      await page.getByRole('button', { name: /^(حفظ الموديول|حفظ التعديلات)$/u }).click();
+      await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', String(index + 1));
+      await expect(tabs.locator('[data-admin-tab-id="presentation"]')).toHaveAttribute('aria-selected', 'true');
+      await expect(limit).toHaveValue(index ? '' : '5');
+      await expect(autoplay).toHaveValue(autoplayValue);
+      await expect(dots).toBeChecked({ checked: index === 1 });
+      assert.deepEqual(await native(), payload);
+      const row = await (await page.request.get(base + '/fixture-state?fixture=' + fixture)).json();
+      assert.deepEqual({ selectionMode: row.config.selectionMode, limit: row.config.limit, autoplayMs: row.config.autoplayMs, showSliderDots: row.config.showSliderDots }, {
+        selectionMode: 'featured_flag', limit: index ? null : 5, autoplayMs: Number(autoplayValue), showSliderDots: index === 1,
+      });
+      evidence.push({ width, headers, spacing, geometry, reference, presentation, payload, isolatedSaveReadback: true, screenshots });
+    }
+    assert.deepEqual(errors, []);
+    const source = await (await page.request.get(base + '/fixture-source')).json();
+    assert.deepEqual(source.keys, [fixture]);
+    assert.equal(source.mode, beforeMode ? 'before' : 'after');
+    await writeStoryEvidence(path.join(outputDirectory, 'receipt.json'), JSON.stringify({ status: 'PASS', phase: source.mode, evidence, source, hostedDatabaseWrites: 0, ownerApproval: 'pending' }, null, 2) + '\n');
+    storyMessage(`PASS Content108 ${source.mode} at 1440/390 RTL, Project Data reference and Presentation captured with two isolated save/readbacks.`);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function verifyPageBlocksBatch02Completion({ port, outputDirectory }) {
+  const cases = [
+    { fixture: 'content:174', tab: 'formatting', label: 'تنسيق عناصر المحتوى', fields: ['details_text'] },
+    { fixture: 'media-hub:11', tab: 'presentation', label: 'تنسيق عناصر المحتوى', fields: ['details_text'] },
+    { fixture: 'content:108', tab: 'presentation', fields: ['limit', 'autoplay_ms'], values: ['6', '5500'], config: ['limit', 'autoplayMs'] },
+    { fixture: 'content:109', tab: 'presentation', fields: ['page_size'], values: ['9'], config: ['pageSize'] },
+  ];
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const evidence = [], errors = [];
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.on('pageerror', error => errors.push(error.message));
+    const form = page.locator('#root form');
+    const native = () => form.evaluate(node => [...new FormData(node)].filter(([name, value]) => name !== 'module_editor_tab' && typeof value === 'string'));
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1100 });
+      for (const item of cases) {
+        const address = `http://127.0.0.1:${port}/?fixture=${item.fixture}&returnPageId=1`;
+        await page.goto(address);
+        await page.evaluate(() => document.fonts.ready);
+        const tabs = page.locator('[data-admin-tabs-owner="AdminModuleTabs"]');
+        const trigger = tabs.locator(`[data-admin-tab-id="${item.tab}"]`);
+        const activate = async () => {
+          const before = await native();
+          await trigger.focus();
+          await trigger.press('Enter');
+          await expect(trigger).toHaveAttribute('aria-selected', 'true');
+          await expect(trigger).toBeFocused();
+          assert.deepEqual(await native(), before);
+        };
+        if (item.label) {
+          await expect(tabs.locator('[data-admin-tab-id="content"]')).toHaveText('إعدادات القائمة');
+          await expect(trigger).toHaveText(item.label);
+        }
+        if (item.fixture === 'content:174') {
+          const configuration = page.locator('[data-collection-module-editor] [data-admin-form-grid]');
+          const layout = configuration.locator('[data-admin-form-listbox]').filter({ has: page.locator('select[name="presentation"]') }).getByRole('combobox');
+          if (await configuration.locator('select[name="items_per_row"]').count() === 0) {
+            await layout.click();
+            await page.getByRole('option', { name: 'شبكة', exact: true }).click();
+          }
+          await expect(configuration.locator(':scope > section')).toHaveCount(4);
+          await layout.click();
+          await page.getByRole('option', { name: 'قائمة', exact: true }).click();
+          await expect(configuration.locator(':scope > *')).toHaveCount(4);
+          await expect(configuration.locator(':scope > section')).toHaveCount(3);
+          await expect(configuration.locator('input[type="hidden"][name="items_per_row"]')).toHaveValue('3');
+        }
+        await activate();
+        const panel = page.locator('[role="tabpanel"]:visible');
+        await expect(panel.locator(':scope > section[data-admin-form-section-surface="neutral"]')).toHaveCount(1);
+        if (item.label) {
+          await expect(panel.getByRole('heading', { name: item.label, exact: true })).toHaveCount(1);
+          await expect(panel.locator('[data-collection-display-settings] [data-module-editor-control-row]')).toHaveCount(7);
+          const details = panel.locator('input[name="details_text"]');
+          await details.fill(`تفاصيل ${width}`);
+        } else {
+          for (const [index, name] of item.fields.entries()) {
+            const input = panel.locator(`input[name="${name}"]`);
+            await input.locator('xpath=ancestor::label[@data-admin-form-field][1]').locator('[data-admin-form-label-text]').click();
+            await expect(input).toBeFocused();
+            await input.fill(item.values[index]);
+          }
+        }
+        const geometry = await inspectBatch02Fields(page, item.fields);
+        const payload = await native();
+        const count = Number(await page.locator('[data-fixture-save-count]').getAttribute('data-fixture-save-count'));
+        await page.getByRole('button', { name: /^(حفظ الموديول|حفظ التعديلات)$/u }).click();
+        await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', String(count + 1));
+        await expect(trigger).toHaveAttribute('aria-selected', 'true');
+        for (const [index, name] of item.fields.entries()) {
+          await expect(panel.locator(`input[name="${name}"]`)).toHaveValue(item.values?.[index] ?? `تفاصيل ${width}`);
+        }
+        const row = await (await page.request.get(`http://127.0.0.1:${port}/fixture-state?fixture=${item.fixture}`)).json();
+        for (const [index, key] of (item.config ?? []).entries()) assert.equal(row.config[key], Number(item.values[index]));
+        const screenshot = `${item.fixture.replace(':', '-')}-${width}.png`;
+        await captureEvidenceScreenshot(tabs,{ path: path.join(outputDirectory, screenshot) });
+        evidence.push({ fixture: item.fixture, tab: item.tab, width, geometry, payload, screenshot, isolatedSaveReadback: true });
+      }
+    }
+    assert.deepEqual(errors, []);
+    const source = await (await page.request.get(`http://127.0.0.1:${port}/fixture-source`)).json();
+    await writeStoryEvidence(path.join(outputDirectory, 'completion.json'), JSON.stringify({ status: 'PASS', evidence, source, hostedDatabaseWrites: 0, ownerApproval: 'pending' }, null, 2) + '\n');
+    storyMessage('PASS Batch 02 Topics, Media Listing, Projects Featured and Projects Listing at 1440/390 RTL, keyboard, native controls, isolated save/readback.');
+  } finally {
+    await browser.close();
+  }
+}
+
+async function verifyPageBlocksPanelBatch01({ port, outputDirectory, beforeMode }) {
+  const cases = [
+    { fixture: 'content:174', tab: 'formatting', headers: ['collection-display-formatting'] },
+    { fixture: 'content:26', tab: 'cards', headers: ['content-principles'] },
+    { fixture: 'content:28', tab: 'cta', headers: ['home-projects-cta-data', 'home-projects-cta-appearance'] },
+    { fixture: 'media-hub:11', tab: 'presentation', headers: ['collection-display-formatting'] },
+  ];
+  const state = beforeMode ? 'before' : 'after';
+  const base = 'http://127.0.0.1:' + port;
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const evidence = [];
+  const errors = [];
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.on('pageerror', error => errors.push(error.message));
+    const root = page.locator('#root');
+    const form = root.locator('form');
+    const native = () => form.evaluate(node => [...new FormData(node)].filter(([, value]) => typeof value === 'string'));
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1100 });
+      for (const item of cases) {
+        const query = new URLSearchParams({ fixture: item.fixture, returnPageId: '1' });
+        await page.goto(base + '/?' + query);
+        await page.evaluate(() => document.fonts.ready);
+        const tabs = root.locator('[data-admin-tabs-owner="AdminModuleTabs"][data-admin-module-tabs="editor"]');
+        await expect(tabs).toHaveCount(1);
+        const trigger = tabs.locator(`[data-admin-tab-id="${item.tab}"]`);
+        const sourceTab = tabs.locator('[data-admin-tab-id="content"], [data-admin-tab-id="text"]').first();
+        await expect(sourceTab).toHaveAttribute('aria-selected', 'true');
+        const payloadBeforeTab = (await native()).filter(([name]) => name !== 'module_editor_tab');
+        await expect(trigger).toHaveAttribute('aria-selected', 'false');
+        await trigger.click();
+        await expect(trigger).toBeFocused();
+        await expect(trigger).toHaveAttribute('aria-selected', 'true');
+        await expect(sourceTab).toHaveAttribute('aria-selected', 'false');
+        assert.deepEqual((await native()).filter(([name]) => name !== 'module_editor_tab'), payloadBeforeTab, 'Tab navigation preserves every submitted native control');
+        const panelId = await trigger.getAttribute('aria-controls');
+        const panel = tabs.locator(`[id="${panelId}"]`);
+        await expect(panel).toBeVisible();
+        await expect(panel.locator(':scope > section')).toHaveCount(1);
+        const observation = await panel.evaluate(node => {
+          const shell = node.querySelector(':scope > section');
+          const stack = shell.querySelector(':scope > div');
+          const headers = [...shell.querySelectorAll('header[data-admin-tab-section-heading]')].map(header => ({
+            id: header.dataset.adminTabSectionHeading,
+            heading: header.querySelector('[role="heading"]').textContent.trim(),
+            icon: header.querySelector('svg')?.innerHTML,
+            gold: header.querySelector('[data-admin-tab-section-accent="premium"]')?.getBoundingClientRect().height > 0,
+            panelBorder: getComputedStyle(header.parentElement).borderTopWidth,
+          }));
+          return {
+            direction: getComputedStyle(node).direction,
+            overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 || node.scrollWidth > node.clientWidth + 1,
+            shellSurface: shell.getAttribute('data-admin-form-section-surface'),
+            shellBorder: getComputedStyle(shell).borderTopWidth,
+            shellPadding: getComputedStyle(shell).paddingInlineStart,
+            stackClass: stack.className,
+            headers,
+            grids: [...shell.querySelectorAll('[data-admin-form-grid]')].map(grid => ({
+              className: grid.className,
+              tracks: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+              children: grid.children.length,
+            })),
+            fields: [...shell.querySelectorAll('input[name], select[name], textarea[name]')].map(control => ({
+              name: control.name, type: control.type, value: control.value, checked: control.checked ?? null, disabled: control.disabled,
+            })),
+          };
+        });
+        assert.equal(observation.direction, 'rtl');
+        assert.equal(observation.overflow, false);
+        assert.equal(observation.shellSurface, beforeMode ? null : 'neutral');
+        assert.equal(observation.shellBorder, beforeMode ? '1px' : '0px');
+        assert.equal(observation.shellPadding, beforeMode ? '12px' : '0px');
+        assert.match(observation.stackClass, /\bspace-y-5\b/u);
+        assert.deepEqual(observation.headers.map(header => header.id), item.headers);
+        assert.ok(observation.headers.every(header => header.heading && header.icon && header.gold && header.panelBorder === '1px'));
+        assert.ok(observation.grids.length && observation.fields.length);
+        await page.mouse.move(0, 0);
+        await tabs.getByRole('tab').evaluateAll(async nodes => {
+          nodes.forEach(tab => getComputedStyle(tab).color);
+          await Promise.allSettled(nodes.flatMap(tab => tab.getAnimations().map(animation => animation.finished)));
+        });
+        const tabStates = await tabs.getByRole('tab').evaluateAll(nodes => nodes.map(tab => ({
+          id: tab.dataset.adminTabId, label: tab.textContent.trim(), selected: tab.getAttribute('aria-selected'), tabIndex: tab.tabIndex,
+          icon: tab.querySelector('svg')?.innerHTML, className: tab.className, color: getComputedStyle(tab).color, height: tab.getBoundingClientRect().height,
+        })));
+        const selected = tabStates.find(tab => tab.id === item.tab);
+        const inactive = tabStates.find(tab => tab.selected === 'false');
+        assert.ok(selected.selected === 'true' && selected.tabIndex === 0 && selected.height === 56 && selected.color !== inactive.color);
+        assert.ok(tabStates.every(tab => tab.icon && (tab.id === item.tab || tab.tabIndex === -1)));
+        const screenshot = `${state}-${item.fixture.replace(':', '-')}-${width}.png`;
+        await captureEvidenceScreenshot(tabs,{ path: path.join(outputDirectory, screenshot) });
+        evidence.push({ ...item, width, screenshot, ...observation, tabStates, payload: await native() });
+      }
+    }
+
+    const saves = [];
+    for (const item of cases) {
+      const query = new URLSearchParams({ fixture: item.fixture, returnPageId: '1', tab: item.tab });
+      await page.goto(base + '/?' + query);
+      if (item.fixture === 'content:174') {
+        const presentation = root.locator('[data-admin-form-listbox]').filter({ has: page.locator('select[name="presentation"]') });
+        const configuration = root.locator('[data-admin-tab-id="content"]');
+        await configuration.click();
+        await expect(root.locator('select[name="items_per_row"]')).toHaveCount(1);
+        await presentation.getByRole('combobox').click();
+        await page.getByRole('option', { name: 'قائمة', exact: true }).click();
+        await expect(root.locator('input[type="hidden"][name="items_per_row"]')).toHaveValue('3');
+        await expect(root.locator('select[name="items_per_row"]')).toHaveCount(0);
+        await root.locator('[data-admin-tab-id="formatting"]').click();
+      }
+      const payload = await native();
+      await page.getByRole('button', { name: /^(حفظ الموديول|حفظ التعديلات)$/u }).click();
+      await expect(page.locator('[data-fixture-save-count]')).toHaveAttribute('data-fixture-save-count', '1');
+      await expect(root.locator(`[data-admin-tab-id="${item.tab}"]`)).toHaveAttribute('aria-selected', 'true');
+      const row = await (await page.request.get(base + '/fixture-state?' + query)).json();
+      assert.equal(row.saves, 1);
+      saves.push({ fixture: item.fixture, payload, persisted: row.config, assignments: row.pages, reloaded: await native() });
+    }
+    assert.deepEqual(errors, []);
+    const source = await (await page.request.get(base + '/fixture-source')).json();
+    const receipt = { status: 'PASS', state, source, evidence, saves, hostedDatabaseWrites: 0, ownerApproval: 'pending' };
+    if (!beforeMode) {
+      const before = JSON.parse(await readFixtureFile(path.join(baselineOutputDirectory, 'panel-batch01-before.json'), 'utf8'));
+      const shellKeys = ['screenshot', 'shellSurface', 'shellBorder', 'shellPadding'];
+      const comparable = rows => rows.map(row => Object.fromEntries(Object.entries(row).filter(([key]) => !shellKeys.includes(key))));
+      const original = comparable(before.evidence);
+      comparable(evidence).forEach((row, index) => assert.deepEqual(row, original[index], `${row.fixture} ${row.width}: inner headers, icons, grids, tabs, ordered fields and native payload match baseline`));
+      saves.forEach((row, index) => assert.deepEqual(row, before.saves[index], `${row.fixture}: canonical memory save and reloaded native values match baseline`));
+      receipt.beforeAfterParity = true;
+    }
+    await writeStoryEvidence(path.join(outputDirectory, `panel-batch01-${state}.json`), JSON.stringify(receipt, null, 2) + '\n');
+    storyMessage(`PASS Page Blocks Panel Batch 01 ${state}: ${evidence.length} RTL Browser captures and ${saves.length} isolated save/reloads; no hosted writes.`);
+  } finally {
+    await browser.close();
   }
 }
 
@@ -4949,7 +6406,7 @@ async function inspectModuleIdentityFields(page, family, expectedWidths, narrowC
 }
 
 async function verifyModuleIdentityFamilies({ page, port, outputDirectory, rows }) {
-  const { writeFile } = await import('node:fs/promises'), errors = [], evidence = [];
+  const errors = [], evidence = [];
   page.on('pageerror', error => errors.push(error.message));
   const moduleKinds = (await createJiti(import.meta.url, { fsCache: false }).import('../src/lib/page-blocks/types.ts')).PAGE_MODULE_KINDS;
   assert.deepEqual([...new Set(rows.map(row => row.kind))].sort(), [...moduleKinds].sort(), 'Actual client inventory covers every registered Module Editor family independently of successful layout');
@@ -4960,18 +6417,18 @@ async function verifyModuleIdentityFamilies({ page, port, outputDirectory, rows 
     const hasSelection = row.kind === 'hero' || row.kind === 'media-hub' && row.block.id === 1;
     const expected = hasSelection ? [360, 180, 160] : [360, 160];
     evidence.push({ fixture: row.fixtureKey, ...await inspectModuleIdentityFields(page, row.kind, expected) });
-    await page.locator('#root input[name="name"]').locator('xpath=ancestor::*[@data-admin-form-grid][1]').screenshot({ path: path.join(outputDirectory, `identity-${row.kind}-${row.block.id}-${width}.png`) });
+    await captureEvidenceScreenshot(page.locator('#root input[name="name"]').locator('xpath=ancestor::*[@data-admin-form-grid][1]'),{ path: path.join(outputDirectory, `identity-${row.kind}-${row.block.id}-${width}.png`) });
     if (width === 1440) evidence.push({ fixture: row.fixtureKey, ...await inspectModuleIdentityFields(page, row.kind, expected, true) });
   }
   assert.deepEqual(errors, []);
   const branches = new Set(evidence.map(row => row.family === 'media-hub' ? row.wide && row.fields.length === 3 || row.expectedWidths.length === 3 ? 'media-hub:hub' : 'media-hub:listing' : row.family));
   assert.equal(branches.size, moduleKinds.length + 1, 'Both MediaHub selection/no-selection branches are measured');
-  await writeFile(path.join(outputDirectory, 'module-identity-browser.json'), JSON.stringify({ status: 'PASS', families: [...moduleKinds], branches: [...branches], evidence, sources, errors, hostedDatabaseWrites: 0, productionMutations: 0, saves: 'No substituted save for added families; canonical Search Runtime save/failure proof remains independent', ownerApproval: 'pending' }, null, 2) + '\n');
-  console.log(`PASS Module identity fields: ${moduleKinds.length} actual families;${branches.size} branches;${evidence.length} RTL Desktop/Mobile/narrow-container observations; native keyboard/values preserved;zero hosted writes.`);
+  await writeStoryEvidence(path.join(outputDirectory, 'module-identity-browser.json'), JSON.stringify({ status: 'PASS', families: [...moduleKinds], branches: [...branches], evidence, sources, errors, hostedDatabaseWrites: 0, productionMutations: 0, saves: 'No substituted save for added families; canonical Search Runtime save/failure proof remains independent', ownerApproval: 'pending' }, null, 2) + '\n');
+  storyMessage(`PASS Module identity fields: ${moduleKinds.length} actual families;${branches.size} branches;${evidence.length} RTL Desktop/Mobile/narrow-container observations; native keyboard/values preserved;zero hosted writes.`);
 }
 
 async function verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedIds, searchPorts, identityRows }) {
-  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { mkdir } = await import('node:fs/promises');
   await mkdir(outputDirectory, { recursive: true });
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
@@ -5035,7 +6492,7 @@ async function verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedId
             assert.equal(spacing.fieldsetDisplay, 'contents'); assert.ok(spacing.stackClass.includes('space-y-5')); assert.equal(spacing.tabsMarginBottom, '20px');
             geometry.formActionsSpacing = spacing;
           }
-          await page.locator('#root').screenshot({ path: path.join(outputDirectory, `content-${id}-${tab}-${width}.png`) });
+          await captureEvidenceScreenshot(page.locator('#root'),{ path: path.join(outputDirectory, `content-${id}-${tab}-${width}.png`) });
           evidence.push({ id, tab, viewport: { width, height: 1100 }, ...geometry, fields: mounted.length });
         }
         if (id === 109) {
@@ -5073,7 +6530,7 @@ async function verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedId
     }
     if (!selectedIds || selectedIds.has(109)) {
     const filterAudit = await verifyProjectsListingFilterAudit({ page, port, outputDirectory });
-    await writeFile(path.join(outputDirectory, 'projects-filter-semantics-audit.json'), JSON.stringify(filterAudit, null, 2) + '\n');
+    await writeStoryEvidence(path.join(outputDirectory, 'projects-filter-semantics-audit.json'), JSON.stringify(filterAudit, null, 2) + '\n');
     await open(109, 'filters', true);
     const beforeFailure = await values();
     const savedBeforeFailure = await page.locator('[data-fixture-save-count]').getAttribute('data-fixture-save-count');
@@ -5088,8 +6545,8 @@ async function verifyAdminModuleBatchBrowser({ port, outputDirectory, selectedId
     assert.deepEqual(errors, []);
     const testedIds = [...new Set(evidence.map(row => row.id))];
     const coverage = { testedIds, nativeFieldsAndTabs: true, rtlAndResponsiveOverflow: true, keyboard: true, saveReadRemount: true, inlineSelectGeometryAndFocus: testedIds.includes(109), imageSideAndTitleAdjacency: testedIds.includes(115), administrativeNameAndPublicTitleSeparation: testedIds.includes(4), failedSaveRetention: testedIds.includes(109) };
-    await writeFile(path.join(outputDirectory, 'admin-module-batch-browser.json'), JSON.stringify({ status: 'PASS', evidence, coverage, errors, boundary: 'Actual React clients/canonical CSS and buildContentConfig with in-memory save/read/remount; no DB, Auth, hosted Revision/Permissions or Owner approval proof' }, null, 2) + '\n');
-    console.log(`PASS Admin module batch: ${evidence.length} Desktop/Mobile RTL panels; native fields/keyboard/save/read/remount; IDs ${testedIds.join(',')}; name separation=${coverage.administrativeNameAndPublicTitleSeparation}; failure retention=${coverage.failedSaveRetention}; zero DB writes.`);
+    await writeStoryEvidence(path.join(outputDirectory, 'admin-module-batch-browser.json'), JSON.stringify({ status: 'PASS', evidence, coverage, errors, boundary: 'Actual React clients/canonical CSS and buildContentConfig with in-memory save/read/remount; no DB, Auth, hosted Revision/Permissions or Owner approval proof' }, null, 2) + '\n');
+    storyMessage(`PASS Admin module batch: ${evidence.length} Desktop/Mobile RTL panels; native fields/keyboard/save/read/remount; IDs ${testedIds.join(',')}; name separation=${coverage.administrativeNameAndPublicTitleSeparation}; failure retention=${coverage.failedSaveRetention}; zero DB writes.`);
   } finally { await browser.close(); }
 }
 
@@ -5139,7 +6596,7 @@ async function verifyProjectsListingFilterAudit({ page, port, outputDirectory })
         await page.locator('#root').getByRole('button', { name: /تجاري/u }).click(); await expect(page.locator('#root article')).toHaveCount(1);
         await page.locator('#root').getByRole('button', { name: /كل المشروعات/u }).click(); await expect(page.locator('#root article')).toHaveCount(3);
       }
-      const screenshot = path.join(outputDirectory, `content-109-filter-${spec.name}-${width}.png`); await page.locator('#root').screenshot({ path: screenshot });
+      const screenshot = path.join(outputDirectory, `content-109-filter-${spec.name}-${width}.png`); await captureEvidenceScreenshot(page.locator('#root'),{ path: screenshot });
       cases.push({ ...spec, width, status: 'PASS', persisted: { defaultFilter: saved.defaultFilter, visibleFilters: saved.visibleFilters, showFilterBar: saved.showFilterBar }, screenshot });
     }
   }
@@ -5215,8 +6672,8 @@ async function verifyPremiumFamilyNativeFields({ fixtureRoot, fixtureRequire, cr
   assert.equal(before.state.writes, 0); assert.equal(after.state.writes, 0); assert.equal(before.state.actorCalls, 0); assert.equal(after.state.actorCalls, 0);
   const hashes = async harness => Promise.all([...harness.files].sort().map(async file => ({ file, sha256: createHash('sha256').update(harness === before ? sourceOverrides.get(file) ?? await readFile(path.join(fixtureRoot, file), 'utf8') : await readFile(path.join(fixtureRoot, file), 'utf8')).digest('hex') })));
   const result = { evidenceScope: 'technical native SSR and actual canonical builders; own-input disabled attributes only, no inherited-fieldset/visibility transitions or Browser/visual/auth/DB/public proof', cases: evidence, redirectContext: { canonicalOwner: 'withModuleEditorReturnContextFromForm', saved: true, fixture: true, failure: true, returnPage: true, activeTab: true }, negativeCases: ['breadcrumb linked item without label', 'featured manual selection empty', 'featured item limit outside contract', 'invalid page identity'], sourceIdentity: { before: await hashes(before), after: await hashes(after) }, writes: 0 };
-  const { mkdir, writeFile } = await import('node:fs/promises'); await mkdir(outputDirectory, { recursive: true }); await writeFile(path.join(outputDirectory, 'family-native-proof.json'), JSON.stringify(result, null, 2) + '\n');
-  console.log(`PASS Premium family: ${evidence.length} actual-client native/save/reload cases, 4 negative cases, zero domain writes; ${path.join(outputDirectory, 'family-native-proof.json')}`);
+  const { mkdir } = await import('node:fs/promises'); await mkdir(outputDirectory, { recursive: true }); await writeStoryEvidence(path.join(outputDirectory, 'family-native-proof.json'), JSON.stringify(result, null, 2) + '\n');
+  storyMessage(`PASS Premium family: ${evidence.length} actual-client native/save/reload cases, 4 negative cases, zero domain writes; ${path.join(outputDirectory, 'family-native-proof.json')}`);
 }
 
 function readPremiumFixtureNativeControls(html, { preserveOrder = false, observeAncestors = false } = {}) {
@@ -5268,7 +6725,7 @@ async function verifyContentPremiumNativeFields({ fixtureRoot, fixtureRequire, r
   const { renderToStaticMarkup } = fixtureRequire('react-dom/server');
   const { execFileSync } = await import('node:child_process');
   const { isDeepStrictEqual } = await import('node:util');
-  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { mkdir } = await import('node:fs/promises');
   const baselineArgument = process.argv.find(argument => argument.startsWith('--baseline-file='));
   assert.ok(baselineArgument, 'Explicit captured baseline file is required');
   const captured = JSON.parse(await readFile(baselineArgument.slice(16), 'utf8'));
@@ -5362,7 +6819,7 @@ async function verifyContentPremiumNativeFields({ fixtureRoot, fixtureRequire, r
       const originalSecondSave = await before.content.buildContentConfig(dataFor(originalReloadedFields, key), row.block.slug, expected);
       assert.deepEqual(secondSave, originalSecondSave, `${id} ${variant}: canonical save/reload/save behavior is preserved`);
       evidence.push({ id, editor: name, variant, nativeFieldCount: original.length, fields: original.map(field => field.name), fieldParity: true, splitParity: true, canonicalSaveParity: true, saveReloadParity: true, unchangedLegacyNormalization: !isDeepStrictEqual(secondSave, saved) });
-      console.log(`PASS Content ${id} ${variant}: ${original.length} native fields, split/default parity, canonical save/reload`);
+      storyMessage(`PASS Content ${id} ${variant}: ${original.length} native fields, split/default parity, canonical save/reload`);
     }
   }
   const negativeCases = [];
@@ -5376,6 +6833,8 @@ async function verifyContentPremiumNativeFields({ fixtureRoot, fixtureRequire, r
   const output = outputDirectory; await mkdir(output, { recursive: true });
   const sourceHashes = [];
   for (const file of [...new Set([...before.files, ...after.files])].sort()) { const current = await readFile(path.join(fixtureRoot, file)); sourceHashes.push({ file, before: createHash('sha256').update(baselineSources.get(file) ?? current).digest('hex'), after: createHash('sha256').update(current).digest('hex') }); }
-  await writeFile(path.join(output, 'native-field-parity.json'), JSON.stringify({ status: 'PASS', cases: evidence, negativeCases, sourceHashes, boundary: 'Real React SSR editor controls and canonical parsers. Captured original source plus HEAD fallback for previously clean editors; current shared controls retained. No effects, browser behavior, authenticated session, live DB/storage or public-page proof.' }, null, 2) + '\n');
-  console.log(`PASS Content native preservation: ${evidence.length} cases, ${rows.size} records, ${new Set(specs.map(([, name]) => name)).size} actual editor families; zero DB writes.`);
+  await writeStoryEvidence(path.join(output, 'native-field-parity.json'), JSON.stringify({ status: 'PASS', cases: evidence, negativeCases, sourceHashes, boundary: 'Real React SSR editor controls and canonical parsers. Captured original source plus HEAD fallback for previously clean editors; current shared controls retained. No effects, browser behavior, authenticated session, live DB/storage or public-page proof.' }, null, 2) + '\n');
+  storyMessage(`PASS Content native preservation: ${evidence.length} cases, ${rows.size} records, ${new Set(specs.map(([, name]) => name)).size} actual editor families; zero DB writes.`);
 }
+
+await publishStoryEvidence();

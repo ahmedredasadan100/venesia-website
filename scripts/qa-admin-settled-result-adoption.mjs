@@ -3,17 +3,15 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import {
-  appendFileSync,
   lstatSync,
-  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
-  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { allocateEvidenceRun, writeEvidenceArtifact } from "./lib/verification-evidence.mjs";
 
 // Actual source-derived callbacks run through mounted Data/Feedback owners.
 // Domain transport is isolated; this is not authenticated database parity.
@@ -30,7 +28,7 @@ function settledResultOutputOption(args) {
 }
 
 function settledResultOutput(sourceRoot, requested) {
-  if (requested === undefined) return path.join(sourceRoot, ".tmp-qa", "admin-settled-result-adoption");
+  if (requested === undefined) return allocateEvidenceRun("admin-settled-result-adoption", { root: sourceRoot }).directory;
   assert.ok(typeof requested === "string" && /^\.tmp-qa\/[A-Za-z0-9._/-]+$/u.test(requested), "Fresh output must be a literal repository .tmp-qa descendant");
   const parts = requested.split("/");
   assert.ok(parts.every(part => part && part !== "." && part !== ".."), "Fresh output cannot contain empty or traversal segments");
@@ -46,8 +44,7 @@ function settledResultOutput(sourceRoot, requested) {
   const output = path.resolve(resolvedRoot, requested);
   try { lstatSync(output); assert.fail("Fresh output already exists"); }
   catch (error) { if (error.code !== "ENOENT") throw error; }
-  mkdirSync(output); // Exclusive creation also rejects a target created after validation.
-  return output;
+  return allocateEvidenceRun("admin-settled-result-adoption", { root: sourceRoot, requested }).directory;
 }
 
 async function settledBulkPageBlockTransport(execute, formData) {
@@ -61,17 +58,20 @@ function verifySettledOutputContract() {
   let calls = 0, allocations = 0;
   const state = { isDirectory: () => true, isSymbolicLink: () => false };
   const missing = () => { throw Object.assign(new Error("absent"), { code: "ENOENT" }); };
-  const load = (stat = file => file === target ? missing() : state, canonical = file => file, allocate = (file, options) => {
-    assert.equal(file, target); assert.equal(options, undefined); allocations += 1;
-  }) => new Function("path", "assert", "lstatSync", "realpathSync", "mkdirSync", `return (${settledResultOutput.toString()});`)(path, assert, file => { calls += 1; return stat(file); }, canonical, allocate);
+  const load = (stat = file => file === target ? missing() : state, canonical = file => file, allocate = (name, options) => {
+    assert.equal(name, "admin-settled-result-adoption"); assert.equal(options.root, root); allocations += 1;
+    return { directory: options.requested === undefined ? path.join(root, ".tmp-qa", "admin-settled-result-adoption-run-" + allocations) : path.resolve(root, options.requested) };
+  }) => new Function("path", "assert", "lstatSync", "realpathSync", "allocateEvidenceRun", `return (${settledResultOutput.toString()});`)(path, assert, file => { calls += 1; return stat(file); }, canonical, allocate);
   const output = load();
-  assert.equal(output(root), path.join(root, ".tmp-qa", "admin-settled-result-adoption"));
-  assert.equal(calls, 0, "Default output performs no new filesystem validation or allocation");
+  const firstDefault = output(root), secondDefault = output(root);
+  assert.notEqual(firstDefault, secondDefault, "Each default execution delegates to a fresh shared evidence allocation");
+  assert.equal(calls, 0, "The shared allocator owns default filesystem validation");
+  assert.equal(allocations, 2, "Default execution cannot reuse a historical directory");
   assert.equal(settledResultOutputOption([]), undefined);
   assert.equal(settledResultOutputOption(["--unrelated"]), undefined);
   assert.equal(settledResultOutputOption(["--settled-result-output-dir=" + requested]), requested);
   assert.equal(output(root, requested), target);
-  assert.equal(allocations, 1, "Fresh output uses exactly one exclusive allocation");
+  assert.equal(allocations, 3, "Explicit fresh output uses exactly one additional exclusive allocation");
   let rejected = 0;
   for (const invalid of ["", ".tmp-qa", ".tmp-qa/../escape", ".tmp-qa/./proof", ".tmp-qa//proof", "../.tmp-qa/proof", ".tmp-qa\\proof", path.resolve(root, ".tmp-qa/proof"), ".tmp-qa/proof/"]) {
     assert.throws(() => output(root, invalid)); rejected += 1;
@@ -86,7 +86,7 @@ function verifySettledOutputContract() {
   assert.throws(() => load(() => state)(root, requested)); rejected += 1;
   assert.throws(() => load(undefined, () => path.join(root, "different-root"))(root, requested)); rejected += 1;
   assert.throws(() => load(undefined, undefined, () => { throw Object.assign(new Error("race"), { code: "EEXIST" }); })(root, requested), { code: "EEXIST" }); rejected += 1;
-  return { rejectionControls: rejected, defaultPreserved: true, exclusiveAllocation: true };
+  return { rejectionControls: rejected, defaultPreserved: false, freshDefault: true, exclusiveAllocation: true };
 }
 
 async function verifySettledBulkTransportContract() {
@@ -115,7 +115,6 @@ if (process.argv.includes("--settled-result-contract-only")) {
 }
 const requestedOutput = settledResultOutputOption(process.argv.slice(2));
 const out = settledResultOutput(root, requestedOutput);
-if (requestedOutput === undefined) mkdirSync(out, { recursive: true });
 const isFunction = (n) =>
   ts.isArrowFunction(n) ||
   ts.isFunctionExpression(n) ||
@@ -336,14 +335,11 @@ const bindings = active.map((entry, index) => {
     ")??emitted;}catch(error){if(emitted)return emitted;throw error;}}};}"
   );
 });
-writeFileSync(
-  path.join(out, "adapters.ts"),
-  "import{adminActionFailure,adminActionSuccess,withAdminActionSettledResult}from'@src/lib/admin/admin-action-result';import{PROJECT_TRACKING_ENTITY_KEYS}from'@src/lib/admin/projects/tracking-contract';import{adminEntityListQueryKeys}from'@src/lib/admin/entity-list/data-engine/query-keys';\n" +
+let adaptersSource = "import{adminActionFailure,adminActionSuccess,withAdminActionSettledResult}from'@src/lib/admin/admin-action-result';import{PROJECT_TRACKING_ENTITY_KEYS}from'@src/lib/admin/projects/tracking-contract';import{adminEntityListQueryKeys}from'@src/lib/admin/entity-list/data-engine/query-keys';\n" +
     bindings.join("\n") +
     "\nexport const factories=[" +
     active.map((_, i) => "adapter" + i).join(",") +
-    "];\n",
-);
+    "];\n";
 // Use the actual consumer recovery callback, declaration, and shared button.
 const topicSource = readFileSync(path.join(root, "src/components/admin/content/TopicsListClient.tsx"), "utf8");
 const topicAst = ts.createSourceFile("TopicsListClient.tsx", topicSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -364,9 +360,7 @@ function findRecoveryButton(n) {
 findRecoveryButton(toolbarAst);
 assert.ok(recoveryCallback && recoveryDeclaration && recoveryButton);
 const failureHelper = topicAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==="unexpectedMutationFailure").getText(topicAst);
-writeFileSync(
-  path.join(out, "entry.tsx"),
-  String.raw`
+let entry = String.raw`
 import React from'react';import{createRoot}from'react-dom/client';import{QueryClient,QueryClientProvider,useQuery}from'@tanstack/react-query';import{useAdminEntityInstantMutation}from'@src/lib/admin/entity-list/data-engine/instant-mutation';import{adminEntityListQueryKeys}from'@src/lib/admin/entity-list/data-engine/query-keys';import{mapAdminActionResultToFeedback}from'@src/lib/admin/admin-action-feedback';import{factories}from'./adapters';
 const query={search:'',filters:{},sort:{field:'id',direction:'asc'},page:1,pageSize:10,mode:'server-page'},key=adminEntityListQueryKeys.query('settled-adoption',query);
 const row={id:1,name:'fixture',title:'fixture',slug:'fixture',path:'/fixture',sort_order:1,status:'unpublished',is_visible:false,is_active:false,is_featured:false,featured:false,publication_status:'unpublished'};
@@ -380,8 +374,7 @@ window.run=async(index:number,opposite=false)=>{const controlled={...instant,mut
 window.retryRead=()=>client.refetchQueries({queryKey:key,type:'active'},{throwOnError:true}).catch(()=>undefined);
 return <output id="ready">{epoch}</output>;}
 window.mount=()=>{window.calls=0;window.optimisticSnapshot=null;window.lastRecoveryResult=null;epoch++;client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});root.render(<QueryClientProvider key={epoch} client={client}><Fixture/></QueryClientProvider>);return epoch;};
-`,
-);
+`;
 
 const composition = bounded.filter(
   (item) =>
@@ -435,16 +428,13 @@ const boundedFactories = composition.map(
     );
   },
 );
-appendFileSync(
-  path.join(out, "adapters.ts"),
-  "\n" +
+adaptersSource += "\n" +
     settledBulkPageBlockTransport.toString() + "\n" +
     boundedFactories.join("\n") +
     "\nexport const boundedFactories=[" +
     composition.map((_, index) => "boundedAdapter" + index).join(",") +
-    "];\n",
-);
-let entry = readFileSync(path.join(out, "entry.tsx"), "utf8")
+    "];\n";
+entry = entry
   .replace(
     "import{factories}from'./adapters';",
     "import{factories,boundedFactories}from'./adapters';",
@@ -475,7 +465,8 @@ entry = entry.replace("import React from'react';", "import React from'react';imp
 entry = entry.replace("function Fixture(){", failureHelper + "\nfunction Fixture(){");
 entry = entry.replace('return <output id="ready">{epoch}</output>;',
   'const currentListPath="/admin/content/topics",UNIFIED_CONTENT_LIST_ID="content-topics-table";const mapTopicsActionResultToFeedback=(result:any,context:any)=>{window.lastRecoveryResult=result;return actualTopicsFeedback(result,context);};const publishFeedback=(feedback:any)=>{window.lastRecoveryFeedback=feedback;};const recoverPendingCommand='+recoveryCallback+';const recoveryAction='+recoveryDeclaration+';return <><output id="ready">{epoch}</output>{recoveryAction?'+recoveryButton+':null}</>;');
-writeFileSync(path.join(out, "entry.tsx"), entry);
+writeEvidenceArtifact(out, "adapters.ts", adaptersSource);
+writeEvidenceArtifact(out, "entry.tsx", entry);
 await require("next/dist/build/swc").loadBindings();
 
 const webpack = require("next/dist/compiled/webpack/webpack").webpack;
@@ -524,8 +515,11 @@ const compiler = webpack({
     ],
   },
 });
+let fixtureBundle;
+compiler.hooks.shouldEmit.tap("SettledResultEvidenceMemory", () => false);
 await new Promise((resolve, reject) =>
-  compiler.run((error, stats) =>
+  compiler.run((error, stats) => {
+    if (!error && stats && !stats.hasErrors()) fixtureBundle = Buffer.from(stats.compilation.assets["fixture.js"].source());
     compiler.close((closeError) => {
       if (error || closeError || stats?.hasErrors())
         reject(
@@ -536,9 +530,10 @@ await new Promise((resolve, reject) =>
             ),
         );
       else resolve();
-    }),
-  ),
+    });
+  }),
 );
+writeEvidenceArtifact(out, "fixture.js", fixtureBundle);
 let mode,
   writes = 0,
   reads = 0;
@@ -631,17 +626,16 @@ const server = createServer(async (request, response) => {
   response.end('<div id="root"></div><script src="/fixture.js"></script>');
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const origin = "http://127.0.0.1:" + server.address().port,
-  browser = await require("playwright").chromium.launch({ headless: true }),
-  context = await browser.newContext({ serviceWorkers: "block" }),
-  blocked = [],
-  results = [];
-await context.route("**/*", (route) =>
-  new URL(route.request().url()).origin === origin
-    ? route.continue()
-    : (blocked.push(route.request().url()), route.abort()),
-);
+const origin = "http://127.0.0.1:" + server.address().port, blocked = [], results = [];
+let browser;
 try {
+  browser = await require("playwright").chromium.launch({ headless: true });
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin
+      ? route.continue()
+      : (blocked.push(route.request().url()), route.abort()),
+  );
   const page = await context.newPage();
   await page.goto(origin);
   await page.waitForFunction(() => window.mount);
@@ -801,8 +795,15 @@ try {
   }
   assert.deepEqual(blocked, []);
 } finally {
-  writeFileSync(
-    path.join(out, "results.json"),
+  const cleanup = await Promise.allSettled([
+    browser?.close(),
+    new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+  ]);
+  const failures = cleanup.filter(result => result.status === "rejected").map(result => result.reason);
+  if (failures.length) throw new AggregateError(failures, "Settled-result fixture cleanup failed; no success evidence published");
+}
+writeEvidenceArtifact(
+    out, "results.json",
     JSON.stringify(
       {
         scope:
@@ -822,9 +823,6 @@ try {
       2,
     ),
   );
-  await browser.close();
-  await new Promise((resolve) => server.close(resolve));
-}
 console.log(
   JSON.stringify({
     proof: "settled-result adopter behavior",

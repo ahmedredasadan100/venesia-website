@@ -2,7 +2,7 @@
 
 
 import { requireAdminSession } from "../../../../lib/admin/auth/require-admin-session";
-import type { AdminFormActionState } from "../../../../lib/admin/form-runtime";
+import { withAdminFormCacheWarning, type AdminFormActionState } from "../../../../lib/admin/form-runtime";
 import { buildCmsAuditAction } from "../../../../lib/admin/audit/cms-audit-actions";
 import { recordCmsAdminAudit } from "../../../../lib/admin/audit-log";
 import { coordinateMediaReferenceEntityMutation } from "../../../../lib/admin/media-catalog/domain-write-coordination";
@@ -10,7 +10,7 @@ import {
   getMediaReferenceWriteLeaseUserMessage,
   MediaReferenceWriteLeaseError,
 } from "../../../../lib/admin/media-catalog/write-lease";
-import { revalidateGlobalSeoCaches } from "../../../../lib/cache/revalidate-public-cache-tags";
+import { revalidateGlobalSeoCaches, runBoundedPublicCacheRevalidation } from "../../../../lib/cache/revalidate-public-cache-tags";
 import { getSupabaseAdmin } from "../../../../lib/supabase-admin";
 import { validateGlobalSeoSettingsInput } from "../../../../lib/seo/parse-global-seo";
 import { GLOBAL_SEO_SETTING_KEY, type GlobalSeoSettingsInput } from "../../../../lib/seo/global-seo-types";
@@ -157,7 +157,7 @@ export async function saveGlobalSeoSettingsAction(
     };
   }
 
-  revalidateGlobalSeoCaches();
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateGlobalSeoCaches());
 
   await recordCmsAdminAudit({
     action: buildCmsAuditAction("site_settings", "update"),
@@ -167,16 +167,19 @@ export async function saveGlobalSeoSettingsAction(
   });
 
   const warning = coordinated.mediaSynchronization.status === "saved_with_media_sync_warning";
-  return {
+  const result: GlobalSeoFormActionState = {
     status: warning ? "warning" : "success",
     mode: "edit",
     revision,
     title: warning ? "تم الحفظ مع تحذير" : "تم حفظ إعدادات SEO",
     message: warning
       ? "تم حفظ الإعدادات، لكن مزامنة مراجع الميديا تحتاج مراجعة."
-      : "تم حفظ عقد Global SEO وإبطال كل المستهلكات العامة المرتبطة.",
+      : cacheRevalidation.ok
+        ? "تم حفظ عقد Global SEO وإبطال كل المستهلكات العامة المرتبطة."
+        : "تم حفظ عقد Global SEO.",
     entityId: undefined,
     savedRevision: now,
     result: payload,
   };
+  return cacheRevalidation.ok ? result : withAdminFormCacheWarning(result);
 }

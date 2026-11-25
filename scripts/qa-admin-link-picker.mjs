@@ -1,3 +1,5 @@
+let terminalEvidence;
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -14,7 +16,7 @@ const journey = phase.startsWith("journey-");
 const verifying = phase === "verify" || phase === "verify-continuation";
 const runId = process.argv.find((arg) => arg.startsWith("--run-id="))?.slice(9);
 if (runId !== undefined) assert.match(runId, /^[a-z0-9-]+$/u);
-const out = path.join(root, journey || phase === "verify-continuation" ? ".tmp-qa/admin-near-instant-continuation-2026-09-17/link-picker" : ".tmp-qa/admin-near-instant-2026-09-17/link-picker", phase, ...(runId ? [runId] : []));
+const out = allocateEvidenceRun('admin-link-picker-' + phase, { root, ...(runId ? { requested: path.join(root, '.tmp-qa', 'admin-link-picker', phase, runId) } : {}) }).directory;
 await mkdir(out, { recursive: true });
 const sourcePath = "src/components/admin/ui/AdminLinkPicker.tsx";
 const source = await readFile(path.join(root, sourcePath), "utf8");
@@ -124,7 +126,7 @@ try {
       await page.goto(`${url}?journey`);
       const choose = page.getByRole("button", { name: "اختيار الرابط", exact: true });
       await choose.waitFor().catch(async error => {
-        await writeFile(path.join(out, "setup-failure.json"), JSON.stringify({errors, body: await page.locator("body").innerText()}, null, 2));
+        await writeEvidenceFile(path.join(out, "setup-failure.json"), JSON.stringify({errors, body: await page.locator("body").innerText()}, null, 2));
         throw error;
       });
       await choose.click();
@@ -201,7 +203,7 @@ try {
     assert.deepEqual(errors, []);
     const files = [sourcePath, "src/components/admin/ui/AdminLinkField.tsx", "src/components/admin/VenesiaModal.tsx"];
     const hashes = Object.fromEntries(await Promise.all(files.map(async file => [file, createHash("sha256").update(await readFile(path.join(root, file))).digest("hex")])));
-    await writeFile(path.join(out, "result.json"), JSON.stringify({phase, hashes, samples, assertions, kind: "Actual shared Field→Picker→resolved preview→apply→correct serialized caller field, production transport excluded; scripted whole journey includes automation waits"}, null, 2));
+    terminalEvidence = JSON.stringify({phase, hashes, samples, assertions, kind: "Actual shared Field→Picker→resolved preview→apply→correct serialized caller field, production transport excluded; scripted whole journey includes automation waits"}, null, 2);
     console.log(JSON.stringify({phase, samples}));
   } else {
   if(!verifying) {
@@ -210,7 +212,7 @@ try {
       await measure("open",page.getByRole("button",{name:"Open picker",exact:true}),"pages");
       await measure("resource",page.getByRole("button",{name:"Projects",exact:true}),"projects");
     }
-    await writeFile(path.join(out,"timing-samples.json"),JSON.stringify({sourceSha256,samples},null,2));
+    await writeEvidenceFile(path.join(out,"timing-samples.json"),JSON.stringify({sourceSha256,samples},null,2));
   }
   await reset(true);
   await page.getByRole("button",{name:"Open picker",exact:true}).click();
@@ -289,11 +291,13 @@ try {
     return [kind,values.length?{n:values.length,medianMs:median(values),minMs:Math.min(...values),maxMs:Math.max(...values)}:null];
   }));
   const result={phase,sourcePath,sourceSha256,kind:"mounted actual AdminLinkPicker and VenesiaModal; isolated 40ms actions; no Next/Auth/DB transport proof",samples,summary,wrongLateResult,assertions,externalRequestsAllowed:false};
-  await writeFile(path.join(out,"result.json"),JSON.stringify(result,null,2));
-  await page.screenshot({path:path.join(out,"result.png")});
+  terminalEvidence = JSON.stringify(result,null,2);
+  await captureEvidenceScreenshot(page, {path:path.join(out,"result.png")});
   console.log(JSON.stringify({phase,sourceSha256,summary,wrongLateResult,assertions}));
   }
 } finally {
   await browser?.close();
   await new Promise(resolve=>server.close(resolve));
 }
+
+if (terminalEvidence !== undefined) writeEvidenceFile(path.join(out, 'result.json'), terminalEvidence);

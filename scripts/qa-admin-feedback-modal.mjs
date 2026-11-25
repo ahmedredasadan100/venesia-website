@@ -1,3 +1,4 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -8,7 +9,7 @@ import { chromium } from "playwright";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
-const out = path.join(root, ".tmp-qa/admin-feedback-modal");
+const out = allocateEvidenceRun('admin-feedback-modal', { root }).directory;
 await mkdir(out, { recursive: true });
 const entryPath = path.join(out, "entry.tsx");
 await writeFile(entryPath, `import React,{StrictMode,useState} from 'react';
@@ -141,7 +142,7 @@ try {
       await page.getByRole("button", { name: "Open outer", exact: true }).click();
       await outer.locator("[data-admin-feedback-viewport]").waitFor();
       assert.equal(await viewport.count(), 1, "reopen does not retain stale host registrations");
-      await page.screenshot({ path: path.join(out, `modal-feedback-${width}.png`), fullPage: true });
+      await captureEvidenceScreenshot(page, { path: path.join(out, `modal-feedback-${width}.png`), fullPage: true });
 
       await page.evaluate(() => window.standalone());
       const standalone = page.getByRole("dialog", { name: "Standalone editor", exact: true });
@@ -154,7 +155,7 @@ try {
       results.push({ width, status: "PASS", checks: ["actual Save hit-test/click", "one viewport", "critical warning readable", "nested latest host and restoration", "focus trap includes dismiss", "persistent outside restoration", "reopen lifecycle", "standalone optional provider"] });
       console.log(`PASS feedback/modal mounted regression (${width}px)`);
     } catch (error) {
-      await page.screenshot({ path: path.join(out, `failure-${width}.png`), fullPage: true }).catch(() => {});
+      await captureEvidenceScreenshot(page, { path: path.join(out, `failure-${width}.png`), fullPage: true }).catch(() => {});
       results.push({ width, status: "FAIL", error: error.message, browserErrors: errors });
       throw error;
     } finally { await context.close(); }
@@ -164,5 +165,5 @@ try {
   await new Promise(resolve => server.close(resolve));
   const files = ["src/components/admin/AdminFeedbackProvider.tsx", "src/components/admin/VenesiaModal.tsx", "scripts/qa-admin-feedback-modal.mjs"];
   const sources = await Promise.all(files.map(async file => ({ file, sha256: createHash("sha256").update(await readFile(path.join(root, file))).digest("hex") })));
-  await writeFile(path.join(out, "results.json"), JSON.stringify({ sources, cssSha256: createHash("sha256").update(css).digest("hex"), boundary: "Actual owners, actual Tailwind CSS, isolated same-origin mounted transport; no product DB or live latency claim", results }, null, 2));
+  await writeEvidenceFile(path.join(out, "results.json"), JSON.stringify({ sources, cssSha256: createHash("sha256").update(css).digest("hex"), boundary: "Actual owners, actual Tailwind CSS, isolated same-origin mounted transport; no product DB or live latency claim", results }, null, 2));
 }

@@ -15,28 +15,10 @@
   )
 ));
 
-/* Only ordinary framed controls adopt the opted-in compact field geometry. */
+/* Ordinary controls share natural card height; choice groups keep their own surfaces. */
 [data-admin-field-geometry="compact"] {
-  --admin-field-card-block-inset: 0.25rem;
-}
-
-[data-admin-field-geometry="compact"] :is(
-  [data-admin-form-field-card-grid] > :is([data-admin-form-field-layout="inline"], [data-admin-form-listbox]:not([data-admin-form-field-layout="stack"]), [data-admin-form-switch-layout="inline"]),
-  [data-admin-form-card][data-admin-form-inline-frame]:has(> :is([data-admin-form-field-layout="inline"], [data-admin-form-listbox][data-admin-form-field-layout="auto"], [data-admin-form-switch-surface="premium"], [data-admin-form-switch-layout="inline"]):only-child),
-  [data-admin-form-card]:not([data-admin-form-inline-frame]):has(> [data-admin-form-field-layout="inline"]:only-child)
-) {
-  align-self: start;
-  block-size: auto;
-  padding-block: var(--admin-field-card-block-inset);
-}
-
-[data-admin-field-geometry="compact"] [data-admin-form-field-layout="inline"] > [data-admin-form-field-control]:has(> :is(input[type="number"], output)) {
-  max-inline-size: min(100%, 7rem);
-}
-
-[data-admin-field-geometry="compact"] [data-admin-form-listbox]:is([data-admin-form-field-layout="inline"], [data-admin-form-field-layout="auto"]) > [data-admin-form-field-control] > [data-admin-listbox-sizing],
-[data-admin-field-geometry="compact"] [data-admin-form-listbox]:is([data-admin-form-field-layout="inline"], [data-admin-form-field-layout="auto"]) > [data-admin-form-field-control] > [data-admin-listbox-sizing] > [role="combobox"] {
-  inline-size: 100%;
+  --admin-inline-label-flex: 1 1 auto;
+  --admin-inline-switch-row-min: calc(var(--spacing) * 9);
 }
 
 /* Visuals only; consumers continue to own overflow, dimensions and scrolling. */
@@ -151,6 +133,15 @@ body {
   :has(> .page-layout-slot--sidebar > [data-slot-module-container]:not(:empty))
 ) {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* The Theme body already supplies the leading space for both populated columns. */
+.page-layout--main-sidebar > [data-page-layout-body] > .page-layout-main-sidebar-grid:has(
+  > .page-layout-slot--sidebar > [data-slot-module-container]:not(:empty)
+) > :is([data-layout-slot="main"], [data-layout-slot="sidebar"])
+  > :nth-child(1 of [data-slot-module-container]:not(:empty))
+  > [data-slot-module-leading-inset] {
+  padding-block-start: 0;
 }
 
 /* ─────────────────────────────────────────────────────────

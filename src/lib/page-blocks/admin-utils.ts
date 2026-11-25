@@ -2,7 +2,7 @@ import type { PageBlockStatus, PageBlockType } from "./types";
 import { getContentStatusMetadata } from "../admin/content/content-status-metadata";
 import { resolveModuleProductKind } from "./module-edit-registry";
 import { adminFormEditHref } from "../admin/form-runtime";
-import { adminFormFieldClassName } from "../admin/admin-ui-styles";
+import { adminFormFieldClassName, type AdminFormControlSize } from "../admin/admin-ui-styles";
 
 export const BLOCK_STATUSES: PageBlockStatus[] = ["published", "unpublished"];
 
@@ -150,8 +150,9 @@ export function statusMeta(status?: string | null) {
   return getContentStatusMetadata(status);
 }
 
-export function fieldClassName(extra = "") {
-  return adminFormFieldClassName(extra);
+/** Page Blocks scalar controls use Compact; compound editors opt into their own size. */
+export function fieldClassName(extra = "", controlSize: AdminFormControlSize = "compact") {
+  return adminFormFieldClassName(extra, controlSize);
 }
 
 export function splitLines(value: FormDataEntryValue | null) {

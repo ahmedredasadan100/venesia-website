@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import AdminCard from "./AdminCard";
 import { AdminFormControlHeader, AdminModuleSectionHeader, AdminModuleTabIcon } from "./AdminModuleTabs";
 export { AdminFormControlHeader } from "./AdminModuleTabs";
-import { ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME, ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME, ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, adminFormHintClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME, ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME, ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME, adminFormHintClassName, adminFormInlineControlWidthStyle, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 
 export const ADMIN_FORM_STACK_CLASS_NAME = "space-y-5";
 
@@ -132,29 +132,33 @@ type AdminFormFieldProps = {
   labelClassName?: string;
   /** Omit to inherit the field-card row only for a single ordinary input. */
   layout?: "stack" | "inline" | "inline-compact-control";
+  /** Fill the row or preserve a preferred control width beside a natural-width caption. */
+  inlineControlWidth?: "fill" | number;
   /** @deprecated Both values use the canonical field presentation. */
   presentation?: "default" | "panel";
 };
 
-export function AdminFormField({ label, htmlFor, hint, error, required, children, className = "", labelClassName, layout }: AdminFormFieldProps) {
+export function AdminFormField({ label, htmlFor, hint, error, required, children, className = "", labelClassName, layout, inlineControlWidth }: AdminFormFieldProps) {
   const Field = htmlFor ? "div" : "label";
   const labelContent = <>{label}{required ? <> <span className="text-red-400">*</span></> : null}</>;
   const fieldLayout = layout === "inline-compact-control" ? "inline" : layout ?? "auto";
   const rowClassName = fieldLayout === "stack" ? "" : ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME;
   const compactClassName = layout === "inline-compact-control" ? ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME : "";
+  const fillControlClassName = fieldLayout !== "stack" && inlineControlWidth !== undefined ? ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME : "";
 
   return (
     <Field
       data-admin-form-field=""
       data-admin-form-field-layout={fieldLayout}
-      className={[labelClassName ?? adminFormLabelClassName({ textInset: true }), rowClassName, compactClassName, className].filter(Boolean).join(" ")}
+      data-admin-form-field-control-width={inlineControlWidth}
+      className={[labelClassName ?? adminFormLabelClassName({ textInset: true }), rowClassName, compactClassName, fillControlClassName, className].filter(Boolean).join(" ")}
     >
-      {htmlFor ? (
+      {label != null || required ? htmlFor ? (
         <label data-admin-form-field-label="" data-admin-form-label-text htmlFor={htmlFor}>{labelContent}</label>
       ) : (
         <span data-admin-form-field-label="" data-admin-form-label-text>{labelContent}</span>
-      )}
-      <div data-admin-form-field-control="" className="min-w-0">{children}</div>
+      ) : null}
+      <div data-admin-form-field-control="" className="min-w-0" style={adminFormInlineControlWidthStyle(fieldLayout !== "stack" && typeof inlineControlWidth === "number" ? inlineControlWidth : undefined)}>{children}</div>
       {hint ? <span data-admin-form-field-support="" className={adminFormHintClassName({ textInset: true })}>{hint}</span> : null}
       {error ? <span data-admin-form-field-support="" role="alert" className="mt-2 block text-xs font-semibold text-red-300">{error}</span> : null}
     </Field>

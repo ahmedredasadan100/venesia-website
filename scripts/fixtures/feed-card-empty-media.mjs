@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
-import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {lstatSync,realpathSync,readFileSync,readdirSync} from 'node:fs';
 import path from 'node:path';
 import {chromium} from 'playwright';
+import {allocateEvidenceRun,writeEvidenceArtifact,captureEvidenceScreenshot} from '../lib/verification-evidence.mjs';
 
 /** Existing Feed verifier executes actual consumers and next/image. Only Link
  * navigation and uncalled server read ports are isolated; no DB or Storage writes. */
 export function resolveFeedCardEmptyMediaOutput(root,requested){
-  if(requested===undefined)return path.join(root,'.tmp-qa/feed-card-empty-media');
+  if(requested===undefined)return undefined;
   assert(typeof requested==='string'&&/^\.tmp-qa\/[A-Za-z0-9._/-]+$/u.test(requested),'Fresh Feed evidence must be a literal repository .tmp-qa descendant');
   const parts=requested.split('/');
   assert(parts.every(part=>part&&part!=='.'&&part!=='..'),'Fresh Feed evidence cannot contain empty or traversal segments');
@@ -27,8 +27,9 @@ export function resolveFeedCardEmptyMediaOutput(root,requested){
   return output;
 }
 export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
-  const root=process.cwd(),output=resolveFeedCardEmptyMediaOutput(root,outputDirectory),require=createRequire(import.meta.url);
-  await mkdir(output,{recursive:outputDirectory===undefined});
+  const root=process.cwd(),require=createRequire(import.meta.url);
+  resolveFeedCardEmptyMediaOutput(root,outputDirectory);
+  const evidence=allocateEvidenceRun('feed-card-empty-media',{root,requested:outputDirectory}),output=evidence.directory;
   const expose={
     'FeaturedCarousel.tsx':['FeaturedEditorialSecondaryCard'],
     'MediaCenterCollectionItems.tsx':['CollectionListItem','CollectionGridItem'],
@@ -55,18 +56,20 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
   }
   const linkPath=path.join(output,'link.jsx'),navigationPath=path.join(output,'navigation.js'),portsPath=path.join(output,'read-ports.js'),loaderPath=path.join(output,'source-loader.cjs');
   await Promise.all([
-    writeFile(linkPath,"import React from 'react';export default function Link({href,children,prefetch,scroll,onNavigate,...props}){return <a href={href} {...props}>{children}</a>}"),
-    writeFile(navigationPath,"export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);export const useRouter=()=>({push(){throw Error('Unexpected navigation')},replace(){throw Error('Unexpected navigation')}});"),
-    writeFile(portsPath,"export class PublicContentReadError extends Error{};export const loadPublicContentCollection=()=>{const fixture=globalThis.searchFixtureRead;if(!fixture)throw Error('Unexpected DB read');if(fixture.state==='error')throw new PublicContentReadError('Isolated Search read failure');return fixture.result;};export const loadPublicContentFilterOptions=()=>{throw Error('Unexpected filter DB read')};"),
-    writeFile(loaderPath,'const path=require("node:path"),expose='+JSON.stringify(expose)+';module.exports=function(source){const names=expose[path.basename(this.resourcePath)];return names?source+"\\nexport {"+names.join(",")+"};":source};'),
+    writeEvidenceArtifact(evidence,'link.jsx',"import React from 'react';export default function Link({href,children,prefetch,scroll,onNavigate,...props}){return <a href={href} {...props}>{children}</a>}"),
+    writeEvidenceArtifact(evidence,'navigation.js',"export const usePathname=()=>location.pathname;export const useSearchParams=()=>new URLSearchParams(location.search);export const useRouter=()=>({push(){throw Error('Unexpected navigation')},replace(){throw Error('Unexpected navigation')}});"),
+    writeEvidenceArtifact(evidence,'read-ports.js',"export class PublicContentReadError extends Error{};export const loadPublicContentCollection=()=>{const fixture=globalThis.searchFixtureRead;if(!fixture)throw Error('Unexpected DB read');if(fixture.state==='error')throw new PublicContentReadError('Isolated Search read failure');return fixture.result;};export const loadPublicContentFilterOptions=()=>{throw Error('Unexpected filter DB read')};"),
+    writeEvidenceArtifact(evidence,'source-loader.cjs','const path=require("node:path"),expose='+JSON.stringify(expose)+';module.exports=function(source){const names=expose[path.basename(this.resourcePath)];return names?source+"\\nexport {"+names.join(",")+"};":source};'),
   ]);
   const postcss=require('postcss'),tailwind=require('@tailwindcss/postcss');
   const css=(await postcss([tailwind()]).process('@import "tailwindcss" source(none);\n@source "'+path.join(root,'src/components').replaceAll('\\','/')+'";\n@source "'+path.join(root,'src/lib/page-blocks/configs.ts').replaceAll('\\','/')+'";\n@source "'+entry.replaceAll('\\','/')+'";\n',{from:path.join(root,'src/app/globals.css')})).css;
   await require('next/dist/build/swc').loadBindings();
   const webpack=require('next/dist/compiled/webpack/webpack').webpack;
   const compiler=webpack({mode:'development',target:'web',context:root,entry,output:{path:output,filename:'bundle.js'},devtool:false,optimization:{minimize:false},plugins:[new webpack.DefinePlugin({'process.env':JSON.stringify({})}),new webpack.NormalModuleReplacementPlugin(/public-content-read[\\/]owner$/u,portsPath)],resolve:{extensions:['.tsx','.ts','.jsx','.js'],modules:[path.join(root,'node_modules'),'node_modules'],alias:{'server-only':false,'next/navigation':navigationPath,'next/link':linkPath}},module:{rules:[{test:/\.[jt]sx?$/u,exclude:/node_modules/u,use:[{loader:require.resolve('next/dist/build/webpack/loaders/next-swc-loader'),options:{rootDir:root,isServer:false,compilerType:'client',hasReactRefresh:false,nextConfig:{},jsConfig:{},swcCacheDir:path.join(output,'swc-cache'),serverComponents:false,serverReferenceHashSalt:'feed-empty-media-proof',esm:false,transpilePackages:[]}},loaderPath]}]}});
-  await new Promise((done,reject)=>compiler.run((error,stats)=>compiler.close(closeError=>{if(error||closeError||stats?.hasErrors())reject(error||closeError||new Error(JSON.stringify(stats.toJson({all:false,errors:true}).errors)));else done();})));
-  const bundle=await readFile(path.join(output,'bundle.js'));
+  let bundle;
+  compiler.hooks.shouldEmit.tap('FeedEvidenceMemory',()=>false);
+  await new Promise((done,reject)=>compiler.run((error,stats)=>{if(!error&&stats&&!stats.hasErrors())bundle=Buffer.from(stats.compilation.assets['bundle.js'].source());compiler.close(closeError=>{if(error||closeError||stats?.hasErrors())reject(error||closeError||new Error(JSON.stringify(stats.toJson({all:false,errors:true}).errors)));else done();});}));
+  await writeEvidenceArtifact(evidence,'bundle.js',bundle);
   const png=require('sharp');const pixel=await png({create:{width:16,height:16,channels:4,background:'#D8B87A'}}).png().toBuffer();
   const requests=[],errors=[],foreign=[];
   const server=createServer((req,res)=>{
@@ -78,10 +81,12 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
     res.writeHead(200,{'content-type':'text/html; charset=utf-8'});res.end('<!doctype html><html dir="rtl"><head><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>');
   });
   await new Promise(done=>server.listen(0,'127.0.0.1',done));
-  const origin='http://127.0.0.1:'+server.address().port,browser=await chromium.launch({headless:true});
+  const origin='http://127.0.0.1:'+server.address().port;
+  let browser,receipt;
   const results=[];
   const geometryByWidth=new Map();
   try{
+    browser=await chromium.launch({headless:true});
     const page=await browser.newPage({viewport:{width:1280,height:900}});
     page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.text().includes('empty string')||m.text().includes('missing required "src"'))errors.push(m.text());});
     await page.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin){foreign.push(route.request().url());return route.abort();}return route.continue();});
@@ -116,7 +121,7 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
       }
       if(spec.name==='empty'){
         for(const name of ['search-full-list']){const cls=await page.locator('[data-image-case="'+name+'"]').innerHTML();assert(!cls.includes('grid-cols-[6.5rem_')&&!cls.includes('grid-cols-[7rem_')&&!cls.includes('md:grid-cols-[15rem_')&&!cls.includes('grid-cols-[minmax(0,1fr)_250px]'),name+' must drop the image column');}
-        await page.screenshot({path:path.join(output,'reserved-empty-'+width+'.png'),fullPage:true});
+        await captureEvidenceScreenshot(page,{path:path.join(evidence.directory,'reserved-empty-'+width+'.png'),fullPage:true});
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Reserved media slots must fit the viewport');
       }
       results.push({width,case:spec.name,consumers:cards.length,imageElements:cards.reduce((n,c)=>n+c.images.length,0),status:'PASS'});
@@ -195,9 +200,66 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
       await featured.getByRole('button',{name:'المجموعة التالية',exact:true}).click();
       assert.equal(await featured.locator('[aria-roledescription="slide"]').getAttribute('aria-label'),firstSlide,'Featured next wraps from final to first under existing carousel contract');
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Batch public presentation must fit viewport');
-      await page.screenshot({path:path.join(output,'batch-public-'+width+'-rtl.png'),fullPage:true});
+      await captureEvidenceScreenshot(page,{path:path.join(evidence.directory,'batch-public-'+width+'-rtl.png'),fullPage:true});
       for(const family of ['latest','categories','popular','search','cta','canonical-cta','default-cta','featured']){
-        await page.locator('[data-batch-case="'+family+'"]').screenshot({path:path.join(output,'batch-'+family+'-'+width+'-rtl.png')});
+        await captureEvidenceScreenshot(page.locator('[data-batch-case="'+family+'"]'),{path:path.join(evidence.directory,'batch-'+family+'-'+width+'-rtl.png')});
+      }
+      const featuredHeadingGeometry = [];
+      for (const featuredVariant of ['editorial', 'three-cards']) {
+        const layouts = {};
+        for (const [name, featuredTitle, featuredDescription] of [
+          ['titleAndDescription', true, true],
+          ['titleOnly', true, false],
+          ['descriptionOnly', false, true],
+          ['noHeading', false, false],
+        ]) {
+          await page.evaluate((props) => window.renderBatchPresentationCases(props), {
+            featuredVariant, featuredTitle, featuredDescription,
+          });
+          layouts[name] = await featured.locator('[data-featured-module]').evaluate((module) => {
+            const carousel = module.querySelector('[data-featured-carousel]');
+            const content = [...module.children].find((child) => child.contains(carousel));
+            const header = content.previousElementSibling;
+            const carouselBox = carousel.getBoundingClientRect();
+            const copy = header && [...header.querySelectorAll('h2, p')];
+            const relativeBox = (element) => {
+              const { x, y, width, height } = element.getBoundingClientRect();
+              return { x: x - carouselBox.x, y: y - carouselBox.y, width, height };
+            };
+            return {
+              copy: copy && copy.map((element, index) => ({
+                text: element.textContent,
+                gapBefore: element.getBoundingClientRect().top - (index > 0
+                  ? copy[index - 1].getBoundingClientRect().bottom
+                  : header.getBoundingClientRect().top),
+              })),
+              separator: header && parseFloat(getComputedStyle(header).borderBottomWidth),
+              headerOffset: content.getBoundingClientRect().top - module.getBoundingClientRect().top
+                - parseFloat(getComputedStyle(module).paddingBlockStart),
+              cards: [...carousel.querySelectorAll('article')].map(relativeBox),
+              controls: [...carousel.querySelectorAll('button')].map(relativeBox),
+            };
+          });
+        }
+        const { titleAndDescription, titleOnly, descriptionOnly, noHeading } = layouts;
+        assert.deepEqual(titleOnly.copy, [{ text: 'موضوعات مميزة', gapBefore: 0 }]);
+        assert.deepEqual(descriptionOnly.copy, [{ text: 'مقدمة مستقلة عن البطاقات', gapBefore: 0 }]);
+        assert.deepEqual(titleAndDescription.copy.map(({ text }) => text), ['موضوعات مميزة', 'مقدمة مستقلة عن البطاقات']);
+        assert.equal(titleAndDescription.copy[0].gapBefore, 0);
+        assert(titleAndDescription.copy[1].gapBefore > 0, 'Featured copy keeps spacing between visible siblings');
+        assert(titleOnly.separator > 0 && titleOnly.headerOffset > 0, 'Visible Featured heading retains its separator and content spacing');
+        assert.equal(noHeading.copy, null, 'Featured omits the entire heading wrapper when all copy is hidden');
+        assert(Math.abs(noHeading.headerOffset) < 1, 'Hidden Featured heading leaves no reserved space before the carousel');
+        assert(titleOnly.cards.length > 0 && titleOnly.controls.length === 4);
+        assert.deepEqual(noHeading.cards, titleOnly.cards, 'Featured card geometry is independent of its heading');
+        assert.deepEqual(noHeading.controls, titleOnly.controls, 'Featured arrows and dots keep their geometry without a heading');
+        const slide = featured.locator('[aria-roledescription="slide"]');
+        const initialSlide = await slide.getAttribute('aria-label');
+        await featured.getByRole('button', { name: 'المجموعة التالية', exact: true }).press('Enter');
+        assert.notEqual(await slide.getAttribute('aria-label'), initialSlide, 'Featured keyboard navigation works without a heading');
+        await featured.getByRole('button', { name: 'المجموعة السابقة', exact: true }).click();
+        assert.equal(await slide.getAttribute('aria-label'), initialSlide);
+        featuredHeadingGeometry.push({ featuredVariant, layouts });
       }
       await page.evaluate(()=>window.renderBatchPresentationCases({showArrows:false,showDots:true,hideCtaCopy:true}));
       assert.equal(await page.locator('[data-featured-image-navigation]').count(),0);
@@ -229,9 +291,9 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
         }
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),featuredVariant+' fits viewport');
         if(featuredVariant==='three-cards'){
-          await variantCase.screenshot({path:path.join(output,'batch-featured-three-cards-'+width+'-rtl.png')});
+          await captureEvidenceScreenshot(variantCase,{path:path.join(evidence.directory,'batch-featured-three-cards-'+width+'-rtl.png')});
           await variantCase.scrollIntoViewIfNeeded();
-          await page.screenshot({path:path.join(output,'batch-featured-three-cards-context-'+width+'-rtl.png'),fullPage:false});
+          await captureEvidenceScreenshot(page,{path:path.join(evidence.directory,'batch-featured-three-cards-context-'+width+'-rtl.png'),fullPage:false});
         }
       }
       await page.evaluate(()=>window.renderBatchPresentationCases({popularLayout:'grid'}));
@@ -239,7 +301,7 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
       assert(gridBorders[0].content!=='none'&&gridBorders[0].height===1&&gridBorders[0].radius==='0px'&&gridBorders[0].color!=='rgba(0, 0, 0, 0)','Most Read Grid uses the same straight separator');
       assert.equal(gridBorders.at(-1).content,'none','Most Read Grid final card has no separator');
       assert.equal(gridBorders.at(-1).hoverBorder,'rgba(0, 0, 0, 0)','Most Read Grid preserves its transparent rounded hover border');
-      presentationResults.push({width,rtl:true,status:'PASS',families:['latest','categories','popular','search','cta','featured'],featuredVariants:['editorial',...featuredVariants],popularListBorders:popularBorders,popularGridBorders:gridBorders,keyboardNavigation:true,independentArrowDotVisibility:true,ctaFormattingVisibilityMedia:true});
+      presentationResults.push({width,rtl:true,status:'PASS',families:['latest','categories','popular','search','cta','featured'],featuredVariants:['editorial',...featuredVariants],featuredHeadingGeometry,popularListBorders:popularBorders,popularGridBorders:gridBorders,keyboardNavigation:true,independentArrowDotVisibility:true,ctaFormattingVisibilityMedia:true});
     }
     const introductionResults=[],searchToolsResults=[];
     for(const width of [1440,390]){
@@ -278,7 +340,7 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
               assert.equal(await title.textContent(),'ابحث');assert.equal(await description.textContent(),'بداخل موضوعات تهمك');
               assert.equal(await title.evaluate(e=>e.tagName),'H2','Search preserves its heading level');
             }
-            if(alignment==='right')await panel.screenshot({path:path.join(output,'introduction-'+family+'-'+slot+'-'+width+'-rtl.png')});
+            if(alignment==='right')await captureEvidenceScreenshot(panel,{path:path.join(evidence.directory,'introduction-'+family+'-'+slot+'-'+width+'-rtl.png')});
             introductionResults.push({width,slot,alignment,bold,family,order:['title','description','content'],titleDescriptionGap:8,introductionContentGap:16,referencePresentation:{titleFont:'20px/32px',descriptionFont:'16px/28px',descriptionGold:descriptionVisual.rgba,rtlStartBar:2,extendingGoldRules:visual.rules},status:'PASS'});
           }
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Module introductions fit '+slot+' '+width+' '+alignment);
@@ -293,7 +355,7 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
             assert.equal(geometry.remainingHeight,padding*2,family+' idle panel height follows its input/help content without a spacer');assert.equal(geometry.childCount,1);assert.equal(geometry.firstMarginTop,'0px');assert.equal(geometry.minHeight,'0px');assert.equal(geometry.inlineHeight,'');
             assert.equal(geometry.radius,family==='search'?'24px':'32px','Existing compact/full radii remain');assert.equal(geometry.shadow==='none',family==='search-results','Only Launcher retains its existing shadow');
             assert.equal(await panel.locator('[data-search-module-introduction] [data-search-interface-element="title"]').count(),1);assert.equal(await panel.locator('[data-search-module-introduction] [data-search-interface-element="description"]').count(),1);assert.equal(await tools.locator('[data-public-content-search-help]').count(),1);
-            await panel.screenshot({path:path.join(output,'search-tools-'+family+'-'+slot+'-'+width+'-rtl.png')});
+            await captureEvidenceScreenshot(panel,{path:path.join(evidence.directory,'search-tools-'+family+'-'+slot+'-'+width+'-rtl.png')});
             searchToolsResults.push({width,slot,family,removedInternalKicker:true,padding,geometry,status:'PASS'});
           }
         }
@@ -324,7 +386,7 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
           assert.equal(await series.locator('[data-sidebar-feed-presentation="separated"]').count(),1,'Series '+layout+' adopts the same separated contract');
           assert.equal(await series.locator('[data-sidebar-feed-items] header').count(),0);
           const sequence=await series.locator('header').evaluate(e=>[...e.children].map(c=>c.tagName));assert.deepEqual(sequence,['H3','P'],'Series '+layout+' preserves Title → Description');
-          await series.screenshot({path:path.join(output,'introduction-series-'+layout+'-'+slot+'-'+width+'-rtl.png')});
+          await captureEvidenceScreenshot(series,{path:path.join(evidence.directory,'introduction-series-'+layout+'-'+slot+'-'+width+'-rtl.png')});
         }
         await page.evaluate(props=>window.renderModuleIntroductionCases(props),{slot,empty:true});
         for(const family of ['latest','popular','categories','series'])assert.equal(await page.locator('[data-introduction-case="'+family+'"] > *').count(),0,family+' keeps empty-feed hide behavior');
@@ -347,7 +409,13 @@ export async function verifyFeedCardEmptyMedia({outputDirectory}={}){
     }
     const introductionSources=Object.fromEntries(['src/components/sidebar-feeds/SidebarFeedPanel.tsx','src/components/sidebar-feeds/SidebarLatestArticlesWidget.tsx','src/components/sidebar-feeds/SidebarMostReadWidget.tsx','src/components/sidebar-feeds/SidebarCategoriesWidget.tsx','src/components/sidebar-feeds/SidebarSeriesWidget.tsx','src/components/search-platform/SearchPlatformModule.tsx','scripts/fixtures/feed-card-empty-media-browser.jsx','scripts/fixtures/feed-card-empty-media.mjs'].map(file=>[file,createHash('sha256').update(readFileSync(path.join(root,file))).digest('hex')]));
     assert.deepEqual(errors,[]);assert.deepEqual(foreign,[]);assert(requests.every(r=>r.method==='GET'));assert.equal(requests.filter(r=>r.path==='/').length,1,'Absent sources must not request the page again');
-    const receipt={status:'PASS',sources,introductionSources,results,presentationResults,introductionResults,searchToolsResults,errors,externalRequests:foreign,productionWrites:0,realNextImage:true,scope:'Actual consumers, actual shared display/media adapters, real next/image, isolated loopback image transport; server read ports throw if invoked. Deleted projection itself is verified by public-content-delivery owner. Batch presentation, Module Introduction and compact Search tools proof use synthetic payloads and actual owners in Main/Sidebar; live CMS persistence and Owner visual approval remain separate.'};
-    await writeFile(path.join(output,'receipt.json'),JSON.stringify(receipt,null,2));console.log('PASS Feed/Card empty media: '+results.length+' cases × '+results[0].consumers+' consumer variants; geometry retained; actual display switch ON/OFF; actual Next Image; zero empty sources/warnings or external requests.');return receipt;
-  }finally{await browser.close();await new Promise(done=>server.close(done));}
+    receipt={status:'PASS',sources,introductionSources,results,presentationResults,introductionResults,searchToolsResults,errors,externalRequests:foreign,productionWrites:0,realNextImage:true,scope:'Actual consumers, actual shared display/media adapters, real next/image, isolated loopback image transport; server read ports throw if invoked. Deleted projection itself is verified by public-content-delivery owner. Batch presentation, Module Introduction and compact Search tools proof use synthetic payloads and actual owners in Main/Sidebar; live CMS persistence and Owner visual approval remain separate.'};
+  }finally{
+    const cleanup=await Promise.allSettled([browser?.close(),new Promise((done,reject)=>server.close(error=>error?reject(error):done()))]);
+    const failures=cleanup.filter(result=>result.status==='rejected').map(result=>result.reason);
+    if(failures.length)throw new AggregateError(failures,'Feed fixture cleanup failed; no success receipt published');
+  }
+  await writeEvidenceArtifact(evidence,'receipt.json',JSON.stringify(receipt,null,2));
+  console.log('PASS Feed/Card empty media: '+results.length+' cases × '+results[0].consumers+' consumer variants; geometry retained; actual display switch ON/OFF; actual Next Image; zero empty sources/warnings or external requests.');
+  return receipt;
 }

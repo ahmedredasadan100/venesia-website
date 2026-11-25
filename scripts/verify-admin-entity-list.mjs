@@ -1,9 +1,10 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 /**
  * Architecture acceptance gates for Admin Entity List System v1.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import React from "react";
@@ -15,6 +16,7 @@ import ts from "typescript";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const failures = [];
+const pendingEvidenceWrites = [];
 let assertionCount = 0;
 
 function read(path) {
@@ -2105,6 +2107,277 @@ const officialGridMutants = [
 ];
 check("Official grid negatives reject old-default leakage, a parallel article style, lost entry frame and presentation-coupled sizing", officialGridMutants.every(run => { try { run(); return false; } catch { return true; } }));
 
+// Pages' native table and the existing CSS-grid adapters share one header owner.
+// Keep header padding out of the body token so Tailwind cannot let py-4 win.
+function loadTableHeaderOwner(source = dataGrid, styles = refinementStyles) {
+  return loadPureTypeScriptModule("src/components/admin/ui/AdminDataGrid.tsx", {
+    ...metricTokenDependencies, "../../../lib/admin/admin-ui-styles": styles, "next/link": { default: SsrNextLink },
+    "./AdminCheckbox": { default: "input" }, "./AdminDataGridQueryStatus": { default: () => null },
+    "./admin-scrollbar-styles": { ADMIN_SCROLLBAR_VISUAL_CLASSES: "" }, "./AdminDataGridDateTimeCell": { default: () => null },
+  }, source);
+}
+
+function tableHeaderNodes(source, fileName = "header-consumer.tsx") {
+  const ast = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const nodes = [];
+  function visit(node) {
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === "AdminDataGridHeader") nodes.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  return { ast, nodes };
+}
+
+const directTableHeaderConsumers = [...new Set(findJsxUsages("AdminDataGridHeader"))];
+function sharedTableHeaderGeometryContract(source = dataGrid, styles = refinementStyles) {
+  const owner = loadTableHeaderOwner(source, styles);
+  const headerTokens = owner.ADMIN_DATA_GRID_HEADER_ROW_CELL_CLASSES.split(/\s+/u);
+  const bodyTokens = owner.ADMIN_DATA_GRID_BODY_ROW_CELL_CLASSES.split(/\s+/u);
+  assert.deepEqual(headerTokens.filter(token => /:py-/u.test(token)), ["[&>*]:py-3"]);
+  assert.deepEqual(bodyTokens.filter(token => /:py-/u.test(token)), ["[&>*]:py-4"]);
+  assert.equal(owner.ADMIN_DATA_GRID_HEADER_CLASSES, styles.ADMIN_CINEMATIC_GOLD_V1.dataGrid.legacyHeader);
+  assert.ok(owner.ADMIN_DATA_GRID_HEADER_CLASSES.includes("text-sm font-bold"));
+  assert.doesNotMatch(owner.ADMIN_DATA_GRID_HEADER_CLASSES, /font-family|font-en|leading-|text-(?:xs|base|lg)/u);
+  const child = React.createElement("span", { "data-retained-header-content": "" }, "عنوان قائم");
+  const columns = "46px minmax(260px,1fr) 144px";
+  for (const horizontalScroll of [false, true]) for (const stickyActions of [false, true]) {
+    const header = owner.AdminDataGridHeader({ columns, children: child, horizontalScroll, stickyActions });
+    assert.equal(header.type, "div"); assert.equal(header.props.children, child);
+    assert.deepEqual(header.props.style, { gridTemplateColumns: columns, columnGap: 0 });
+    assert.deepEqual(header.props.className.split(/\s+/u).filter(token => /:py-/u.test(token)), ["[&>*]:py-3"]);
+    for (const token of ["w-full", "min-w-min"]) assert.equal(header.props.className.split(/\s+/u).includes(token), horizontalScroll);
+    assert.ok(!header.props.className.split(/\s+/u).includes("w-max"));
+    assert.equal(header.props.className.includes("[&>*:last-child]:sticky"), stickyActions);
+    const row = owner.AdminDataGridRow({ columns, children: child, horizontalScroll, stickyActions });
+    assert.equal(row.type, "article"); assert.equal(row.props.children, child);
+    assert.ok(row.props.className.includes(owner.ADMIN_DATA_GRID_BODY_ROW_CELL_CLASSES));
+    assert.ok(row.props.className.includes(styles.ADMIN_CINEMATIC_GOLD_V1.dataGrid.legacyRow));
+    for (const token of ["w-full", "min-w-min"]) assert.equal(row.props.className.split(/\s+/u).includes(token), horizontalScroll);
+    assert.ok(!row.props.className.split(/\s+/u).includes("w-max"));
+  }
+  const marker = "shared-header-propagation-proof";
+  const markedOwner = loadTableHeaderOwner(source, { ...styles, ADMIN_CINEMATIC_GOLD_V1: { ...styles.ADMIN_CINEMATIC_GOLD_V1, dataGrid: { ...styles.ADMIN_CINEMATIC_GOLD_V1.dataGrid, legacyHeader: `${styles.ADMIN_CINEMATIC_GOLD_V1.dataGrid.legacyHeader} ${marker}` } } });
+  assert.ok(directTableHeaderConsumers.length > 0);
+  for (const path of directTableHeaderConsumers) {
+    const consumerSource = readFileSync(path, "utf8");
+    const { ast, nodes } = tableHeaderNodes(consumerSource, path);
+    const ownerImport = ast.statements.find(node => ts.isImportDeclaration(node) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(name => name.name.text === "AdminDataGridHeader"));
+    assert.ok(ownerImport && /\/ui(?:\/AdminDataGrid)?$/u.test(ownerImport.moduleSpecifier.text), `${path} resolves to the canonical Grid owner/barrel`);
+    for (const node of nodes) {
+      const opening = node.openingElement;
+      assert.ok(opening.attributes.properties.every(attribute => ts.isJsxAttribute(attribute) && ["columns", "horizontalScroll", "stickyActions"].includes(attribute.name.getText(ast))), `${path} has no local header typography or geometry override`);
+      const extracted = loadPureTypeScriptModule("header-adoption.tsx", {}, `export function renderHeader(){return (${opening.getText(ast)}{child}</AdminDataGridHeader>);}`, { ...markedOwner, columns, gridColumns: columns, EFFECTIVE_SOURCE_COLUMNS: columns, child });
+      const bound = extracted.renderHeader();
+      assert.equal(bound.type, markedOwner.AdminDataGridHeader);
+      const rendered = bound.type(bound.props);
+      assert.equal(rendered.type, "div"); assert.equal(rendered.props.children, child);
+      assert.deepEqual(rendered.props.style, { gridTemplateColumns: columns, columnGap: 0 });
+      assert.ok(rendered.props.className.includes(marker), `${path} receives central header token changes`);
+      assert.ok(renderToStaticMarkup(rendered).includes('data-retained-header-content=""'));
+    }
+  }
+  const nativeAst = ts.createSourceFile("AdminEntityListTable.tsx", entityTable, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let nativeHeader;
+  function findNativeHeader(node) {
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(nativeAst) === "thead") nativeHeader = node;
+    ts.forEachChild(node, findNativeHeader);
+  }
+  findNativeHeader(nativeAst); assert.ok(nativeHeader);
+  const nativeRow = nativeHeader.children.find(node => ts.isJsxElement(node) && node.openingElement.tagName.getText(nativeAst) === "tr");
+  const nativeClass = nativeRow.openingElement.attributes.properties.find(node => ts.isJsxAttribute(node) && node.name.getText(nativeAst) === "className").initializer.expression;
+  const evaluateNativeHeader = Function("ADMIN_DATA_GRID_HEADER_ROW_CELL_CLASSES", "ADMIN_DATA_GRID_HEADER_CLASSES", `return (${nativeClass.getText(nativeAst)});`);
+  const nativeClasses = evaluateNativeHeader(markedOwner.ADMIN_DATA_GRID_HEADER_ROW_CELL_CLASSES, markedOwner.ADMIN_DATA_GRID_HEADER_CLASSES);
+  assert.ok(nativeClasses.includes(marker)); assert.ok(nativeClasses.includes("[&>*]:py-3")); assert.ok(!nativeClasses.includes("[&>*]:py-4"));
+  assert.ok(nativeHeader.getText(nativeAst).includes('scope="col"') && nativeHeader.getText(nativeAst).includes("aria-sort={ariaSort}"), "Native table header semantics remain at the existing owner");
+  assert.ok(pagesClient.includes('primaryPresentation: "text-only"'));
+  return owner;
+}
+check("All discovered Grid headers and the Pages native header share canonical padding and propagated typography while body geometry and native semantics remain owned", Boolean(sharedTableHeaderGeometryContract()));
+
+const previousScrollableGridSource = dataGrid.replaceAll("w-full min-w-min", "w-max min-w-full");
+assert.equal(dataGrid.split("w-full min-w-min").length, 3, "The width correction belongs to exactly the existing Header and Row opt-ins");
+function scrollableGridWidthContract(source = dataGrid) {
+  const owner = loadTableHeaderOwner(source), previous = loadTableHeaderOwner(previousScrollableGridSource);
+  const child = React.createElement("input", { name: "retained_value", defaultValue: "قيمة أصلية", required: true });
+  const columnsCases = ["46px 220px 144px", `${owner.ADMIN_DATA_GRID_COLUMNS.checkbox} ${owner.ADMIN_DATA_GRID_COLUMNS.primaryStandard} minmax(180px,1fr) 120px ${owner.ADMIN_DATA_GRID_COLUMNS.statusStandard} ${owner.ADMIN_DATA_GRID_ACTION_COLUMNS.threeCompact}`, `${owner.ADMIN_DATA_GRID_COLUMNS.checkbox} ${owner.ADMIN_DATA_GRID_COLUMNS.primaryCompact} ${owner.ADMIN_DATA_GRID_ACTION_COLUMNS.threeCompact}`];
+  let ownerCases = 0;
+  for (const name of ["AdminDataGridHeader", "AdminDataGridRow"]) for (const columns of columnsCases) for (const horizontalScroll of [undefined, false, true]) for (const stickyActions of [false, true]) {
+    const props = { columns, horizontalScroll, stickyActions, children: child, className: "retained-caller-class" };
+    const actual = owner[name](props), before = previous[name](props), classes = actual.props.className.split(/\s+/u);
+    assert.equal(actual.type, before.type); assert.equal(actual.props.children, child);
+    assert.deepEqual({ ...actual.props, className: undefined }, { ...before.props, className: undefined }, "Width adoption cannot change tracks, native fields, attributes or sticky behavior");
+    for (const token of ["w-full", "min-w-min"]) assert.equal(classes.includes(token), horizontalScroll === true, "Only explicit horizontal-scroll rows fill their viewport while retaining intrinsic track minima");
+    assert.ok(!classes.includes("w-max"), "Max-content sizing must not inflate fractional tracks beyond a fitting viewport");
+    const html = renderToStaticMarkup(actual), previousHtml = renderToStaticMarkup(before);
+    assert.equal(horizontalScroll ? html.replace("w-full min-w-min", "w-max min-w-full") : html, previousHtml, "Both omitted/false defaults stay byte-identical; the opt-in changes only its two width classes");
+    ownerCases += 1;
+  }
+  const scrollTree = owner.AdminDataGrid({ children: child, scrollLabel: "جدول مكتبة قائم" });
+  const scroll = elements(scrollTree, node => "data-admin-data-grid-scroll" in node.props)[0];
+  assert.ok(scroll);
+  assert.equal(scroll.props.children, child); assert.equal(scroll.props.role, "region"); assert.equal(scroll.props.dir, "rtl");
+  assert.equal(scroll.props["aria-label"], "جدول مكتبة قائم"); assert.equal(scroll.props.tabIndex, 0);
+  assert.ok(scroll.props.className.split(/\s+/u).includes("overflow-x-auto"), "Retained track minima remain reachable through the existing scroll owner");
+  let scrollingConsumers = 0;
+  for (const path of directTableHeaderConsumers) {
+    const { ast, nodes } = tableHeaderNodes(readFileSync(path, "utf8"), path);
+    for (const header of nodes) {
+      const attribute = (opening, name) => opening.attributes.properties.find(node => ts.isJsxAttribute(node) && node.name.getText(ast) === name);
+      const scrollAttribute = attribute(header.openingElement, "horizontalScroll");
+      if (!scrollAttribute) continue;
+      assert.ok(scrollAttribute.initializer === undefined, "Current horizontal consumers explicitly use the existing enabled port");
+      const columnBinding = attribute(header.openingElement, "columns")?.initializer?.getText(ast);
+      assert.ok(columnBinding);
+      const rows = [];
+      function visit(node) { if (ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === "AdminDataGridRow") rows.push(node.openingElement); ts.forEachChild(node, visit); }
+      visit(ast); assert.ok(rows.length > 0);
+      for (const row of rows) {
+        assert.equal(attribute(row, "columns")?.initializer?.getText(ast), columnBinding, `${path} Header and every Row retain the same authored tracks`);
+        const rowScroll = attribute(row, "horizontalScroll"); assert.ok(rowScroll && rowScroll.initializer === undefined);
+        const forwarded = row.attributes.properties.filter(node => ts.isJsxAttribute(node) && ["columns", "horizontalScroll", "stickyActions"].includes(node.name.getText(ast))).map(node => node.getText(ast)).join(" ");
+        const extracted = loadPureTypeScriptModule("row-width-adoption.tsx", {}, `export function renderRow(){return (<AdminDataGridRow ${forwarded}>{child}</AdminDataGridRow>);}`, { ...owner, columns: columnsCases[1], gridColumns: columnsCases[1], EFFECTIVE_SOURCE_COLUMNS: columnsCases[1], child });
+        const bound = extracted.renderRow(); assert.equal(bound.type, owner.AdminDataGridRow);
+        const rendered = bound.type(bound.props);
+        assert.deepEqual(rendered.props.style, { gridTemplateColumns: columnsCases[1], columnGap: 0 });
+        for (const token of ["w-full", "min-w-min"]) assert.ok(rendered.props.className.split(/\s+/u).includes(token));
+        assert.equal(rendered.props.children, child);
+      }
+      scrollingConsumers += 1;
+    }
+  }
+  assert.ok(scrollingConsumers > 0);
+  return { ownerCases, scrollingConsumers };
+}
+const scrollWidthEvidence = scrollableGridWidthContract();
+check("Shared scrollable Header/Rows fill available width above intrinsic track minima, preserve exact omitted/false defaults, and keep every opt-in adapter on the same reachable tracks", Boolean(scrollWidthEvidence));
+function mutateGridLineWidth(name, from, replacement) {
+  const ast = ts.createSourceFile("AdminDataGrid.tsx", dataGrid, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+  assert.ok(declaration); const original = declaration.getText(ast);
+  assert.equal(original.split(from).length, 2);
+  return dataGrid.replace(original, original.replace(from, replacement));
+}
+const scrollWidthMutants = [
+  ...["AdminDataGridHeader", "AdminDataGridRow"].flatMap(name => [
+    mutateGridLineWidth(name, "w-full min-w-min", "w-max min-w-full"),
+    mutateGridLineWidth(name, "w-full min-w-min", "w-full min-w-0"),
+    mutateGridLineWidth(name, "horizontalScroll = false", "horizontalScroll = true"),
+    mutateGridLineWidth(name, "gridTemplateColumns: columns", 'gridTemplateColumns: "1fr"'),
+  ]),
+  dataGrid.replace("overflow-x-auto overflow-y-hidden", "overflow-x-hidden overflow-y-hidden"),
+  dataGrid.replace("tabIndex={0}", "tabIndex={-1}"),
+];
+for (const mutant of scrollWidthMutants) { assert.notEqual(mutant, dataGrid); assert.throws(() => scrollableGridWidthContract(mutant), assert.AssertionError); }
+check("Scrollable width negatives reject max-content inflation, dropped minimums, default leakage, changed tracks and unreachable or unfocusable overflow", true);
+
+const headerAdoptionFamilies = ["hero", "cards", "cta", "breadcrumb", "feed", "featured", "content"];
+function heroCardsHeaderAdoptionContract(heroSource = heroManager, moduleSource = blockModuleManager, contentSource = contentBlocksClient) {
+  const owner = loadTableHeaderOwner();
+  for (const moduleKey of headerAdoptionFamilies) {
+    const content = moduleKey === "content";
+    const { ast, nodes } = tableHeaderNodes(moduleKey === "hero" ? heroSource : content ? contentSource : moduleSource);
+    assert.equal(nodes.length, 1);
+    for (const visible of [[], content ? ["slug", "variant", "status", "updatedAt"] : ["slug", "variant", "status"]]) {
+      const calls = [];
+      const selection = { allSelected: true, selectAllRef: { current: null }, toggleAll: value => calls.push(["selection", value]) };
+      const table = { sort: { key: "name", direction: "desc" }, toggleSort: key => calls.push(["sort", key]) };
+      const pagination = { resetPage: () => calls.push(["reset"]) };
+      let columnFactory, sortProps;
+      function visit(node) {
+        if (ts.isVariableDeclaration(node) && node.name.getText(ast) === (content ? "columns" : "gridColumns")) columnFactory = node.initializer;
+        if (ts.isFunctionDeclaration(node) && node.name?.text === "sortProps") sortProps = node;
+        ts.forEachChild(node, visit);
+      }
+      visit(ast); assert.ok(columnFactory); if (content) assert.ok(sortProps, "Content retains its own actual sorting callback contract");
+      const visibleColumnSet = new Set(visible);
+      const gridColumns = loadPureTypeScriptModule("target-column-tracks.ts", {}, `export const columns = ${columnFactory.getText(ast)};`, { ...owner, visibleColumnSet, useMemo: callback => callback() }).columns;
+      const extracted = loadPureTypeScriptModule("target-header.tsx", {}, `${content ? sortProps.getText(ast) : ""}\nexport function renderHeader(){return (${nodes[0].getText(ast)});}`, { ...owner, moduleKey, columns: gridColumns, gridColumns, selection, table, pagination, visibleColumnSet });
+      const bound = extracted.renderHeader();
+      assert.equal(bound.type, owner.AdminDataGridHeader); assert.equal(bound.props.horizontalScroll, true);
+      assert.equal(bound.props.columns, gridColumns);
+      const primary = elements(bound, node => node.type === owner.AdminDataGridPrimaryCell);
+      assert.equal(primary.length, 1);
+      const targeted = moduleKey === "hero" || moduleKey === "cards" || moduleKey === "cta" || moduleKey === "featured" || moduleKey === "feed" || content;
+      assert.equal(primary[0].props.presentation, targeted ? "text-only" : undefined);
+      const primaryElement = owner.AdminDataGridPrimaryCell(primary[0].props);
+      assert.deepEqual(primaryElement.props.style, targeted ? owner.getAdminDataGridPrimaryPresentationStyle("text-only") : undefined);
+      const sorters = elements(bound, node => node.type === owner.AdminDataGridSortLabel);
+      assert.equal(sorters[0].props.className, targeted ? "justify-start" : "justify-end");
+      const expectedKeys = ["name", ...visible.filter(key => key !== "variant" || moduleKey !== "hero").map(key => key === "updatedAt" ? "updated_at" : key)];
+      assert.equal(sorters.length, expectedKeys.length);
+      for (const [index, sorter] of sorters.entries()) {
+        const button = owner.AdminDataGridSortLabel(sorter.props);
+        assert.equal(button.type, "button"); assert.equal(button.props.type, "button");
+        assert.equal(button.props["aria-pressed"], index === 0);
+        assert.match(button.props.className, /focus-visible:outline/u);
+        button.props.onClick();
+        assert.deepEqual(calls.splice(0), content ? [["sort", expectedKeys[index]]] : [["reset"], ["sort", expectedKeys[index]]], "Each actual consumer retains its own sort/reset behavior");
+      }
+      const checkbox = elements(bound, node => node.type === owner.AdminDataGridCheckbox)[0];
+      assert.equal(checkbox.props.checked, true); assert.equal(checkbox.props.inputRef, selection.selectAllRef);
+      checkbox.props.onChange({ target: { checked: false }, currentTarget: { checked: false } });
+      assert.deepEqual(calls.splice(0), [["selection", false]]);
+      assert.equal(React.Children.toArray(bound.props.children).at(-1).props.children, "الإجراءات");
+    }
+  }
+  return true;
+}
+check("Hero, Cards, CTA, Featured, Feed and Content adopt the existing text-only header port and sort alignment while other block families, native controls, selection, callbacks and column order remain unchanged", heroCardsHeaderAdoptionContract());
+const blockHeaderPresentation = 'moduleKey === "cards" || moduleKey === "cta" || moduleKey === "featured" || moduleKey === "feed" ? "text-only" : undefined';
+const blockHeaderAlignment = 'moduleKey === "cards" || moduleKey === "cta" || moduleKey === "featured" || moduleKey === "feed" ? "justify-start" : "justify-end"';
+function mutateBlockHeaderPort(port, replacement) {
+  assert.equal(blockModuleManager.split(port).length, 2, "Header adoption mutation must target exactly one actual port");
+  return blockModuleManager.replace(port, replacement);
+}
+const blockHeaderMutants = [
+  mutateBlockHeaderPort(blockHeaderPresentation, 'moduleKey === "cards" || moduleKey === "cta" || moduleKey === "featured" ? "text-only" : undefined'),
+  mutateBlockHeaderPort(blockHeaderAlignment, 'moduleKey === "cards" || moduleKey === "cta" || moduleKey === "featured" ? "justify-start" : "justify-end"'),
+  mutateBlockHeaderPort(blockHeaderPresentation, '"text-only"'),
+  mutateBlockHeaderPort(blockHeaderPresentation, 'undefined'),
+  mutateBlockHeaderPort(blockHeaderPresentation, 'moduleKey === "cards" ? "text-only" : undefined'),
+  mutateBlockHeaderPort(blockHeaderPresentation, 'moduleKey === "cta" ? "text-only" : undefined'),
+  mutateBlockHeaderPort(blockHeaderPresentation, 'moduleKey === "cards" || moduleKey === "cta" ? "text-only" : undefined'),
+  mutateBlockHeaderPort(blockHeaderAlignment, 'moduleKey === "cards" || moduleKey === "cta" ? "justify-start" : "justify-end"'),
+  mutateBlockHeaderPort(blockHeaderAlignment, 'moduleKey === "cards" ? "justify-start" : "justify-end"'),
+  mutateBlockHeaderPort(blockHeaderAlignment, '"justify-start"'),
+];
+const contentHeaderMutants = [
+  ['<AdminDataGridPrimaryCell presentation="text-only">', '<AdminDataGridPrimaryCell>'],
+  ['className="justify-start"', 'className="justify-end"'],
+  ['<AdminDataGridHeader columns={columns} horizontalScroll>', '<AdminDataGridHeader columns={columns}>'],
+  ['onClick: () => table.toggleSort(key)', 'onClick: () => {}'],
+].map(([from, to]) => {
+  const mutant = contentBlocksClient.replace(from, to);
+  assert.notEqual(mutant, contentBlocksClient, "Content regression mutation must reach its actual Header or sort adapter");
+  return mutant;
+});
+const tableHeaderMutants = [
+  () => sharedTableHeaderGeometryContract(dataGrid.replace('${ADMIN_DATA_GRID_CELL_BASE_CLASSES} [&>*]:py-3', '${ADMIN_DATA_GRID_CELL_BASE_CLASSES} [&>*]:py-3 [&>*]:py-4')),
+  () => sharedTableHeaderGeometryContract(dataGrid.replace('${ADMIN_DATA_GRID_CELL_BASE_CLASSES} [&>*]:py-4', '${ADMIN_DATA_GRID_CELL_BASE_CLASSES}')),
+  () => heroCardsHeaderAdoptionContract(heroManager.replace('presentation="text-only"', 'presentation="compact-icon"')),
+  ...blockHeaderMutants.map(source => () => heroCardsHeaderAdoptionContract(heroManager, source)),
+  () => heroCardsHeaderAdoptionContract(heroManager.replace('className="justify-start"', 'className="justify-end"')),
+  ...contentHeaderMutants.map(source => () => heroCardsHeaderAdoptionContract(heroManager, blockModuleManager, source)),
+];
+check("Header negatives reject body-padding leakage, changed body defaults, missing target adoption, propagation to unrelated families and wrong target alignment", tableHeaderMutants.every(run => { try { run(); return false; } catch { return true; } }));
+const headerCssOwner = loadTableHeaderOwner();
+const headerCssCompiler = await compile('@import "tailwindcss";', { base: ROOT, onDependency() {} });
+const headerCss = headerCssCompiler.build(headerCssOwner.ADMIN_DATA_GRID_HEADER_ROW_CELL_CLASSES.split(/\s+/u));
+const headerPaddingDeclarations = [];
+postcss.parse(headerCss).walkDecls("padding-block", declaration => {
+  if (declaration.parent?.type === "rule" && declaration.parent.selector === "&>*") headerPaddingDeclarations.push(declaration.value);
+});
+check("Installed Tailwind emits exactly one canonical 12px header padding rule without a later 16px competitor", headerPaddingDeclarations.length === 1 && headerPaddingDeclarations[0] === "calc(var(--spacing) * 3)");
+const scrollingWidthTokens = [...new Set(["AdminDataGridHeader", "AdminDataGridRow"].flatMap(name => headerCssOwner[name]({ columns: "46px minmax(320px,1fr) 144px", horizontalScroll: true, children: null }).props.className.split(/\s+/u)))];
+const scrollingWidthCss = headerCssCompiler.build(scrollingWidthTokens), scrollingWidthDeclarations = [];
+postcss.parse(scrollingWidthCss).walkRules(rule => {
+  if ([".w-full", ".min-w-min"].includes(rule.selector)) rule.walkDecls(declaration => scrollingWidthDeclarations.push([rule.selector, declaration.prop, declaration.value]));
+});
+assert.deepEqual(scrollingWidthDeclarations.sort((a, b) => a[0].localeCompare(b[0])), [[".min-w-min", "min-width", "min-content"], [".w-full", "width", "100%"]]);
+check("Actual Header/Row utilities compile to viewport-filling width with min-content track protection through the installed Tailwind owner", true);
+console.log(`EVIDENCE ${JSON.stringify({ scope: "scrollable-grid-width-and-header-adoption", ...scrollWidthEvidence, ownerWidthNegatives: scrollWidthMutants.length, headerAdoptionStates: headerAdoptionFamilies.length * 2, headerNegatives: tableHeaderMutants.length, cssDeclarations: scrollingWidthDeclarations, defaultFalseHtml: "exact prior output", nativeBindings: "unchanged", browserVerified: false })}`);
+console.log(`Table header propagation verified for ${directTableHeaderConsumers.length} direct Grid consumers and the native semantic table owner.`);
+
 function sharedBulkPresentationContract(source = bulkBar) {
   const owner = loadPureTypeScriptModule("src/components/admin/ui/AdminBulkActionBar.tsx", {
     ...metricTokenDependencies,
@@ -2726,7 +2999,11 @@ if (baselineArgument) {
   const owners = [metricCardPath, metricGridPath, metricTabsPath, headerPath, scrollbarPath, "src/app/globals.css"].map(path => ({ path, beforeSha256: hash(before(path)), afterSha256: hash(read(path)) }));
   const receipt = { status: "PASS", capturedAt: new Date().toISOString(), baseline: baselinePath, consumers: consumerProof, owners, defaultCardPreservedFactCases: defaultCases, minimalHeaderPreservedSemanticCases: minimalHeaderCases, authorizedOfficialDefaultGeometry: true, historicalExactVisualParitySuperseded: true, existingIconExactSsrCases: oldNames.length + 1, tabKeyboardMountedOverflowSourceParity: true, scrollbarBaselineTokenParity: true, newDecorativeGlyphs: ["database", "statistics"], scrollbarUtility, limitations: ["Source, SSR and callbacks only; responsive geometry, scroll behavior and visual acceptance require actual Browser evidence."] };
   const outputArgument = process.argv.find(argument => argument.startsWith("--output-file="));
-  if (outputArgument) writeFileSync(resolve(ROOT, outputArgument.slice("--output-file=".length)), JSON.stringify(receipt, null, 2) + "\n");
+  if (outputArgument) {
+  const evidenceFile = resolve(ROOT, outputArgument.slice("--output-file=".length));
+  allocateEvidenceRun("admin-entity-list-evidence", { root: ROOT, requested: dirname(evidenceFile) });
+  pendingEvidenceWrites.push(() => writeEvidenceFile(evidenceFile, JSON.stringify(receipt, null, 2) + "\n"));
+}
   check("Phase baseline preserves consumer facts, utility Header semantics and existing glyphs while authorized official chrome replaces old visual parity", true);
 }
 
@@ -2949,13 +3226,19 @@ for (const [name, source, proof] of dateMutants) {
 const dateReexport = ts.createSourceFile("AdminDataGrid.tsx", dataGrid, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX).statements.some(node => ts.isExportDeclaration(node) && node.moduleSpecifier?.text === "./AdminDataGridDateTimeCell" && node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.some(item => item.name.text === "AdminDataGridDateTimeCell"));
 check("Date cell remains the exported existing AdminDataGrid presentation family", dateReexport);
 const dateEvidenceArgument = process.argv.find(argument => argument.startsWith("--date-output-file="));
-if (dateEvidenceArgument && !failures.length) writeFileSync(resolve(ROOT, dateEvidenceArgument.slice("--date-output-file=".length)), JSON.stringify({ status: "pass", capturedAt: new Date().toISOString(), sources: [dateCellPath, "src/components/admin/ui/AdminDataGrid.tsx", "src/lib/content-dates.ts"].map(path => ({ path, sha256: createHash("sha256").update(read(path)).digest("hex") })), geometryCases: dateCellCases.map(row => row.name), negativeCases: dateMutants.map(([name]) => name), callbackCases: ["measured full reference", "fractional borders", "self sticky and vertically unrelated rail excluded", "ResizeObserver targets", "RAF coalescing", "horizontal reveal", "window resize", "offscreen reset", "observer/listener/frame cleanup", "focus and hover full tooltip", "occluded narrow date compact fallback", "focus reveals date past sticky rails with physical scroll translation", "already visible focus does not scroll", "reveal callback cleanup", "open Escape consumed without focus movement", "closed Escape untouched", "blur and mouseleave dismissal", "native non-submitting button", "invalid/date-only fallback"], actualOwnerExecuted: true, transport: "Controlled React hooks, measured DOM ports, physical horizontal scroll translation and portal/floating-position transport; actual existing date formatter", dataWrites: 0, browserVerified: false, limitations: ["No browser CSS/layout, portal placement, real focus traversal or visual approval claim; these require actual affected consumers."] }, null, 2) + "\n");
+if (dateEvidenceArgument && !failures.length) {
+  const evidenceFile = resolve(ROOT, dateEvidenceArgument.slice("--date-output-file=".length));
+  allocateEvidenceRun("admin-entity-list-evidence", { root: ROOT, requested: dirname(evidenceFile) });
+  pendingEvidenceWrites.push(() => writeEvidenceFile(evidenceFile, JSON.stringify({ status: "pass", capturedAt: new Date().toISOString(), sources: [dateCellPath, "src/components/admin/ui/AdminDataGrid.tsx", "src/lib/content-dates.ts"].map(path => ({ path, sha256: createHash("sha256").update(read(path)).digest("hex") })), geometryCases: dateCellCases.map(row => row.name), negativeCases: dateMutants.map(([name]) => name), callbackCases: ["measured full reference", "fractional borders", "self sticky and vertically unrelated rail excluded", "ResizeObserver targets", "RAF coalescing", "horizontal reveal", "window resize", "offscreen reset", "observer/listener/frame cleanup", "focus and hover full tooltip", "occluded narrow date compact fallback", "focus reveals date past sticky rails with physical scroll translation", "already visible focus does not scroll", "reveal callback cleanup", "open Escape consumed without focus movement", "closed Escape untouched", "blur and mouseleave dismissal", "native non-submitting button", "invalid/date-only fallback"], actualOwnerExecuted: true, transport: "Controlled React hooks, measured DOM ports, physical horizontal scroll translation and portal/floating-position transport; actual existing date formatter", dataWrites: 0, browserVerified: false, limitations: ["No browser CSS/layout, portal placement, real focus traversal or visual approval claim; these require actual affected consumers."] }, null, 2) + "\n"));
+}
 
 if (failures.length) {
   console.error("verify-admin-entity-list FAILED:");
   failures.forEach((failure) => console.error(` - ${failure}`));
   process.exit(1);
 }
+
+for (const publishEvidence of pendingEvidenceWrites) publishEvidence();
 
 console.log(
   `verify-admin-entity-list passed (${assertionCount} assertions; ${coreFiles.length} core files gated).`,

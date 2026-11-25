@@ -1,13 +1,16 @@
 import type { PageLayoutSlot, ResolvedPageBlock } from "./types";
 import { PAGE_COMPOSITION_POSITIONS } from "../page-composition/positions";
+import { comparePageAssignmentOrder } from "../page-composition/page-assignment-contract";
 
 function sortBlocks(a: ResolvedPageBlock, b: ResolvedPageBlock) {
   if (a.slot !== b.slot) {
     return (PAGE_COMPOSITION_POSITIONS as readonly string[]).indexOf(a.slot)
       - (PAGE_COMPOSITION_POSITIONS as readonly string[]).indexOf(b.slot);
   }
-  if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-  return a.assignmentId - b.assignmentId;
+  return comparePageAssignmentOrder(
+    { sortOrder: a.sortOrder, moduleKind: a.blockType, assignmentId: a.assignmentId },
+    { sortOrder: b.sortOrder, moduleKind: b.blockType, assignmentId: b.assignmentId },
+  );
 }
 
 export function groupPageBlocksBySlot(blocks: ResolvedPageBlock[]) {

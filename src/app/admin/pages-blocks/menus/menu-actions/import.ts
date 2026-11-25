@@ -5,6 +5,7 @@ import type { Json } from "../../../../../lib/database.types";
 import { coordinateMediaReferenceDomainMutation } from "../../../../../lib/admin/media-catalog/domain-write-coordination";
 import { buildMediaReferenceWriteScope } from "../../../../../lib/admin/media-catalog/reference-providers";
 import { synchronizeMediaReferenceWriteScopesAfterDomainMutation } from "../../../../../lib/admin/media-catalog/synchronization";
+import { runBoundedPublicCacheRevalidation } from "../../../../../lib/cache/revalidate-public-cache-tags";
 import {
   backToMenus,
   getNumber,
@@ -68,8 +69,9 @@ export async function importMenuJson(formData: FormData) {
     }
   })();
 
-  await revalidateNavigation(coordinated.mediaSynchronization);
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation(coordinated.mediaSynchronization).then(() => undefined));
+  if (!cacheRevalidation.ok) console.error("Menu imported; cache revalidation failed", cacheRevalidation.error);
   backToMenus(
-    navigationMutationMessage(coordinated.mediaSynchronization, "تم استيراد عناصر القائمة كمسودات مخفية."),
+    navigationMutationMessage(coordinated.mediaSynchronization, "تم استيراد عناصر القائمة كمسودات مخفية.", !cacheRevalidation.ok),
   );
 }

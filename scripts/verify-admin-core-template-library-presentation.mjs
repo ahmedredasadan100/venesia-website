@@ -10,13 +10,256 @@ import {registerHooks} from 'node:module';
 import {PGlite} from '@electric-sql/pglite';
 import {CORE_TEMPLATE_CARDS_SELECTION,assertCoreTemplateCardsSelectionReceipt,loadCoreTemplatePresentationPlan,assertCoreTemplatePresentationProjection,coreTemplateSearchCases,buildCoreTemplateSearchProjection,assertCoreTemplateSearchIds,assertCoreTemplateSearchObservation} from './fixtures/admin-core-template-library-presentation-plan.mjs';
 import {createRemainingContentOwnerHarness} from './fixtures/remaining-content-owner-harness.mjs';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 
 function searchReceipt(spec,nativeSearch,binding){return{mode:nativeSearch.mode,minLength:nativeSearch.minLength,sourceHashes:nativeSearch.sourceHashes,binding,posts:0,automaticCoverage:[],globalClosed:false,cases:nativeSearch.cases.map(item=>{const ids=item.groups.flat(),limit=Math.max(...spec.pageSizeOptions);return{...item,inputValue:item.query,queryParam:item.query||null,firstPageParam:null,limit,unrelatedParams:[],clearClicked:item.id==='clear',enterPressed:item.id!=='clear',pages:Array.from({length:Math.max(1,Math.ceil(ids.length/limit))},(_,index)=>ids.slice(index*limit,(index+1)*limit))};})};}
 let controls=0;const positive=(body)=>{body();controls++;},negative=(body)=>{assert.throws(body);controls++;};
 
+const projectDirectory=process.cwd();
+const contentRowSource=readFileSync(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks/content/actions.ts'),'utf8');
+const heroRowSource=readFileSync(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks/hero/actions.ts'),'utf8');
+assert.ok(contentRowSource.includes('previewHref?: string | null'), 'Content readback permits no reachable public preview');
+assert.ok(heroRowSource.includes('previewHref?: string | null'), 'Hero readback permits no published winning assignment');
+function assertPreviewMember(source,name){
+ const tree=ts.createSourceFile('rows.ts',source,ts.ScriptTarget.Latest,true);
+ const declaration=tree.statements.find(node=>ts.isTypeAliasDeclaration(node)&&node.name.text===name);assert.ok(declaration);
+ const members=[];const visit=node=>{if(ts.isPropertySignature(node)&&node.name.getText(tree)==='previewHref')members.push(node);ts.forEachChild(node,visit);};visit(declaration);
+ assert.equal(members.length,1);assert.ok(members[0].questionToken);assert.equal(members[0].type.getText(tree).replace(/\s+/gu,''),'string|null');
+}
+for(const [source,name] of [[contentRowSource,'ContentBlockRow'],[heroRowSource,'HeroTemplateRow']]){
+ positive(()=>assertPreviewMember(source,name));
+ for(const replacement of ['previewHref: string | null','previewHref?: string','previewHref?: number | null'])negative(()=>assertPreviewMember(source.replace('previewHref?: string | null',replacement),name));
+}
+const previewOwner=await createJiti(resolve(projectDirectory,'package.json'),{fsCache:false,moduleCache:false}).import(resolve(projectDirectory,'src/lib/admin/interaction-system/entity-preview-capability.ts'));
+function assertActualLibraryPreviewPolicy(source,kind){
+ const rowName=kind==='hero'?'hero':'row';
+ const file=ts.createSourceFile('library.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),nodes=[];const visit=node=>{nodes.push(node);ts.forEachChild(node,visit);};visit(file);
+ assert.ok(file.statements.some(node=>ts.isImportDeclaration(node)&&node.moduleSpecifier.text.endsWith('/interaction-system/entity-preview-capability')&&node.importClause?.namedBindings&&ts.isNamedImports(node.importClause.namedBindings)&&node.importClause.namedBindings.elements.some(binding=>binding.name.text==='resolveAdminEntityPreviewActions'&&!binding.propertyName)));
+ const declarations=nodes.filter(node=>ts.isVariableDeclaration(node)&&node.name.getText(file)==='preview');assert.equal(declarations.length,1);const expression=declarations[0].initializer;
+ assert.ok(ts.isCallExpression(expression)&&ts.isPropertyAccessExpression(expression.expression)&&expression.expression.name.text==='find');const resolver=expression.expression.expression;assert.ok(ts.isCallExpression(resolver)&&resolver.expression.getText(file)==='resolveAdminEntityPreviewActions');
+ const policy=resolver.arguments[0];assert.ok(ts.isObjectLiteralExpression(policy));const property=name=>policy.properties.find(node=>ts.isPropertyAssignment(node)&&node.name.getText(file)===name)?.initializer;
+ assert.equal(property('entityId')?.getText(file),rowName+'.id');assert.equal(property('publicationStatus')?.getText(file),rowName+'.status');
+ const routes=property('routes');assert.ok(ts.isObjectLiteralExpression(routes)&&routes.properties.some(node=>ts.isPropertyAssignment(node)&&node.name.getText(file)==='publicView'&&node.initializer.getText(file)===rowName+'.previewHref'));
+ const action=nodes.find(node=>ts.isPropertyAssignment(node)&&node.name.getText(file)==='preview'&&ts.isConditionalExpression(node.initializer));assert.ok(action&&action.initializer.condition.getText(file)==='preview');
+ const access=branch=>{assert.ok(ts.isObjectLiteralExpression(branch));return branch.properties.find(node=>ts.isPropertyAssignment(node)&&node.name.getText(file)==='access')?.initializer?.getText(file);};assert.equal(access(action.initializer.whenTrue),'"allowed"');assert.equal(access(action.initializer.whenFalse),'"disabled"');
+ if(kind==='hero')for(const [name,value]of [['target','"_blank"'],['rel','"noreferrer"']])assert.equal(action.initializer.whenTrue.properties.find(node=>ts.isPropertyAssignment(node)&&node.name.getText(file)===name)?.initializer?.getText(file),value);
+ const evaluate=Function(rowName,'moduleKey','resolveAdminEntityPreviewActions',ts.transpileModule('const result = '+expression.getText(file),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';return result');
+ for(const [row,href]of [[{id:901,status:'published',previewHref:'/about'},'/about'],[{id:901,status:'unpublished',previewHref:'/about'},undefined],[{id:0,status:'published',previewHref:'/about'},undefined],[{id:901,status:'published',previewHref:null},undefined],[{id:901,status:'published'},undefined],[{id:901,status:'published',previewHref:'//example.invalid'},undefined]])assert.equal(evaluate(row,kind,previewOwner.resolveAdminEntityPreviewActions)?.href,href);
+}
+
+function verifyLibraryPreviewPolicies(){
+for(const [file,kinds]of [['src/components/admin/page-blocks/BlockModuleManagerClient.tsx',['breadcrumb']],['src/app/admin/pages-blocks/blocks/content/ContentBlocksTableClient.tsx',['content']],['src/app/admin/pages-blocks/blocks/BlockTemplateSummaryListClient.tsx',['media-hub','media-sidebar']],['src/app/admin/pages-blocks/blocks/hero/HeroManagerClient.tsx',['hero']]]){
+ const source=readFileSync(file,'utf8');for(const kind of kinds)positive(()=>assertActualLibraryPreviewPolicy(source,kind));
+ const rowName=kinds[0]==='hero'?'hero':'row';for(const [from,to]of [['publicationStatus: '+rowName+'.status','publicationStatus: "published"'],['publicView: '+rowName+'.previewHref','publicView: '+rowName+'.slug'],['preview: preview','preview: null']]){const mutant=source.replace(from,to);assert.notEqual(mutant,source);negative(()=>assertActualLibraryPreviewPolicy(mutant,kinds[0]));}
+}
+}
+function verifyPagePreviewProjections(plan){
+const sample={id:901,name:'ordinary',slug:'privateunique',description:null,status:'published',sort_order:1,variant:'rawvariant',feed_type:'latest',config:{presentation:{variant:'editorial'}},section_key:'detailunique',widget_key:'detailunique'};
+for(const kind of ['cards','cta','breadcrumb','content','feed','featured','media-hub','media-sidebar']){
+ const spec=plan.find(row=>row.kind===kind),key=spec.previewAssignmentKey;
+ positive(()=>assert.equal(key,'page_'+kind.replaceAll('-','_')+(['feed','featured','media-hub','media-sidebar'].includes(kind)?'_module_assignments':'_block_assignments')));
+ const published={id:7,path:'/about',status:'published'};
+ const cases=[
+  {assignments:[],expected:null},
+  {assignments:[{is_visible:false,pages:published}],expected:null},
+  {assignments:[{is_visible:true,pages:null}],expected:null},
+  {assignments:[{is_visible:true,pages:{...published,status:'unpublished'}}],expected:null},
+  {assignments:[{is_visible:true,pages:{...published,path:'//example.invalid/unsafe'}}],expected:null},
+  {assignments:[{is_visible:true,pages:{...published,path:'javascript:invalid'}}],expected:null},
+  {assignments:[{is_visible:true,pages:{...published,id:0}}],expected:null},
+  {assignments:[{is_visible:true,pages:published}],expected:'/about'},
+  {assignments:[{is_visible:false,pages:published},{is_visible:true,pages:{...published,path:'/topics'}}],expected:'/topics'},
+  {assignments:[{is_visible:true,pages:{...published,path:'/topics'}},{is_visible:true,pages:published}],expected:'/topics'},
+ ];
+ for(const {assignments,expected}of cases)positive(()=>{
+  const input={...sample,[key]:assignments},before=JSON.stringify(input),projected=spec.pageProjection([input]);
+  assert.equal(projected.length,1);assert.equal(projected[0].previewHref,expected);
+  assert.equal(projected[0].status,sample.status);assert.equal(JSON.stringify(input),before);
+  assert.deepEqual(spec.searchProjection([input],'privateunique').flat(),kind==='breadcrumb'?[]:[sample.id]);
+ });
+ negative(()=>spec.pageProjection([sample]));
+ negative(()=>spec.pageProjection([{...sample,[key]:null}]));
+}
+return sample;
+}
+const heroReadFile='src/app/admin/pages-blocks/blocks/hero/actions.ts',heroReadSource=readFileSync(heroReadFile,'utf8');
+function heroPreviewHarness(source=heroReadSource){
+ const state={templates:[],pages:[],assignments:[],reads:[],deny:false,fail:null,active:0,peak:0,winnerCalls:[],cacheCalls:[],projectReads:0};
+ function from(table){
+  assert.ok(['hero_templates','pages','hero_assignments'].includes(table),'Unexpected Hero Preview table '+table);
+  const filters=[],orders=[];let limit,select;
+  const query={select(value){select=value;return query;},eq(key,value){filters.push(['eq',key,value]);return query;},in(key,value){filters.push(['in',key,value]);return query;},order(key,options){orders.push([key,options.ascending]);return query;},limit(value){limit=value;return query;},async maybeSingle(){const result=await execute();return{...result,data:result.data?.[0]??null};},then(resolve,reject){return execute().then(resolve,reject);}};
+  async function execute(){
+   const evidence={table,select,filters:structuredClone(filters),orders:structuredClone(orders)};state.reads.push(evidence);
+   if(state.fail?.(evidence))return{data:null,error:{message:'isolated_hero_read_failure'}};
+   let rows=table==='pages'?state.pages:table==='hero_templates'?state.templates.map(row=>({...row,hero_assignments:state.assignments.filter(assignment=>assignment.hero_id===row.id)})):state.assignments.map(row=>({...row,hero_templates:state.templates.find(template=>template.id===row.hero_id)??null}));
+   rows=rows.filter(row=>filters.every(([op,key,value])=>op==='in'?value.includes(row[key]):row[key]===value));
+   for(const[key,ascending]of [...orders].reverse())rows=[...rows].sort((a,b)=>((a[key]>b[key])-(a[key]<b[key]))*(ascending?1:-1));
+   return{data:structuredClone(limit===undefined?rows:rows.slice(0,limit)),error:null};
+  }
+  return query;
+ }
+ let publicOwner;
+ const infrastructure=new Map([
+  ['src/lib/supabase-admin',{getSupabaseAdmin:()=>({from})}],
+  ['src/lib/admin/auth/require-admin-session',{async requireAdminSession(){if(state.deny)throw Error('isolated_hero_permission');return{id:7};}}],
+  ['src/lib/cache/public-cache-generation',{cachePublicRead(callback,key){state.cacheCalls.push(key);return callback;},async advancePublicCacheGeneration(){}}],
+  ['src/lib/admin/links/hero-config',{async resolveHeroConfigLinks(config){assert.deepEqual(config,{});return config;}}],
+  ['src/lib/admin/media-catalog/deleted-reference-state',{async omitDeletedManagedMedia(value){assert.ok(Object.values(value).every(item=>item===undefined));return value;}}],
+  ['src/lib/projects/load-published-projects',{async loadPublishedProjects(){state.projectReads++;assert.fail('No representative Project fallback belongs to Hero Library Preview');}}],
+ ]);
+ const publicHarness=createRemainingContentOwnerHarness(projectDirectory,{additionalPorts:infrastructure});
+ publicOwner=publicHarness.load(resolve(projectDirectory,'src/lib/load-hero-section.ts'));
+ const ports=new Map(infrastructure);ports.set('src/lib/load-hero-section',{async getHeroSectionState(slug){state.winnerCalls.push(slug);state.peak=Math.max(state.peak,++state.active);try{return await publicOwner.getHeroSectionState(slug);}finally{state.active--;}}});
+ const harness=createRemainingContentOwnerHarness(projectDirectory,{sourceOverrides:new Map([[heroReadFile,source]]),additionalPorts:ports});
+ const read=harness.load(resolve(projectDirectory,heroReadFile),['getHeroTemplateRows']).getHeroTemplateRows;
+ return{state,read,publicOwner,files:()=>[...new Set([...harness.files,...publicHarness.files])]};
+}
+const heroTemplate=(id,patch={})=>({id,name:'Hero '+id,slug:'hero-'+id,description:null,variant:'internal-page',style_preset:'default',status:'published',is_visible:true,sort_order:id,config:{},...patch});
+const heroPage=(id,patch={})=>({id,title:'Page '+id,slug:'page-'+id,path:'/qa-page-'+id,page_type:'content',status:'published',...patch});
+const heroAssignment=(heroId,pageId,patch={})=>({id:heroId*100+pageId,hero_id:heroId,target_type:'page',target_id:pageId,path:'/qa-page-'+pageId,is_active:true,priority:0,...patch});
+async function assertHeroWinnerScenarios(source=heroReadSource){
+ const fixture=heroPreviewHarness(source),{state,read}=fixture;
+ const run=async({templates=[heroTemplate(1)],pages=[heroPage(7)],assignments=[],expected})=>{
+  Object.assign(state,{templates,pages,assignments,reads:[],winnerCalls:[],cacheCalls:[],peak:0});const before=JSON.stringify({templates,pages,assignments});const rows=await read();assert.deepEqual(rows.map(row=>[row.id,row.previewHref]),expected);assert.equal(JSON.stringify({templates:state.templates,pages:state.pages,assignments:state.assignments}),before);assert.equal(state.projectReads,0);return rows;
+ };
+ const cases=[
+  {assignments:[],expected:[[1,null]]},
+  {assignments:[heroAssignment(1,7,{is_active:false})],expected:[[1,null]]},
+  {assignments:[heroAssignment(1,7,{target_type:'project'})],expected:[[1,null]]},
+  {assignments:[heroAssignment(1,7,{target_id:null,path:null})],expected:[[1,null]]},
+  {assignments:[heroAssignment(1,7)],expected:[[1,'/qa-page-7']]},
+  {assignments:[heroAssignment(1,7,{path:'/obsolete-path'})],expected:[[1,'/qa-page-7']]},
+  {assignments:[heroAssignment(1,7,{target_id:null})],expected:[[1,'/qa-page-7']]},
+  {assignments:[heroAssignment(1,7,{target_id:null,path:'/missing-page'})],expected:[[1,null]]},
+  {pages:[heroPage(7,{status:'unpublished'})],assignments:[heroAssignment(1,7)],expected:[[1,null]]},
+  {pages:[heroPage(7,{path:'//example.invalid'})],assignments:[heroAssignment(1,7)],expected:[[1,null]]},
+  {pages:[heroPage(7,{path:'javascript:invalid'})],assignments:[heroAssignment(1,7)],expected:[[1,null]]},
+  {templates:[heroTemplate(1,{status:'unpublished'})],assignments:[heroAssignment(1,7)],expected:[[1,null]]},
+  {templates:[heroTemplate(1,{is_visible:false})],assignments:[heroAssignment(1,7)],expected:[[1,null]]},
+  {templates:[heroTemplate(1,{variant:'project-detail'})],assignments:[],expected:[[1,null]]},
+  {templates:[heroTemplate(1),heroTemplate(2)],assignments:[heroAssignment(1,7,{priority:1}),heroAssignment(2,7,{priority:9})],expected:[[1,null],[2,'/qa-page-7']]},
+  {templates:[heroTemplate(1),heroTemplate(2)],assignments:[heroAssignment(1,7,{priority:1}),heroAssignment(2,7,{target_id:null,priority:99})],expected:[[1,'/qa-page-7'],[2,null]]},
+  {templates:[heroTemplate(1,{is_visible:false}),heroTemplate(2)],assignments:[heroAssignment(1,7,{priority:9}),heroAssignment(2,7,{priority:1})],expected:[[1,null],[2,null]]},
+ ];
+ for(const item of cases){await run(item);if(!item.assignments.some(row=>row.is_active&&row.target_type==='page'&&(row.target_id!==null||row.path)))assert.equal(state.reads.filter(row=>row.table==='pages').length,0);}
+ await run({assignments:[heroAssignment(1,7),heroAssignment(1,7,{id:999})],expected:[[1,'/qa-page-7']]});assert.deepEqual(state.winnerCalls,['page-7'],'ID/path and duplicate candidates delegate once per page');
+ await run({templates:[heroTemplate(1),heroTemplate(2)],assignments:[heroAssignment(1,7,{priority:5}),heroAssignment(2,7,{priority:5})],expected:[[1,'/qa-page-7'],[2,null]]});const actualWinner=await fixture.publicOwner.getHeroSectionState('page-7');assert.equal(actualWinner.hero.id,1,'Library follows the public owner for the controlled equal-priority query order');
+ const pages=Array.from({length:9},(_,index)=>heroPage(index+1));await run({pages,assignments:pages.map(page=>heroAssignment(1,page.id)),expected:[[1,'/qa-page-1']]});assert.equal(state.winnerCalls.length,9);assert.equal(state.peak,4,'Public owner reads retain bounded batches of four');assert.equal(state.reads.filter(row=>row.table==='pages'&&row.filters.some(([op])=>op==='in')).length,2);
+ state.templates[0].is_visible=false;assert.deepEqual((await read()).map(row=>row.previewHref),[null],'Readback recalculates from changed public visibility, without a fixture cache');state.templates[0].is_visible=true;
+ for(const table of ['hero_templates','pages','hero_assignments']){state.fail=row=>row.table===table;await assert.rejects(read(),/isolated_hero_read_failure/);state.fail=null;}
+ state.deny=true;const before=state.reads.length;await assert.rejects(read(),/isolated_hero_permission/);assert.equal(state.reads.length,before);state.deny=false;
+ assert.ok(state.cacheCalls.some(key=>key[0]==='hero-section-state'));assert.ok(state.cacheCalls.some(key=>key[0]==='published-page-state-by-slug'));
+ return{cases:cases.length+8,files:fixture.files(),peak:state.peak};
+}
+
+async function verifyHeroPreviewProof(){
+const heroWinnerProof=await assertHeroWinnerScenarios();controls+=heroWinnerProof.cases;
+for(const [from,to]of [['assignment.is_active && assignment.target_type === "page"','assignment.target_type === "page"'],['previewByHeroId.get(row.id) ?? null','[...previewByHeroId.values()][0] ?? null'],['if (state.visibility === "error")','if (false)'],['pages.slice(index, index + 4)','pages.slice(index, index + 5)']]){
+ const mutant=heroReadSource.replace(from,to);assert.notEqual(mutant,heroReadSource);await assert.rejects(assertHeroWinnerScenarios(mutant));controls++;
+}
+// No template-status bypass is accepted even when a page destination exists.
+assert.equal(heroWinnerProof.peak,4);console.log('PASS Hero Preview: actual public winner, ID/path precedence, priority/tie owner, hidden/unpublished/unsafe/empty/error, bounded concurrency and fresh readback; four rejected source mutations.');
+return heroWinnerProof;
+}
+
+async function verifyRemainingLifecycle(){
+ const file=ts.createSourceFile('presentation.mts',readFileSync('scripts/verify-page-block-editor-presentation.mts','utf8'),ts.ScriptTarget.Latest,true);
+ const node=file.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='createBlockLifecycleHarness');assert.ok(node);
+ const createHarness=Function('assert','createRemainingContentOwnerHarness','ROOT','read','createElement',ts.transpileModule(node.getText(file),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText+';return createBlockLifecycleHarness')(assert,createRemainingContentOwnerHarness,projectDirectory,path=>readFileSync(resolve(projectDirectory,path),'utf8'),createElement);
+ const receipt=[];
+ const form=fields=>{const result=new FormData();for(const[key,value]of Object.entries(fields))for(const item of Array.isArray(value)?value:[value])result.append(key,String(item));return result;};
+ for(const kind of ['breadcrumb','media-hub','media-sidebar']){
+  const {harness,state,pages}=createHarness(kind),stem=kind==='breadcrumb'?'BreadcrumbBlock':kind==='media-hub'?'MediaHubModule':'MediaSidebarModule';
+  const names=['update'+stem,'toggle'+stem+'Status',kind==='breadcrumb'?'bulkBreadcrumbBlocks':'bulk'+stem+'Statuses',...(kind==='breadcrumb'?['createBreadcrumbBlock','duplicateBreadcrumbBlock','deleteBreadcrumbBlock']:[])];
+  const actions=harness.load(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks',kind,'actions.ts'),names),route=harness.load(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks',kind,'[id]/page.tsx'));
+  const fields={name:'Isolated '+kind,slug:'isolated-'+kind,status:'published',variant:'default',style_preset:'premium-dark',source:'manual',show_home:'true',manual_item_0_label:'First crumb',manual_item_0_link_kind:'external',manual_item_0_link_href:'https://example.invalid/crumb',manual_item_0_link_target:'_self',manual_item_1_label:'Current crumb',section_key:'press',data_source:'topics',placement:'hub',item_limit:'6',collection_layout:'list',items_per_row:'3',widget_key:'sections',source_kind:'media-center',content_type:'news',limit:'6',presentation:'list',details_text:'عرض التفاصيل'};
+  let id=901,checks=0;const prove=(value,message)=>{assert.ok(value,kind+': '+message);checks++;};
+  if(kind==='breadcrumb'){const result=await actions.createBreadcrumbBlock({status:'idle',mode:'create',revision:0},form(fields));prove(result.status==='success'&&result.entityId,'Create succeeds through actual owner');id=result.entityId;prove(result.editHref.endsWith('/'+id),'Create links to actual Edit identity');}
+  else state.rows.push({id,slug:'isolated-'+kind,status:'unpublished',name:'Existing fixed template',section_key:'press',widget_key:'sections',config:{},updated_at:'isolated-before'});
+  const read=()=>route.default({params:Promise.resolve({id:String(id)}),searchParams:{saved:'1'}});
+  prove((await read()).props.block.id===id,'Actual Edit route reads existing template');
+  const saved=form({...fields,id,name:'Saved '+kind,page_ids:[36,37,36]});await assert.rejects(actions['update'+stem](saved),error=>error.href?.includes('/'+kind+'/'+id+'?saved=1'));checks++;
+  const after=(await read()).props;prove(after.block.name==='Saved '+kind&&after.block.updated_at!=='isolated-before','Actual Edit readback has saved values and revision');assert.deepEqual(after.assignmentContext.assignments.map(row=>row.page_id),[36,37]);checks++;
+  const row=state.rows.find(row=>row.id===id);prove(row.status==='published'&&state.assignments.every(a=>a.template_id===id),'Publication and assignment identity persist in isolated RPC');
+  let readPublic;
+  if(kind==='breadcrumb'){
+   const loader=harness.load(resolve(projectDirectory,'src/lib/page-blocks/load-page-blocks.ts'));readPublic=()=>loader.loadPageBlockStateBySlug(pages[0].slug);
+   const publicState=await readPublic(),block=publicState.blocks[0];prove(publicState.blocks.length===1&&block.templateId===id,'Public loader resolves saved Breadcrumb');
+   const Section=harness.load(resolve(projectDirectory,'src/components/modules/BreadcrumbModuleSection.tsx')).default;const html=renderToStaticMarkup(createElement(Section,{config:block.template.config}));prove(html.includes('First crumb')&&html.includes('https://example.invalid/crumb')&&html.includes('Current crumb'),'Actual Breadcrumb renderer receives saved labels and resolved href');
+  }else if(kind==='media-hub'){
+   const loader=harness.load(resolve(projectDirectory,'src/lib/media-hub-modules/load-media-hub-modules.ts'));readPublic=()=>loader.queryMediaHubModules(pages[0].slug,{enrich:false});const result=await readPublic();prove(result.modules.length===1&&result.modules[0].isVisible&&result.modules[0].sectionKey==='press','Actual Hub assignment/config public query resolves; content enrichment is outside this case');
+  }else{
+   const loader=harness.load(resolve(projectDirectory,'src/lib/media-sidebar-modules/load-media-sidebar-modules.ts'));readPublic=()=>loader.queryMediaSidebarModules(pages[0].slug);const result=await readPublic();prove(result.widgets.length===1&&result.widgets[0].isVisible&&result.widgets[0].config.source==='navigation','Actual Sidebar navigation source resolves through public owner');
+  }
+  const visible=result=>kind==='breadcrumb'?result.blocks.length>0:result.hasRenderableModules;
+  state.assignments[0].is_visible=false;prove(!visible(await readPublic()),'Hidden assignment cannot render');state.assignments[0].is_visible=true;
+  row.status='unpublished';prove(!visible(await readPublic()),'Unpublished template cannot render');row.status='published';
+  const assignments=state.assignments;state.assignments=[];const empty=await readPublic();prove(!visible(empty)&&!empty.hasAnyAssignmentRows,'Empty composition has no fallback');state.assignments=assignments;
+  state.failRead=true;const failed=await readPublic();prove(kind==='breadcrumb'?failed.hasCompositionError:failed.sourceStatus==='error','Read errors remain explicit');state.failRead=false;
+  const toggle=next=>kind==='breadcrumb'?actions.toggleBreadcrumbBlockStatus(form({id,next_status:next})):actions['toggle'+stem+'Status'](id,next);
+  prove((await toggle('unpublished')).completion==='committed'&&row.status==='unpublished','Actual hide command commits');prove((await toggle('published')).completion==='committed'&&row.status==='published','Actual publish command commits');
+  const bulk=actions[kind==='breadcrumb'?'bulkBreadcrumbBlocks':'bulk'+stem+'Statuses'];for(const action of ['hide','publish']){const result=await bulk(form({bulk_action:action,ids:[id]}));prove(result.completion==='committed'&&row.status===(action==='hide'?'unpublished':'published'),'Bulk '+action+' uses actual status owner');}
+  const before=JSON.stringify({rows:state.rows,assignments:state.assignments});await assert.rejects(actions['update'+stem](form({...fields,id,name:''})));prove(JSON.stringify({rows:state.rows,assignments:state.assignments})===before,'Invalid draft does not write');
+  await assert.rejects(actions['update'+stem](form({...fields,id,page_ids:[0]})));prove(JSON.stringify({rows:state.rows,assignments:state.assignments})===before,'Invalid page ID rejected by canonical parser');
+  state.failRpc=true;await assert.rejects(actions['update'+stem](saved),/isolated atomic save failure/);state.failRpc=false;prove(JSON.stringify({rows:state.rows,assignments:state.assignments})===before,'Atomic save failure preserves data and assignments');
+  state.denied=true;await assert.rejects(toggle('unpublished'),/Unauthorized/);state.denied=false;prove(JSON.stringify({rows:state.rows,assignments:state.assignments})===before,'Denied isolated actor cannot mutate');
+  if(kind==='breadcrumb'){
+   const duplicate=await actions.duplicateBreadcrumbBlock(form({id}));prove(duplicate.completion==='committed','Duplicate command succeeds');const copy=state.rows.find(item=>item.id!==id);prove(copy.status==='unpublished'&&JSON.stringify(copy.config)===JSON.stringify(row.config),'Duplicate preserves config and resets publication');prove(state.assignments.every(item=>item.template_id===id),'Duplicate leaves source assignments intact');
+   prove((await actions.deleteBreadcrumbBlock(form({id:copy.id}))).completion==='committed'&&state.rows.length===1,'Delete removes only duplicate');prove((await bulk(form({bulk_action:'delete',ids:[id]}))).completion==='committed'&&state.rows.length===0&&state.assignments.length===0,'Bulk delete removes source in isolated cascade model');
+  }else{
+   const beforeDelete=JSON.stringify(state.rows);await assert.rejects(bulk(form({bulk_action:'delete',ids:[id]})));prove(JSON.stringify(state.rows)===beforeDelete,'Unsupported Media delete remains rejected');
+   for(const name of ['create'+stem,'duplicate'+stem,'delete'+stem])prove(!readFileSync(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks',kind,'actions.ts'),'utf8').includes('function '+name+'('),'No generic '+name+' capability is invented');
+  }
+  receipt.push({kind,checks,publicBoundary:kind==='media-hub'?'Actual assignment/config query; content enrichment/rendering not exercised':kind==='media-sidebar'?'Actual navigation widget public query; content collections/rendering not exercised':'Actual public loader and Breadcrumb renderer',sqlExecuted:false,hostedWrites:0});controls+=checks;console.log('PASS '+kind+' actual lifecycle ('+checks+' assertions)');
+ }
+ console.log('PASS Remaining lifecycle '+JSON.stringify(receipt));return receipt;
+}
+
+async function verifyMediaPublicRendering(){
+ const state={queries:[],items:[],failure:false};
+ const harness=createRemainingContentOwnerHarness(projectDirectory,{additionalPorts:new Map([
+  ['next/navigation',{usePathname:()=>'/media-center/gallery',useSearchParams:()=>new URLSearchParams(),useRouter:()=>({})}],
+  ['next/link',{__esModule:true,default:props=>{const native={...props};delete native.scroll;delete native.prefetch;return createElement('a',native);}}],
+  ['next/image',{__esModule:true,default:({src,alt,className,style})=>createElement('img',{src,alt,className,style}),getImageProps:props=>({props})}],
+  ['src/lib/media-center',{async getMediaListingPage(query){state.queries.push(structuredClone(query));if(state.failure)throw Error('isolated_media_listing_failure');return{items:state.items,currentPage:1,totalPages:1,totalRegular:state.items.length};}}],
+ ])});
+ const config=harness.load(resolve(projectDirectory,'src/lib/media-hub-modules/parse-config.ts')),sidebarConfig=harness.load(resolve(projectDirectory,'src/lib/media-sidebar-modules/parse-config.ts'));
+ const owner=harness.load(resolve(projectDirectory,'src/components/media-center/renderMediaHubSections.tsx')),Listing=harness.load(resolve(projectDirectory,'src/components/media-center/MediaListingModule.tsx')).default;
+ const Sidebar=harness.load(resolve(projectDirectory,'src/components/media-center/MediaSidebar.tsx')).MediaSidebarWidget,Navigation=harness.load(resolve(projectDirectory,'src/components/PublicNavigationProvider.tsx')).PublicNavigationProvider;
+ const item=type=>({id:'public-fixture',topicId:711,slug:'public-fixture',title:'Saved public '+type,excerpt:'Saved public excerpt',category:'Saved category',series:'',date:'2026-11-14',publishedAt:'2026-11-14T00:00:00Z',image:'',imageAlt:'',type,showTitleOnPage:true,showImageOnPage:true,showExcerptOnPage:true,showDateOnPage:true,showCategoryOnPage:true,showSeriesOnPage:false,showIntroCardOnPage:true});
+ const gallery={sectionKey:'gallery',assignmentId:1201,slot:'main',sortOrder:0,isVisible:true,title:'Gallery fixture',config:config.parseMediaHubModuleConfig({presentation:{title:'Saved gallery heading',showTitle:true,showCta:true,ctaText:'All gallery',collectionView:{layout:'list',itemsPerRow:3}}},'gallery'),sectionData:{kind:'gallery',items:[item('gallery')]}};
+ let cases=0;const prove=(value,message)=>{assert.ok(value,message);cases++;};
+ const markup=element=>renderToStaticMarkup(element);
+ const galleryHtml=markup(owner.renderMediaHubSection(gallery));prove(galleryHtml.includes('Saved gallery heading')&&galleryHtml.includes('Saved public gallery')&&galleryHtml.includes('/media-center/gallery/public-fixture'),'Existing Gallery Hub renders saved content and canonical Gallery route');
+ prove(markup(owner.renderMediaHubSection({...gallery,isVisible:false}))==='','Hidden Hub assignment renders nothing');prove(markup(owner.renderMediaHubSection({...gallery,sectionData:undefined}))==='','Missing section data renders nothing');
+ const emptyHtml=markup(owner.renderMediaHubSection({...gallery,sectionData:{kind:'gallery',items:[]}}));prove(emptyHtml.includes('data-module-empty-behavior="SHELL_RESERVED"')&&emptyHtml.includes('Saved gallery heading')&&!emptyHtml.includes('Saved public gallery'),'Empty Gallery preserves its canonical reserved shell');
+ prove(markup(owner.renderMediaHubSections([gallery,{...gallery,assignmentId:1202,isVisible:false}])).match(/Saved gallery heading/g)?.length===1,'Actual multi-section renderer omits hidden assignment');
+ for(const type of ['gallery','video'])for(const presentation of ['list','grid']){
+  const listing={...gallery,sectionKey:type==='video'?'videos':'gallery',config:config.parseMediaHubModuleConfig({placement:'listing',type,listing:{presentation,itemLimit:6,itemsPerRow:3}},type==='video'?'videos':'gallery')};
+  prove(owner.renderMediaHubSection(listing)===null,'Listing requires its actual composition context');
+  const publicPath=type==='video'?'/media-center/videos':'/media-center/gallery';state.items=[item(type)];const node=owner.renderMediaHubSection(listing,{listingContext:{publicPath,searchParams:{page:'2',sort:'oldest'},excludeContentIds:[44]}});assert.ok(node&&node.type===Listing);const html=markup(await node.type(node.props));
+  prove(html.includes('data-media-listing-content-type="'+type+'"')&&html.includes('Saved public '+type)&&html.includes(publicPath+'/public-fixture'),'Actual '+type+'/'+presentation+' listing renderer preserves item identity');
+  assert.deepEqual(state.queries.at(-1),{type,page:2,sort:'oldest',pageSize:6,search:'',excludeIds:[44]});cases++;
+ }
+ const listingModule={...gallery,config:config.parseMediaHubModuleConfig({placement:'listing',type:'gallery',listing:{presentation:'list',itemLimit:6,itemsPerRow:3}},'gallery')};
+ state.items=[];const emptyListing=markup(await Listing({module:listingModule,publicPath:'/media-center/gallery'}));prove(emptyListing.includes('لا توجد صور متاحة حاليًا')&&!emptyListing.includes('Saved public gallery'),'Gallery listing owns its actual empty state');
+ state.failure=true;await assert.rejects(Listing({module:listingModule,publicPath:'/media-center/gallery'}),/isolated_media_listing_failure/);cases++;state.failure=false;
+ const nav=[{label:'Media',href:sidebarConfig.MEDIA_SIDEBAR_DEFAULT_MENU_PARENT,submenu:[{label:'Gallery navigation',href:'/media-center/gallery'},{label:'Video navigation',href:'/media-center/videos'}]}],sections={widgetKey:'sections',assignmentId:1301,slot:'sidebar',sortOrder:0,isVisible:true,title:'Sections',config:sidebarConfig.parseMediaSidebarModuleConfig({},'sections')};
+ const renderSidebar=(widget,items=nav)=>markup(createElement(Navigation,{items},createElement(Sidebar,{widget})));
+ const sectionHtml=renderSidebar(sections);prove(sectionHtml.includes('Gallery navigation')&&sectionHtml.includes('Video navigation')&&sectionHtml.includes('aria-current="page"'),'Actual Sidebar navigation renders canonical links/current item');prove(renderSidebar(sections,[])==='','Empty Sidebar navigation yields no invented sections');
+ for(const widgetKey of ['latest','popular']){
+  const widget={...sections,widgetKey,config:sidebarConfig.parseMediaSidebarModuleConfig({source:{kind:'media-center',contentType:'gallery'},limit:6,presentation:'list'},widgetKey),items:[{id:711,href:'/media-center/gallery/public-fixture',title:'Saved sidebar item',excerpt:'Sidebar excerpt',image:'',imageAlt:'',category:'',series:'',date:'',display:{title:true,image:false,excerpt:true,category:false,series:false,date:false}}]};
+  const html=renderSidebar(widget);prove(html.includes('Saved sidebar item')&&html.includes('/media-center/gallery/public-fixture'),'Actual '+widgetKey+' item presenter renders resolved content');const empty=renderSidebar({...widget,items:[]});prove(empty.includes(widgetKey==='latest'?'الأحدث':'الأكثر قراءة')&&!empty.includes('Saved sidebar item'),'Empty '+widgetKey+' preserves existing panel shell');
+ }
+ console.log(JSON.stringify({status:'pass',selector:'hub-public-rendering',cases,listingRequests:state.queries.length,actualOwners:['renderMediaHubSections','MediaCenterHubGallery','MediaListingModule','MediaListingContent','MediaSidebarWidget','PublicNavigationProvider'],boundary:'Actual React SSR; controlled content read and Next transport ports. Existing Gallery Hub/listing, not a standalone Gallery Page Block. Sidebar visibility is asserted at public loader/composition boundary in the lifecycle selector. No Browser, hosted writes, SQL/RLS or persistent cache proof.',globalClosed:false}));
+}
+
+async function verifyFullTemplateLibrary(){
 const worker='app/admin/pages-blocks/blocks/cards/[id]/page',actionId='a'.repeat(40),origin='http://127.0.0.1:3000',pathname='/admin/pages-blocks/blocks/cards/52';
 const actionManifest={node:{[actionId]:{filename:'src/lib/admin/links/actions.ts',exportedName:'resolveAdminLinkAjax',workers:{[worker]:{}}}}};
-const projectDirectory=process.cwd(),buildMetadata={appDir:projectDirectory,relativeAppDir:'',config:{outputFileTracingRoot:projectDirectory,turbopack:{root:projectDirectory}}},context={buildMetadata,projectDirectory};
+const buildMetadata={appDir:projectDirectory,relativeAppDir:'',config:{outputFileTracingRoot:projectDirectory,turbopack:{root:projectDirectory}}},context={buildMetadata,projectDirectory};
 positive(()=>assert.equal(selectCoreLinkPreviewAction(actionManifest,worker,context),actionId));
 for(const change of [v=>v.node={},v=>v.node['b'.repeat(40)]=v.node[actionId],v=>v.node[actionId].filename='src/foreign.ts',v=>v.node[actionId].exportedName='saveAdminLinkAjax',v=>v.node[actionId].workers={},v=>{v.node.bad=v.node[actionId];delete v.node[actionId]}]){const v=structuredClone(actionManifest);change(v);negative(()=>selectCoreLinkPreviewAction(v,worker,context));}
 const root=mkdtempSync(join(tmpdir(),'core-resolver-owner-')),project=join(root,'owned','public-build-source'),owner='src/lib/admin/links/actions.ts';mkdirSync(join(project,'src/lib/admin/links'),{recursive:true});writeFileSync(join(project,owner),readFileSync(resolve(projectDirectory,owner)));
@@ -42,7 +285,7 @@ const plan=await loadCoreTemplatePresentationPlan();
 positive(()=>assert.equal(new Set(plan.map(row=>row.consumer)).size,plan.length));
 // Selected page projection and inherited options must remain exact; no generic
 // name/slug substitute may mask retired rows or private Breadcrumb identity.
-const sample={id:901,name:'ordinary',slug:'privateunique',description:null,status:'published',sort_order:1,variant:'rawvariant',feed_type:'latest',config:{presentation:{variant:'editorial'}},section_key:'detailunique',widget_key:'detailunique'};
+const sample=verifyPagePreviewProjections(plan);
 positive(()=>assert.deepEqual(plan.find(spec=>spec.kind==='breadcrumb').searchProjection([sample],'privateunique'),[]));
 for(const kind of ['cards','cta','feed','featured','content','hero','media-hub','media-sidebar'])positive(()=>assert.deepEqual(plan.find(spec=>spec.kind===kind).searchProjection([sample],'privateunique').flat(),[901]));
 positive(()=>assert.deepEqual(plan.find(spec=>spec.kind==='content').searchProjection([{...sample,slug:'media-center-news-listing-shell'}],''),[]));
@@ -220,17 +463,29 @@ for(const spec of plan.filter(row=>Object.hasOwn(createNames,row.kind))){
  const variants=spec.kind==='hero'?heroIdentity.HERO_TEMPLATE_VARIANT_OPTIONS_AR.map(option=>[option.value,option.label]):spec.variants.length?spec.variants:[['default','default']];
  let lastFields;
  for(const [variant]of variants){
-  const fields={name:'Hero CTA Featured misleading '+spec.kind+' '+variant,slug:'isolated-'+spec.kind+'-'+variant,variant,feed_type:variant,widget_title:'Synthetic Feed',title:'Authored title',limit:'6',item_limit:'6',source:'auto',category_slug:category.slug,source_kind:'categories',selection_mode:'automatic',presentation_variant:variant,item_0_title:'Authored Card',item_0_body:'Authored Card body'};
+  const projectsHub=spec.kind==='hero'&&variant==='projects-hub';
+  const fields={name:'Hero CTA Featured misleading '+spec.kind+' '+variant,slug:'isolated-'+spec.kind+'-'+variant,variant,feed_type:variant,widget_title:'Synthetic Feed',title:'Authored title',limit:'6',item_limit:'6',source:'auto',category_slug:category.slug,source_kind:'categories',selection_mode:projectsHub?'domain_projects':'automatic',...(projectsHub?{project_type:'both',hero_variant:'projects-hub'}:{}),presentation_variant:variant,item_0_title:'Authored Card',item_0_body:'Authored Card body'};
   lastFields=fields;
   const form=()=>{const value=new FormData();for(const[key,item]of Object.entries(fields))value.set(key,String(item));return value;};
+  if(projectsHub){
+   for(const [name,value,message]of [['selection_mode','automatic',/طريقة اختيار شرائح الهيرو/],['selection_mode',null,/طريقة اختيار شرائح الهيرو/],['project_type','unsupported',/نوع مشروعات الهيرو/],['project_type',null,/نوع مشروعات الهيرو/],['hero_variant','internal-page',/نسخة عرض الهيرو/],['hero_variant',null,/نسخة عرض الهيرو/]]){
+    const invalid=form(),before=JSON.stringify([...memory]),writes=memoryState.writes;
+    if(value===null)invalid.delete(name);else invalid.set(name,value);
+    const rejected=await actions[createNames[spec.kind]]({status:'idle',mode:'create',revision:0},invalid);
+    assert.equal(rejected.status,'error','Projects Hub rejects invalid or omitted '+name);assert.match(rejected.message,message);
+    assert.equal(JSON.stringify([...memory]),before,'Invalid Projects Hub '+name+' cannot mutate the library');assert.equal(memoryState.writes,writes);controls++;
+   }
+  }
   const created=await actions[createNames[spec.kind]]({status:'idle',mode:'create',revision:0},form());assert.equal(created.status,'success',spec.kind+': '+created.message);controls++;
   assert.equal(created.editHref,spec.route+'/'+created.entityId);const saved=memory.get(spec.table).find(row=>row.id===created.entityId);assert.ok(saved);assert.equal(saved.status,'unpublished');
+  if(projectsHub){assert.equal(saved.config.selectionMode,'domain_projects');assert.equal(saved.config.projectType,'both');assert.equal(saved.config.variant,'projects-hub');controls++;}
   assert.equal(spec.project(JSON.parse(JSON.stringify(saved))).variant??'default',variant);
   assert.deepEqual(spec.searchProjection(JSON.parse(JSON.stringify(memory.get(spec.table))),fields.name).flat(),[saved.id]);
   const update=form();update.set('id',String(saved.id));update.set('name',fields.name+' edited');
   await assert.rejects(()=>actions[updateNames[spec.kind]](update),error=>error.href===spec.route+'/'+saved.id+'?saved=1');controls++;
   const reloaded=JSON.parse(JSON.stringify(memory.get(spec.table).find(row=>row.id===saved.id)));
   assert.equal(reloaded.name,fields.name+' edited');assert.equal(spec.project(reloaded).variant??'default',variant);assert.equal(moduleIdentity.resolveModuleProductKind(spec.kind,reloaded.slug,reloaded.variant),spec.kind);
+  if(projectsHub){assert.equal(reloaded.config.selectionMode,'domain_projects');assert.equal(reloaded.config.projectType,'both');assert.equal(reloaded.config.variant,'projects-hub');controls++;}
   assert.deepEqual(spec.searchProjection([reloaded],reloaded.name).flat(),[saved.id]);
   blockRoundTrips.push({kind:spec.kind,variant,table:spec.table,id:saved.id,status:'pass'});
  }
@@ -248,10 +503,50 @@ for(const spec of plan.filter(row=>Object.hasOwn(createNames,row.kind))){
 for(const slug of moduleIdentity.STRUCTURAL_CONTENT_TEMPLATE_SLUGS){const expected=slug==='projects-hub-hero'?'hero':'content';positive(()=>assert.equal(moduleIdentity.resolveModuleProductKind('content',slug,'default'),expected));positive(()=>assert.equal(moduleIdentity.resolveModuleProductKind('content','legacy-renamed-'+slug,slug),expected));}
 const slotRegistry=await product('../src/lib/page-composition/slot-module-registry.ts');
 for(const kind of ['gallery','faq','slider','__proto__'])positive(()=>assert.equal(slotRegistry.resolveSlotModuleRegistration(kind),null));
+verifyLibraryPreviewPolicies();
 const retired=await product('../src/lib/page-blocks/deprecated-block-modules.ts');
 const contentActions=ownerHarness.load(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks/content/actions.ts'),['createContentBlock']);
 for(const slug of [...retired.RETIRED_MEDIA_CENTER_LISTING_SHELL_TEMPLATE_SLUGS,...retired.RETIRED_PROJECT_LOCATION_PRESENTATION_TEMPLATE_SLUGS]){
  const before=JSON.stringify([...memory]),form=new FormData();form.set('name','Retired identity');form.set('slug',slug);
  const result=await contentActions.createContentBlock({revision:0},form);assert.equal(result.status,'error');assert.equal(result.focusTarget,'slug');assert.equal(JSON.stringify([...memory]),before);controls++;
 }
+const contentRead=ownerHarness.load(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks/content/actions.ts'),['getContentBlockRows']).getContentBlockRows;
+const contentRows=memory.get('content_block_templates'),contentWrites=memoryState.writes,contentSpec=plan.find(spec=>spec.kind==='content');
+try{
+ for(const assignments of [[],[{is_visible:false,pages:{id:7,path:'/about',status:'published'}}],[{is_visible:true,pages:{id:7,path:'/about',status:'unpublished'}}],[{is_visible:true,pages:{id:7,path:'//example.invalid',status:'published'}}],[{is_visible:true,pages:null}],[{is_visible:true,pages:{id:7,path:'/about',status:'published'}}]]){
+  const row={...sample,page_content_block_assignments:assignments};memory.set('content_block_templates',[row,{...row,id:902,slug:retired.RETIRED_MEDIA_CENTER_LISTING_SHELL_TEMPLATE_SLUGS[0]}]);const actual=await contentRead();assert.deepEqual(actual,contentSpec.pageProjection([row]));assert.equal(memoryState.writes,contentWrites);controls++;
+ }
+ memoryState.denyActor=true;await assert.rejects(contentRead(),/isolated_permission_rejected/);assert.equal(memoryState.writes,contentWrites);controls++;
+}finally{memoryState.denyActor=false;memory.set('content_block_templates',contentRows);}
+// Execute the current Library read adapter AND public winner owner. Only DB,
+// cache, authorization and unrelated empty link/media hydration are isolated.
+// No synthetic resolver decides assignment priority, ID/path precedence or visibility.
+await verifyHeroPreviewProof();
 console.log(JSON.stringify({status:'pass',controls,libraries:plan.length,declaredVisibleSortKeys:plan.reduce((sum,spec)=>sum+spec.sorts.length,0),searchCases:plan.length*coreTemplateSearchCases('qa-library-presentation-abcdef012345-controlled').length,blockRoundTrips,proofBoundary:'Canonical source-derived list projection and actual create/update Action owners on memory-only Supabase/RPC ports; verifier SQL on controlled PGlite. No real database writes, authenticated Browser or native PostgreSQL claim.',globalClosed:false}));
+
+}
+
+async function verifyHubReadiness(){
+ const plan=await loadCoreTemplatePresentationPlan();
+ verifyPagePreviewProjections(plan);verifyLibraryPreviewPolicies();
+ const content=plan.find(spec=>spec.kind==='content'),state={rows:[],denied:false,failed:false,select:''};
+ const owner=createRemainingContentOwnerHarness(projectDirectory,{additionalPorts:new Map([
+  ['src/lib/admin/auth/require-admin-session',{async requireAdminSession(){if(state.denied)throw Error('isolated_content_read_denied');return{id:7};}}],
+  ['src/lib/supabase-admin',{getSupabaseAdmin:()=>({from(table){assert.equal(table,'content_block_templates');const query={select(value){state.select=value;return query;},order(){return query;},then(accept,reject){return Promise.resolve(state.failed?{data:null,error:{message:'isolated_content_read_failed'}}:{data:structuredClone(state.rows),error:null}).then(accept,reject);}};return query;}})}],
+ ])});
+ const readContent=owner.load(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks/content/actions.ts'),['getContentBlockRows']).getContentBlockRows;
+ const sample={id:701,name:'Readback',slug:'readback',description:null,status:'published',variant:'default',config:{}};
+ const page={id:7,path:'/about',status:'published'};
+ for(const assignments of [[],[{is_visible:false,pages:page}],[{is_visible:true,pages:null}],[{is_visible:true,pages:{...page,status:'unpublished'}}],[{is_visible:true,pages:{...page,path:'//example.invalid'}}],[{is_visible:true,pages:page}]]){
+  state.rows=[{...sample,page_content_block_assignments:assignments},{...sample,id:702,slug:'media-center-news-listing-shell',page_content_block_assignments:assignments}];const before=JSON.stringify(state.rows);assert.deepEqual(await readContent(),content.pageProjection(state.rows));assert.equal(JSON.stringify(state.rows),before);assert.ok(state.select.includes('page_content_block_assignments(is_visible,pages(id,path,status))'));controls++;
+ }
+ state.denied=true;await assert.rejects(readContent(),/isolated_content_read_denied/);state.denied=false;state.failed=true;await assert.rejects(readContent(),/isolated_content_read_failed/);controls+=2;
+ console.log('PASS Content Preview actual refresh/readback (six projection states plus denied/error paths; no writes)');
+ const hero=await verifyHeroPreviewProof();
+ const lifecycle=await verifyRemainingLifecycle();
+ console.log(JSON.stringify({status:'pass',selector:'hub-readiness',controls,heroWinnerCases:hero.cases,lifecycle,fullGuard:'not run by this selector; separate attempt1 failed at inherited Hero Create recipe',proofBoundary:'Actual source owners with isolated in-memory DB/auth/cache ports. No hosted writes, SQL/RLS, Browser or persistent-cache proof.',globalClosed:false}));
+}
+if(process.argv.includes('--hub-readiness')||process.argv.includes('--hub-public-rendering')){
+ const originalFetch=globalThis.fetch;globalThis.fetch=async()=>{throw Error('Hub readiness fixture forbids network');};
+ try{if(process.argv.includes('--hub-public-rendering'))await verifyMediaPublicRendering();else await verifyHubReadiness();}finally{globalThis.fetch=originalFetch;}
+}else await verifyFullTemplateLibrary();

@@ -221,7 +221,7 @@ export default function PageLayoutManager({
           ) : (
             <div className={ADMIN_FORM_STACK_CLASS_NAME}>
               <AdminFormGrid columns={2}>
-                <AdminCard presentation="premium" className="p-3">
+                <AdminCard presentation="field">
                   <AdminFormField label="المعرّف التقني" required presentation="panel">
                     <input
                       value={layoutKey}
@@ -234,7 +234,7 @@ export default function PageLayoutManager({
                     />
                   </AdminFormField>
                 </AdminCard>
-                <AdminCard presentation="premium" className="p-3">
+                <AdminCard presentation="field">
                   <AdminFormField label="الاسم الإداري" required presentation="panel">
                     <input
                       value={adminLabel}
@@ -310,7 +310,7 @@ export default function PageLayoutManager({
                 ))}
               </div>
 
-              <AdminCard presentation="premium" className="p-3">
+              <AdminCard presentation="field">
                 <AdminFormSwitch
                   checked={assignAfterSave}
                   onChange={(event) => setAssignAfterSave(event.currentTarget.checked)}

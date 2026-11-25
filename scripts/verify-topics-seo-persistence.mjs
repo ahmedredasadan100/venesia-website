@@ -1,6 +1,7 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -397,6 +398,10 @@ async function verifyTopicFormDraftDomain() {
   });
 }
 async function verifyTopicSlugSaves() {
+  const output = process.argv.find(argument => argument.startsWith("--slug-proof-output="))?.slice("--slug-proof-output=".length);
+  const evidenceFile = output ? path.resolve(root, output) : undefined;
+  if (evidenceFile) allocateEvidenceRun("topics-slug-proof", {root, requested: path.dirname(evidenceFile)});
+  let evidencePayload;
   const h = await createTopicSlugSaveHarness(root);
   const proof = { scope: "Actual topic save, payload, validation, public path and canonical owners with in-memory PostgreSQL infrastructure", hostedDatabaseWrites: 0, networkAllowed: false, cases: [] };
   const types = actual("src/lib/admin/content/content-types.ts").CONTENT_TYPES;
@@ -565,11 +570,12 @@ async function verifyTopicSlugSaves() {
         });
       }
     }
-    const output = process.argv.find(argument => argument.startsWith("--slug-proof-output="))?.slice("--slug-proof-output=".length);
-    if (output) await writeFile(path.resolve(root, output), JSON.stringify(proof, null, 2));
+
+    evidencePayload = JSON.stringify(proof, null, 2);
   } finally {
     await h.close();
   }
+  if (evidenceFile) writeEvidenceFile(evidenceFile, evidencePayload);
 }
 try {
   await verifyTopicFormDraftDomain();

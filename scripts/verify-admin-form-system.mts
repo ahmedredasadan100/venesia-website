@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 import * as ts from "typescript";
-import { Children, Fragment, cloneElement, createElement, isValidElement, useState, type ReactElement, type ReactNode } from "react";
+import { Children, Fragment, cloneElement, createElement, isValidElement, useEffect, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { verifyAdminFormSectionContract, type AdminFormSectionObservation } from "./fixtures/admin-form-section-contract.mts";
 
@@ -44,6 +44,9 @@ import { normalizeVerificationText } from "./lib/verification-text.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const jiti = createJiti(import.meta.url, { fsCache: false, jsx: { runtime: "automatic" } });
+const { ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES } = await jiti.import<
+  typeof import("../src/lib/admin/admin-ui-styles.ts")
+>("../src/lib/admin/admin-ui-styles.ts");
 const { createTopicFormDraft, parseTopicFormDraft } = await jiti.import<
   typeof import("../src/lib/admin/content/topic-revision.ts")
 >("../src/lib/admin/content/topic-revision.ts");
@@ -114,6 +117,14 @@ function check(label: string, condition: unknown) {
   console.log(`PASS ${label}`);
 }
 
+if (process.argv.includes("--source-protection-ui-only")) {
+  assert.deepEqual(process.argv.slice(2), ["--source-protection-ui-only"]);
+  verifyCurrentUiSourceProtection();
+  console.log(JSON.stringify({ status: "PASS", scope: "current-ui-source-protection", checks: passed,
+    productEdited: false, browserExecuted: false, nativeExecuted: false, qualificationExecuted: false, globalClosed: false }));
+  process.exit(0);
+}
+
 if (process.argv.includes("--layout-profile-only")) {
   await verifyAdminFormLayoutProfile();
   console.log(`Admin Form Layout profile verification passed (${passed} focused checks; no Browser).`);
@@ -138,6 +149,10 @@ if (process.argv.includes("--unified-presentation")) {
   check("Unified Card/Header defaults retain native identity, children and embedded/standalone composition", await verifyUnifiedCardAndHeader());
   check("Unified Layout retains natural flow, aside/secondary ordering and the existing Grid port", await verifyUnifiedFormLayout());
   check("Unified Field defaults retain native bindings, hints/errors and mixed-row slots", await verifyUnifiedFormFields());
+  check("Shared Field nullable captions retain accessible native controls, required markers and explicit label bindings", await verifyAdminFormFieldLabelContract());
+  check("Optional Field fill width retains default, stacked and native/error contracts and rejects lost or leaked opt-ins", await verifyUnifiedFieldFillPort());
+  check("Optional Link Anchor size/layout retains default44 stack, native tuples and conditional fields and rejects lost or leaked opt-ins", await verifyUnifiedLinkAnchorPorts());
+  check("Navigation context stays submitted and restorable while only its explicit dirty snapshot opt-in is excluded", verifyFormNavigationContextSerialization());
   await verifyUnifiedFormListbox();
   check("Shared listbox restores keyboard outline style and opts into compact sizing without changing native binding or default geometry", await verifyCompactControlPresentation());
   check("Unified Actions retain Pending, native Save/Close, save-only and runtime callback ownership", await verifyUnifiedFormActions());
@@ -145,10 +160,98 @@ if (process.argv.includes("--unified-presentation")) {
   process.exit(0);
 }
 
+verifyCurrentUiSourceProtection();
 await verifyAdminFormLayoutProfile();
+
+/** Bind the current optional ports to their actual source owners. Existing
+ * rendering, native-field and failure controls below remain authoritative. */
+function verifyCurrentUiSourceProtection() {
+  const sharedListbox = read("src/components/admin/ui/AdminListboxSelect.tsx");
+  assert.ok(sharedListbox.includes('controlSize?: AdminFormControlSize;'),
+    "Shared Listbox sizing remains an optional port");
+  assert.ok(sharedListbox.includes('controlSize = "default",') &&
+    sharedListbox.includes('${ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES[controlSize]} cursor-pointer'),
+    "The default remains unchanged and the selected size reaches the actual Listbox trigger");
+  const listbox = (source = read("src/components/admin/ui/AdminFormListboxSelect.tsx")) => {
+    assert.ok(source.includes('inlineControlWidth?: "intrinsic" | number;'));
+    assert.ok(source.includes('fieldSizing?: "full" | "content";'));
+    assert.ok(normalizeVerificationText(source).includes('  inlineControlWidth,\n  fieldSizing,\n  value: controlledValue,'));
+    assert.ok(source.includes('const contentSizedField = fieldSizing === "content" && layout === "inline" && Boolean(label) && !inline;'));
+    assert.ok(source.includes('style={adminFormInlineControlWidthStyle(layout === "inline" && !inline && typeof inlineControlWidth === "number" ? inlineControlWidth : undefined)}'));
+  };
+  const grid = (source = read("src/components/admin/ui/AdminFormRuntime.tsx")) => {
+    assert.ok(source.includes('fieldRows?: "inline" | "aligned";'));
+    assert.ok(source.includes('fieldContainers?: boolean | "mixed";'));
+    assert.ok(source.includes('if (alignedFieldRows && (columns !== 1 || presentation !== "plain" || columnWidths || columnRatio || fieldContainers))'));
+  };
+  const runtime = (source = read("src/components/admin/ui/AdminFormRuntime.tsx")) => {
+    assert.ok(source.includes('noValidate?: boolean;'));
+    assert.ok(source.includes('noValidate = true,'));
+    assert.ok(source.includes('noValidate={noValidate}'));
+  };
+  const switches = (source = read("src/components/admin/ui/AdminFormSwitch.tsx")) => {
+    assert.ok(source.includes('controlSize?: AdminFormControlSize;'));
+    assert.ok(normalizeVerificationText(source).includes('  wrapLabel = false,\n  controlSize,\n}: AdminFormSwitchProps)'));
+    assert.ok(source.includes('fieldCard && controlSize === "compact" ? "min-h-9" : ""'));
+    assert.ok(source.includes('data-admin-form-switch-control-size={controlSize}'));
+    assert.ok(source.includes('uncheckedValue !== undefined'));
+  };
+  const textarea = (source = read("src/lib/admin/admin-ui-styles.ts")) => {
+    assert.ok(source.includes('adminFormFieldClassName(extra = "", controlSize: AdminFormControlSize = "default")') &&
+      source.includes('const heightClassName = compact ? `${ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES.compact} min-h-9` : "min-h-11";'),
+      "The field class owner selects compact height only on explicit opt-in");
+    assert.ok(source.includes('adminFormTextareaClassName(extra = "", controlSize: AdminFormControlSize = "default")'));
+    assert.ok(source.includes('return adminFormFieldClassName(`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`, controlSize);'));
+  };
+  const formManifest = (source = read("src/lib/admin/form-system/adoption-manifest.ts")) => {
+    assert.ok(source.includes('form_runtime: {'));
+    assert.ok(!source.includes('form_runtime: moduleKind === "hero" || moduleKind === "content" ?'));
+    for (const kind of PAGE_MODULE_KINDS) {
+      const entry = ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST.find(row => "registryModuleKind" in row && row.registryModuleKind === kind);
+      assert.ok(entry, "Registered module must keep its existing Form adopter");
+      assert.equal(entry.capabilityAudit.overrides.form_runtime?.state, "adopted");
+    }
+  };
+  const interactionManifest = (source = read("src/lib/admin/interaction-system/adoption-manifest.ts")) => {
+    assert.ok(source.includes('id: "cta-template-library-preview-public"'));
+    const preview = ADMIN_ENTITY_PREVIEW_CAPABILITY_ADOPTION.find(row => row.id === "cta-template-library-preview-public");
+    assert.ok(preview);
+    assert.equal(preview.capability, "entity_preview_public");
+    assert.equal(preview.capabilityOwner, "shared_capabilities");
+    assert.equal(preview.consumerBoundary, "collection_runtime");
+    assert.equal(preview.status, "adopted");
+  };
+  for (const inspect of [listbox, grid, runtime, switches, textarea, formManifest, interactionManifest]) inspect();
+  const switchPort: import("../src/components/admin/ui/AdminFormSwitch.tsx").AdminFormSwitchProps = {
+    label: "Preserved native switch", controlSize: "compact", uncheckedValue: "0", value: "1",
+  };
+  assert.equal(switchPort.controlSize, "compact");
+  check("current optional UI ports and manifest adoption retain exact canonical source bindings", true);
+  const mutants: Array<[string, (source?: string) => void, string, string, string]> = [
+    ["required Listbox sizing", listbox, "src/components/admin/ui/AdminFormListboxSelect.tsx", 'fieldSizing?: "full" | "content";', 'fieldSizing: "full" | "content";'],
+    ["lost numeric Listbox width", listbox, "src/components/admin/ui/AdminFormListboxSelect.tsx", 'inlineControlWidth?: "intrinsic" | number;', 'inlineControlWidth?: "intrinsic";'],
+    ["unconditional Listbox sizing", listbox, "src/components/admin/ui/AdminFormListboxSelect.tsx", 'fieldSizing === "content" && layout === "inline" && Boolean(label) && !inline', 'fieldSizing === "content"'],
+    ["missing Grid rejection", grid, "src/components/admin/ui/AdminFormRuntime.tsx", 'columns !== 1 || presentation !== "plain" || columnWidths || columnRatio || fieldContainers', 'columns !== 1'],
+    ["required Runtime validation port", runtime, "src/components/admin/ui/AdminFormRuntime.tsx", 'noValidate?: boolean;', 'noValidate: boolean;'],
+    ["changed Runtime validation default", runtime, "src/components/admin/ui/AdminFormRuntime.tsx", 'noValidate = true,', 'noValidate = false,'],
+    ["lost native validation forwarding", runtime, "src/components/admin/ui/AdminFormRuntime.tsx", 'noValidate={noValidate}', 'noValidate'],
+    ["required Switch sizing", switches, "src/components/admin/ui/AdminFormSwitch.tsx", 'controlSize?: AdminFormControlSize;', 'controlSize: AdminFormControlSize;'],
+    ["leaked compact Switch", switches, "src/components/admin/ui/AdminFormSwitch.tsx", 'fieldCard && controlSize === "compact"', 'fieldCard'],
+    ["changed Textarea default", textarea, "src/lib/admin/admin-ui-styles.ts", 'adminFormTextareaClassName(extra = "", controlSize: AdminFormControlSize = "default")', 'adminFormTextareaClassName(extra = "", controlSize: AdminFormControlSize = "compact")'],
+    ["lost Textarea size forwarding", textarea, "src/lib/admin/admin-ui-styles.ts", '`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`, controlSize', '`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`'],
+    ["restored obsolete Form exception", formManifest, "src/lib/admin/form-system/adoption-manifest.ts", 'form_runtime: {', 'form_runtime: moduleKind === "hero" || moduleKind === "content" ? {'],
+    ["lost CTA preview adopter", interactionManifest, "src/lib/admin/interaction-system/adoption-manifest.ts", 'id: "cta-template-library-preview-public"', 'id: "removed-preview-adopter"'],
+  ];
+  for (const [name, inspect, file, from, to] of mutants) {
+    const source = read(file), mutant = source.replace(from, to); assert.notEqual(mutant, source);
+    assert.throws(() => inspect(mutant), assert.AssertionError);
+    check("current UI source contract rejects " + name, true);
+  }
+}
 
 async function verifyAdminFormLayoutProfile() {
   const source = read("scripts/qa-admin-form-layout.mjs"), path = await import("node:path");
+  const { allocateEvidenceRun, allocateEvidenceScratch, cleanupEvidenceScratch } = await import("./lib/verification-evidence.mjs");
   const parse = (input: string) => ts.createSourceFile("qa-admin-form-layout.mjs", input, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const tree = parse(source);
   const helpers = ["selectAdminFormLayoutProfile", "prepareAdminFormLayoutProfileOutput"].map(name => {
@@ -157,8 +260,8 @@ async function verifyAdminFormLayoutProfile() {
   });
   type Environment = Record<string, string | undefined>;
   type Profile = { name: string; selectors: Record<string, string> } | null;
-  const actual = new Function("assert", "path", "realpath", "mkdir", "lstat", "mkdtemp", helpers.join("\n") + ";return { selectAdminFormLayoutProfile, prepareAdminFormLayoutProfileOutput };")(
-    assert, path, fs.realpath, fs.mkdir, fs.lstat, fs.mkdtemp,
+  const actual = new Function("assert", "allocateEvidenceRun", helpers.join("\n") + ";return { selectAdminFormLayoutProfile, prepareAdminFormLayoutProfileOutput };")(
+    assert, allocateEvidenceRun,
   ) as { selectAdminFormLayoutProfile(args: string[], environment: Environment): Profile; prepareAdminFormLayoutProfileOutput(root: string): Promise<string> };
   const select = actual.selectAdminFormLayoutProfile, prepare = actual.prepareAdminFormLayoutProfileOutput;
   const argument = "--profile=taxonomy-current-after";
@@ -203,7 +306,9 @@ async function verifyAdminFormLayoutProfile() {
   assert.equal((JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts["qa:admin-form-layout:taxonomy-current"], "node scripts/qa-admin-form-layout.mjs --profile=taxonomy-current-after");
   check("registered Layout profile applies canonical selectors and fresh output before native branch capture, rooted at the actual script", true);
 
-  const base = await prepare(ROOT);
+  const evidence = allocateEvidenceRun("admin-form-layout-output-contract", { root: ROOT });
+  const scratch = allocateEvidenceScratch(evidence, "profile-contract");
+  const base = scratch.directory;
   assert.ok(base.startsWith(join(await fs.realpath(ROOT), ".tmp-qa") + sep));
   try {
     const workspace = join(base, "workspace"); await fs.mkdir(workspace);
@@ -220,27 +325,31 @@ async function verifyAdminFormLayoutProfile() {
     const captures = ["recoveryPhase", "leanPixelScope", "consistencyScope", "taxonomyConsistencyOnly", "requestedOutput", "out"];
     const variables = topVariables(tree);
     const captureSource = captures.map(name => "const " + variables.get(name)!.getText(tree) + ";").join("\n");
-    const evaluate = new Function("selectAdminFormLayoutProfile", "prepareAdminFormLayoutProfileOutput", "process", "root", "path", "console",
+    const evaluate = new Function("selectAdminFormLayoutProfile", "prepareAdminFormLayoutProfileOutput", "process", "root", "path", "console", "allocateEvidenceRun",
       "return (async () => {" + selectedStatement.getText(tree) + application.getText(tree) + captureSource + ";return { recoveryPhase, consistencyScope, taxonomyConsistencyOnly, out }; })();") as
-      (select: typeof actual.selectAdminFormLayoutProfile, prepare: typeof actual.prepareAdminFormLayoutProfileOutput, process: { argv: string[]; env: Environment }, root: string, path: typeof import("node:path"), console: { log(): void }) => Promise<{ recoveryPhase?: string; consistencyScope: boolean; taxonomyConsistencyOnly: boolean; out: string }>;
+      (select: typeof actual.selectAdminFormLayoutProfile, prepare: typeof actual.prepareAdminFormLayoutProfileOutput, process: { argv: string[]; env: Environment }, root: string, path: typeof import("node:path"), console: { log(): void }, allocate: typeof allocateEvidenceRun) => Promise<{ recoveryPhase?: string; consistencyScope: boolean; taxonomyConsistencyOnly: boolean; out: string }>;
     const defaultEnvironment: Environment = {};
-    const normal = await evaluate(select, prepare, { argv: ["node", "runner"], env: defaultEnvironment }, workspace, path, { log() {} });
-    assert.deepEqual(normal, { recoveryPhase: undefined, consistencyScope: false, taxonomyConsistencyOnly: false, out: join(workspace, ".tmp-qa/admin-form-layout/browser") });
+    const normal = await evaluate(select, prepare, { argv: ["node", "runner"], env: defaultEnvironment }, workspace, path, { log() {} }, allocateEvidenceRun);
+    assert.deepEqual({ ...normal, out: undefined }, { recoveryPhase: undefined, consistencyScope: false, taxonomyConsistencyOnly: false, out: undefined });
+    assert.ok(normal.out.startsWith(join(workspace, ".tmp-qa", "admin-form-layout-")));
+    const nextNormal = await evaluate(select, prepare, { argv: ["node", "runner"], env: {} }, workspace, path, { log() {} }, allocateEvidenceRun);
+    assert.notEqual(nextNormal.out, normal.out, "The native no-profile flow now preserves every prior default run");
     assert.deepEqual(defaultEnvironment, {});
-    const current = await evaluate(select, prepare, { argv: ["node", "runner", argument], env: {} }, workspace, path, { log() {} });
+    const current = await evaluate(select, prepare, { argv: ["node", "runner", argument], env: {} }, workspace, path, { log() {} }, allocateEvidenceRun);
     assert.equal(current.recoveryPhase, "consistency-after"); assert.equal(current.consistencyScope, true); assert.equal(current.taxonomyConsistencyOnly, true);
     assert.notEqual(current.out, first); assert.notEqual(current.out, second);
     assert.ok(current.out.startsWith(join(workspace, ".tmp-qa", "admin-form-layout-taxonomy-current-")));
     const linkedWorkspace = join(base, "linked-workspace"), outside = join(base, "outside-target");
     await fs.mkdir(linkedWorkspace); await fs.mkdir(outside); await fs.writeFile(join(outside, "sentinel"), "untouched", { flag: "wx" });
     await fs.symlink(outside, join(linkedWorkspace, ".tmp-qa"), process.platform === "win32" ? "junction" : "dir");
-    await assert.rejects(() => prepare(linkedWorkspace), /symlink or junction/);
+    await assert.rejects(() => prepare(linkedWorkspace), /links|symlink|junction/);
     assert.deepEqual(await fs.readdir(outside), ["sentinel"]); assert.equal(await fs.readFile(join(outside, "sentinel"), "utf8"), "untouched");
+    await fs.unlink(join(linkedWorkspace, ".tmp-qa")); // Only the junction created by this isolated negative control.
     check("actual Layout output helper creates fresh canonical prefixes without overwrite, preserves native default flow and rejects escaping junctions", true);
   } finally {
     assert.ok(base.startsWith(join(await fs.realpath(ROOT), ".tmp-qa") + sep));
     assert.equal(await fs.realpath(base), base);
-    await fs.rm(base, { recursive: true, force: false });
+    cleanupEvidenceScratch(scratch);
   }
 }
 
@@ -266,6 +375,27 @@ async function verifyCompactControlPresentation() {
   assert.match(standardField, /\bmin-h-11\b/u);
   assert.match(standardField, /\bpy-2\.5\b/u);
   assert.equal(compactField.replace("h-9 min-h-9", "min-h-11").replace("py-1.5", "py-2.5"), standardField);
+  for (const extra of ["", "field-sizing-fixed resize-y overflow-auto", "h-[72px] resize-none leading-6"]) {
+    const standardTextarea = styles.adminFormTextareaClassName(extra);
+    const compactTextarea = styles.adminFormTextareaClassName(extra, "compact");
+    assert.equal(standardTextarea, styles.adminFormTextareaClassName(extra, "default"), "Existing multiline consumers retain their default44px contract");
+    assert.match(standardTextarea, /\bmin-h-11\b/u);
+    assert.match(compactTextarea, /\bh-9 min-h-9\b/u);
+    assert.equal(compactTextarea.replace("h-9 min-h-9", "min-h-11").replace("py-1.5", "py-2.5"), standardTextarea, "Optional textarea sizing delegates only height and padding to the same Input owner");
+    assert.ok(standardTextarea.includes(extra) && compactTextarea.includes(extra));
+  }
+  const textareaSource = read("src/lib/admin/admin-ui-styles.ts");
+  const hasTextareaSizeContract = (candidate: string) => {
+    const tree = ts.createSourceFile("admin-ui-styles.ts", candidate, ts.ScriptTarget.Latest, true);
+    const textarea = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "adminFormTextareaClassName");
+    return textarea?.parameters[1]?.initializer?.getText(tree) === '"default"' && textarea.body?.statements.length === 1 &&
+      textarea.body.statements[0]?.getText(tree) === 'return adminFormFieldClassName(`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`, controlSize);';
+  };
+  assert.ok(hasTextareaSizeContract(textareaSource));
+  for (const mutant of [textareaSource.replace('adminFormTextareaClassName(extra = "", controlSize: AdminFormControlSize = "default")', 'adminFormTextareaClassName(extra = "", controlSize: AdminFormControlSize = "compact")'), textareaSource.replace('`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`, controlSize', '`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`')]) {
+    assert.notEqual(mutant, textareaSource);
+    assert.equal(hasTextareaSizeContract(mutant), false, "Lost size forwarding or an Admin-wide Compact default must fail");
+  }
 
   const options = [{ value: "one", label: "One" }, { value: "two", label: "Two" }];
   const triggerClass = (html: string) => {
@@ -312,40 +442,478 @@ function loadUnifiedFormOwners(source: string, dependencies: Awaited<ReturnType<
     assert.doesNotMatch(node.getText(tree), /presentation\s*===/u, `${name} has one shared presentation path`);
     return node.getText(tree);
   });
+  if(functions.some(node=>node.includes("adminFormInlineControlWidthStyle(")))assert.ok(tree.statements.some(node=>ts.isImportDeclaration(node)&&ts.isStringLiteral(node.moduleSpecifier)&&node.moduleSpecifier.text==="../../../lib/admin/admin-ui-styles"&&node.importClause?.namedBindings&&ts.isNamedImports(node.importClause.namedBindings)&&node.importClause.namedBindings.elements.some(binding=>binding.name.text==="adminFormInlineControlWidthStyle"&&!binding.propertyName)),"Numeric Field sizing resolves to the existing style owner");
   const exports: Partial<typeof import("../src/components/admin/ui/AdminForm.tsx")> = {};
-  new Function("React", "exports", "AdminCard", "AdminModuleSectionHeader", "adminFormLabelClassName", "adminFormHintClassName", "ADMIN_FORM_STACK_CLASS_NAME", "ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME", "ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME", ts.transpileModule(functions.join("\n"), {
+  new Function("React", "exports", "AdminCard", "AdminModuleSectionHeader", "adminFormLabelClassName", "adminFormHintClassName", "ADMIN_FORM_STACK_CLASS_NAME", "ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME", "ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME", "ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME", "adminFormInlineControlWidthStyle", ts.transpileModule(functions.join("\n"), {
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-  }).outputText)({ createElement, Fragment }, exports, dependencies.card.default, dependencies.headers.AdminModuleSectionHeader, dependencies.styles.adminFormLabelClassName, dependencies.styles.adminFormHintClassName, "space-y-5", dependencies.styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, dependencies.styles.ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME);
+  }).outputText)({ createElement, Fragment }, exports, dependencies.card.default, dependencies.headers.AdminModuleSectionHeader, dependencies.styles.adminFormLabelClassName, dependencies.styles.adminFormHintClassName, "space-y-5", dependencies.styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, dependencies.styles.ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME, dependencies.styles.ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME, dependencies.styles.adminFormInlineControlWidthStyle);
   assert.ok(exports.AdminFormLayout && exports.AdminFormSection && exports.AdminFormField);
   return exports as Required<Pick<typeof import("../src/components/admin/ui/AdminForm.tsx"), "AdminFormLayout" | "AdminFormSection" | "AdminFormField">>;
 }
 
-async function verifyUnifiedCardAndHeader() {
-  const [{ card, headers, styles }, { AdminFormGrid: Grid }] = await Promise.all([
-    unifiedPresentationDependencies(),
+async function verifyAdminFormFieldLabelContract() {
+  const formSource = "src/components/admin/ui/AdminForm.tsx", source = read(formSource);
+  const tree = ts.createSourceFile(formSource, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormField");
+  assert.ok(owner?.body && ts.isObjectBindingPattern(owner.parameters[0].name));
+  const bindings = owner.parameters[0].name.elements;
+  assert.deepEqual(bindings.map(binding => binding.propertyName?.getText(tree) ?? binding.name.getText(tree)).sort(),
+    ["label", "htmlFor", "hint", "error", "required", "children", "className", "labelClassName", "layout", "inlineControlWidth"].sort());
+  for (const binding of bindings) {
+    assert.ok(ts.isIdentifier(binding.name));
+    assert.equal(binding.name.text, binding.propertyName?.getText(tree) ?? binding.name.text, "Native field props retain their real bindings rather than a shadow owner.");
+    assert.equal(binding.initializer?.getText(tree), binding.name.text === "className" ? '""' : undefined);
+  }
+  const dependencies = await unifiedPresentationDependencies();
+  const input = createElement("input", { id: "proof-date", name: "event_date" });
+  const verify = (candidate: string) => {
+    const { AdminFormField: Field } = loadUnifiedFormOwners(candidate, dependencies);
+    const base = { label: "Date", children: input };
+    assert.equal(Field(base).type, "label");
+    const explicit = renderToStaticMarkup(Field({ ...base, htmlFor: "proof-date" }));
+    assert.match(explicit, /^<div[^>]*data-admin-form-field=""/u);
+    assert.match(explicit, /<label[^>]*for="proof-date"[^>]*>Date<\/label>/u);
+    assert.equal((explicit.match(/name="event_date"/gu) ?? []).length, 1);
+    for (const label of [null, undefined]) for (const htmlFor of [undefined, "captionless-input"]) for (const required of [false, true]) {
+      const native = createElement("input", { id: "captionless-input", name: "captionless_name", "aria-label": "Same accessible field name", defaultValue: "Same native value", required });
+      const html = renderToStaticMarkup(Field({ label, htmlFor, required, layout: "inline", inlineControlWidth: "fill", children: native }));
+      assert.equal((html.match(/data-admin-form-field-label=/gu) ?? []).length, Number(required), "Absent optional copy reserves no caption; a genuinely required marker remains.");
+      assert.equal((html.match(/class="text-red-400">\*<\/span>/gu) ?? []).length, Number(required));
+      assert.equal((html.match(/name="captionless_name"/gu) ?? []).length, 1);
+      assert.equal((html.match(/aria-label="Same accessible field name"/gu) ?? []).length, 1);
+      assert.equal((html.match(/\brequired=""/gu) ?? []).length, Number(required));
+      assert.match(html, /value="Same native value"/u);
+      assert.equal((html.match(/data-admin-form-field-control=/gu) ?? []).length, 1);
+      assert.ok(html.includes(dependencies.styles.ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME));
+      assert.ok(html.includes('data-admin-form-field-control-width="fill"'));
+      assert.equal(Field({ label, htmlFor, required, children: native }).type, htmlFor ? "div" : "label");
+      if (required && htmlFor) assert.match(html, /<label[^>]*for="captionless-input"/u);
+    }
+  };
+  verify(source);
+  const unbound = source.replace("htmlFor={htmlFor}", 'htmlFor="foreign"');
+  assert.notEqual(unbound, source); assert.throws(() => verify(unbound), { code: "ERR_ASSERTION" });
+  const emptyCaption = source.replace("label != null || required", "true");
+  assert.notEqual(emptyCaption, source); assert.throws(() => verify(emptyCaption), { code: "ERR_ASSERTION" });
+  const lostMarker = source.replace("label != null || required", "label != null");
+  assert.notEqual(lostMarker, source); assert.throws(() => verify(lostMarker), { code: "ERR_ASSERTION" });
+  const { AdminFormField: Field } = loadUnifiedFormOwners(source, dependencies);
+  const assertAccessibleNative = (children: ReactNode) => {
+    const html = renderToStaticMarkup(Field({ label: null, required: true, layout: "inline", inlineControlWidth: "fill", children }));
+    assert.match(html, /aria-label="Same accessible field name"/u); assert.match(html, /\brequired=""/u);
+    assert.equal((html.match(/name="captionless_name"/gu) ?? []).length, 1);
+  };
+  const native = { id: "captionless-input", name: "captionless_name", "aria-label": "Same accessible field name", required: true };
+  assertAccessibleNative(createElement("input", native));
+  assert.throws(() => assertAccessibleNative(createElement("input", { ...native, "aria-label": undefined })), { code: "ERR_ASSERTION" });
+  assert.throws(() => assertAccessibleNative(createElement("input", { ...native, required: false })), { code: "ERR_ASSERTION" });
+  let comparisons = 0;
+  const baselineIndex = process.argv.indexOf("--baseline-field");
+  if (baselineIndex !== -1) {
+    const baselinePath = resolve(ROOT, process.argv[baselineIndex + 1] ?? "");
+    assert.ok(baselinePath.startsWith(resolve(ROOT, ".tmp-qa") + sep));
+    const Before = loadUnifiedFormOwners(readFileSync(baselinePath, "utf8"), dependencies).AdminFormField;
+    const suppliedLabels: ReactNode[] = ["Date", "تسمية محفوظة", "", 0, false, createElement("span", { "data-original-label": "" }, "Structured label"), [createElement("span", { key: "one" }, "One"), "Two"]];
+    for (const label of suppliedLabels) for (const htmlFor of [undefined, "captionless-input"]) for (const required of [false, true])
+      for (const layout of [undefined, "stack", "inline", "inline-compact-control"] as const) for (const inlineControlWidth of [undefined, "fill", 80] as const) for (const support of [false, true]) {
+        const props = { label, htmlFor, required, layout, inlineControlWidth, hint: support ? "Necessary hint" : undefined, error: support ? "Necessary validation" : undefined,
+          children: createElement("input", { id: "captionless-input", name: "native_original", "aria-label": "Same accessible field name", defaultValue: "Same native value", required, disabled: true }) };
+        assert.equal(renderToStaticMarkup(Field(props)), renderToStaticMarkup(Before(props)), "Every supplied-label branch retains byte-equivalent native, caption and support output.");
+        comparisons++;
+      }
+  }
+  console.log("EVIDENCE " + JSON.stringify({ scope: "admin-form-field-nullable-caption", nullableCases: 8, suppliedLabelComparisons: comparisons, bindingNegatives: 3, nativeAccessibilityNegatives: 2, computedGeometry: false, databaseExecuted: false }));
+  return true;
+}
+
+async function verifyUnifiedFieldFillPort() {
+  const dependencies = await unifiedPresentationDependencies(), source = read("src/components/admin/ui/AdminForm.tsx");
+  const token = dependencies.styles.ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME;
+  const verify = (candidate: string) => {
+    const { AdminFormField: Field } = loadUnifiedFormOwners(candidate, dependencies);
+    const props = { label: "نص الزر", layout: "inline" as const, htmlFor: "original-text", required: true, hint: "Necessary hint", error: "Necessary error",
+      children: createElement("input", { id: "original-text", name: "original_text", defaultValue: "نص محفوظ", maxLength: 100, disabled: true }) };
+    const normal = renderToStaticMarkup(createElement(Field, props));
+    const fill = renderToStaticMarkup(createElement(Field, { ...props, inlineControlWidth: "fill" }));
+    assert.ok(!normal.includes(token) && !normal.includes('data-admin-form-field-control-width='));
+    assert.ok(fill.includes(token) && fill.includes('data-admin-form-field-control-width="fill"'));
+    assert.equal(fill.replace(` ${token}`, "").replace(' data-admin-form-field-control-width="fill"', ""), normal,
+      "Fill changes only the canonical label/control allocation, retaining exact native, label-for, required, disabled and support output");
+    for(const width of [80,180,360]) {
+      const numeric=renderToStaticMarkup(createElement(Field,{...props,inlineControlWidth:width}));
+      const style=`inline-size:${width}px;max-inline-size:${width}px;flex-basis:${width}px`;
+      assert.ok(numeric.includes(token),"Numeric controls inherit the same natural-caption allocation as fill rather than retaining the legacy split");
+      assert.ok(numeric.includes(`<div data-admin-form-field-control="" class="min-w-0" style="${style}">`),"Numeric width is owned by the existing control slot and shared style helper");
+      assert.equal(numeric.replace(` ${token}`,"").replace(` data-admin-form-field-control-width="${width}"`,"").replace(` style="${style}"`,""),normal,"Numeric width preserves every native, label, required, disabled and support node");
+      const numericStack=renderToStaticMarkup(createElement(Field,{...props,layout:"stack",inlineControlWidth:width})),plainStack=renderToStaticMarkup(createElement(Field,{...props,layout:"stack"}));
+      assert.equal(numericStack.replace(` data-admin-form-field-control-width="${width}"`,""),plainStack,"Stacked fields ignore optional inline sizing");
+    }
+    const stack = renderToStaticMarkup(createElement(Field, { ...props, layout: "stack", inlineControlWidth: "fill" }));
+    assert.ok(!stack.includes(token), "Stacked consumers never inherit the inline allocation token");
+    assert.deepEqual(stack.match(/<input\b[^>]*>/gu), normal.match(/<input\b[^>]*>/gu));
+  };
+  verify(source);
+  for (const mutant of [
+    source.replace('fieldLayout !== "stack" && inlineControlWidth !== undefined', "false"),
+    source.replace('fieldLayout !== "stack" && inlineControlWidth !== undefined', "true"),
+    source.replace("compactClassName, fillControlClassName, className", "compactClassName, className"),
+    source.replace('inlineControlWidth !== undefined','inlineControlWidth === "fill"'),
+    source.replace('fieldLayout !== "stack" && typeof inlineControlWidth === "number"','typeof inlineControlWidth === "number"'),
+    source.replace('adminFormInlineControlWidthStyle(fieldLayout !== "stack" && typeof inlineControlWidth === "number" ? inlineControlWidth : undefined)','undefined'),
+    source.replace('../../../lib/admin/admin-ui-styles','../../../lib/admin/parallel-ui-styles'),
+  ]) {
+    assert.notEqual(mutant, source); assert.throws(() => verify(mutant), assert.AssertionError);
+  }
+  const styleSource=read("src/lib/admin/admin-ui-styles.ts"),tree=ts.createSourceFile("styles.ts",styleSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+  const helper=tree.statements.find((node):node is ts.FunctionDeclaration=>ts.isFunctionDeclaration(node)&&node.name?.text==="adminFormInlineControlWidthStyle");assert.ok(helper);
+  const verifyHelper=(candidate:string)=>{
+    const helpers:Partial<Pick<typeof dependencies.styles,"adminFormInlineControlWidthStyle">>={};
+    new Function("exports",ts.transpileModule(candidate,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(helpers);assert.ok(helpers.adminFormInlineControlWidthStyle);
+    assert.equal(helpers.adminFormInlineControlWidthStyle(),undefined);
+    for(const width of [80,180,360])assert.deepEqual(helpers.adminFormInlineControlWidthStyle(width),{inlineSize:width,maxInlineSize:width,flexBasis:width});
+  };
+  const helperSource=helper.getText(tree);verifyHelper(helperSource);
+  for(const mutant of [helperSource.replace('width === undefined','false'),helperSource.replace('inlineSize: width, ',''),helperSource.replace('maxInlineSize: width, ',''),helperSource.replace(', flexBasis: width',''),helperSource.replace('flexBasis: width','flexBasis: 80')]){assert.notEqual(mutant,helperSource);assert.throws(()=>verifyHelper(mutant));}
+  const baselineIndex=process.argv.indexOf("--baseline-field");
+  if(baselineIndex!==-1){
+    const baselinePath=resolve(ROOT,process.argv[baselineIndex+1]??"");assert.ok(baselinePath.startsWith(resolve(ROOT,".tmp-qa")+sep));
+    const baselineSource=readFileSync(baselinePath,"utf8"),Before=loadUnifiedFormOwners(baselineSource,dependencies).AdminFormField,Current=loadUnifiedFormOwners(source,dependencies).AdminFormField;let comparisons=0;
+    for(const htmlFor of [undefined,"original-text"])for(const layout of [undefined,"stack","inline","inline-compact-control"] as const)for(const inlineControlWidth of [undefined,"fill"] as const)for(const support of [false,true]){
+      const props={htmlFor,layout,inlineControlWidth,label:"اسم محفوظ",required:true,hint:support?"تعليمات ضرورية":undefined,error:support?"خطأ أصلي":undefined,children:createElement("input",{id:"original-text",name:"original",defaultValue:"نص محفوظ",required:true,disabled:true})};
+      assert.equal(renderToStaticMarkup(createElement(Current,props)),renderToStaticMarkup(createElement(Before,props)));comparisons++;
+    }
+    console.log(`EVIDENCE ${JSON.stringify({scope:"inline-field-default-fill-parity",comparisons,numericWidths:[80,180,360],fieldNegatives:7,styleOwnerNegatives:5})}`);
+  }
+  return true;
+}
+
+function verifyFormNavigationContextSerialization() {
+  const source = read("src/lib/admin/form-dom-preservation.ts");
+  // Execute the actual serializer/capture/restore functions with bounded DOM
+  // control ports and native FormData. This is owner proof, not browser or SQL proof.
+  class FormInput {
+    type = "hidden";
+    checked = false;
+    indeterminate = false;
+    files = null;
+    willValidate = false;
+    validity = { customError: false };
+    form: object | null = null;
+    attributes: Set<string>;
+    name: string;
+    value: string;
+    constructor(name: string, value: string, markers: string[] = []) {
+      this.name = name;
+      this.value = value;
+      this.attributes = new Set(markers);
+    }
+    hasAttribute(name: string) { return this.attributes.has(name); }
+    getAttribute(name: string) { return name === "name" ? this.name : null; }
+  }
+  class UnusedControl {}
+  type Form = { elements: FormInput[] };
+  class NativePayload extends FormData {
+    constructor(form: Form) {
+      super();
+      for (const element of form.elements) if (element.name) this.append(element.name, element.value);
+    }
+  }
+  type Owners = {
+    serializeAdminForm: (form: Form) => string;
+    captureAdminFormControls: (form: Form) => unknown[];
+    restoreAdminFormControls: (form: Form, snapshot: unknown[], options?: { preserveServerOwned?: boolean }) => void;
+  };
+  const load = (candidate: string): Owners => {
+    const tree = ts.createSourceFile("form-dom-preservation.ts", candidate, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const names = ["invalidDateDrafts", "serializeAdminForm", "captureAdminFormControls", "restoreAdminFormControls"];
+    const declarations = names.map(name => {
+      const found = tree.statements.filter((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name);
+      assert.equal(found.length, 1);
+      return found[0].getText(tree).replace(/^export /u, "");
+    });
+    const compiled = ts.transpileModule(declarations.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    return new Function("FormData", "HTMLInputElement", "HTMLTextAreaElement", "HTMLSelectElement", `${compiled}\nreturn { serializeAdminForm, captureAdminFormControls, restoreAdminFormControls };`)(NativePayload, FormInput, UnusedControl, UnusedControl);
+  };
+  const verify = (candidate: string) => {
+    const owners = load(candidate);
+    const title = new FormInput("title", "عنوان محفوظ");
+    const tab = new FormInput("module_editor_tab", "content", ["data-admin-form-navigation-context"]);
+    const revision = new FormInput("updated_at", "revision-a", ["data-admin-form-server-owned"]);
+    const form: Form = { elements: [title, tab, revision, new FormInput("page_ids", "2"), new FormInput("page_ids", "7")] };
+    for (const element of form.elements) element.form = form;
+    const nativeBefore = Array.from(new NativePayload(form));
+    const baseline = owners.serializeAdminForm(form);
+    assert.deepEqual(JSON.parse(baseline), [["title", "عنوان محفوظ"], ["page_ids", "2"], ["page_ids", "7"]]);
+    assert.deepEqual(Array.from(new NativePayload(form)), nativeBefore, "Serialization cannot alter submitted context or duplicate field ordering");
+    tab.value = "cards";
+    revision.value = "revision-b";
+    assert.equal(owners.serializeAdminForm(form), baseline, "Only marked navigation/server context is excluded from dirty state");
+    assert.deepEqual(Array.from(new NativePayload(form)), [["title", "عنوان محفوظ"], ["module_editor_tab", "cards"], ["updated_at", "revision-b"], ["page_ids", "2"], ["page_ids", "7"]]);
+    title.value = "عنوان معدّل";
+    assert.notEqual(owners.serializeAdminForm(form), baseline, "Hidden authored fields remain dirty");
+    title.value = "عنوان محفوظ";
+    assert.equal(owners.serializeAdminForm(form), baseline, "Restored authored values clear dirty even in another tab");
+    tab.attributes.clear();
+    const defaultBaseline = owners.serializeAdminForm(form);
+    assert.deepEqual(JSON.parse(defaultBaseline), [["title", "عنوان محفوظ"], ["module_editor_tab", "cards"], ["page_ids", "2"], ["page_ids", "7"]]);
+    tab.value = "pages";
+    assert.notEqual(owners.serializeAdminForm(form), defaultBaseline, "Unmarked consumer defaults are unchanged");
+    tab.attributes.add("data-admin-form-navigation-context");
+    const snapshot = owners.captureAdminFormControls(form);
+    tab.value = "content";
+    title.value = "temporary";
+    revision.value = "revision-c";
+    owners.restoreAdminFormControls(form, snapshot, { preserveServerOwned: true });
+    assert.equal(tab.value, "pages", "Navigation context participates in normal native restoration");
+    assert.equal(title.value, "عنوان محفوظ");
+    assert.equal(revision.value, "revision-c", "Existing server-owned restoration exclusion remains independent");
+  };
+  verify(source);
+  const mutations = [
+    source.replace('!element.hasAttribute("data-admin-form-navigation-context")', 'true'),
+    source.replace('!element.hasAttribute("data-admin-form-server-owned") &&', ''),
+    source.replace('!element.hasAttribute("data-admin-form-navigation-context")', 'element.type !== "hidden"'),
+    source.replace(/options\.preserveServerOwned &&\s+entry\.element\.hasAttribute\("data-admin-form-server-owned"\)/u, 'options.preserveServerOwned && (entry.element.hasAttribute("data-admin-form-server-owned") || entry.element.hasAttribute("data-admin-form-navigation-context"))'),
+  ];
+  for (const [index, candidate] of mutations.entries()) {
+    assert.notEqual(candidate, source, `Navigation mutation ${index + 1} applies`);
+    assert.throws(() => verify(candidate), `Navigation mutation ${index + 1} rejects lost opt-in, changed defaults or skipped restoration`);
+  }
+  const tabs = read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx");
+  const tabTree = ts.createSourceFile("ModuleEditorPresentation.tsx", tabs, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const contextInputs: ts.JsxSelfClosingElement[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(tabTree) === "input" && node.attributes.properties.some(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(tabTree) === "name" && attribute.initializer?.getText(tabTree) === "{MODULE_EDITOR_TAB_FORM_FIELD}")) contextInputs.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(tabTree);
+  assert.equal(contextInputs.length, 1);
+  assert.ok(contextInputs[0].attributes.properties.some(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(tabTree) === "data-admin-form-navigation-context"), "Existing sole navigation input adopts the dirty-snapshot exclusion");
+  return true;
+}
+
+async function verifyUnifiedLinkAnchorPorts() {
+  const dependencies = await unifiedPresentationDependencies();
+  const [{ AdminFormField }, { default: ActionButton }, { AdminDataGridActionIcon }, fields, links, { useOptionalAdminFormRuntime }] = await Promise.all([
+    jiti.import<typeof import("../src/components/admin/ui/AdminForm.tsx")>("../src/components/admin/ui/AdminForm.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminActionButton.tsx")>("../src/components/admin/ui/AdminActionButton.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminDataGrid.tsx")>("../src/components/admin/ui/AdminDataGrid.tsx"),
+    jiti.import<typeof import("../src/lib/admin/links/form-fields.ts")>("../src/lib/admin/links/form-fields.ts"),
+    jiti.import<typeof import("../src/lib/admin/links/serialize.ts")>("../src/lib/admin/links/serialize.ts"),
     jiti.import<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")>("../src/components/admin/ui/AdminFormRuntime.tsx"),
   ]);
+  const source = read("src/components/admin/ui/AdminLinkField.tsx");
+  const load = (candidate: string) => {
+    const tree = ts.createSourceFile("AdminLinkField.tsx", candidate, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const support = tree.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === "supportsPageAnchor" ||
+      ts.isVariableStatement(node) && node.declarationList.declarations.some(entry => entry.name.getText(tree) === "KIND_LABELS"));
+    const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminLinkField");
+    assert.equal(support.length, 2); assert.ok(owner);
+    const compiled = ts.transpileModule([...support.map(node => node.getText(tree)), owner.getText(tree).replace(/^export default /u, "")].join("\n"), {
+      compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const forbidden = () => { throw new Error("Closed Anchor SSR must not read a provider or open a Picker"); };
+    // The exact exported owner is compiled so the same assertions exercise its
+    // candidate mutations. Shared rendering and serialization dependencies stay real.
+    return new Function("React", "useMemo", "useState", "useEffect", "useOptionalAdminFormRuntime", "emptyAdminLink", "serializeAdminLink", "adminLinkHiddenInputNames", "resolveAdminLinkAjax", "unstable_rethrow", "AdminFormField", "AdminActionButton", "AdminLinkPicker", "AdminDataGridActionIcon", "adminFormFieldClassName", "adminFormLabelClassName", "adminFormHintClassName",
+      `${compiled}\nreturn AdminLinkField;`)({ createElement, Fragment }, useMemo, useState, useEffect, useOptionalAdminFormRuntime, links.emptyAdminLink, links.serializeAdminLink,
+      fields.adminLinkHiddenInputNames, forbidden, forbidden, AdminFormField, ActionButton, forbidden, AdminDataGridActionIcon,
+      dependencies.styles.adminFormFieldClassName, dependencies.styles.adminFormLabelClassName, dependencies.styles.adminFormHintClassName) as typeof import("../src/components/admin/ui/AdminLinkField.tsx").default;
+  };
+  const hidden = (markup: string) => [...markup.matchAll(/<input\b[^>]*>/gu)].map(([tag]) => tag).filter(tag => /\btype="hidden"/u.test(tag));
+  const visibleInput = (markup: string) => [...markup.matchAll(/<input\b[^>]*>/gu)].map(([tag]) => tag).filter(tag => !/\btype="hidden"/u.test(tag));
+  const verify = (candidate: string) => {
+    const Link = load(candidate);
+    for (const prefix of ["primary_cta", "secondary_cta"]) {
+      for (const value of [
+        { link_kind: "internal" as const, linked_type: "pages" as const, linked_id: 2, href: "/about", anchor: "team", target: "_self" as const },
+        { link_kind: "static_route" as const, linked_type: "static_routes" as const, href: "/topics", anchor: "team", target: "_blank" as const, meta: { route_key: "topics" } },
+        { link_kind: "external" as const, href: "https://example.test/hero", target: "_blank" as const },
+        { link_kind: "none" as const, target: "_self" as const },
+      ]) {
+        const props = { prefix, label: "الرابط", defaultValue: value, showAnchor: true, presentation: "inline" as const, actionPresentation: "bare" as const };
+        const normal = renderToStaticMarkup(createElement(Link, props));
+        const explicit = renderToStaticMarkup(createElement(Link, { ...props, controlSize: "default", anchorLayout: "stack" }));
+        const compact = renderToStaticMarkup(createElement(Link, { ...props, controlSize: "compact", anchorLayout: "inline" }));
+        assert.equal(explicit, normal, "Omitted Link ports keep explicit default44/stack output");
+        assert.deepEqual(hidden(compact), hidden(normal), "Anchor presentation preserves the exact seven ordered native Link fields");
+        assert.deepEqual(hidden(normal).map(tag => /\bname="([^"]+)"/u.exec(tag)?.[1]), Object.values(fields.adminLinkHiddenInputNames(prefix)));
+        const supportsAnchor = value.link_kind === "internal" || value.link_kind === "static_route";
+        assert.equal(visibleInput(normal).length, supportsAnchor ? 1 : 0);
+        assert.equal(visibleInput(compact).length, supportsAnchor ? 1 : 0);
+        if (supportsAnchor) {
+          assert.match(normal, /data-admin-form-field-layout="stack"/u);
+          assert.doesNotMatch(normal, /data-admin-form-field-control-width=/u);
+          assert.ok(visibleInput(normal)[0]?.includes("min-h-11") && !visibleInput(normal)[0]?.includes("min-h-9"));
+          assert.match(compact, /data-admin-form-field-layout="inline" data-admin-form-field-control-width="fill"/u);
+          assert.ok(visibleInput(compact)[0]?.includes("h-9 min-h-9"));
+          for (const markup of [normal, compact]) assert.match(markup, /placeholder="team" dir="ltr"/u);
+        }
+      }
+    }
+  };
+  verify(source);
+  for (const mutant of [
+    source.replace('controlSize = "default"', 'controlSize = "compact"'),
+    source.replace('anchorLayout = "stack"', 'anchorLayout = "inline"'),
+    source.replace('"text-left font-en", controlSize', '"text-left font-en", "default"'),
+    source.replace("layout={anchorLayout}", 'layout="stack"'),
+    source.replace('inlineControlWidth={anchorLayout === "inline" ? "fill" : undefined}', "inlineControlWidth={undefined}"),
+    source.replace("name={names.anchor}", 'name="foreign_anchor"'),
+    source.replace("showAnchor && supportsPageAnchor(value)", "showAnchor"),
+  ]) {
+    assert.notEqual(mutant, source); assert.throws(() => verify(mutant), assert.AssertionError);
+  }
+  return true;
+}
+
+async function verifyUnifiedCardAndHeader() {
+  const [{ card, headers, styles }, { AdminFormGrid: Grid }, { default: Switch, ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME, ADMIN_FORM_SWITCH_COMPACT_SURFACE_CLASS_NAME }] = await Promise.all([
+    unifiedPresentationDependencies(),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")>("../src/components/admin/ui/AdminFormRuntime.tsx"),
+    jiti.import<typeof import("../src/components/admin/ui/AdminFormSwitch.tsx")>("../src/components/admin/ui/AdminFormSwitch.tsx"),
+  ]);
   const child = createElement("input", { name: "original_name", defaultValue: "original_value", required: true, disabled: true });
+  const fieldPadding = "px-3 py-1.5";
+  assert.deepEqual(ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES, {
+    self: fieldPadding,
+    children: "[&>*]:px-3 [&>*]:py-1.5",
+    mixed: "[&>[data-admin-form-field]:not([data-admin-form-listbox])]:py-1.5",
+  });
+  const getCardClass = (html: string) => html.match(/<section\b[^>]*class="([^"]*)"/u)?.[1];
   for (const interactive of [false, true]) {
     const props = { id: "original-card", children: child, className: "original-class", interactive };
     const normal = renderToStaticMarkup(createElement(card.default, props));
     for (const presentation of ["default", "premium"] as const) assert.equal(renderToStaticMarkup(createElement(card.default, { ...props, presentation })), normal);
     assert.match(normal, /<section\b[^>]* data-admin-form-card=""/u);
-    const field = renderToStaticMarkup(createElement(card.default, { ...props, presentation: "field" }));
-    assert.match(field, /<section\b[^>]* data-admin-form-card=""/u);
     assert.ok(normal.includes(styles.ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME));
     assert.equal((normal.match(/name="original_name"/gu) ?? []).length, 1);
     assert.ok(normal.includes('id="original-card"') && normal.includes("original-class"));
     assert.equal(normal.includes("hover:-translate-y-0.5"), interactive);
     assert.equal(normal.includes("overflow-hidden"), false);
+    assert.ok(!normal.includes(fieldPadding));
+    const field = renderToStaticMarkup(createElement(card.default, { ...props, presentation: "field" }));
+    assert.match(field, /<section\b[^>]* data-admin-form-card=""/u);
+    const normalClass = getCardClass(normal);
+    const fieldClass = getCardClass(field);
+    assert.ok(normalClass && fieldClass);
+    assert.ok(fieldClass.includes(fieldPadding));
+    assert.equal(fieldClass.replace(fieldPadding, "").trim().replace(/\s+/gu, " "), normalClass.trim().replace(/\s+/gu, " "));
+    assert.match(field, /data-admin-form-inline-frame=""/u);
+    assert.doesNotMatch(normal, /data-admin-form-inline-frame/u);
+    assert.equal(field.replace(fieldClass, normalClass).replace(' data-admin-form-inline-frame=""', ""), normal, "Field presentation changes the shared inset and enables ordinary rows");
   }
+  const assertCardContentAlignment = (Card: typeof card.default) => {
+    for (const presentation of [undefined, "default", "premium", "field"] as const) {
+      const props = { id: "original-card", children: child, className: "original-class", presentation };
+      const ordinaryElement = Card(props);
+      const centeredElement = Card({ ...props, contentAlignment: "center" });
+      assert.equal(ordinaryElement.props.children, child);
+      assert.equal(centeredElement.props.children, child, "Centering preserves the original native child and its props");
+      assert.equal(ordinaryElement.props["data-admin-form-card-content-alignment"], undefined);
+      assert.equal(centeredElement.props["data-admin-form-card-content-alignment"], "center");
+      const ordinary = renderToStaticMarkup(ordinaryElement);
+      const centered = renderToStaticMarkup(centeredElement);
+      const ordinaryClass = getCardClass(ordinary);
+      const centeredClass = getCardClass(centered);
+      assert.ok(ordinaryClass && centeredClass);
+      assert.doesNotMatch(ordinaryClass, /\bcontent-center\b/u, "Omitted alignment retains the existing Card layout");
+      assert.equal(centeredClass, ordinaryClass + " grid content-center");
+      assert.equal(centered.replace(' data-admin-form-card-content-alignment="center"', "").replace(centeredClass, ordinaryClass), ordinary, "Alignment changes only the optional marker and layout classes");
+      assert.equal(renderToStaticMarkup(Card({ ...props, contentAlignment: undefined })), ordinary);
+    }
+  };
+  assertCardContentAlignment(card.default);
+  for (const candidate of [
+    (props: Parameters<typeof card.default>[0]) => card.default({ ...props, contentAlignment: undefined }),
+    (props: Parameters<typeof card.default>[0]) => card.default({ ...props, contentAlignment: "center" }),
+    (props: Parameters<typeof card.default>[0]) => card.default({ ...props, children: null }),
+  ]) assert.throws(() => assertCardContentAlignment(candidate), assert.AssertionError);
   for (const presentation of ["plain", "aligned-fields", "equal-height-columns", "control-cards"] as const) {
     const props = { children: child, presentation };
     assert.equal(Grid(props).props["data-admin-form-field-card-grid"], undefined);
     assert.equal(Grid({ ...props, fieldRows: "inline" }).props["data-admin-form-field-card-grid"], undefined);
     assert.equal(Grid({ ...props, fieldContainers: false }).props["data-admin-form-field-card-grid"], undefined);
     assert.equal(Grid({ ...props, fieldContainers: true }).props["data-admin-form-field-card-grid"], presentation === "control-cards" ? undefined : "");
+    assert.equal(Grid({ ...props, fieldContainers: "mixed" }).props["data-admin-form-field-card-grid"], undefined);
+    assert.equal(Grid({ ...props, fieldRows: "inline" }).props["data-admin-form-inline-frame"], "");
+    assert.equal(Grid({ ...props, fieldContainers: true }).props["data-admin-form-inline-frame"], "");
+    assert.equal(Grid({ ...props, fieldContainers: "mixed" }).props["data-admin-form-inline-frame"], presentation === "control-cards" ? "" : undefined);
+    const standard = Grid(props).props.className;
+    assert.equal(Grid({ ...props, fieldContainers: false }).props.className, standard);
+    assert.ok(!standard.includes(ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.children));
+    const ordinary = Grid({ ...props, fieldContainers: true }).props.className;
+    const mixed = Grid({ ...props, fieldContainers: "mixed" }).props.className;
+    if (presentation === "control-cards") {
+      assert.equal(ordinary, standard);
+      assert.equal(mixed, standard);
+    } else {
+      assert.ok(ordinary.includes(ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.children) && !ordinary.includes("[&>*]:p-3"));
+      assert.ok(mixed.includes(` [&>*]:p-3 ${ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.mixed}`) && !mixed.includes(ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.children));
+    }
   }
+  for (const defaultChecked of [false, true]) {
+    const props = { name: "show_field", label: "Original label", value: "true", uncheckedValue: "false", defaultChecked };
+    const premium = renderToStaticMarkup(createElement(Switch, { ...props, presentation: "premium" }));
+    const field = renderToStaticMarkup(createElement(Switch, { ...props, presentation: "field" }));
+    const premiumClass = getCardClass(premium), fieldClass = getCardClass(field);
+    assert.ok(premiumClass && fieldClass);
+    assert.ok(premiumClass.includes("h-full p-3") && fieldClass.includes(`h-full ${fieldPadding}`));
+    assert.equal(fieldClass.replace(fieldPadding, "p-3"), premiumClass);
+    assert.match(field, /data-admin-form-inline-frame=""/u);
+    assert.ok(field.includes(styles.ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME));
+    assert.equal(
+      field.replace(fieldClass, premiumClass).replace(' data-admin-form-inline-frame=""', "").replace(styles.ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME, "gap-2"),
+      premium,
+      "Switch Field Card retains the exact native payload and label while adopting the shared gap",
+    );
+  }
+  for (const defaultChecked of [false, true]) for (const disabled of [false, true]) {
+    const props = { name: "status", label: "منشور", value: "published", uncheckedValue: "unpublished", defaultChecked, disabled };
+    const omitted = renderToStaticMarkup(createElement(Switch, props));
+    const standard = renderToStaticMarkup(createElement(Switch, { ...props, controlSize: "default" }));
+    const compact = renderToStaticMarkup(createElement(Switch, { ...props, controlSize: "compact" }));
+    assert.equal(standard.replace(' data-admin-form-switch-control-size="default"', ""), omitted, "Unspecified standalone Switch keeps the exact Admin default output");
+    assert.ok(omitted.includes("min-h-11 rounded-xl") && compact.includes(`min-h-9 rounded-xl border border-white/10 bg-black/16 ${fieldPadding}`));
+    for (const html of [omitted, compact]) assert.ok(html.includes("relative inline-flex h-5 w-9 shrink-0"), "Standalone field sizing never changes the36x20px track");
+    assert.deepEqual(compact.match(/<input\b[^>]*>/gu), omitted.match(/<input\b[^>]*>/gu), "Compact status retains the ordered hidden/checked native tuple and disabled state");
+    for (const showLabel of [false, true]) {
+      const embedded = renderToStaticMarkup(createElement(Switch, { ...props, embedded: true, embeddedLayout: "inline", showLabel }));
+      assert.equal(embedded.includes("min-h-[var(--admin-inline-switch-row-min,0px)]"), showLabel, "Only visible-label rows inherit the shared minimum; toolbar icon controls preserve natural height");
+      assert.deepEqual(embedded.match(/<input\b[^>]*>/gu), omitted.match(/<input\b[^>]*>/gu));
+    }
+  }
+  const switchSource = read("src/components/admin/ui/AdminFormSwitch.tsx");
+  const verifyFieldSwitchSize = (candidate: string) => {
+    const tree = ts.createSourceFile("AdminFormSwitch.tsx", candidate, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormSwitch");
+    assert.ok(owner);
+    const compiled = ts.transpileModule(owner.getText(tree).replace(/^export default /u, ""), { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const CandidateSwitch = new Function("React", "AdminCard", "ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME", "ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES", "adminFormLabelClassName", "ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME", "ADMIN_FORM_SWITCH_COMPACT_SURFACE_CLASS_NAME",
+      `${compiled}\nreturn AdminFormSwitch;`)({ createElement }, card.default, styles.ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME, styles.ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES,
+      styles.adminFormLabelClassName, ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME, ADMIN_FORM_SWITCH_COMPACT_SURFACE_CLASS_NAME) as typeof Switch;
+    const normalizeClassWhitespace = (markup: string) => markup.replace(/class="([^"]*)"/gu, (_attribute, value: string) => `class="${value.trim().replace(/\s+/gu, " ")}"`);
+    for (const defaultChecked of [false, true]) for (const disabled of [false, true]) {
+      const props = { name: "status", label: "منشور", value: "published", uncheckedValue: "unpublished", defaultChecked, disabled };
+      for (const presentation of ["field", "premium"] as const) {
+        const normal = renderToStaticMarkup(createElement(CandidateSwitch, { ...props, presentation }));
+        const explicit = renderToStaticMarkup(createElement(CandidateSwitch, { ...props, presentation, controlSize: "default" }));
+        const compact = renderToStaticMarkup(createElement(CandidateSwitch, { ...props, presentation, controlSize: "compact" }));
+        assert.equal(normal, explicit, "The optional size leaves omitted/default field and premium output identical");
+        assert.equal(normalizeClassWhitespace(compact.replace("min-h-9", "")), normalizeClassWhitespace(normal));
+        assert.equal(compact.includes("min-h-9"), presentation === "field", "Only the explicit Compact Field surface adds the natural36px content row");
+        assert.deepEqual(compact.match(/<input\b[^>]*>/gu), normal.match(/<input\b[^>]*>/gu));
+        for (const markup of [normal, compact]) assert.ok(markup.includes("relative inline-flex h-5 w-9 shrink-0"));
+      }
+    }
+  };
+  verifyFieldSwitchSize(switchSource);
+  for (const mutant of [
+    switchSource.replace('fieldCard && controlSize === "compact"', "false"),
+    switchSource.replace('fieldCard && controlSize === "compact"', "fieldCard"),
+    switchSource.replace('fieldCard && controlSize === "compact"', 'controlSize === "compact"'),
+    switchSource.replace("h-5 w-9 shrink-0", "h-4 w-8 shrink-0"),
+  ]) { assert.notEqual(mutant, switchSource); assert.throws(() => verifyFieldSwitchSize(mutant), assert.AssertionError); }
   const props = { id: "original-section", sectionHeading: "Original heading", sectionDescription: "Original hint", sectionSummary: child, icon: "content" as const };
   for (const standalone of [false, true]) for (const sectionHeaderPresentation of [undefined, "default", "control", "panel", "premium"] as const) {
     const markup = renderToStaticMarkup(createElement(headers.AdminModuleSectionHeader, { ...props, sectionHeaderPresentation, standalone }));
@@ -356,7 +924,9 @@ async function verifyUnifiedCardAndHeader() {
     assert.equal(markup.includes("-mx-3"), !standalone);
   }
   const source = read("src/components/admin/ui/AdminCard.tsx"), header = read("src/components/admin/ui/AdminModuleTabs.tsx");
-  assert.doesNotMatch(source.replaceAll('presentation === "field"', ""), /presentation\s*===/u, "Only the existing field card can select a distinct inset and row scope");
+  assert.doesNotMatch(source.replaceAll('presentation === "field"', ""), /presentation\s*===/u,
+    "Only the existing field card can select a distinct inset and row scope");
+  assert.doesNotMatch(source, /presentation\s*===\s*["'](?:default|premium)["']/u, "Legacy card selectors remain aliases");
   assert.doesNotMatch(header, /from ["']\.\/AdminForm["']/u, "Header owner has no reverse Form import");
   assert.match(read("src/components/admin/ui/AdminForm.tsx"), /export\s*\{\s*AdminFormControlHeader\s*\}\s*from\s*["']\.\/AdminModuleTabs["']/u, "Existing ControlHeader import contract remains available");
   return true;
@@ -437,7 +1007,11 @@ async function verifyUnifiedFormFields() {
     }
   };
   verify(source);
-  for (const [from, to] of [['data-admin-form-field-control="" className="min-w-0">{children}', 'data-admin-form-field-control="" className="min-w-0">{null}'], ['data-admin-form-field-control=""', 'data-lost-control=""'], ['className="text-red-400"', 'className="text-white"'], ['role="alert"', 'role="status"'], ['from "./AdminCard"', 'from "./ParallelCard"'], ["labelClassName ??", "undefined ??"]]) {
+  const fieldTree=ts.createSourceFile("AdminForm.tsx",source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),fieldOwner=fieldTree.statements.find((node):node is ts.FunctionDeclaration=>ts.isFunctionDeclaration(node)&&node.name?.text==="AdminFormField");let controlChildren:ts.Identifier|undefined;
+  const findControlChildren=(node:ts.Node)=>{if(ts.isJsxExpression(node)&&node.expression&&ts.isIdentifier(node.expression)&&node.expression.text==="children"&&ts.isJsxElement(node.parent)&&node.parent.openingElement.attributes.properties.some(attribute=>ts.isJsxAttribute(attribute)&&attribute.name.getText(fieldTree)==="data-admin-form-field-control"))controlChildren=node.expression;ts.forEachChild(node,findControlChildren);};
+  assert.ok(fieldOwner);findControlChildren(fieldOwner);assert.ok(controlChildren);
+  const missingChildren=source.slice(0,controlChildren.getStart(fieldTree))+"null"+source.slice(controlChildren.end);assert.notEqual(missingChildren,source);assert.throws(()=>verify(missingChildren),"Actual native Field children remain mandatory independently of optional control-slot attributes");
+  for (const [from, to] of [['data-admin-form-field-control=""', 'data-lost-control=""'], ['className="text-red-400"', 'className="text-white"'], ['role="alert"', 'role="status"'], ['from "./AdminCard"', 'from "./ParallelCard"'], ["labelClassName ??", "undefined ??"]]) {
     const mutant = source.replaceAll(from, to); assert.notEqual(mutant, source); assert.throws(() => verify(mutant), from);
   }
   if (observationEnabled) {
@@ -508,7 +1082,7 @@ async function verifyProjectFieldRowComposition() {
   const gridSource = grid.getText(tree), embeddedSlot = "[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents", ordinarySlot = "[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2", directEmbeddedSlot = "[&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1";
   const load = (source: string) => {
     const owner: Partial<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")> = {};
-    new Function("React", "exports", ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)({ createElement }, owner);
+    new Function("React", "exports", "ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES", ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)({ createElement }, owner, ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES);
     assert.ok(owner.AdminFormGrid); return owner.AdminFormGrid;
   };
   const Grid = load(gridSource), PreviousGrid = load(gridSource.replace(` ${embeddedSlot}`, "").replace(` ${directEmbeddedSlot}`, ""));
@@ -2573,7 +3147,7 @@ function hasInlineListboxPresentationContract(source: string, formSource: string
   const form = formTree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormListboxSelect");
   const formBindings = form?.parameters[0]?.name;
   const canonicalFormOwners = formTree.statements.some(node => ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "./AdminListboxSelect" && node.importClause?.name?.text === "AdminListboxSelect") &&
-    ["adminFormHintClassName", "adminFormLabelClassName"].every(name => formTree.statements.some(node => ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "../../../lib/admin/admin-ui-styles" && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding => binding.name.text === name && !binding.propertyName)));
+    ["ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME", "adminFormHintClassName", "adminFormLabelClassName", "adminFormInlineControlWidthStyle"].every(name => formTree.statements.some(node => ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "../../../lib/admin/admin-ui-styles" && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding => binding.name.text === name && !binding.propertyName)));
   const optionalProps = (root: ts.SourceFile, name: string, keys: readonly string[]) => {
     const declaration = root.statements.find((node): node is ts.TypeAliasDeclaration =>
       ts.isTypeAliasDeclaration(node) && node.name.text === name);
@@ -2685,15 +3259,24 @@ async function verifyUnifiedFormListboxStates(source: string) {
   const { styles } = await unifiedPresentationDependencies();
   const canonicalInlineLayout = styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME;
   assert.match(canonicalInlineLayout, /admin-inline-field:flex-wrap/u);
-  const inspect = (candidate: string) => {
-    assert.ok(hasInlineListboxPresentationContract(read("src/components/admin/ui/AdminListboxSelect.tsx"), candidate));
+  for (const textInset of [false, true]) {
+    const originalStack = `${styles.ADMIN_FORM.labelStack} text-right text-xs font-medium text-white/48` +
+      (textInset ? " [&>[data-admin-form-label-text]]:min-w-0 [&>[data-admin-form-label-text]]:ps-3" : "");
+    assert.equal(styles.adminFormLabelClassName({ textInset }), originalStack);
+    assert.equal(styles.adminFormLabelClassName({ textInset, layout: "stack" }), originalStack);
+  }
+  const load = (candidate: string) => {
     const tree = ts.createSourceFile("AdminFormListboxSelect.tsx", candidate, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormListboxSelect"); assert.ok(owner);
     const Stub = () => null, exports: { default?: (props: Record<string, unknown>) => ReactElement<Record<string, unknown>> } = {};
-    new Function("React", "exports", "useEffect", "useId", "useRef", "useState", "AdminListboxSelect", "adminFormHintClassName", "adminFormLabelClassName", "ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME", ts.transpileModule(owner.getText(tree), {
+    new Function("React", "exports", "useEffect", "useId", "useRef", "useState", "AdminListboxSelect", "adminFormHintClassName", "adminFormLabelClassName", "ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME", "ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME", "adminFormInlineControlWidthStyle", ts.transpileModule(owner.getText(tree), {
       compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText)({ createElement, Fragment }, exports, () => undefined, () => "-controlled-", () => ({ current: null }), (value: unknown) => [value, () => undefined], Stub, styles.adminFormHintClassName, styles.adminFormLabelClassName, styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME);
-    assert.ok(exports.default); const Wrapper = exports.default;
+    }).outputText)({ createElement, Fragment }, exports, () => undefined, () => "-controlled-", () => ({ current: null }), (value: unknown) => [value, () => undefined], Stub, styles.adminFormHintClassName, styles.adminFormLabelClassName, styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME, styles.ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME, styles.adminFormInlineControlWidthStyle);
+    assert.ok(exports.default);return {Wrapper:exports.default,Stub};
+  };
+  const inspect = (candidate: string) => {
+    assert.ok(hasInlineListboxPresentationContract(read("src/components/admin/ui/AdminListboxSelect.tsx"), candidate));
+    const {Wrapper,Stub}=load(candidate);
     for (const layout of [undefined, "stack", "inline"]) for (const loading of [false, true]) for (const error of [undefined, "Original error"]) for (const empty of [false, true]) for (const hint of [undefined, "Original hint"]) for (const external of [undefined, "source-note"]) for (const labelClassName of [undefined, "custom-label"]) {
       const calls: string[] = [], props = { name: "original-choice", id: "original-choice", focusTargetId: "original-focus", label: "Original label", value: "one", options: empty ? [] : [{ value: "one", label: "One" }], required: true, disabled: true, loading, error, hint, ariaDescribedBy: external, labelClassName, layout, onChange: (value: string) => calls.push(value) };
       const normal = Wrapper(props), markup = renderToStaticMarkup(normal), children = Children.toArray(normal.props.children as ReactNode);
@@ -2727,6 +3310,13 @@ async function verifyUnifiedFormListboxStates(source: string) {
       (native.props.onChange as (event: { currentTarget: { value: string } }) => void)({ currentTarget: { value: "other" } }); assert.deepEqual(calls, ["other"]);
       for (const presentation of ["default", "panel"]) assert.equal(renderToStaticMarkup(Wrapper({ ...props, presentation })), markup);
     }
+    for(const layout of [undefined,"stack","inline"])for(const inline of [false,true])for(const width of [80,180,360]){
+      const props={name:"original-choice",id:"original-choice",label:"عنوان محفوظ",value:"one",options:[{value:"one",label:"نص محفوظ"}],required:true,disabled:true,hint:"تعليمات ضرورية",error:"خطأ أصلي",layout,inline};
+      const normal=renderToStaticMarkup(Wrapper(props)),numeric=renderToStaticMarkup(Wrapper({...props,inlineControlWidth:width}));
+      const active=layout==="inline"&&!inline,style=`inline-size:${width}px;max-inline-size:${width}px;flex-basis:${width}px`;
+      if(active)assert.ok(numeric.includes(`<div data-admin-form-field-control="" class="min-w-0" style="${style}">`)&&numeric.includes(styles.ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME),"Listbox numeric sizing delegates to the same control-slot helper and its existing natural-caption allocation");
+      assert.equal(active?numeric.replace(` style="${style}"`,"").replace(` ${styles.ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME}`,""):numeric,normal,"Numeric Listbox sizing changes only its canonical caption allocation and control-slot style; native/status and other modes remain exact");
+    }
   };
   inspect(source);
   for (const [from, to] of [
@@ -2734,7 +3324,80 @@ async function verifyUnifiedFormListboxStates(source: string) {
     ['className="text-red-400"', 'className="text-white"'], ['role="alert"', 'role="status"'], ["ariaDescribedBy,", "ariaDescribedBy: lostDescription,"],
     ["loading || error || unavailable || hint ? statusId : undefined", "undefined"], ["ariaDescribedBy={describedBy}", "ariaDescribedBy={undefined}"],
     ["ariaLabelledBy={label ? labelId : undefined}", "ariaLabelledBy={undefined}"], ["triggerId={focusTargetId}", "triggerId={undefined}"], ["onChange?.(next)", "onChange?.('wrong')"],
+    ['adminFormInlineControlWidthStyle(layout === "inline" && !inline && typeof inlineControlWidth === "number" ? inlineControlWidth : undefined)','undefined'],
+    ['layout === "inline" && !inline && typeof inlineControlWidth === "number"','typeof inlineControlWidth === "number"'],
+    ['typeof inlineControlWidth === "number" || ',''],
   ]) { const mutant = source.replaceAll(from, to); assert.notEqual(mutant, source); assert.throws(() => inspect(mutant)); }
+  const inspectFieldRootSizing = (candidate: string) => {
+    const tree = ts.createSourceFile("AdminFormListboxSelect.tsx", candidate, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const props = tree.statements.find((node): node is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(node) && node.name.text === "AdminFormListboxSelectProps");
+    assert.ok(props && ts.isTypeLiteralNode(props.type));
+    const port = props.type.members.find((node): node is ts.PropertySignature => ts.isPropertySignature(node) && node.name.getText(tree) === "fieldSizing");
+    assert.ok(port?.questionToken && port.type && ts.isUnionTypeNode(port.type));
+    assert.deepEqual(port.type.types.map(node => node.getText(tree)), ['"full"', '"content"']);
+    const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormListboxSelect");
+    const bindings = owner?.parameters[0]?.name;
+    assert.ok(bindings && ts.isObjectBindingPattern(bindings));
+    const binding = bindings.elements.find(node => node.name.getText(tree) === "fieldSizing");
+    assert.ok(binding && !binding.initializer, "The optional root-sizing port cannot select a new default");
+    const { Wrapper } = load(candidate);
+    let cases = 0, activeCases = 0;
+    for (const fieldSizing of [undefined, "full", "content"]) for (const layout of [undefined, "stack", "inline"]) for (const inline of [false, true]) for (const label of [undefined, "عنوان محفوظ"]) for (const controlSize of [undefined, "compact"]) for (const support of ["none", "hint", "error", "loading", "empty"]) {
+      const values = { name: "original-choice", id: "original-choice", value: "one", options: support === "empty" ? [] : [{ value: "one", label: "نص محفوظ" }], required: true, disabled: true, label, layout, inline, controlSize, hint: support === "hint" ? "تعليمات ضرورية" : undefined, error: support === "error" ? "خطأ أصلي" : undefined, loading: support === "loading" };
+      const normal = Wrapper(values), sized = Wrapper({ ...values, fieldSizing });
+      const active = fieldSizing === "content" && layout === "inline" && Boolean(label) && !inline;
+      assert.equal(sized.type, "div", "The existing field root owns optional content sizing without a new card or wrapper");
+      assert.equal(sized.props["data-admin-form-field-sizing"], active ? "content" : undefined);
+      const classes = String(sized.props.className).split(/\s+/u);
+      assert.equal(classes.includes("w-fit"), active);
+      assert.equal(classes.includes("max-w-full"), active);
+      assert.equal(classes.includes("w-full"), false, "Content sizing must not refill the parent track");
+      const preserved = active ? cloneElement(sized, { "data-admin-form-field-sizing": undefined, className: String(sized.props.className).replace(" w-fit max-w-full", "") }) : sized;
+      assert.equal(renderToStaticMarkup(preserved), renderToStaticMarkup(normal), "Only the opted-in root attribute and natural width may change; native fields, labels, required markers and all support states remain exact");
+      const elements = Children.toArray(sized.props.children as ReactNode).filter((node): node is ReactElement<Record<string, unknown>> => isValidElement(node));
+      const native = elements.filter(node => node.type === "select"), control = elements.find(node => node.props["data-admin-form-field-control"] !== undefined);
+      assert.equal(native.length, 1); assert.equal(native[0].props.name, values.name); assert.equal(native[0].props.value, values.value);
+      assert.equal(native[0].props.required, true); assert.equal(native[0].props.disabled, true);
+      assert.ok(control && isValidElement(control.props.children));
+      const choice = control.props.children as ReactElement<Record<string, unknown>>;
+      assert.equal(choice.props.controlSize, controlSize);
+      assert.equal(styles.ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES[controlSize === "compact" ? "compact" : "default"], controlSize === "compact" ? "h-9" : "h-11", "Field root sizing preserves the existing 36/44 control contract");
+      cases++; if (active) activeCases++;
+    }
+    return { cases, activeCases };
+  };
+  const fieldSizingStates = inspectFieldRootSizing(source);
+  const fieldSizingMutations = [
+    ['contentSizedField ? "w-fit max-w-full" : ""', 'contentSizedField ? "" : ""'],
+    ['contentSizedField ? "w-fit max-w-full" : ""', 'contentSizedField ? "w-full max-w-full" : ""'],
+    ['  fieldSizing,', '  fieldSizing = "content",'],
+    ['fieldSizing === "content" && ', ''],
+    [' && layout === "inline"', ''],
+    [' && Boolean(label)', ''],
+    [' && !inline;', ';'],
+    ['data-admin-form-field-sizing={contentSizedField ? "content" : undefined}', ''],
+    ['fieldSizing?: "full" | "content"', 'fieldSizing: "full" | "content"'],
+  ];
+  for (const [from, to] of fieldSizingMutations) {
+    const mutant = source.replace(from, to); assert.notEqual(mutant, source, `Field-sizing negative must mutate actual owner: ${from}`);
+    assert.throws(() => inspectFieldRootSizing(mutant), `Field-sizing negatives reject default drift, lost natural sizing or scope leaks: ${from}`);
+  }
+  const baselineIndex=process.argv.indexOf("--baseline-field");
+  if(baselineIndex!==-1){
+    const baselinePath=resolve(dirname(resolve(ROOT,process.argv[baselineIndex+1]??"")),"AdminFormListboxSelect.tsx");assert.ok(baselinePath.startsWith(resolve(ROOT,".tmp-qa")+sep));
+    const Before=load(readFileSync(baselinePath,"utf8")).Wrapper,Current=load(source).Wrapper;let comparisons=0;
+    for(const layout of [undefined,"stack","inline"])for(const inline of [false,true])for(const inlineControlWidth of [undefined,"intrinsic"])for(const sizing of ["full","content"])for(const controlSize of [undefined,"compact"])for(const error of [undefined,"خطأ أصلي"]){
+      const props={name:"original-choice",id:"original-choice",label:"عنوان محفوظ",value:"one",options:[{value:"one",label:"نص محفوظ"}],required:true,disabled:true,hint:"تعليمات ضرورية",layout,inline,inlineControlWidth,sizing,controlSize,error};
+      assert.equal(renderToStaticMarkup(Current(props)),renderToStaticMarkup(Before(props)),"New numeric Listbox sizing leaves all omitted/intrinsic and default/compact output identical");comparisons++;
+    }
+    console.log(`EVIDENCE ${JSON.stringify({scope:"inline-listbox-default-intrinsic-parity",comparisons,numericCases:18,originalMutationNegatives:12,numericMutationNegatives:3})}`);
+    let fieldSizingComparisons = 0;
+    for (const layout of [undefined, "stack", "inline"]) for (const inline of [false, true]) for (const inlineControlWidth of [undefined, "intrinsic", 180]) for (const sizing of ["full", "content"]) for (const controlSize of [undefined, "compact"]) for (const error of [undefined, "خطأ أصلي"]) for (const fieldSizing of [undefined, "full"]) {
+      const props = { name: "original-choice", id: "original-choice", label: "عنوان محفوظ", value: "one", options: [{ value: "one", label: "نص محفوظ" }], required: true, disabled: true, hint: "تعليمات ضرورية", layout, inline, inlineControlWidth, sizing, controlSize, error, fieldSizing };
+      assert.equal(renderToStaticMarkup(Current(props)), renderToStaticMarkup(Before(props)), "Omitted and explicit full field sizing retain the pre-extension owner output exactly"); fieldSizingComparisons++;
+    }
+    console.log(`EVIDENCE ${JSON.stringify({ scope: "listbox-optional-field-root-sizing", comparisons: fieldSizingComparisons, ...fieldSizingStates, mutationNegatives: fieldSizingMutations.length })}`);
+  }
   const runtime = read("src/components/admin/ui/AdminFormRuntime.tsx");
   assert.ok(runtime.includes('[data-admin-form-field]:not([data-admin-form-listbox-layout=inline])]:contents'), "Aligned Fields must retain an explicit inline Listbox row while flattening default fields");
   check("Unified Listbox aliases and inline rows preserve native label, status, description, hint/error states, default equivalence and actual change bindings with mutation negatives", true);
@@ -3096,7 +3759,7 @@ function verifySettingsRatioGridPort() {
   };
   const load=(source:string)=>{
     const owner:Partial<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")>={};
-    new Function("React","exports",ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)({createElement},owner);
+    new Function("React","exports","ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES",ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)({createElement},owner,ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES);
     assert.ok(owner.AdminFormGrid);return owner.AdminFormGrid;
   };
   const ratioClasses="grid-cols-1 items-start md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]";
@@ -3109,6 +3772,15 @@ function verifySettingsRatioGridPort() {
       assert.equal(ratio.props["data-admin-form-grid"],normal.props["data-admin-form-grid"]);
       if(columns===2)assert.equal(ratio.props.className,normal.props.className.replace("grid-cols-1 md:grid-cols-2",presentation==="equal-height-columns"?ratioClasses.replace("items-start ",""):ratioClasses));
       else assert.equal(renderToStaticMarkup(ratio),renderToStaticMarkup(normal),"The ratio port cannot change existing one/multi-column consumers");
+      for(const columnWidths of [["content",160],["content","content",160],["content",180,"content"]] as const){
+        const content=Grid({...props,columnWidths});
+        const existingColumns=columns===1?"grid-cols-1":columns===2?"grid-cols-1 md:grid-cols-2":columns===3?presentation==="aligned-fields"?"grid-cols-1 md:grid-cols-3":"grid-cols-1 md:grid-cols-2 xl:grid-cols-3":columns===4?"grid-cols-1 sm:grid-cols-2 xl:grid-cols-4":columns===5?"grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5":columns===6?"grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6":"grid-cols-1 xl:grid-cols-12";
+        const contentSizing=" [&>*]:flex-none [&>*]:max-w-full [&>:nth-child(1)]:w-[var(--admin-form-grid-column-1)] [&>:nth-child(2)]:w-[var(--admin-form-grid-column-2)] [&>:nth-child(3)]:w-[var(--admin-form-grid-column-3)]";
+        assert.equal(content.type,"div");assert.equal(content.props.children,children,"Mixed content tracks preserve direct native children without additional wrappers");
+        assert.equal(content.props.className,normal.props.className.replace(/^grid /u,"flex flex-wrap items-start justify-start ").replace(existingColumns,"").replace(" existing-native-layout",`${contentSizing} existing-native-layout`),"Only an explicit content track activates natural packing with original spacing/frame/alignment classes");
+        assert.deepEqual(content.props.style,Object.fromEntries([["--admin-form-grid-columns",columnWidths.map(width=>width==="content"?"max-content":`minmax(0,${width}px)`).join(" ")],...columnWidths.map((width,index)=>[`--admin-form-grid-column-${index+1}`,width==="content"?"max-content":`${width}px`])]),"Mixed tracks preserve both natural slots and the original numeric publication width");
+        for(const name of ["data-admin-form-grid","data-admin-form-field-card-grid","data-admin-form-inline-frame"] as const)assert.equal(content.props[name],normal.props[name]);
+      }
     }
     assert.equal(Grid({children,columnRatio:"3:2"}).props.className,`grid min-w-0 gap-4 [&>*]:min-w-0 ${ratioClasses}`);
     assert.equal(Grid({children,density:"sections"}).props.className,Grid({children}).props.className.replace("gap-4","gap-5"),"Vertical section groups opt into the existing20px section rhythm without changing field defaults");
@@ -3117,14 +3789,18 @@ function verifySettingsRatioGridPort() {
   for(const mutant of [actual.replace('columnRatio,','columnRatio = "3:2",'),actual.replace('columns === 2 && columnRatio === "3:2"','columnRatio === "3:2"'),actual.replace('columnRatio === "3:2"','columnRatio === "lost-ratio"'),actual.replace('minmax(0,3fr)_minmax(0,2fr)','minmax(0,1fr)_minmax(0,1fr)'),actual.replaceAll('"equal-height-columns"','"lost-height-columns"'),actual.replace('density === "sections"','density === "lost-sections"'),actual.replace('md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]','xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'),actual.replace('{children}','{null}')]){
     assert.notEqual(mutant,actual);assert.throws(()=>verify(mutant),"Default-off ratio, breakpoint, exact60/40 and native content are required");
   }
+  const contentMutations=[actual.replace('columnWidths,','columnWidths = ["content",160],'),actual.replace('columnWidths?.includes("content") ?? false','false'),actual.replace('columnWidths?.includes("content") ?? false','true'),actual.replace('flex flex-wrap items-start justify-start','flex items-start justify-start'),actual.replace('flex flex-wrap items-start justify-start','flex flex-wrap items-start justify-end'),actual.replace('[&>*]:flex-none','[&>*]:flex-1'),actual.replace('[&>*]:max-w-full',''),actual.replace('return columnWidths && !contentWidths ?','return columnWidths ?'),actual.replace('width === "content" ? "max-content" : `${width}px`','`${width}px`')];
+  for(const mutant of contentMutations){assert.notEqual(mutant,actual);assert.throws(()=>verify(mutant),"Mixed content tracks remain optional, naturally wrapped, non-growing, width-safe and direct; numeric/default tracks retain their contract");}
+  console.log(`EVIDENCE ${JSON.stringify({scope:"mixed-content-grid-widths",originalRatioNegatives:8,contentNegatives:contentMutations.length,contentTuples:3,nativeChildren:"exact",numericTracks:"preserved"})}`);
   const baselineIndex=process.argv.indexOf("--baseline-grid");
   if(baselineIndex!==-1){
     const baselinePath=resolve(ROOT,process.argv[baselineIndex+1]??"");assert.ok(baselinePath.startsWith(resolve(ROOT,".tmp-qa")+sep));
-    const baselineSource=readFileSync(baselinePath,"utf8"),Baseline=load(extract(baselineSource)),Grid=load(actual),children=createElement("input",{name:"same-field",defaultValue:"same-value"});let comparisons=0,retainedRatioComparisons=0;
+    const baselineSource=readFileSync(baselinePath,"utf8"),Baseline=load(extract(baselineSource)),Grid=load(actual),children=createElement("input",{name:"same-field",defaultValue:"same-value"});let comparisons=0,retainedRatioComparisons=0,boundedComparisons=0;
     for(const columns of [undefined,1,2,3,4,5,6,12] as const)for(const presentation of [undefined,"plain","control-cards","aligned-fields","equal-height-columns"] as const)for(const density of [undefined,"default","compact"] as const)for(const fieldContainers of [undefined,false,true]){
-      const props={children,columns,presentation,density,fieldContainers};assert.equal(renderToStaticMarkup(Grid(props)),renderToStaticMarkup(Baseline(props)));comparisons++;if(presentation!=="equal-height-columns"||(columns!==undefined&&columns!==2)){const ratioProps={...props,columnRatio:"3:2" as const};assert.equal(renderToStaticMarkup(Grid(ratioProps)),renderToStaticMarkup(Baseline(ratioProps)));retainedRatioComparisons++;}
+      const props={children,columns,presentation,density,fieldContainers};assert.equal(renderToStaticMarkup(Grid(props)),renderToStaticMarkup(Baseline(props)));comparisons++;const ratioProps={...props,columnRatio:"3:2" as const};assert.equal(renderToStaticMarkup(Grid(ratioProps)),renderToStaticMarkup(Baseline(ratioProps)));retainedRatioComparisons++;
+      for(const columnWidths of [[360,160],[360,180,160]] as const){const boundedProps={...props,columnWidths};assert.equal(renderToStaticMarkup(Grid(boundedProps)),renderToStaticMarkup(Baseline(boundedProps)));boundedComparisons++;}
     }
-    console.log("EVIDENCE "+JSON.stringify({scope:"settings-layout-refinement-grid-default-equivalence",comparisons,retainedRatioComparisons,baselineSha256:createHash("sha256").update(baselineSource).digest("hex"),currentSha256:createHash("sha256").update(runtimeSource).digest("hex")}));
+    console.log("EVIDENCE "+JSON.stringify({scope:"settings-layout-refinement-grid-default-equivalence",comparisons,retainedRatioComparisons,boundedComparisons,baselineSha256:createHash("sha256").update(baselineSource).digest("hex"),currentSha256:createHash("sha256").update(runtimeSource).digest("hex")}));
   }
   return true;
 }
@@ -3137,9 +3813,9 @@ check(
     assert.ok(node);
     const verifySpacing = (source: string) => {
       const ownerExports: Partial<typeof import("../src/components/admin/ui/AdminFormRuntime.tsx")> = {};
-      new Function("React", "exports", ts.transpileModule(source, {
+      new Function("React", "exports", "ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES", ts.transpileModule(source, {
         compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-      }).outputText)({ createElement }, ownerExports);
+      }).outputText)({ createElement }, ownerExports, ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES);
       assert.ok(ownerExports.AdminFormGrid);
       const Grid = ownerExports.AdminFormGrid;
       const children = [createElement("input", { key: "native", name: "same-field", defaultValue: "same-value" })];
@@ -3264,8 +3940,8 @@ check(
     runtime.includes("preserveServerOwned:") &&
     runtime.includes("useLayoutEffect(() =>") &&
     formDomPreservation.includes("form.elements") &&
-    formDomPreservation.includes("serverOwnedNames") &&
-    formDomPreservation.includes("!serverOwnedNames.has(name)") &&
+    formDomPreservation.includes("nonContentNames") &&
+    formDomPreservation.includes("!nonContentNames.has(name)") &&
     formDomPreservation.includes("entry.element.form !== form") &&
     formDomPreservation.includes(
       'hasAttribute("data-admin-form-server-owned")',
@@ -3273,6 +3949,7 @@ check(
     contentEditorShell.includes('data-admin-form-server-owned=""') &&
     formDomPreservation.includes("new DataTransfer()"),
 );
+check("Navigation context stays submitted and restorable while only its explicit dirty snapshot opt-in is excluded", verifyFormNavigationContextSerialization());
 check(
   "Form Runtime source delegates pending field disabling to its shared fieldset boundary",
   /<fieldset\s+[\s\S]*?disabled=\{pending\}[\s\S]*?data-admin-form-fields=""[\s\S]*?>[\s\S]*?\{typeof children[\s\S]*?<\/fieldset>/.test(
@@ -3970,29 +4647,7 @@ check("The date wrapper selects the real editable date owner while keeping the n
   return true;
 })());
 
-check("The actual AdminFormField keeps its wrapping label default and explicitly labels a composite date editor", await (async () => {
-  const formSource = "src/components/admin/ui/AdminForm.tsx";
-  const source = read(formSource);
-  const tree = ts.createSourceFile(formSource, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const owner = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormField");
-  assert.equal(owner?.parameters[0]?.name.getText(tree), '{ label, htmlFor, hint, error, required, children, className = "", labelClassName }');
-  const dependencies = await unifiedPresentationDependencies();
-  const input = createElement("input", { id: "proof-date", name: "event_date" });
-  const verify = (candidate: string) => {
-    const { AdminFormField } = loadUnifiedFormOwners(candidate, dependencies);
-    const base = { label: "Date", children: input };
-    assert.equal(AdminFormField(base).type, "label");
-    const explicit = renderToStaticMarkup(AdminFormField({ ...base, htmlFor: "proof-date" }));
-    assert.match(explicit, /^<div[^>]*data-admin-form-field=""/u);
-    assert.match(explicit, /<label[^>]*for="proof-date"[^>]*>Date<\/label>/u);
-    assert.equal((explicit.match(/name="event_date"/gu) ?? []).length, 1);
-  };
-  verify(source);
-  const unbound = source.replace("htmlFor={htmlFor}", 'htmlFor="foreign"');
-  assert.notEqual(unbound, source);
-  assert.throws(() => verify(unbound), { code: "ERR_ASSERTION" });
-  return true;
-})());
+check("The actual AdminFormField keeps wrapping/explicit date bindings and nullable captions without losing accessible native controls", await verifyAdminFormFieldLabelContract());
 check(
   "Admin timestamp serialization preserves the original English month tokens without converting the displayed day or time",
   ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"].every((month, index) =>

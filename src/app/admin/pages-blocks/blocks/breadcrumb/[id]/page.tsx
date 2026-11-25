@@ -21,7 +21,7 @@ export default async function BreadcrumbBlockEditPage({ params, searchParams }: 
   const [{ data: block, error }, assignmentContext] = await Promise.all([
     getSupabaseAdmin()
       .from("breadcrumb_block_templates")
-      .select("id,name,description,style_preset,status,config")
+      .select("id,name,description,style_preset,status,config,updated_at")
       .eq("id", id)
       .maybeSingle(),
     getModuleAssignmentContext("breadcrumb", id),

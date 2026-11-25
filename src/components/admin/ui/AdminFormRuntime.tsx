@@ -22,6 +22,7 @@ import {
 } from "react";
 
 import type { AdminActionFeedback } from "../../../lib/admin/admin-action-feedback";
+import { ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES } from "../../../lib/admin/admin-ui-styles";
 import {
   captureAdminFormControls,
   reportInvalidAdminDateDraft,
@@ -411,6 +412,8 @@ export type AdminFormRuntimeProps<TResult = unknown> = {
   savedRevision?: string;
   /** Opt-in field finalization before submitted values and controls are captured. */
   finalizeFieldsOnSubmit?: boolean;
+  /** Preserve native constraint validation for redirecting editors that already use it. */
+  noValidate?: boolean;
   closeHref?: string;
   onClose?: () => void;
   onSuccess?: (state: AdminFormActionState<TResult>) => void;
@@ -554,6 +557,7 @@ function AdminFormRuntimeInstance<TResult = unknown>({
   mode,
   entityKey,
   finalizeFieldsOnSubmit = false,
+  noValidate = true,
   closeHref,
   onClose,
   onSuccess,
@@ -845,7 +849,7 @@ function AdminFormRuntimeInstance<TResult = unknown>({
           submittedControlsRef.current = captureAdminFormControls(form);
           clearFeedback(feedbackChannel);
         }}
-        noValidate
+        noValidate={noValidate}
         aria-busy={pending || undefined}
         data-admin-form-runtime=""
         data-admin-form-entity={entityKey}
@@ -881,20 +885,29 @@ export function AdminFormGrid({
   columns?: 1 | 2 | 3 | 4 | 5 | 6 | 12;
   /** Two-column layouts may opt into a 60/40 split from md; DOM order stays mobile-first. */
   columnRatio?: "3:2";
-  /** Bounded identity rows use fixed field widths; narrow containers keep the existing stack. */
-  columnWidths?: readonly [number, number] | readonly [number, number, number];
+  /** Numeric tracks keep their stack; content entries compose plain rows with natural packing/wrapping. */
+  columnWidths?: readonly [number | "content", number | "content"] | readonly [number | "content", number | "content", number | "content"];
   /** Equal-height columns stretch only the outer grid items; their content keeps normal flow. */
   presentation?: "plain" | "control-cards" | "aligned-fields" | "equal-height-columns";
-  /** Reuse the existing control-card surface without replacing the selected grid layout. */
-  fieldContainers?: boolean;
-  /** Existing grids can enable the shared row for their ordinary direct fields. */
-  fieldRows?: "inline";
+  /** Frame field slots. Mixed grids compact native fields and preserve other slots' inset. */
+  fieldContainers?: boolean | "mixed";
+  /** Inline rows are independent; aligned direct Fields share bounded caption and filling control tracks. */
+  fieldRows?: "inline" | "aligned";
   /** Sections retain the shared 20px rhythm; compact controls retain their existing row gaps. */
   density?: "default" | "compact" | "sections";
   className?: string;
 }) {
+  const alignedFieldRows = fieldRows === "aligned";
+  if (alignedFieldRows && (columns !== 1 || presentation !== "plain" || columnWidths || columnRatio || fieldContainers)) {
+    throw new Error("Aligned field rows require one plain column of direct Fields without track widths or field containers.");
+  }
+  const contentWidths = columnWidths?.includes("content") ?? false;
   const columnsClassName =
-    columnWidths
+    alignedFieldRows
+      ? "grid-cols-[fit-content(40%)_minmax(0,1fr)]"
+      : contentWidths
+      ? ""
+      : columnWidths
       ? "grid-cols-1 @min-[48rem]/admin-form-grid:grid-cols-[var(--admin-form-grid-columns)]"
       : columns === 2 && columnRatio === "3:2"
       ? presentation === "equal-height-columns"
@@ -919,7 +932,9 @@ export function AdminFormGrid({
   const controlCardPaddingClassName = "[&>*]:p-3";
   const controlCardSurfaceClassName = `${controlCardFrameClassName} [&>*]:bg-[#05070B] ${controlCardPaddingClassName}`;
   // Field rows align labels, controls and supporting copy; structural grids keep normal flow.
-  const presentationClassName = presentation === "control-cards"
+  const presentationClassName = alignedFieldRows
+    ? "[&>[data-admin-form-field]]:col-span-full [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])]:grid [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])]:grid-cols-subgrid [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])]:items-center [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])]:space-y-0 [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])]:gap-y-2 [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])]:gap-x-[var(--admin-inline-field-gap)] [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])>[data-admin-form-field-label]]:col-start-1 [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])>[data-admin-form-field-label]]:row-start-1 [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])>[data-admin-form-field-label]]:[overflow-wrap:anywhere] [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])>[data-admin-form-field-control]]:col-start-2 [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])>[data-admin-form-field-control]]:row-start-1 [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack]):not(:has(>[data-admin-form-field-label]))>[data-admin-form-field-control]]:col-span-full [&>[data-admin-form-field]:not([data-admin-form-field-layout=stack])>[data-admin-form-field-support]]:col-span-full"
+    : presentation === "control-cards"
     ? `items-stretch ${controlCardSurfaceClassName}`
     : presentation === "aligned-fields"
       ? fieldContainers
@@ -928,27 +943,33 @@ export function AdminFormGrid({
       : presentation === "equal-height-columns"
         ? "items-stretch [&>*]:self-stretch"
         : "";
-  const spacingClassName = density === "compact" ? "gap-x-3 gap-y-2" : density === "sections" ? "gap-5" : "gap-4";
-  const fieldContainerClassName = fieldContainers && presentation !== "control-cards" ? ` ${controlCardFrameClassName} ${controlCardPaddingClassName}` : "";
+  const spacingClassName = alignedFieldRows ? "gap-x-[var(--admin-inline-field-gap)] gap-y-3" : density === "compact" ? "gap-x-3 gap-y-2" : density === "sections" ? "gap-5" : "gap-4";
+  const fieldContainerPadding = fieldContainers === "mixed"
+    ? `${controlCardPaddingClassName} ${ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.mixed}`
+    : ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.children;
+  const fieldContainerClassName = fieldContainers && presentation !== "control-cards" ? ` ${controlCardFrameClassName} ${fieldContainerPadding}` : "";
   const columnWidthStyle = columnWidths ? Object.fromEntries([
-    ["--admin-form-grid-columns", columnWidths.map((width) => `minmax(0,${width}px)`).join(" ")],
-    ...columnWidths.map((width, index) => [`--admin-form-grid-column-${index + 1}`, `${width}px`]),
+    ["--admin-form-grid-columns", columnWidths.map((width) => width === "content" ? "max-content" : `minmax(0,${width}px)`).join(" ")],
+    ...columnWidths.map((width, index) => [`--admin-form-grid-column-${index + 1}`, width === "content" ? "max-content" : `${width}px`]),
   ]) as CSSProperties : undefined;
   const fieldSizingClassName = columnWidths
-    ? " [&>[data-admin-form-grid-item]]:col-span-1 [&>:nth-child(1)]:w-full [&>:nth-child(1)]:max-w-[min(100%,var(--admin-form-grid-column-1))] [&>:nth-child(2)]:w-full [&>:nth-child(2)]:max-w-[min(100%,var(--admin-form-grid-column-2))] [&>:nth-child(3)]:w-full [&>:nth-child(3)]:max-w-[min(100%,var(--admin-form-grid-column-3))]"
+    ? contentWidths
+      ? " [&>*]:flex-none [&>*]:max-w-full [&>:nth-child(1)]:w-[var(--admin-form-grid-column-1)] [&>:nth-child(2)]:w-[var(--admin-form-grid-column-2)] [&>:nth-child(3)]:w-[var(--admin-form-grid-column-3)]"
+      : " [&>[data-admin-form-grid-item]]:col-span-1 [&>:nth-child(1)]:w-full [&>:nth-child(1)]:max-w-[min(100%,var(--admin-form-grid-column-1))] [&>:nth-child(2)]:w-full [&>:nth-child(2)]:max-w-[min(100%,var(--admin-form-grid-column-2))] [&>:nth-child(3)]:w-full [&>:nth-child(3)]:max-w-[min(100%,var(--admin-form-grid-column-3))]"
     : "";
   const grid = (
     <div
       data-admin-form-grid={presentation}
+      data-admin-form-field-rows={alignedFieldRows ? "aligned" : undefined}
       data-admin-form-field-card-grid={fieldContainers === true && presentation !== "control-cards" ? "" : undefined}
       data-admin-form-inline-frame={fieldRows === "inline" || fieldContainers === true || presentation === "control-cards" ? "" : undefined}
       style={columnWidthStyle}
-      className={`grid min-w-0 ${spacingClassName} [&>*]:min-w-0 ${columnsClassName} ${presentationClassName}${fieldContainerClassName}${fieldSizingClassName} ${className}`.trim()}
+      className={`${contentWidths ? "flex flex-wrap items-start justify-start" : "grid"} min-w-0 ${spacingClassName} [&>*]:min-w-0 ${columnsClassName} ${presentationClassName}${fieldContainerClassName}${fieldSizingClassName} ${className}`.trim()}
     >
       {children}
     </div>
   );
-  return columnWidths ? <div className="@container/admin-form-grid min-w-0">{grid}</div> : grid;
+  return columnWidths && !contentWidths ? <div className="@container/admin-form-grid min-w-0">{grid}</div> : grid;
 }
 
 export type AdminFormGridSpan = 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 12;

@@ -2,6 +2,7 @@
 
 import { requireAdminSession } from "../../../../../lib/admin/auth/require-admin-session";
 import { coordinateMediaReferenceEntityMutation } from "../../../../../lib/admin/media-catalog/domain-write-coordination";
+import { runBoundedPublicCacheRevalidation } from "../../../../../lib/cache/revalidate-public-cache-tags";
 import {
   backToMenu,
   getBoolean,
@@ -62,10 +63,11 @@ export async function createMenuItem(formData: FormData) {
     }
   })();
 
-  await revalidateNavigation(coordinated.mediaSynchronization);
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation(coordinated.mediaSynchronization).then(() => undefined));
+  if (!cacheRevalidation.ok) console.error("Menu item created; cache revalidation failed", cacheRevalidation.error);
   backToMenu(
     menuId,
-    navigationMutationMessage(coordinated.mediaSynchronization, "تم إضافة عنصر للقائمة."),
+    navigationMutationMessage(coordinated.mediaSynchronization, "تم إضافة عنصر للقائمة.", !cacheRevalidation.ok),
   );
 }
 
@@ -121,9 +123,10 @@ export async function updateMenuItem(formData: FormData) {
     }
   })();
 
-  await revalidateNavigation(coordinated.mediaSynchronization);
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation(coordinated.mediaSynchronization).then(() => undefined));
+  if (!cacheRevalidation.ok) console.error("Menu item updated; cache revalidation failed", cacheRevalidation.error);
   backToMenu(
     menuId,
-    navigationMutationMessage(coordinated.mediaSynchronization, "تم تحديث العنصر."),
+    navigationMutationMessage(coordinated.mediaSynchronization, "تم تحديث العنصر.", !cacheRevalidation.ok),
   );
 }

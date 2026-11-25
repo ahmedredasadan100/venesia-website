@@ -33,16 +33,20 @@ export function reportInvalidAdminDateDraft(form: HTMLFormElement) {
 }
 
 export function serializeAdminForm(form: HTMLFormElement) {
-  const serverOwnedNames = new Set(
+  const nonContentNames = new Set(
     Array.from(form.elements).flatMap((element) => {
-      if (!element.hasAttribute("data-admin-form-server-owned")) return [];
+      if (
+        !element.hasAttribute("data-admin-form-server-owned") &&
+        !element.hasAttribute("data-admin-form-navigation-context")
+      ) return [];
       const name = element.getAttribute("name");
       return name ? [name] : [];
     }),
   );
 
   const payload = Array.from(new FormData(form).entries())
-      .filter(([name]) => !serverOwnedNames.has(name))
+      // Navigation context is still submitted and restored, but is not authored content.
+      .filter(([name]) => !nonContentNames.has(name))
       .map(([name, value]) => [
         name,
         typeof value === "string"

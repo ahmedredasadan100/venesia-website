@@ -1,3 +1,4 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -8,7 +9,7 @@ import { expect } from "playwright/test";
 
 const root = path.resolve(import.meta.dirname, "..");
 const requestedOutput = process.env.ADMIN_SETTINGS_RESULT_OUTPUT;
-const out = requestedOutput ? path.resolve(root, requestedOutput) : path.join(root, ".tmp-qa/evidence-adoption-gaps/settings-results");
+const out = allocateEvidenceRun('remaining-settings-result-truth', { root, requested: requestedOutput }).directory;
 assert(!requestedOutput || out.startsWith(path.join(root, ".tmp-qa") + path.sep), "Settings result evidence must stay inside the workspace .tmp-qa tree");
 const only=process.argv.find(arg=>arg.startsWith("--only="))?.slice(7);
 assert.ok(only===undefined||["footer-save-warning","maintenance-warning-retains-new-state","media-warning-shared-form-settles-clean"].includes(only), "Only existing bounded settings result cases are supported.");
@@ -91,7 +92,7 @@ async function check(name, width, run) {
     await run(page); assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []); assert.deepEqual(blocked, []);
     results.push({ name, width, status: "PASS", errors, consoleErrors, blocked }); console.log(`PASS ${name} ${width}px`);
   } catch (error) {
-    await page.screenshot({ path: path.join(out, `${name}-${width}-failure.png`), fullPage: true });
+    await captureEvidenceScreenshot(page, { path: path.join(out, `${name}-${width}-failure.png`), fullPage: true });
     throw error;
   } finally { await context.close(); }
 }
@@ -142,6 +143,6 @@ try {
   }
 } finally {
   await browser.close(); await new Promise(resolve => server.close(resolve));
-  await writeFile(path.join(out, only ? "results-"+only+".json" : "results.json"), JSON.stringify({ results, compiledFiles,
+  await writeEvidenceFile(path.join(out, only ? "results-"+only+".json" : "results.json"), JSON.stringify({ results, compiledFiles,
     boundary: "Actual mounted Footer/Maintenance/Media consumers with shared Form, Feedback, Confirmation owners. Deferred action and router transports isolated. Action persistence/failure contract covered separately. No authenticated Admin, database, full composed page, production or styling closure claim." }, null, 2));
 }

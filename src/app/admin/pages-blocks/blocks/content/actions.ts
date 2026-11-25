@@ -5,6 +5,7 @@ import { adminActionSuccess, adminActionWarning } from "../../../../../lib/admin
 import { runBoundedPublicCacheRevalidation } from "../../../../../lib/cache/revalidate-public-cache-tags";
 
 import { requireAdminSession } from "../../../../../lib/admin/auth/require-admin-session";
+import { resolveAdminEntityPreviewActions } from "../../../../../lib/admin/interaction-system/entity-preview-capability";
 import { coordinateMediaReferenceEntityMutation } from "../../../../../lib/admin/media-catalog/domain-write-coordination";
 import {
   synchronizeMediaReferenceWriteScopesAfterDomainMutation,
@@ -66,7 +67,6 @@ import {
   type VisionGoalsModuleConfig,
 } from "../../../../../lib/page-blocks/configs";
 import { normalizeRichTextContent } from "../../../../../lib/rich-text/html-utils";
-import { parseHeroContentControlsFormData } from "../../../../../lib/hero/hero-content-controls";
 import { isStructuralContentTemplateSlug } from "../../../../../lib/page-blocks/module-edit-registry";
 import { isRetiredContentBlockTemplateSlug } from "../../../../../lib/page-blocks/deprecated-block-modules";
 import { loadTopicFilterOptionsForAdmin } from "../../../../../lib/feed-modules/load-topic-filter-options";
@@ -84,12 +84,8 @@ import {
   PROJECTS_HUB_FEATURED_KEYS,
   PROJECTS_HUB_FEATURED_SELECTION_MODES,
   PROJECTS_HUB_FILTER_IDS,
-  PROJECTS_HUB_HERO_ELEMENT_KEYS,
   PROJECTS_HUB_HERO_KEYS,
   PROJECTS_HUB_HERO_LEGACY_KEYS,
-  PROJECTS_HUB_HERO_PROJECT_TYPES,
-  PROJECTS_HUB_HERO_SELECTION_MODES,
-  PROJECTS_HUB_HERO_VARIANTS,
   PROJECTS_HUB_LISTING_KEYS,
   PROJECTS_HUB_MAP_KEYS,
   PROJECTS_HUB_SORT_MODES,
@@ -106,11 +102,11 @@ import {
   isProjectsHubMapTemplate,
   isProjectsHubTemplate,
   mergeProjectsHubConfig,
+  parseProjectsHubHeroFormData,
   type ProjectsHubFeaturedModuleConfig,
   type ProjectsHubFeaturedSelectionMode,
   type ProjectsHubFilterId,
   type ProjectsHubHeroModuleConfig,
-  type ProjectsHubHeroSelectionMode,
   type ProjectsHubListingModuleConfig,
   type ProjectsHubMapModuleConfig,
   type ProjectsHubMapPinConfig,
@@ -625,52 +621,7 @@ function buildHomeProjectsConfig(formData: FormData): HomeProjectsModuleConfig {
 function buildProjectsHubHeroTypedConfig(
   formData: FormData,
 ): ProjectsHubHeroModuleConfig {
-  const selectionMode = cleanText(
-    formData.get("selection_mode"),
-  ) as ProjectsHubHeroSelectionMode;
-  if (!PROJECTS_HUB_HERO_SELECTION_MODES.includes(selectionMode)) {
-    throw new Error("طريقة اختيار شرائح الهيرو غير مدعومة.");
-  }
-  const projectType = cleanText(formData.get("project_type"));
-  if (
-    !(PROJECTS_HUB_HERO_PROJECT_TYPES as readonly string[]).includes(
-      projectType,
-    )
-  ) {
-    throw new Error("نوع مشروعات الهيرو غير مدعوم.");
-  }
-  const variant = cleanText(formData.get("hero_variant"));
-  if (!(PROJECTS_HUB_HERO_VARIANTS as readonly string[]).includes(variant)) {
-    throw new Error("نسخة عرض الهيرو غير مدعومة.");
-  }
-  const limit = Number(cleanText(formData.get("limit")) || 6);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 12) {
-    throw new Error("عدد شرائح الهيرو يجب أن يكون بين 1 و12.");
-  }
-  const autoplayMs = assertAutoplayMs(
-    Number(cleanText(formData.get("autoplay_ms")) || 6000),
-  );
-  const emptyRaw = cleanText(formData.get("empty_state"));
-  const emptyState = emptyRaw
-    ? assertSafePlainText(emptyRaw, "نص الحالة الفارغة", 400)
-    : null;
-  const controls = parseHeroContentControlsFormData(formData, {
-    allowedElementKeys: PROJECTS_HUB_HERO_ELEMENT_KEYS,
-  });
-  return {
-    selectionMode,
-    projectType: projectType as ProjectsHubHeroModuleConfig["projectType"],
-    variant: variant as ProjectsHubHeroModuleConfig["variant"],
-    limit,
-    autoplayMs,
-    emptyState,
-    primaryCtaLabel: assertSafePlainText(
-      cleanText(formData.get("primary_cta_label")) || "استكشف المشروع",
-      "نص زر الإجراء",
-      100,
-    ),
-    ...controls,
-  };
+  return parseProjectsHubHeroFormData(formData);
 }
 
 function buildProjectsHubFeaturedTypedConfig(
@@ -1452,18 +1403,30 @@ export async function bulkContentBlocks(formData: FormData) {
 export type ContentBlockRow = Pick<
   Tables<"content_block_templates">,
   "id" | "name" | "slug" | "description" | "variant" | "status" | "updated_at"
->;
+> & { previewHref?: string | null };
 
 export async function getContentBlockRows(): Promise<ContentBlockRow[]> {
   await requireAdminSession();
   const { data, error } = await getSupabaseAdmin()
     .from("content_block_templates")
-    .select("id,name,slug,description,variant,status,updated_at")
+    .select("id,name,slug,description,variant,status,updated_at,page_content_block_assignments(is_visible,pages(id,path,status))")
     .order("sort_order", { ascending: true })
     .order("id", { ascending: true });
 
   if (error) throw new Error(error.message);
-  return (data ?? []).filter(
-    (row) => !isRetiredContentBlockTemplateSlug(row.slug),
-  );
+  return (data ?? [])
+    .filter((row) => !isRetiredContentBlockTemplateSlug(row.slug))
+    .map((row) => ({
+      ...row,
+      previewHref: row.page_content_block_assignments.flatMap((assignment) => {
+        if (!assignment.is_visible || !assignment.pages) return [];
+        return resolveAdminEntityPreviewActions({
+          entityType: "page",
+          entityId: assignment.pages.id,
+          publicationStatus: assignment.pages.status,
+          routes: { publicView: assignment.pages.path },
+          access: { "internal-preview": "hidden", "public-view": "allowed" },
+        });
+      }).find((action) => action.kind === "public-view" && !action.disabled)?.href ?? null,
+    }));
 }

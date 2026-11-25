@@ -15,7 +15,7 @@ import { useState } from "react";
 
 import AdminMediaImageField from "../../media/AdminMediaImageField";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import { AdminFormField, ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminFormControlHeader, AdminFormField, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
 import { linkDefaultFromContainer } from "../../../../lib/admin/links/link-defaults";
 import type { AdminLinkValue } from "../../../../lib/admin/links/types";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
@@ -125,7 +125,7 @@ export default function AboutCtaModuleEditor({
             aria-label={fieldLabels.title}
             defaultValue={config.title ?? ""}
             rows={2}
-            className={fieldClassName("h-[72px] resize-none overflow-hidden leading-6")}
+            className={fieldClassName("h-[72px] resize-none overflow-hidden leading-6", "default")}
           />
         ) : (
           <input name="title" aria-label={fieldLabels.title} defaultValue={config.title ?? ""} className={fieldClassName()} />
@@ -139,7 +139,7 @@ export default function AboutCtaModuleEditor({
           aria-label={fieldLabels.description}
           defaultValue={config.description ?? ""}
           rows={2}
-          className={fieldClassName("h-[72px] resize-none overflow-hidden leading-6")}
+          className={fieldClassName("h-[72px] resize-none overflow-hidden leading-6", "default")}
         />
       </ModuleEditorVisibilityAlignRow>
       </ModuleEditorField>
@@ -222,36 +222,33 @@ export default function AboutCtaModuleEditor({
             )}
           >
 
-            <label className={adminFormLabelClassName({ textInset: true })}>
-              <span data-admin-form-label-text>{fieldLabels.contactLabel}</span>
+            <AdminFormField layout="inline" label={fieldLabels.contactLabel}>
               <input
                 name={`contact_${index}_label`}
                 value={row.label}
                 onChange={(event) => updateRow(row.uid, { label: event.target.value })}
                 className={fieldClassName()}
               />
-            </label>
+            </AdminFormField>
 
-            <label className={adminFormLabelClassName({ textInset: true })}>
-              <span data-admin-form-label-text>{fieldLabels.contactValue}</span>
+            <AdminFormField layout="inline" label={fieldLabels.contactValue}>
               <input
                 name={`contact_${index}_value`}
                 value={row.value}
                 onChange={(event) => updateRow(row.uid, { value: event.target.value })}
                 className={fieldClassName()}
               />
-            </label>
+            </AdminFormField>
 
             {isHomeContact && row.icon === "whatsapp" ? (
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>رقم واتساب الثاني — اختياري</span>
+              <AdminFormField layout="inline" label="رقم واتساب الثاني — اختياري">
                 <input
                   name={`contact_${index}_secondary_value`}
                   value={row.secondaryValue}
                   onChange={(event) => updateRow(row.uid, { secondaryValue: event.target.value })}
                   className={fieldClassName()}
                 />
-              </label>
+              </AdminFormField>
             ) : null}
 
             <div className={adminFormLabelClassName({ textInset: true })}>
@@ -261,6 +258,7 @@ export default function AboutCtaModuleEditor({
                   {renderContactIcon(row.icon)}
                 </span>
                 <AdminFormListboxSelect
+                  controlSize="compact"
                   name={`contact_${index}_icon`}
                   value={row.icon}
                   onChange={(value) => updateRow(row.uid, { icon: value })}

@@ -1,5 +1,6 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
@@ -261,6 +262,7 @@ for(const kind of ["owned-local","unexpected-external","configured-logout-denied
  assert.equal(sandbox.expectedBlockedRequests.length,["configured-logout-denied","project-map-denied"].includes(kind)?1:0);
  assert.equal(sandbox.externalRequests.length,["unexpected-external","map-outside-project-denied"].includes(kind)?1:0);networkChecks.push(kind);
 }
-const output=resolve(".tmp-qa/core-final-closure/closure-receipt-controls.json");mkdirSync(resolve(output,".."),{recursive:true});
-writeFileSync(output,JSON.stringify({status:"pass",checks:checks.map(([name])=>name),declarationAdapterChecks,logoutChecks,networkChecks,identityChecks,previewValidationChecks,classification:"STALE_TEST collector predicate omitted Preview completion and driver/error settlement",behaviorEvidenceClaimed:false},null,2));
+const evidenceRun = allocateEvidenceRun("closure-receipt-controls");
+const output=resolve(evidenceRun.directory,"closure-receipt-controls.json");
+writeEvidenceFile(output,JSON.stringify({status:"pass",checks:checks.map(([name])=>name),declarationAdapterChecks,logoutChecks,networkChecks,identityChecks,previewValidationChecks,classification:"STALE_TEST collector predicate omitted Preview completion and driver/error settlement",behaviorEvidenceClaimed:false},null,2));
 console.log(JSON.stringify({status:"pass",negativeAndPositiveControls:declarationAdapterChecks.length+checks.length+logoutChecks.length+networkChecks.length+identityChecks.length+previewValidationChecks.length+3}));

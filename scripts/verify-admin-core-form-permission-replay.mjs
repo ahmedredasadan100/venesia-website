@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { createCoreFormPermissionReplayCollector, classifyFormPermissionHttpResponse, validateFormPermissionFingerprintRequest } from "./fixtures/admin-core-form-permission-replay.mjs";
+import { allocateEvidenceRun, writeEvidenceArtifact } from "./lib/verification-evidence.mjs";
+
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 || (args.length === 1 && args[0].startsWith("--output-dir=")), "Unknown permission replay verification arguments.");
+const evidenceRun = allocateEvidenceRun("form-permission-replay", { requested: args[0]?.slice("--output-dir=".length) });
 
 const origin="http://127.0.0.1:3000", sourceSha256="a".repeat(64), secret="PRIVATE-TEST-BODY-NEVER-ARTIFACT";
 const requiredCases=[{key:"form:topic-category-create-edit:create:permission_denied",boundary:"form",consumer:"topic-category-create-edit",surface:"create",scenario:"permission_denied"}];
@@ -97,7 +102,6 @@ for(const kind of ["read-only-complete","unowned","bad-request","empty-tables","
  }else{await assert.rejects(result);if(!["unowned","bad-request"].includes(kind))assert.equal(statements.at(-1),"rollback");else assert.equal(statements.length,0);}
  checks.push("native-"+kind);
 }
-const artifact=".tmp-qa/core-final-closure/form-permission-replay-controls.json";mkdirSync(".tmp-qa/core-final-closure",{recursive:true});
 const hashes=Object.fromEntries(["scripts/fixtures/admin-core-form-permission-replay.mjs",nativePath].map(file=>[file,createHash("sha256").update(readFileSync(file)).digest("hex")]));
-writeFileSync(artifact,JSON.stringify({status:"pass",checks,sourceHashes:hashes,behaviorPromoted:false,scope:"Actual new collector/classifier and native function via controlled ports; actual current-build Browser/HTTP/owned DB joined proof remains pending."},null,2)+"\n");
+const artifact=writeEvidenceArtifact(evidenceRun,"form-permission-replay-controls.json",JSON.stringify({status:"pass",checks,sourceHashes:hashes,behaviorPromoted:false,scope:"Actual new collector/classifier and native function via controlled ports; actual current-build Browser/HTTP/owned DB joined proof remains pending."},null,2)+"\n").path;
 console.log(JSON.stringify({status:"pass",checks:checks.length,artifact}));

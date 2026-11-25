@@ -40,7 +40,7 @@ export default function MenuItemForm({
 
         <AdminFormGrid columns={1}>
           <MenuItemLinkSection item={item}>
-            <AdminCard presentation="premium" className="p-3">
+            <AdminCard presentation="field">
               <AdminFormField layout="inline" label={<AdminFormControlHeader title="الاسم" icon={<AdminModuleTabIcon name="content" />} presentation="leading-icon" />}>
                 <input
                   name="label"
@@ -51,7 +51,7 @@ export default function MenuItemForm({
               </AdminFormField>
             </AdminCard>
 
-            <AdminCard presentation="premium" className="p-3">
+            <AdminCard presentation="field">
               <AdminFormListboxSelect
                 layout="inline"
                 name="parent_id"
@@ -73,7 +73,7 @@ export default function MenuItemForm({
           </MenuItemLinkSection>
 
           <AdminFormGrid columns={2}>
-            <AdminCard presentation="premium" className="p-3">
+            <AdminCard presentation="field">
               <AdminFormField layout="inline" label={<AdminFormControlHeader title="الترتيب" icon={<AdminModuleTabIcon name="section" />} presentation="leading-icon" />}>
                 <input
                   name="sort_order"
@@ -84,7 +84,7 @@ export default function MenuItemForm({
               </AdminFormField>
             </AdminCard>
 
-            <AdminCard presentation="premium" className="p-3">
+            <AdminCard presentation="field">
               <AdminFormField layout="inline" label={<AdminFormControlHeader title="CSS Class" icon={<AdminModuleTabIcon name="settings" />} presentation="leading-icon" />}>
                 <input
                   name="css_class"
@@ -96,7 +96,7 @@ export default function MenuItemForm({
               </AdminFormField>
             </AdminCard>
 
-            <AdminCard presentation="premium" className="p-3">
+            <AdminCard presentation="field">
               <AdminFormListboxSelect
                 layout="inline"
                 name="style_preset"
@@ -114,7 +114,7 @@ export default function MenuItemForm({
               />
             </AdminCard>
 
-            <AdminCard presentation="premium" className="p-3">
+            <AdminCard presentation="field">
               <AdminFormSwitch
                 name="is_visible"
                 label={<AdminFormControlHeader title="ظاهر" icon={<AdminModuleTabIcon name="publish" />} presentation="leading-icon" />}

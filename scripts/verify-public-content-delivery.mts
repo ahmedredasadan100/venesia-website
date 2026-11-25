@@ -830,6 +830,64 @@ check("fulfilled cache callback writes exactly once", cacheWrites === 1);
 check("valid cached data remains reusable", (await directlyCached()) === "recovered");
 check("valid cache hit avoids a third source call", directCacheAttempts === 2 && cacheHits === 1);
 
+// Exercise the actual server read owner: provider syntax is private, while the
+// client-safe intent normalization and every query operation remain unchanged.
+const searchColumns = [
+  "title", "excerpt", "seo_description", "slug", "category", "category_slug",
+  "series", "series_slug", "date_label", "media_project",
+];
+const providerSearchCases = [
+  { label: "undefined", search: undefined, escaped: "" },
+  { label: "null", search: null, escaped: "" },
+  { label: "empty", search: "", escaped: "" },
+  { label: "invisible-only", search: " \t\u200B\u200C\u200D\uFEFF\n ", escaped: "" },
+  { label: "Arabic whitespace", search: "  فينيسيا \n الجديدة  ", escaped: "فينيسيا الجديدة" },
+  { label: "compatibility normalization", search: "ＡＢＣ １２３", escaped: "ABC 123" },
+  { label: "combining normalization", search: "e\u0301", escaped: "é" },
+  { label: "quotes and backslash", search: 'a"b\\c', escaped: 'a\\"b\\\\c' },
+  { label: "literal wildcards", search: "100%_*", escaped: "100\\%\\_\\*" },
+  { label: "quoted predicate punctuation", search: "a,b.(c)", escaped: "a,b.(c)" },
+  { label: "maximum normalized length", search: "س".repeat(125), escaped: "س".repeat(120) },
+];
+for (const { label, search, escaped } of providerSearchCases) {
+  resetScenario();
+  const expectedOperations: QueryOperation[] = [
+    { method: "select", args: [owner.PUBLIC_CONTENT_COLLECTION_SELECT, { count: "exact" }] },
+    { method: "in", args: ["content_type", ["article", "news"]] },
+    { method: "eq", args: ["status", "published"] },
+    { method: "is", args: ["deleted_at", null] },
+    { method: "not", args: ["slug", "like", "e2e-test%"] },
+    { method: "in", args: ["id", [101, 102]] },
+    { method: "eq", args: ["series_slug", "series-a"] },
+    { method: "in", args: ["series_slug", ["series-a", "series-b"]] },
+    { method: "eq", args: ["is_popular", true] },
+    { method: "neq", args: ["id", 202] },
+    { method: "or", args: ["category_slug.eq.category-a,series_slug.eq.series-a"] },
+    ...(escaped ? [{ method: "or", args: [searchColumns.map(column => `${column}.ilike."%${escaped}%"`).join(",")] }] : []),
+    { method: "order", args: ["published_at", { ascending: true }] },
+    { method: "order", args: ["id", { ascending: true }] },
+    { method: "range", args: [0, 5] },
+  ];
+  replaceQueryPlan([{
+    label: `private provider search ${label}`,
+    table: "topics",
+    result: success([], { count: 0 }),
+    inspect: operations => assert.deepEqual(operations, expectedOperations, `Actual query preserves eligibility, filters, search grammar, sort and range for ${label}`),
+  }]);
+  const result = await loadPublicContentCollection({
+    contentTypes: ["article", "news"], search, includeIds: [101, 102],
+    seriesSlug: "series-a", seriesSlugs: ["series-a", "series-b"],
+    popularOnly: true, excludeIds: [202], sort: "oldest", pageSize: 6,
+    relatedTo: { categorySlug: "category-a", seriesSlug: "series-a" },
+  });
+  assert.deepEqual(result, { featured: null, items: [], totalCount: 0, page: 1, pageSize: 6, totalPages: 1, startIndex: 0, endIndex: 0 });
+  assertPlanConsumed(`private provider search ${label}`);
+  check(`private provider search ${label} preserves actual query and empty output`, queryLog.length === 1 && cacheWrites === (escaped ? 0 : 1));
+}
+for (const privateName of ["PUBLIC_CONTENT_SEARCH_FIELDS", "escapePublicContentSearchTerm", "buildPublicContentSearchOrFilter", "applyPublicContentTextSearch"]) {
+  check(`${privateName} is absent from public intent and server API exports`, !Object.hasOwn(publicContract, privateName) && !Object.hasOwn(owner, privateName));
+}
+
 resetScenario();
 replaceQueryPlan([
   {

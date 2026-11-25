@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import { resolve } from "node:path";
 import { runIsolatedSupabase, type OwnedLocalHandle } from "./lib/isolated-supabase.mts";
 import { applyCanonicalApplicationVerificationPrefix } from "./lib/isolated-public-application.mts";
@@ -17,10 +18,12 @@ for(let i=2;i<process.argv.length;i++) {
   values.set(key,process.argv[++i]);
 }
 assert.ok(values.has("--output") && values.has("--cli-binary"));
-const output=resolve(values.get("--output")!);
-assert.ok(output.startsWith(resolve(root,".tmp-qa")+"\\") && !existsSync(output));
-mkdirSync(output,{recursive:true});
-const save=(name:string,value:unknown)=>writeFileSync(resolve(output,name),JSON.stringify(value,null,2)+"\n");
+const output = allocateEvidenceRun("database-rls-security", { root, requested: values.get("--output")! }).directory;
+let outcome: unknown;
+const save = (name: string, value: unknown) => {
+  if (name === "outcome.json") { outcome = value; return; }
+  writeEvidenceFile(resolve(output, name), JSON.stringify(value, null, 2) + "\n");
+};
 const hash=(source:string)=>createHash("sha256").update(source).digest("hex");
 const securityVersion="20260819040000";
 const securityPath=resolve(root,`sql/migrations/${securityVersion}_database_rls_security_contract.sql`);
@@ -79,3 +82,5 @@ try {
   save("outcome.json",{status:"stopped",stage:currentStage,code,productionRead:false,productionWrite:false});
   process.stderr.write(JSON.stringify({stage:"stopped",at:currentStage,code})+"\n");process.exitCode=1;
 }
+assert.notEqual(outcome, undefined, "A completed native owner must produce a terminal outcome.");
+writeEvidenceFile(resolve(output, "outcome.json"), JSON.stringify(outcome, null, 2) + "\n");

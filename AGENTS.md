@@ -56,6 +56,10 @@ automatic Production deployment. Do not run a Full Quality Gate after each
 small change. ADR-028, the dynamic adoption contract, release authorizations,
 Branch Protection, Post-Merge CI, and deployment policy remain authoritative.
 
+Run the direct checks in the current QA release contract. The retired
+Admission, Qualification DRIFT and approval-fingerprint modes are not
+release prerequisites. Preserve actual contracts, proof scope and cleanup.
+
 ## Local development verification maintenance
 
 Every local development task must discover, test, and maintain all affected

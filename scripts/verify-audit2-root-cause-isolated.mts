@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
+import { readFileSync, existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { runIsolatedSupabase } from "./lib/isolated-supabase.mts";
 import { runApplicationHandoff } from "./lib/isolated-public-application.mts";
@@ -11,11 +12,11 @@ import { verifyOwnedApplicationRestore } from "./lib/isolated-application-restor
 const root = resolve(import.meta.dirname, "..");
 const args = process.argv.slice(2);
 assert.equal(args.length, 2); assert.equal(args[0], "--cli-binary");
-const artifactDir = resolve(root, ".tmp-qa/audit2-root-cause-ci");
+const evidenceRun = allocateEvidenceRun("audit2-root-cause", { root, requested: process.env.AUDIT2_EVIDENCE_DIRECTORY });
+const artifactDir = resolve(evidenceRun.directory, "platform");
 const report: { status: string; steps: Array<{ name: string; durationMs: number; value: unknown }>; cleanup?: unknown; error?: unknown } = { status: "running", steps: [] };
 const record = () => {
-  mkdirSync(artifactDir, { recursive: true });
-  writeFileSync(resolve(artifactDir, "root-cause-result.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync(resolve(evidenceRun.directory, "root-cause-progress.json"), JSON.stringify(report, null, 2) + "\n");
 };
 async function step<T>(name: string, run: () => Promise<T>) {
   const start = Date.now(); const value = await run();
@@ -48,5 +49,7 @@ try {
 } finally {
   const cleanup = resolve(artifactDir, "cleanup.json");
   if (existsSync(cleanup)) report.cleanup = JSON.parse(readFileSync(cleanup, "utf8"));
-  record(); console.log(`Audit root-cause native matrix ${report.status}`);
+  record();
+  writeEvidenceFile(resolve(evidenceRun.directory, "root-cause-result.json"), JSON.stringify(report, null, 2) + "\n");
+  console.log(`Audit root-cause native matrix ${report.status}`);
 }

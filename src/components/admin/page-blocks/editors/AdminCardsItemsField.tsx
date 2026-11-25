@@ -4,10 +4,10 @@ import { useState, type ReactNode } from "react";
 
 import { PlusIcon, TrashIcon } from "../../AdminRowActions";
 import AdminActionButton from "../../ui/AdminActionButton";
-import { AdminFormControlHeader } from "../../ui/AdminForm";
+import { AdminFormField } from "../../ui/AdminForm";
+import { AdminFormGrid, useOptionalAdminFormRuntime } from "../../ui/AdminFormRuntime";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
 
-import { adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import type { CardsBlockItem } from "../../../../lib/page-blocks/configs";
 import {
@@ -20,7 +20,6 @@ import { MODULE_EDITOR_TERMINOLOGY } from "../../../../lib/page-blocks/module-ed
 type AdminCardsItemsFieldProps = {
   items: CardsBlockItem[];
   label?: string;
-  presentation?: "default" | "panel";
   toolbarActions?: ReactNode;
 
   minItems?: number;
@@ -42,7 +41,6 @@ function padItems(items: CardsBlockItem[], minItems: number): CardsEditorItem[] 
 export default function AdminCardsItemsField({
   items,
   label = "البطاقات",
-  presentation = "default",
   toolbarActions,
 
   minItems = 1,
@@ -50,7 +48,7 @@ export default function AdminCardsItemsField({
   showIcon = true,
   renderHref,
 }: AdminCardsItemsFieldProps) {
-
+  const formRuntime = useOptionalAdminFormRuntime();
   const [rows, setRows] = useState<CardsEditorItem[]>(() =>
     padItems(items, minItems).slice(0, maxItems),
   );
@@ -69,11 +67,13 @@ export default function AdminCardsItemsField({
       [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
       return next;
     });
+    formRuntime?.notifyProjectionChange();
   }
 
   function removeItem(index: number) {
     if (rows.length <= minItems) return;
     setRows((current) => current.filter((_, itemIndex) => itemIndex !== index));
+    formRuntime?.notifyProjectionChange();
   }
 
   function addItem() {
@@ -82,6 +82,7 @@ export default function AdminCardsItemsField({
       ...current,
       { clientKey: `new-card-${Date.now()}-${current.length}` },
     ]);
+    formRuntime?.notifyProjectionChange();
   }
   const addButton = (
     <AdminActionButton variant="gold" onClick={addItem} disabled={rows.length >= maxItems}>
@@ -94,7 +95,7 @@ export default function AdminCardsItemsField({
         {rows.map((item, index) => (
           <ModuleEditorRepeaterCard
             key={item.clientKey}
-            stretch={presentation !== "panel"}
+            stretch={false}
             icon={<AdminModuleTabIcon name="section" />}
             title={`بطاقة ${index + 1}`}
             actions={(
@@ -106,20 +107,19 @@ export default function AdminCardsItemsField({
             )}
           >
             <div className="space-y-3">
+              <AdminFormGrid columns={1} fieldRows="aligned">
               {showIcon ? (
-                <label className={adminFormLabelClassName({ textInset: true })}>
-                  <span data-admin-form-label-text="">{MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr}</span>
+                <AdminFormField presentation="panel" inlineControlWidth="fill" label={MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr}>
                   <input name={`item_${index}_icon`} value={item.icon ?? ""} onChange={(event) => updateItem(index, { icon: event.target.value })} className={fieldClassName()} />
-                </label>
+                </AdminFormField>
               ) : null}
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text="">العنوان</span>
+              <AdminFormField presentation="panel" inlineControlWidth="fill" label="العنوان">
                 <input name={`item_${index}_title`} value={item.title ?? ""} onChange={(event) => updateItem(index, { title: event.target.value })} className={fieldClassName()} />
-              </label>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text="">{MODULE_EDITOR_TERMINOLOGY.shortDescription.labelAr}</span>
-                <textarea name={`item_${index}_body`} value={item.body ?? ""} onChange={(event) => updateItem(index, { body: event.target.value })} rows={2} className={fieldClassName("resize-y leading-7")} />
-              </label>
+              </AdminFormField>
+              </AdminFormGrid>
+              <AdminFormField presentation="panel" label={MODULE_EDITOR_TERMINOLOGY.shortDescription.labelAr}>
+                <textarea name={`item_${index}_body`} value={item.body ?? ""} onChange={(event) => updateItem(index, { body: event.target.value })} rows={2} className={fieldClassName("resize-y leading-7", "default")} />
+              </AdminFormField>
               {renderHref ? (
                 <div>{renderHref(item, index)}</div>
               ) : null}
@@ -129,25 +129,9 @@ export default function AdminCardsItemsField({
       </ModuleEditorRepeaterGrid>
   );
 
-  if (presentation === "panel") {
-    return (
-      <ModuleEditorSection presentation="panel" title={label} actions={<>{toolbarActions}{addButton}</>}>
-        {grid}
-      </ModuleEditorSection>
-    );
-  }
-
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <AdminFormControlHeader
-          presentation="leading-icon"
-          title={<span role="heading" aria-level={3}>{label}</span>}
-          icon={<AdminModuleTabIcon name="section" />}
-        />
-        {addButton}
-      </div>
+    <ModuleEditorSection presentation="panel" title={label} actions={<>{toolbarActions}{addButton}</>}>
       {grid}
-    </div>
+    </ModuleEditorSection>
   );
 }

@@ -180,6 +180,9 @@ export async function loadPageCompositionBySlug(
         assignmentId: heroState.assignmentId,
         sortOrder: 0,
         hero: heroState.hero,
+        domainSlides: heroState.domainSlides,
+        autoplayMs: heroState.autoplayMs,
+        emptyState: heroState.emptyState,
       });
     } else {
       invalidAssignmentRegion = true;

@@ -33,19 +33,6 @@ export const PUBLIC_CONTENT_SEARCH_DEBOUNCE_MS = 350;
 export const PUBLIC_CONTENT_SEARCH_RESULT_LIMIT = 60;
 export const PUBLIC_CONTENT_COLLECTION_MAX_PAGE_SIZE = 60;
 
-export const PUBLIC_CONTENT_SEARCH_FIELDS = [
-  "title",
-  "excerpt",
-  "seo_description",
-  "slug",
-  "category",
-  "category_slug",
-  "series",
-  "series_slug",
-  "date_label",
-  "media_project",
-] as const;
-
 /**
  * Canonical featured-content selection intent for public content consumers.
  * Automatic means `is_featured = true` only; absence never falls back to latest.
@@ -154,36 +141,6 @@ export function normalizePublicContentSearchQuery(value: unknown) {
     .trim()
     .replace(/\s+/gu, " ")
     .slice(0, PUBLIC_CONTENT_SEARCH_MAX_LENGTH);
-}
-
-export function escapePublicContentSearchTerm(term: string) {
-  return normalizePublicContentSearchQuery(term)
-    .replace(/\\/gu, "\\\\")
-    .replace(/"/gu, '\\"')
-    .replace(/[%_*]/gu, "\\$&");
-}
-
-export function buildPublicContentSearchOrFilter(term: string) {
-  const escaped = escapePublicContentSearchTerm(term);
-  if (!escaped) return "";
-
-  const pattern = `"%${escaped}%"`;
-  return PUBLIC_CONTENT_SEARCH_FIELDS.map(
-    (field) => `${field}.ilike.${pattern}`,
-  ).join(",");
-}
-
-export interface PublicContentTextSearchQuery {
-  or(filter: string): this;
-}
-
-// Supabase changes the query-builder type after each filter. This function owns
-// the single allowlisted text predicate used by the Public Collection owner.
-export function applyPublicContentTextSearch<
-  Query extends PublicContentTextSearchQuery,
->(query: Query, term: string | null | undefined): Query {
-  const filter = buildPublicContentSearchOrFilter(term ?? "");
-  return filter ? query.or(filter) : query;
 }
 
 export function normalizePublicContentCollectionInput(

@@ -1,13 +1,13 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 
 import { useState } from "react";
 
 import { ADMIN_FORM_STACK_CLASS_NAME, AdminFormListboxSelect } from "../ui";
 import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import {
-  ModuleEditorFeedback,
   ModuleEditorField,
   ModuleEditorFieldGrid,
   ModuleEditorHeader,
@@ -53,6 +53,7 @@ type MediaHubModuleEditClientProps = {
     slug: string;
     description: string | null;
     status: string;
+    updated_at?: string;
     section_key: string;
     config: Json;
   };
@@ -185,8 +186,7 @@ export default function MediaHubModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-media-hub:${block.id}`} redirectAction={updateAction} noValidate={false}>
           <input type="hidden" name="id" value={block.id} />
           <input type="hidden" name="description" value={block.description ?? ""} />
           <input type="hidden" name="data_source" value="topics" />
@@ -220,12 +220,13 @@ export default function MediaHubModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
             >
               {isListing ? null : (
                 <AdminFormListboxSelect
                   layout="inline"
                   name="section_key"
+                  controlSize="compact"
                   label="نوع السكشن"
                   sizing="full"
                   value={sectionKey}
@@ -242,7 +243,7 @@ export default function MediaHubModuleEditClient({
               moduleKind="media-hub"
               moduleSlug={isListing ? block.slug : undefined}
               activePanelContext={
-                <ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/media-hub" saved={saved} />
+                <BlockEditorSaveFeedback backHref="/admin/pages-blocks/blocks/media-hub" entityKey={`block-template-media-hub:${block.id}`} savedRevision={block.updated_at} saved={saved} />
               }
               tabs={[
                 {
@@ -292,7 +293,7 @@ export default function MediaHubModuleEditClient({
                                 aria-label="وصف السكشن"
                                 value={description}
                                 onChange={(event) => setDescription(event.target.value)}
-                                className={fieldClassName("h-11 min-w-0")}
+                                className={fieldClassName("min-w-0")}
                               />
                             </ModuleEditorVisibilityAlignRow>
                           </ModuleEditorField>
@@ -321,6 +322,7 @@ export default function MediaHubModuleEditClient({
                       content: (
                         <CollectionModuleDisplayFormattingFields
                           display={parsedInitial.listing.display}
+                          heading={CONTENT_ITEM_FORMATTING_LABEL_AR}
                         />
                       ),
                     }]
@@ -366,8 +368,7 @@ export default function MediaHubModuleEditClient({
 
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+      </AdminFormRuntime>
     </div>
   );
 }

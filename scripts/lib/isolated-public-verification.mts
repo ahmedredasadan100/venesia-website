@@ -4,7 +4,7 @@ import { validateCoreJourneySelection } from "../fixtures/admin-core-domain-form
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants as fsConstants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
+import { constants as fsConstants, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
 import * as asyncFs from "node:fs/promises";
 import * as nodeModule from "node:module";
 import net from "node:net";
@@ -21,6 +21,7 @@ import { collectExecutableSourceGraph } from "./typescript-executable-graph.mts"
 import { spawnWindowsOwnedProcess, windowsOwnedProcessCapability, type WindowsJobIdentity, type WindowsJobReceipt, type WindowsStopReason } from "./windows-owned-process.mts";
 import type { TopicSeoSource } from "../../src/lib/admin/seo/entity-seo-persistence.ts";
 import type { OwnedLocalHandle } from "./isolated-supabase.mts";
+import { allocateEvidenceRun, assertFreshEvidenceDirectory, writeEvidenceArtifact } from "./verification-evidence.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -150,7 +151,8 @@ async function runLocalVerificationSourceFloor(options: {
   sourceDirectory: string;
   context: Pick<PrivatePublicVerificationContext, "runDirectory" | "sanitize" | "cleanEnvironment">;
   signal: AbortSignal; sources: ReadonlyMap<string, string | Buffer>; changedFiles: readonly string[];
-  verifySource: () => void; governance: readonly { step: string; limitMs: number; successMarker?: string }[]; governanceQualified: boolean;
+  verifySource: () => void; governance?: readonly { step: string; limitMs: number; successMarker?: string }[]; governanceQualified?: boolean;
+  admissionTypeScriptHeap?: true;
   drainControlPulse?: () => Promise<void>;
   canonical?: { npmCli: string; environment: NodeJS.ProcessEnv; childNames: readonly [string, string]; onStart?: (name: string) => void };
   prior?: { contextSha256: string; sourceSha256: string; syntaxFiles: string[];
@@ -175,7 +177,9 @@ async function runLocalVerificationSourceFloor(options: {
   if (options.canonical) environment = { ...options.canonical.environment };
   const sourceSha256 = digest(JSON.stringify([...options.sources].map(([file, bytes]) => ({ file, sha256: digest(bytes) }))
     .sort((left, right) => left.file.localeCompare(right.file))));
+  const typeScriptNodeOptions = options.admissionTypeScriptHeap ? "--max-old-space-size=4096" : undefined;
   const contextSha256 = digest(JSON.stringify({ sourceDirectory: options.sourceDirectory, sourceSha256, environment,
+    typeScriptNodeOptions,
     executable: process.execPath, node: process.version, v8: process.versions.v8, execArgv: process.execArgv }));
   const scripts = JSON.parse(options.sources.get("package.json")!.toString()).scripts as Record<string, string>;
   assert.equal(scripts.lint, "eslint --max-warnings=0", "Ordered source floor requires the canonical lint command.");
@@ -211,8 +215,11 @@ async function runLocalVerificationSourceFloor(options: {
     else {
       const name = options.canonical && checks.length < 2 ? options.canonical.childNames[checks.length]! : "ordered-" + (checks.length + 1) + "-" + stage;
       options.canonical?.onStart?.(name);
+      const childEnvironment = stage === "typescript" && typeScriptNodeOptions
+        ? { ...environment, NODE_OPTIONS: typeScriptNodeOptions }
+        : environment;
       result = await runOwnedVerificationChild({ sourceDirectory: options.sourceDirectory, context: options.context, children, signal: options.signal },
-        args, environment, name, limitMs);
+        args, childEnvironment, name, limitMs);
     }
     checks.push({ stage, step, limitMs, result });
     receipt(options.context, "ordered-source-" + checks.length + ".json", { stage, step, sourceSha256, contextSha256,
@@ -230,8 +237,8 @@ async function runLocalVerificationSourceFloor(options: {
       ? [options.canonical.npmCli, "run", "lint"] : [join(options.sourceDirectory, "node_modules/eslint/bin/eslint.js"), "--max-warnings=0"], localVerificationQualityPrefixDeadlineMs());
     await run("typescript", options.canonical ? "npm run typecheck" : "tsc --noEmit", options.canonical
       ? [options.canonical.npmCli, "run", "typecheck"] : [join(options.sourceDirectory, "node_modules/typescript/bin/tsc"), "--noEmit"], localVerificationQualityPrefixDeadlineMs());
-    assert.equal(options.governanceQualified, true, "Affected Governance / Contracts lack qualified execution; conservative Full Gate fallback remains required.");
-    for (const target of options.governance) {
+    if (options.governance) assert.equal(options.governanceQualified, true, "Affected Governance / Contracts lack qualified execution; conservative Full Gate fallback remains required.");
+    for (const target of options.governance ?? []) {
       assert.ok(/^node (?:--experimental-strip-types )?[a-zA-Z0-9_./-]+\.(?:mjs|mts|js|ts)(?: [a-zA-Z0-9_./:=+,-]+)*$/u.test(target.step),
         "Ordered Governance requires an existing qualified literal Node leaf.");
       await run("governance", target.step, target.step.split(" ").slice(1), target.limitMs);
@@ -2428,253 +2435,10 @@ export function localVerificationAdmissionRuntimeIdentity(packageNames: Iterable
 }
 
 /** Recompute the native eager executable closure from bound bytes; generated/unresolved execution is never qualified. */
-export function localVerificationSourceGuardEffects(entry: string, sources: ReadonlyMap<string, string | Buffer>, runtime: {
-  node: string; v8: string; modules: string; platform: string; arch: string; executableSha256: string; installedLockSha256: string; execArgv: readonly string[];
-} = { node: process.version, v8: process.versions.v8, modules: process.versions.modules, platform: process.platform, arch: process.arch,
-  executableSha256: digest(readFileSync(process.execPath)), installedLockSha256: existsSync(join(ROOT, "node_modules/.package-lock.json"))
-    ? digest(readFileSync(join(ROOT, "node_modules/.package-lock.json"))) : "", execArgv: process.execArgv },
-  installedLockSource = existsSync(join(ROOT, "node_modules/.package-lock.json")) ? readFileSync(join(ROOT, "node_modules/.package-lock.json"), "utf8") : "") {
-  const unresolved: string[] = [];
-  const overrides = new Proxy(new Map([...sources].map(([file, source]) => [file, source.toString()])), {
-    get(target, property) {
-      if (property === "get") return (file: string) => { assert.ok(target.has(file), "Executable closure dependency is outside the bound snapshot: " + file); return target.get(file); };
-      const value: unknown = Reflect.get(target, property, target); return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  const closure: Array<{ file: string; sha256: string }> = [];
-  const dynamicInputs: Array<{ owner: string; selector: string; file: string; sha256: string }> = [];
-  const reviewedDynamic = new Map<string, string>();
-  const runtimePackages: Array<{ root: string; files: number; bytes: number; sha256: string }> = [];
-  const additionalEntries = new Set<string>();
-  if (entry === "scripts/verify-verification-infrastructure.mts") {
-    try {
-      // Current, manually reviewed producers only. The complete bytes bind the
-      // callee, temporary input, extraction predicate and controlled port wiring.
-      // A renamed/added call or path is not renewed by merely recomputing a hash.
-      const producers = new Map([
-        ["scripts/verify-verification-infrastructure.mts", "46f62c6228eb2306df1af056704a4c3c41dcd98b4a92ef54bf82531bbfb2a9a3"],
-        ["scripts/lib/verification-module-loader.mjs", "23b537191a2f7eafc6b15ac9631faa1f701bfa0b7858c8870eff19254532d9e4"],
-        ["scripts/fixtures/verification-text-contract.mjs", "0aaac12bccc4e0d8e2730d50f97be6725b8c532cf41f745f5f04b58bc7de1092"],
-        ["scripts/fixtures/admin-core-query-presentation-plan.mjs", "0edabba8604f429fe2ce8ddf8738fc545c395ee559f851c086305e7153552001"],
-      ]);
-      const read = (file: string) => {
-        assert.ok(/^(?:scripts|src)\/[a-zA-Z0-9_./()[\]@+-]+\.[cm]?[jt]sx?$/u.test(file)
-          && !file.split("/").some(part => part === "." || part === ".."), "Unsafe dynamic execution input.");
-        const value = sources.get(file); assert.ok(value !== undefined, "Missing bound dynamic execution input."); return value.toString().replaceAll("\r\n", "\n");
-      };
-      const parse = (file: string) => ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true, /\.[cm]?ts$/u.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JS);
-      const nodes = <T extends ts.Node>(tree: ts.Node, predicate: (node: ts.Node) => node is T) => {
-        const found: T[] = []; const visit = (node: ts.Node) => { if (predicate(node)) found.push(node); ts.forEachChild(node, visit); }; visit(tree); return found;
-      };
-      const bind = (owner: string, selector: string, file: string, source: string) => dynamicInputs.push({ owner, selector, file, sha256: digest(source) });
-      for (const [file, approved] of producers) {
-        const actual = digest(read(file)); assert.equal(actual, approved, "Unreviewed dynamic execution producer."); reviewedDynamic.set(file, actual);
-      }
-      const textOwner = "scripts/fixtures/verification-text-contract.mjs", textTree = parse(textOwner);
-      const adoptersFile = "scripts/fixtures/verification-text-adopters.json", adoptersBytes = sources.get(adoptersFile);
-      assert.ok(adoptersBytes !== undefined, "Missing source-bound adopter inventory.");
-      const adopters = JSON.parse(adoptersBytes.toString()) as unknown;
-      assert.ok(Array.isArray(adopters) && adopters.every(file => typeof file === "string") && new Set(adopters).size === adopters.length);
-      bind(textOwner, "read_only_adopter_inventory", adoptersFile, adoptersBytes.toString().replaceAll("\r\n", "\n"));
-      for (const file of adopters as string[]) bind(textOwner, "read_only_adopter_source", file, read(file));
-      const specs = nodes(textTree, ts.isForOfStatement).filter(node => ts.isArrayLiteralExpression(node.expression)
-        && node.expression.elements.every(element => ts.isObjectLiteralExpression(element)
-          && element.properties.some(property => ts.isPropertyAssignment(property) && property.name.getText(textTree) === "forbidden")));
-      assert.equal(specs.length, 1); assert.ok(ts.isArrayLiteralExpression(specs[0].expression));
-      for (const element of specs[0].expression.elements) {
-        assert.ok(ts.isObjectLiteralExpression(element));
-        const fields = new Map(element.properties.map(property => { assert.ok(ts.isPropertyAssignment(property) && ts.isStringLiteral(property.initializer));
-          return [property.name.getText(textTree), property.initializer.text] as const; }));
-        const file = fields.get("owner")!, variable = fields.get("variable")!, owner = parse(file);
-        bind(textOwner, "read_only_guard_input", fields.get("file")!, read(fields.get("file")!));
-        for (const needle of [fields.get("required")!, fields.get("forbidden")!]) {
-          const selected = owner.statements.filter(node => ts.isExpressionStatement(node) && (node.getText(owner).includes(JSON.stringify(needle))
-            || node.getText(owner).includes("'" + needle.replaceAll("\n", "\\n") + "'")));
-          assert.equal(selected.length, 1, "Generated guard selector must be unique.");
-          const calls = nodes(selected[0], ts.isCallExpression);
-          assert.equal(calls.length, 2); assert.ok(calls.some(call => call.expression.getText(owner) === "assert.ok"));
-          assert.ok(calls.some(call => call.expression.getText(owner) === variable + ".includes"
-            && call.arguments.length === 1 && ts.isStringLiteral(call.arguments[0]) && call.arguments[0].text === needle));
-          bind(textOwner, "actual_assertion_statement", file, selected[0].getText(owner));
-        }
-      }
-      const schedulingFile = "scripts/verify-admin-core-query-fixture-contract.mjs", schedulingTree = parse(schedulingFile);
-      const scheduling = schedulingTree.statements.filter((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "verifyCoreQueryFixtureScheduling");
-      assert.equal(scheduling.length, 1); bind(textOwner, "actual_scheduling_declaration", schedulingFile, scheduling[0].getText(schedulingTree));
-      const fixtureFile = "scripts/fixtures/admin-core-query-presentation-fixtures.mts", fixtureTree = parse(fixtureFile);
-      const loops = nodes(fixtureTree, ts.isForOfStatement).filter(node => node.expression.getText(fixtureTree) === "plan" && node.initializer.getText(fixtureTree) === "const spec");
-      assert.equal(loops.length, 1);
-      assert.equal(nodes(loops[0], ts.isIdentifier).some(node => ["process", "globalThis", "global", "require", "eval", "Function", "fetch", "WebSocket"].includes(node.text)), false,
-        "Generated scheduling loop cannot acquire an ambient execution/transport port.");
-      bind(schedulingFile, "actual_controlled_fixture_loop", fixtureFile, loops[0].getText(fixtureTree));
-      const planFile = "scripts/fixtures/admin-core-query-presentation-plan.mjs", planTree = parse(planFile);
-      const recipes = planTree.statements.flatMap(node => ts.isVariableStatement(node) ? node.declarationList.declarations.filter(row => row.name.getText(planTree) === "recipes") : []);
-      assert.equal(recipes.length, 1); assert.ok(recipes[0].initializer && ts.isObjectLiteralExpression(recipes[0].initializer));
-      const recipeArrays: ts.ArrayLiteralExpression[] = recipes[0].initializer.properties.map(property => {
-        assert.ok(ts.isPropertyAssignment(property) && ts.isArrayLiteralExpression(property.initializer)); return property.initializer;
-      });
-      for (const statement of planTree.statements.filter(ts.isForOfStatement)) for (const assignment of nodes(statement.statement, ts.isBinaryExpression)) {
-        if (!ts.isElementAccessExpression(assignment.left) || assignment.left.expression.getText(planTree) !== "recipes") continue;
-        assert.equal(assignment.operatorToken.kind, ts.SyntaxKind.EqualsToken); assert.ok(ts.isArrayLiteralExpression(assignment.right)); recipeArrays.push(assignment.right);
-      }
-      const recipePaths = new Set(recipeArrays.map(array => { const first = array.elements[0]; assert.ok(ts.isStringLiteral(first)); return first.text; }));
-      let recipeImports = 0;
-      for (const call of nodes(planTree, ts.isCallExpression).filter(call => ts.isPropertyAccessExpression(call.expression) && call.expression.getText(planTree) === "jiti.import")) {
-        assert.equal(call.arguments.length, 1); const argument = call.arguments[0];
-        if (ts.isStringLiteral(argument)) additionalEntries.add(resolve(ROOT, dirname(planFile), argument.text).slice(ROOT.length + 1).replaceAll("\\", "/"));
-        else {
-          assert.equal(argument.getText(planTree).replaceAll(" ", ""), "'../../src/lib/admin/'+modulePath+'.ts'"); recipeImports++;
-          for (const path of recipePaths) { assert.ok(/^[a-zA-Z0-9_/-]+$/u.test(path) && !path.split("/").includes("..")); additionalEntries.add("src/lib/admin/" + path + ".ts"); }
-        }
-      }
-      assert.equal(recipeImports, 1); assert.ok(additionalEntries.size > 8);
-      for (const file of additionalEntries) read(file);
-    } catch {
-      unresolved.push(entry + ":unresolved_reviewed_generated_execution_inputs"); reviewedDynamic.clear();
-    }
-  }
-  try {
-    assert.ok(sources.has(entry), "Missing source guard entry.");
-    const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: [entry, ...additionalEntries], sourceOverrides: overrides, symbolAware: false, nativeEagerImports: true });
-    const packageNames = new Set<string>();
-    for (const [file, tree] of graph) {
-      const bytes = sources.get(file); assert.ok(bytes !== undefined, "Executable closure escaped its immutable source snapshot.");
-      closure.push({ file, sha256: digest(bytes.toString().replaceAll("\r\n", "\n")) });
-      const dynamicLoaders = new Set(["require", "createRequire", "eval", "Function"]);
-      for (const statement of tree.statements) if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)
-        && statement.moduleSpecifier.text === "node:module" && statement.importClause?.namedBindings && ts.isNamedImports(statement.importClause.namedBindings))
-        for (const binding of statement.importClause.namedBindings.elements) if ((binding.propertyName ?? binding.name).text === "createRequire") dynamicLoaders.add(binding.name.text);
-      const visit = (node: ts.Node) => {
-        if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)
-          && /^(?:@\/|@src\/|file:|https?:|\/|[A-Za-z]:)/u.test(node.moduleSpecifier.text)) unresolved.push(file + ":unresolved_native_module_alias");
-        if (entry === "scripts/verify-verification-infrastructure.mts" && (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
-          && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && !node.moduleSpecifier.text.startsWith(".") && !nodeModule.isBuiltin(node.moduleSpecifier.text)) {
-          const parts = node.moduleSpecifier.text.split("/"); packageNames.add(parts[0].startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
-        }
-        if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression) && dynamicLoaders.has(node.expression.text))
-          if (!reviewedDynamic.has(file)) unresolved.push(file + ":unresolved_dynamic_execution:" + node.expression.text);
-        ts.forEachChild(node, visit);
-      };
-      visit(tree);
-    }
-    if (entry === "scripts/verify-verification-infrastructure.mts" && reviewedDynamic.size) {
-      packageNames.add("js-yaml");
-      const seen = new Set<string>(), queue = [...packageNames].map(name => ({ name, from: join(ROOT, "package.json") }));
-      let totalBytes = 0, totalFiles = 0;
-      while (queue.length) {
-        const request = queue.shift()!, native = nodeModule.createRequire(request.from);
-        let directory = dirname(native.resolve(request.name));
-        while (directory !== dirname(directory) && (!existsSync(join(directory, "package.json"))
-          || JSON.parse(readFileSync(join(directory, "package.json"), "utf8")).name !== request.name)) directory = dirname(directory);
-        const relative = directory.slice(ROOT.length + 1).replaceAll("\\", "/");
-        assert.ok(directory.startsWith(join(ROOT, "node_modules") + sep) && /^node_modules\//u.test(relative), "Runtime dependency escaped the installed project.");
-        if (seen.has(relative)) continue; seen.add(relative);
-        const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as { name: string; dependencies?: Record<string, string> };
-        assert.equal(manifest.name, request.name);
-        const files: Array<{ file: string; sha256: string }> = []; let bytes = 0;
-        const walk = (at: string) => { for (const name of readdirSync(at).sort()) {
-          const file = join(at, name), stat = lstatSync(file); assert.equal(stat.isSymbolicLink(), false, "Runtime package contains an unqualified link.");
-          if (stat.isDirectory()) walk(file);
-          else { assert.ok(stat.isFile()); const content = readFileSync(file); bytes += content.length; totalBytes += content.length; totalFiles++;
-            assert.ok(totalBytes <= 96 * 1024 * 1024 && totalFiles <= 10_000, "Runtime dependency closure exceeded its bounded read budget.");
-            files.push({ file: file.slice(directory.length + 1).replaceAll("\\", "/"), sha256: digest(content) }); }
-        } };
-        walk(directory); runtimePackages.push({ root: relative, files: files.length, bytes, sha256: digest(JSON.stringify(files)) });
-        for (const name of Object.keys(manifest.dependencies ?? {}).sort()) queue.push({ name, from: join(directory, "package.json") });
-      }
-      runtimePackages.sort((left, right) => left.root.localeCompare(right.root));
-    }
-  } catch { unresolved.push(entry + ":unresolved_executable_import_closure"); }
-  const inputs = ["package.json", "package-lock.json", "tsconfig.json"].map(file => {
-    const bytes = sources.get(file); if (bytes === undefined) unresolved.push(file + ":missing_execution_input");
-    return { file, sha256: bytes === undefined ? null : digest(bytes.toString().replaceAll("\r\n", "\n")) };
-  });
-  for (const hash of [runtime.executableSha256, runtime.installedLockSha256]) if (!/^[a-f0-9]{64}$/u.test(hash)) unresolved.push("missing_runtime_or_installed_dependency_identity");
-  try {
-    assert.equal(digest(installedLockSource), runtime.installedLockSha256);
-    const installed = JSON.parse(installedLockSource).packages as Record<string, Record<string, unknown>>;
-    const locked = JSON.parse(sources.get("package-lock.json")!.toString()).packages as Record<string, Record<string, unknown>>;
-    assert.ok(installed && locked && Object.hasOwn(installed, "node_modules/typescript"));
-    for (const [file, value] of Object.entries(installed)) for (const field of ["version", "resolved", "integrity", "link"])
-      assert.deepEqual(value[field], locked[file]?.[field], "Installed package differs from the current package lock.");
-  } catch { unresolved.push("installed_dependencies_do_not_match_current_lock"); }
-  closure.sort((left, right) => left.file.localeCompare(right.file));
-  const reasons = [...new Set(unresolved)].sort();
-  const generated = entry === "scripts/verify-verification-infrastructure.mts" ? { producers: [...reviewedDynamic].map(([file, sha256]) => ({ file, sha256 })),
-    fragments: dynamicInputs, dynamicSourceEntries: [...additionalEntries].sort(), runtimePackages } : null;
-  return { entry, closure, inputs, runtime, generated, unresolved: reasons,
-    fingerprint: reasons.length ? null : digest(JSON.stringify({ schema: "native-source-guard-effects-v1", entry, closure, inputs, runtime, ...(generated ? { generated } : {}) })) };
-}
+
 
 /** One reviewed effect contract for an existing canonical leaf, never an arbitrary-command execution registry. */
-export function qualifyLocalVerificationTargets(scripts: Readonly<Record<string, string>>, analysis: LocalVerificationSourceImpact, fixtureSha256: string,
-  sourceGuardSha256: Readonly<Record<string, string>> = {}) {
-  const entry = "scripts/qa-admin-form-guarded-navigation.mts";
-  const step = "node --experimental-strip-types " + entry + " --save-cache-only";
-  const fixtureApproved = fixtureSha256 === "2209ce6ae21e7c3ed2855cad5f5a6a904971735084d0f90aafce066fe71d7dbf";
-  const bindings = (analysis.ownerBindings ?? []).filter(binding => binding.capability === "form_runtime");
-  const commands = Object.keys(scripts).filter(check => localVerificationCommandSteps(scripts, check)?.includes(step)).sort();
-  // This exact native port executes the existing Browser leaf. A QA lifecycle
-  // change needs that consumer proof even when Product/fixture bytes are unchanged.
-  const nativePort = (file: string) => ["scripts/lib/windows-owned-process.mts", "scripts/lib/windows-owned-process.cs"].includes(file);
-  const reasons = analysis.changes.filter(change => change.semanticChange && !change.presentationOnly && (nativePort(change.file)
-    || commands.some(check => change.candidateChecks.includes(check)) && (change.file === entry || change.file === "src/lib/admin/form-system/adoption-manifest.ts" || bindings.some(binding => binding.files.includes(change.file))
-      || change.capabilities.includes("form_runtime") || change.contracts.some(contract => bindings.some(binding => contract.startsWith(binding.manifest))))));
-  const blockers = [
-    ...(!fixtureApproved ? ["qualified_fixture_bytes_changed_review_effect_contract"] : []),
-    ...(!bindings.length ? ["missing_current_manifest_form_runtime_owner"] : []),
-    ...(!commands.length ? ["missing_exact_registered_save_cache_leaf"] : []),
-    ...(analysis.changes.some(change => ["package.json", "package-lock.json"].includes(change.file) && change.semanticChange) ? ["dependency_or_command_contract_changed"] : []),
-  ];
-  const targets = reasons.length && !blockers.length ? [{ kind: "browser_behavior" as "browser_behavior" | "source_guard", family: "admin-form-save-cache", entry, step,
-    canonicalChecks: commands.filter(check => reasons.some(change => nativePort(change.file) || change.candidateChecks.includes(check))),
-    owners: [...new Set(bindings.map(binding => binding.owner))].sort(), capabilities: [...new Set(bindings.flatMap(binding => binding.capability ? [binding.capability] : []))].sort(),
-    contracts: [...new Set([...bindings.map(binding => binding.manifest), ...reasons.flatMap(change => change.contracts)])].sort(),
-    consumers: [...new Set(reasons.flatMap(change => change.consumers))].sort(),
-    reasons: reasons.map(change => ({ file: change.file, owners: change.owners, capabilities: change.capabilities, contracts: change.contracts, consumers: change.consumers })),
-    fixtureSha256, effects: ["browser", "owned_filesystem", "owned_process", "owned_loopback_http"], supportedPlatforms: ["win32", "linux"], limitMs: 300_000,
-    proofLevel: "shared_owner_controlled_browser_behavior" as "shared_owner_controlled_browser_behavior" | "source_guard_execution",
-    successMarker: "", nativePersistenceVerified: false, businessConsumerAdoptionVerified: false }] : [];
-  const qualityReasons = analysis.changes.filter(change => /^(?:scripts|tests)\//u.test(change.file) && change.semanticChange);
-  // These are reviewed effect contracts for two existing direct source leaves, not their npm composites.
-  // The complete native eager import closure, dependency lock and actual runtime must match reviewed effect bytes.
-  // Exact Windows24 and GNU Linux22.23.4/fresh-install contexts share this order.
-  // The historical Alpine/Windows-mounted dependency context is not inherited.
-  const sourceGuards = [
-    { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", sha256: ["4f639944e2afbade8263def19e0d8f768df3666b1c9e40610b16a354a1426e65", "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc"], marker: "Executable governance PASS" },
-    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["63ac310b394fe0d9fea1c79295e72b350eb9a31f9911a635ebab00cd27c9a8e4", "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0"], marker: "PASS verification infrastructure:" },
-  ];
-  const knownContexts = sourceGuards.map(guard => guard.sha256.indexOf(sourceGuardSha256[guard.entry])).filter(index => index >= 0);
-  const mixedContexts = new Set(knownContexts).size > 1;
-  const qualityBlockers: string[] = [];
-  const selections = [{ family: "admin-form-save-cache", selected: reasons.length > 0, qualified: targets.length > 0,
-    reason: reasons.length ? blockers.length ? "effect_contract_blocked" : "affected_qualified_form_runtime" : "no_affected_form_runtime",
-    command: step, owner: bindings.map(binding => binding.owner), contract: bindings.map(binding => binding.manifest) }];
-  for (const guard of sourceGuards) {
-    const command = "node --experimental-strip-types " + guard.entry;
-    const canonicalChecks = Object.keys(scripts).filter(check => localVerificationCommandSteps(scripts, check)?.includes(command)).sort();
-    const affected = qualityReasons.filter(change => change.candidateChecks.includes(guard.check)
-      || canonicalChecks.some(check => change.candidateChecks.includes(check)));
-    const failures = [...(!guard.sha256.every(value => /^[a-f0-9]{64}$/u.test(value)) || new Set(guard.sha256).size !== guard.sha256.length
-      || !guard.sha256.includes(sourceGuardSha256[guard.entry]) || mixedContexts ? ["qualified_source_guard_bytes_changed_review_effect_contract:" + guard.entry] : []),
-      ...(!canonicalChecks.length ? ["missing_exact_registered_source_guard:" + guard.entry] : []),
-      ...(analysis.changes.some(change => ["package.json", "package-lock.json"].includes(change.file) && change.semanticChange) ? ["dependency_or_command_contract_changed"] : [])];
-    if (affected.length) qualityBlockers.push(...failures);
-    selections.push({ family: guard.entry, selected: affected.length > 0, qualified: affected.length > 0 && !failures.length,
-      reason: affected.length ? failures.length ? "effect_contract_blocked" : "mandatory_qa_quality_guard" : "no_changed_qa_input",
-      command, owner: [guard.entry], contract: ["docs/QA_RELEASE_CLOSURE.md#3.2.2"] });
-    if (affected.length && !failures.length) targets.push({ kind: "source_guard", family: guard.entry, entry: guard.entry, step: command,
-      canonicalChecks, owners: [guard.entry], capabilities: ["verification_quality"], contracts: ["docs/QA_RELEASE_CLOSURE.md#3.2.2"],
-      consumers: [...new Set(affected.map(change => change.file))].sort(),
-      reasons: affected.map(change => ({ file: change.file, owners: change.owners, capabilities: change.capabilities, contracts: change.contracts, consumers: change.consumers })),
-      fixtureSha256: sourceGuardSha256[guard.entry], effects: ["source_read", "owned_temp_filesystem", "owned_process"], supportedPlatforms: ["win32", "linux"], limitMs: 180_000,
-      proofLevel: "source_guard_execution", successMarker: guard.marker, nativePersistenceVerified: false, businessConsumerAdoptionVerified: false });
-  }
-  return { targets: [...new Map(targets.map(target => [target.step, target])).values()]
-    .sort((left, right) => Number(left.kind === "browser_behavior") - Number(right.kind === "browser_behavior")), blockers: [...new Set([...blockers, ...qualityBlockers])],
-    blocking: [...new Set([...(reasons.length ? blockers : []), ...qualityBlockers])], selections,
-    applicable: reasons.length > 0 || qualityReasons.length > 0, unqualifiedRemainUnderExistingGates: true as const };
-}
+
 
 /** A changed obligation cannot be silently blessed by changed Product bytes or a free-form waiver. */
 export function assertLocalVerificationProtectionMaintenance(impact: LocalVerificationImpact, actual: LocalVerificationInputs) {
@@ -2958,191 +2722,7 @@ function assertLocalVerificationAdmissionQualification(value: LocalVerificationA
 
 /** Execute only the existing finite consumer/input profiles under the existing child owner.
  * No Docker, DB, Browser, release result or caller-supplied receipt is accepted here. */
-export async function qualifyLocalVerificationAdmission(options: { baselineHead?: string; additionalSourceFiles?: readonly string[];
-  operationalBudget?: LocalVerificationOperationalBudget;
-  ci?: { eventName: string; event: unknown; githubSha: string } }, signal: AbortSignal): Promise<LocalVerificationAdmissionQualification> {
-  signal.throwIfAborted();
-  const operationalBudget = options.operationalBudget;
-  const admissionDeadlineMs = localVerificationOperationalDeadlineMs(300_000, operationalBudget);
-  const started = performance.now(), nonce = globalThis.crypto.randomUUID();
-  const environment: NodeJS.ProcessEnv = { NODE_ENV: "test", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false" };
-  for (const key of ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT"])
-    if (process.env[key] !== undefined) environment[key] = process.env[key];
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, env: environment, windowsHide: true,
-    timeout: 30_000, maxBuffer: 32_000_000, stdio: ["ignore", "pipe", "pipe"] });
-  // Reuse immutable CI baseline selection. Its source-only DRIFT is diagnostic,
-  // never permission to omit the fresh behavioral qualification below.
-  const additional = [...(options.additionalSourceFiles ?? [])];
-  const initial = inspectLocalVerificationChangeImpact({ ...options, additionalSourceFiles: additional, automatic: true });
-  assert.ok("baselineHead" in initial && initial.baselineHead && initial.changeImpact,
-    "Admission qualification requires a resolved immutable baseline and source discovery.");
-  assert.ok("fast" in initial && initial.fast.correspondence.every(row => row.protected),
-    "Admission observations cannot repair missing source contract protection.");
-  const baselineHead = initial.baselineHead;
-  const sourceSnapshot = () => {
-    const manifest = selectSourceInventory(git("ls-files", "-z").toString("utf8").split("\0").filter(Boolean), additional).flatMap(file => {
-      const absolute = safeSourcePath(file); if (!existsSync(absolute)) return [];
-      assert.ok(lstatSync(absolute).isFile() && realpathSync(absolute) === absolute, "Admission source cannot traverse links.");
-      return [{ file, sha256: digest(readFileSync(absolute)) }];
-    });
-    return { finalHead: git("rev-parse", "HEAD").toString("utf8").trim(), sourceSha256: digest(JSON.stringify(manifest)), manifest };
-  };
-  const before = sourceSnapshot();
-  assert.equal(before.finalHead, initial.finalHead); assert.equal(before.sourceSha256, initial.sourceSha256);
-  const currentSources = new Map(before.manifest.map(row => {
-    const bytes = readFileSync(safeSourcePath(row.file)); assert.equal(digest(bytes), row.sha256); return [row.file, bytes] as const;
-  }));
-  const baselineSources = new Map(currentSources);
-  for (const change of initial.actualDelta) {
-    if (change.beforeSha256 === null) baselineSources.delete(change.file);
-    else { const bytes = git("show", baselineHead + ":" + change.file); assert.equal(digest(bytes), change.beforeSha256); baselineSources.set(change.file, bytes); }
-  }
-  const profiles = [
-    { entry: "scripts/verify-admin-form-system.mts", args: ["--field-row-composition"], receipt: "assertion-relocation-observations" },
-    { entry: "scripts/verify-page-block-editor-presentation.mts", args: ["--panel-composition"], receipt: "assertion-relocation-observations" },
-    { entry: "scripts/verify-isolated-supabase.mts", args: ["--admission-qualification-only"], receipt: "verification-input-observations" },
-  ];
-  assert.equal(new Set(profiles.map(profile => [profile.entry, ...profile.args].join(" "))).size, profiles.length, "Admission cannot execute a duplicate leaf.");
-  const scripts = JSON.parse(currentSources.get("package.json")!.toString()).scripts as Record<string, string>;
-  for (const profile of profiles) assert.ok(Object.keys(scripts).some(check => {
-    try { return registeredVerificationNodeEntries(scripts, check).includes(profile.entry); } catch { return false; }
-  }), "Admission profile must use an existing registered executable owner.");
-  const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: [...profiles.map(profile => profile.entry), "src/components/admin/ui/AdminForm.tsx"],
-    sourceOverrides: new Map([...currentSources].filter(([file]) => /\.[cm]?[jt]sx?$/u.test(file)).map(([file, bytes]) => [file, bytes.toString()])),
-    symbolAware: false, nativeEagerImports: true });
-  const packageNames = new Set<string>(["typescript", "react", "react-dom"]);
-  const sectionModuleRequests = new Set<string>();
-  for (const tree of graph.values()) {
-    const visit = (node: ts.Node) => {
-      if ((ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly || ts.isExportDeclaration(node) && !node.isTypeOnly) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-        const specifier = node.moduleSpecifier.text;
-        if (!specifier.startsWith(".") && !nodeModule.isBuiltin(specifier)) {
-          assert.ok(!/^(?:@\/|@src\/|file:|https?:|\/|[A-Za-z]:)/u.test(specifier), "Admission has an unresolved native module alias.");
-          if (specifier === "next/link") sectionModuleRequests.add(specifier);
-          else {
-            const parts = specifier.split("/"); packageNames.add(parts[0].startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
-          }
-        }
-      }
-      ts.forEachChild(node, visit);
-    }; visit(tree);
-  }
-  const runtime = localVerificationAdmissionRuntimeIdentity(packageNames, [...sectionModuleRequests]);
-  const snapshot = () => { const source = sourceSnapshot(); return { finalHead: source.finalHead, sourceSha256: source.sourceSha256,
-    runtime: localVerificationAdmissionRuntimeIdentity(packageNames, [...sectionModuleRequests]) }; };
-  const assertSnapshot = () => assert.deepEqual(snapshot(), { finalHead: before.finalHead, sourceSha256: before.sourceSha256, runtime },
-    "Admission source, dependency or runtime closure changed during execution.");
-  const evidenceRoot = resolve(ROOT, ".tmp-qa"); mkdirSync(evidenceRoot, { recursive: true });
-  assert.equal(realpathSync(evidenceRoot), evidenceRoot, "Admission evidence cannot traverse links.");
-  const runDirectory = realpathSync(mkdtempSync(join(evidenceRoot, "admission-qualification-")));
-  const context = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...environment }) };
-  const children = new Set<ChildProcess>(), executions: Array<LocalVerificationAdmissionQualification["executions"][number]> = [];
-  const assertionsRaw: unknown[] = [], artifacts = new Map<string, string>(), failures: string[] = [];
-  let inputRaw: LocalVerificationInputObservations | undefined;
-  let assertions: LocalVerificationAdmissionQualification["assertions"] = null, inputs: LocalVerificationAdmissionQualification["inputs"] = null;
-  let sourceFloor: Awaited<ReturnType<typeof runLocalVerificationSourceFloor>> | undefined;
-  const addArtifact = (absolute: string, expected?: string) => {
-    assert.ok(absolute.startsWith(evidenceRoot + sep) && lstatSync(absolute).isFile() && realpathSync(absolute) === absolute,
-      "Admission artifact is not an owned regular evidence file.");
-    const relative = absolute.slice(ROOT.length + 1).replaceAll("\\", "/"), sha256 = digest(readFileSync(absolute));
-    if (expected !== undefined) assert.equal(sha256, expected, "Admission raw artifact fingerprint differs.");
-    const prior = artifacts.get(relative); assert.ok(prior === undefined || prior === sha256, "Admission evidence changed before preservation.");
-    artifacts.set(relative, sha256);
-  };
-  const validateChild = (result: Awaited<ReturnType<typeof runOwnedVerificationChild>>) => {
-    assert.equal(result.code, 0); assert.deepEqual(result.rawExit, { code: 0, signal: null });
-    assert.equal(result.cleanup.status, "PASS"); assert.equal(result.cleanup.liveProcesses, 0); assert.equal(result.cleanup.processTreeVerified, true);
-    if (process.platform === "win32") {
-      const identity = result.nativeJobIdentity, native = result.nativeJobReceipt;
-      assert.ok(identity && native && result.nativeCapability);
-      assert.equal(identity.ownerJobAssignedBeforeResume, true); assert.equal(identity.jobHandleNonInheritable, true);
-      assert.equal(identity.effectiveLimitFlags, 0x2000); assert.ok(identity.jobBeforeResume.processIds.includes(identity.rootPid));
-      assert.equal(native.jobToken, identity.jobToken); assert.equal(native.rootPid, identity.rootPid);
-      assert.equal(native.status, "PASS"); assert.equal(native.reason, "completed"); assert.equal(native.rootExitCode, 0);
-      assert.deepEqual(result.helperExit, { code: 0, signal: null }); assert.equal(native.nativeFailure, null);
-      assert.equal(native.cleanup.activeProcessesAfterCleanup, 0); assert.deepEqual(native.cleanup.activeProcessIdsAfterCleanup, []);
-      assert.equal(native.cleanup.rootHandleExited, true); assert.equal(native.cleanup.jobHandleClosed, true);
-      assert.equal(result.nativeCapability.sourceSha256, digest(currentSources.get("scripts/lib/windows-owned-process.cs")!));
-    } else assert.equal(process.platform, "linux", "Admission cleanup is unqualified for this platform.");
-  };
-  try {
-    const targets = "qualifiedTargets" in initial ? initial.qualifiedTargets : undefined;
-    const governanceQualified = targets ? targets.selections.every(selection => !selection.selected || selection.qualified)
-      : !initial.actualDelta.some(change => /^(?:scripts|tests)\//u.test(change.file));
-    receipt(context, "governance-qualification.json", { status: governanceQualified ? "PASS" : "BLOCKED", proofBoundary: "source_effect_eligibility_only",
-      baselineHead, finalHead: before.finalHead, sourceSha256: before.sourceSha256,
-      selections: targets?.selections.map(({ family, selected, qualified, reason }) => ({ family, selected, qualified, reason })) ?? [],
-      blocking: targets?.blocking ?? [],
-      sourceGuardEffects: "sourceGuardEffects" in initial ? initial.sourceGuardEffects.map(({ entry, fingerprint, unresolved }) => ({ entry, fingerprint, unresolved })) : [] });
-    sourceFloor = await runLocalVerificationSourceFloor({ sourceDirectory: ROOT, context, signal, sources: currentSources,
-      operationalBudget,
-      changedFiles: initial.actualDelta.map(change => change.file), verifySource: assertSnapshot,
-      governance: targets?.targets.filter(target => target.kind === "source_guard") ?? [],
-      governanceQualified });
-    for (const [index, profile] of profiles.entries()) {
-      signal.throwIfAborted(); assertSnapshot();
-      const args = ["--experimental-strip-types", profile.entry, ...profile.args];
-      const env = { ...environment, VENESIA_QA_ASSERTION_RELOCATION_RECEIPT: "1", VENESIA_QA_ASSERTION_RELOCATION_NONCE: nonce,
-        VENESIA_QA_ADMISSION_NONCE: nonce };
-      const result = await runOwnedVerificationChild({ sourceDirectory: ROOT, context, children, signal }, args, env, "admission-" + (index + 1), admissionDeadlineMs);
-      executions.push({ entry: profile.entry, args, result }); validateChild(result); assertSnapshot();
-      let raw: unknown;
-      if (profile.receipt === "assertion-relocation-observations") {
-        const lines = result.stdout.split(/\r?\n/u).filter(line => line.startsWith("{")).flatMap(line => {
-          try { return [JSON.parse(line) as Record<string, unknown>]; } catch { return []; }
-        }).filter(value => value.kind === profile.receipt);
-        assert.equal(lines.length, 1, "The actual consumer must emit exactly one successful observation envelope."); raw = lines[0];
-        assert.equal((raw as Record<string, unknown>).consumer, profile.entry); assertionsRaw.push(raw);
-      } else {
-        const envelope = JSON.parse(result.stdout) as { status: unknown; rawObservations: LocalVerificationInputObservations };
-        assert.equal(envelope.status, "PASS"); inputRaw = envelope.rawObservations; raw = inputRaw;
-        assert.equal(inputRaw.entry, profile.entry);
-        for (const artifact of inputRaw.artifacts) addArtifact(resolve(ROOT, artifact.path), artifact.sha256);
-      }
-      assert.ok(raw && typeof raw === "object" && !Array.isArray(raw));
-      assert.equal((raw as Record<string, unknown>).schema, 1); assert.equal((raw as Record<string, unknown>).nonce, nonce,
-        "Missing or stale observations cannot prove this invocation.");
-    }
-    assertions = validateLocalVerificationAssertionRelocations({ baselineSources, currentSources, observations: [...assertionsRaw, inputRaw], nonce });
-    inputs = validateLocalVerificationInputObservations({ sources: currentSources, observations: inputRaw });
-    assert.equal(assertions.status, "PASS", "Original predicates lack qualified source/execution correspondence.");
-    assert.equal(inputs.status, "PASS", "Verification inputs lack qualified actual-consumer evidence.");
-    assertSnapshot();
-  } catch (error) {
-    failures.push(error instanceof Error ? error.message : "Admission qualification failed.");
-    if (sourceFloor && error instanceof Error && "childResult" in error) executions.push({ entry: profiles[executions.length]?.entry ?? "unknown",
-      args: profiles[executions.length]?.args ?? [], result: error.childResult });
-  } finally {
-    for (const child of children) {
-      try { await stopChild(child, environment, "owner_shutdown"); children.delete(child); }
-      catch (error) { failures.push(error instanceof Error ? error.message : "Admission cleanup failed."); }
-    }
-    if (children.size) failures.push("Admission retained an undrained owned child.");
-  }
-  const collect = (directory: string) => {
-    for (const name of readdirSync(directory).sort()) {
-      const absolute = join(directory, name), stat = lstatSync(absolute);
-      assert.equal(stat.isSymbolicLink(), false, "Admission evidence contains an unqualified link.");
-      if (stat.isDirectory()) collect(absolute); else addArtifact(absolute);
-    }
-  };
-  try { collect(runDirectory); } catch (error) { failures.push(error instanceof Error ? error.message : "Admission evidence preservation failed."); }
-  const value: LocalVerificationAdmissionQualification = { schema: 1, kind: "owned-admission-qualification", nonce,
-    ...(operationalBudget === undefined ? {} : { operationalBudget }),
-    status: failures.length ? "BLOCKED" : "PASS", baselineHead, finalHead: before.finalHead, sourceSha256: before.sourceSha256,
-    runtime, executions, assertions, inputs, artifacts: [...artifacts].sort(([left], [right]) => left.localeCompare(right)).map(([path, sha256]) => ({ path, sha256 })),
-    failures, runDirectory, durationMs: performance.now() - started, behavioralPass: false, releaseEvidence: false };
-  receipt(context, "admission-result.json", value);
-  if (value.status === "PASS") {
-    assert.ok(sourceFloor, "Admission cannot pass without its ordered source floor.");
-    const sourceDiscovery = structuredClone({ baselineHead, finalHead: before.finalHead, sourceSha256: before.sourceSha256,
-      additionalSourceFiles: [...additional], changes: initial.actualDelta, changeImpact: initial.changeImpact });
-    localVerificationAdmissionInvocations.set(value, { sha256: digest(JSON.stringify(value)), snapshot, sourceFloor, sourceFloorSha256: digest(JSON.stringify(sourceFloor)),
-      sourceDiscovery, sourceDiscoverySha256: digest(JSON.stringify(sourceDiscovery)) });
-  }
-  return value;
-}
+
 
 /** Read-only source consistency entry: no owned lifecycle, fixture, Browser, database or verification check starts. */
 export function inspectLocalVerificationChangeImpact(options: { baselineHead?: string; additionalSourceFiles?: readonly string[]; impact?: LocalVerificationImpact;
@@ -3215,14 +2795,7 @@ export function inspectLocalVerificationChangeImpact(options: { baselineHead?: s
     const coherenceStarted = performance.now();
     const coherence = deriveLocalVerificationSourceCoherence(scripts, actual);
     timings.contractCoherenceMs = performance.now() - coherenceStarted;
-    const sourceBytes = new Map(manifest.map(row => { const bytes = readFileSync(safeSourcePath(row.file));
-      assert.equal(digest(bytes), row.sha256, "Source effect closure snapshot changed: " + row.file); return [row.file, bytes] as const; }));
-    const sourceGuardEffects = ["scripts/verify-executable-governance.mts", "scripts/verify-verification-infrastructure.mts"]
-      .map(entry => localVerificationSourceGuardEffects(entry, sourceBytes));
-    const qualifiedTargets = qualifyLocalVerificationTargets(scripts, actual.changeImpact!, digest(readFileSync(safeSourcePath("scripts/qa-admin-form-guarded-navigation.mts"), "utf8").replaceAll("\r\n", "\n")),
-      Object.fromEntries(sourceGuardEffects.map(effect => [effect.entry, effect.fingerprint ?? ""])));
     return { ...base, ...coherence, checksExecuted: coherence.fast.checksExecuted, candidateCommandsExecuted: 0,
-      qualifiedTargets, sourceGuardEffects,
       ciBinding: options.ci ? { eventName: options.ci.eventName, checkoutHead } : null, timings: measuredTimings() };
   }
   if (!options.impact) return { ...base, status: actual.changeImpact!.obligations.length ? "DRIFT" : "REVIEW_REQUIRED", exitCode: 2,
@@ -3541,228 +3114,7 @@ export function localVerificationFailureClassification(facts: {
 }
 
 /** Explicit targeted mode reuses the same child lifecycle; it never fabricates Supabase readiness or replaces a release gate. */
-export async function executeLocalVerificationTargets(options: { baselineHead: string }, signal: AbortSignal) {
-  const started = performance.now();
-  const invocationId = "impact-" + globalThis.crypto.randomUUID();
-  // Recompute the actual delta and existing manifest bindings here. A caller cannot supply a stale or altered selector.
-  assert.deepEqual(Object.keys(options), ["baselineHead"], "Targeted execution accepts only an immutable baseline, never supplied impact analysis.");
-  let input = inspectLocalVerificationChangeImpact({ baselineHead: options.baselineHead, automatic: true });
-  if ("changeImpact" in input && input.changeImpact?.qaQuality?.some(row => row.failures.length)
-      && "fast" in input && input.fast.correspondence.every(row => row.protected)) {
-    const admissionQualification = await qualifyLocalVerificationAdmission({ baselineHead: options.baselineHead }, signal);
-    if (admissionQualification.status === "PASS") input = inspectLocalVerificationChangeImpact({ baselineHead: options.baselineHead,
-      automatic: true, admissionQualification });
-    else return { sourceReport: input, status: "BLOCKED" as const, exitCode: 1,
-      results: [], runId: invocationId, flakyStatus: "NOT_RUN", executedCommands: 0, commandAttempts: 0, browserExecuted: false,
-      durationMs: performance.now() - started, attempt: 0, retry: 0, fullGatesPreserved: true, admissionQualification };
-  }
-  if (input.status !== "PASS_AUTOMATIC_SOURCE_PROTECTION" || input.exitCode !== 0 || !("qualifiedTargets" in input) || !input.changeImpact)
-    return { sourceReport: input, status: "BLOCKED" as const, exitCode: 1, results: [], runId: invocationId, flakyStatus: "NOT_RUN", executedCommands: 0, commandAttempts: 0,
-      browserExecuted: false, durationMs: performance.now() - started, attempt: 0, retry: 0, fullGatesPreserved: true };
-  const changeImpact = input.changeImpact;
-  const phaseTimings = { sourceInspectionMs: performance.now() - started, snapshotVerificationMs: 0, executionMs: 0, evidenceAndCleanupMs: 0 };
-  const environment: NodeJS.ProcessEnv = { NODE_ENV: "test", CI: "1", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false" };
-  for (const key of ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH"])
-    if (process.env[key] !== undefined) environment[key] = process.env[key];
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, env: environment, windowsHide: true, timeout: 30_000,
-    maxBuffer: 32_000_000, stdio: ["ignore", "pipe", "pipe"] }).toString("utf8");
-  const verifySource = () => {
-    const snapshotStarted = performance.now();
-    assert.equal(git("rev-parse", "HEAD").trim(), input.finalHead, "Targeted execution has a changed commit.");
-    const manifest = selectSourceInventory(git("ls-files", "-z").split("\0").filter(Boolean), []).flatMap(file => {
-      const path = safeSourcePath(file); if (!existsSync(path)) return [];
-      assert.ok(lstatSync(path).isFile() && realpathSync(path) === path, "Targeted source cannot traverse links.");
-      return [{ file, sha256: digest(readFileSync(path)) }];
-    });
-    assert.equal(digest(JSON.stringify(manifest)), input.sourceSha256, "Targeted execution has a stale source snapshot.");
-    assert.equal(changeImpact.sourceSha256, input.sourceSha256);
-    const scripts = JSON.parse(readFileSync(safeSourcePath("package.json"), "utf8")).scripts as Record<string, string>;
-    const sourceBytes = new Map(manifest.map(row => { const bytes = readFileSync(safeSourcePath(row.file));
-      assert.equal(digest(bytes), row.sha256, "Source effect closure snapshot changed: " + row.file); return [row.file, bytes] as const; }));
-    const sourceGuardEffects = ["scripts/verify-executable-governance.mts", "scripts/verify-verification-infrastructure.mts"]
-      .map(entry => localVerificationSourceGuardEffects(entry, sourceBytes));
-    assert.ok("sourceGuardEffects" in input, "Missing complete source guard effect closure.");
-    assert.deepEqual(sourceGuardEffects, input.sourceGuardEffects, "Targeted source guard effect closure changed before execution.");
-    assert.deepEqual(qualifyLocalVerificationTargets(scripts, changeImpact,
-      digest(readFileSync(safeSourcePath("scripts/qa-admin-form-guarded-navigation.mts"), "utf8").replaceAll("\r\n", "\n")),
-      Object.fromEntries(sourceGuardEffects.map(effect => [effect.entry, effect.fingerprint ?? ""]))), input.qualifiedTargets, "Targeted selector is stale or incomplete.");
-    phaseTimings.snapshotVerificationMs += performance.now() - snapshotStarted;
-  };
-  verifySource();
-  const qualified = input.qualifiedTargets;
-  if (!qualified.targets.length) return { status: qualified.applicable ? "BLOCKED" as const : "NOT RUN" as const, exitCode: qualified.applicable ? 1 : 0,
-    sourceReport: input, commitSha: input.finalHead, sourceSha256: input.sourceSha256, results: [], runId: invocationId, flakyStatus: "NOT_RUN", executedCommands: 0, commandAttempts: 0, browserExecuted: false, durationMs: performance.now() - started,
-    attempt: 0, retry: 0, reason: qualified.applicable ? qualified.blockers : ["no_affected_qualified_family"], fullGatesPreserved: true };
-  assert.equal(new Set(qualified.targets.map(row => row.step)).size, qualified.targets.length, "A qualified leaf cannot execute twice in one path.");
-  if (qualified.targets.some(target => !target.supportedPlatforms.includes(process.platform))) return { sourceReport: input, status: "BLOCKED" as const, exitCode: 1,
-    results: [], runId: invocationId, flakyStatus: "NOT_RUN", executedCommands: 0, commandAttempts: 0, browserExecuted: false, attempt: 0, retry: 0,
-    reason: ["qualified_process_tree_cleanup_not_proved_for_platform"], durationMs: performance.now() - started, fullGatesPreserved: true };
-  const evidenceRoot = resolve(ROOT, ".tmp-qa"); mkdirSync(evidenceRoot, { recursive: true });
-  assert.ok(lstatSync(evidenceRoot).isDirectory() && realpathSync(evidenceRoot) === evidenceRoot, "Targeted evidence root cannot traverse links.");
-  const runDirectory = realpathSync(mkdtempSync(join(evidenceRoot, "impact-targeted-")));
-  assert.ok(runDirectory.startsWith(evidenceRoot + sep));
-  let processReadiness: Awaited<ReturnType<typeof verifyOwnedProcessReadiness>>;
-  try {
-    processReadiness = await verifyOwnedProcessReadiness({ sourceDirectory: ROOT,
-      context: { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...environment }) }, signal });
-  } catch (error) {
-    return { sourceReport: input, status: "BLOCKED" as const, exitCode: 1, results: [], runId: invocationId,
-      commitSha: input.finalHead, sourceSha256: input.sourceSha256, executedCommands: 0, commandAttempts: 0,
-      attempt: 0, retry: 0, flakyStatus: "NOT_RUN", browserExecuted: false, durationMs: performance.now() - started,
-      reason: ["owned_process_execution_context_not_qualified"], evidenceReference: ".tmp-qa/" + runDirectory.slice(evidenceRoot.length + 1).replaceAll("\\", "/") + "/process-readiness.json",
-      failurePreserved: error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Owned process readiness failed", fullGatesPreserved: true };
-  }
-  const results: Array<Record<string, unknown>> = [];
-  const sourceFloorContext = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...environment }) };
-  const sourceFloorSources = new Map(selectSourceInventory(git("ls-files", "-z").split("\0").filter(Boolean), [])
-    .filter(file => existsSync(safeSourcePath(file))).map(file => [file, readFileSync(safeSourcePath(file))] as const));
-  let sourceFloor: Awaited<ReturnType<typeof runLocalVerificationSourceFloor>>;
-  try {
-    const prior = input.admissionQualification ? assertLocalVerificationAdmissionQualification(input.admissionQualification,
-      { baselineHead: input.baselineHead, finalHead: input.finalHead, sourceSha256: input.sourceSha256 }).sourceFloor : undefined;
-    sourceFloor = await runLocalVerificationSourceFloor({ sourceDirectory: ROOT, context: sourceFloorContext, signal,
-      sources: sourceFloorSources, changedFiles: input.actualDelta.map(change => change.file), verifySource,
-      governance: qualified.targets.filter(target => target.kind === "source_guard"), governanceQualified: qualified.blocking.length === 0, prior });
-  } catch (error) {
-    const childResult = error instanceof Error && "childResult" in error ? error.childResult : null;
-    return { sourceReport: input, status: "BLOCKED" as const, exitCode: 1, results: [], runId: invocationId,
-      commitSha: input.finalHead, sourceSha256: input.sourceSha256, executedCommands: 0, commandAttempts: 0,
-      attempt: 0, retry: 0, flakyStatus: "NOT_RUN", browserExecuted: false, durationMs: performance.now() - started,
-      reason: ["ordered_source_floor_failed"], originalChildResult: childResult,
-      failurePreserved: error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Ordered source floor failed", fullGatesPreserved: true };
-  }
-  let browserExecuted = false, executedCommands = 0;
-  for (const [targetIndex, target] of qualified.targets.entries()) {
-  const targetName = `targeted-${targetIndex + 1}-${target.kind}`;
-  const tempDirectory = join(runDirectory, "temp-" + (targetIndex + 1)); mkdirSync(tempDirectory);
-  environment.TEMP = environment.TMP = tempDirectory;
-  const context = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...environment }) };
-  const children = new Set<ChildProcess>();
-  let child: Awaited<ReturnType<typeof runOwnedVerificationChild>> | undefined;
-  let failure: unknown, cleanupFailure: unknown;
-  let failureStage: "execution" | "terminal_receipt" = "execution";
-  let cleanupStarted = 0;
-  let fixture: { family?: string; status?: string; proofLevel?: string; scenariosStarted?: number; scenariosCompleted?: number;
-    browserExecuted?: boolean; databaseExecuted?: boolean; nativePersistenceVerified?: boolean; businessConsumerAdoptionVerified?: boolean;
-    cleanup?: Array<{ resource: string; status: string }>; deniedForeignRequests?: unknown[];
-    timings?: { preparationMs: number; executionMs: number; cleanupMs: number } } | undefined;
-  try {
-    signal.throwIfAborted(); verifySource();
-    child = target.kind === "source_guard" ? sourceFloor.checks.find(check => check.stage === "governance" && check.step === target.step)?.result : undefined;
-    child ??= await runOwnedVerificationChild({ sourceDirectory: ROOT, context, children, signal }, target.step.split(" ").slice(1),
-      environment, targetName, target.limitMs);
-    phaseTimings.executionMs += child.durationMs;
-    assert.equal(child.code, 0, "Qualified canonical leaf failed; retain its original stdout/stderr and exit code.");
-    failureStage = "terminal_receipt";
-    if (target.kind === "browser_behavior") {
-    assert.equal(qualified.targets.filter(row => row.kind === "browser_behavior").length, 1, "Only the qualified existing Form family is executable.");
-    assert.equal(target.step, "node --experimental-strip-types scripts/qa-admin-form-guarded-navigation.mts --save-cache-only");
-    fixture = localVerificationFamilyReceipt(child.stdout, target.family) as typeof fixture;
-    assert.ok(fixture, "A successful process without the actual family receipt is not behavioral proof.");
-    assert.equal(fixture.status, "PASS"); assert.equal(fixture.proofLevel, target.proofLevel);
-    assert.equal(fixture.scenariosStarted, 13); assert.equal(fixture.scenariosCompleted, 13);
-    assert.equal(fixture.browserExecuted, true); assert.equal(fixture.databaseExecuted, false);
-    assert.equal(fixture.nativePersistenceVerified, false); assert.equal(fixture.businessConsumerAdoptionVerified, false);
-    assert.deepEqual(fixture.cleanup?.map(row => [row.resource, row.status]), [["browser", "PASS"], ["server", "PASS"], ["temp", "PASS"]]);
-    assert.deepEqual(fixture.deniedForeignRequests, []);
-    } else {
-      assert.equal(target.kind, "source_guard");
-      assert.equal(target.step, "node --experimental-strip-types " + target.entry);
-      assert.ok(target.successMarker && child.stdout.includes(target.successMarker), "Source guard terminal success evidence is missing.");
-    }
-    failureStage = "execution";
-    assert.equal(child.cleanup.status, "PASS");
-    assert.equal(child.cleanup.liveProcesses, 0);
-    if (process.platform === "linux") assert.equal(child.cleanup.processTreeVerified, true);
-    failureStage = "execution";
-    verifySource();
-  } catch (error) { failure = error; }
-  finally {
-    cleanupStarted = performance.now();
-    try {
-      for (const active of children) await stopChild(active, environment);
-      assert.equal(children.size, 0, "Targeted child termination must precede temporary cleanup.");
-      assert.equal(realpathSync(tempDirectory), tempDirectory);
-      const inspect = (directory: string): void => { for (const name of readdirSync(directory)) {
-        const path = join(directory, name), stat = lstatSync(path); assert.equal(stat.isSymbolicLink(), false, "Refuse linked targeted temporary cleanup.");
-        if (stat.isDirectory()) inspect(path);
-      } };
-      inspect(tempDirectory); rmSync(tempDirectory, { recursive: true, force: true });
-    } catch (error) { cleanupFailure = error; }
-  }
-  const logs = (kind: "stdout" | "stderr") => {
-    const path = ownedPath(context, `public-${targetName}.${kind}.log`);
-    return existsSync(path) ? readFileSync(path, "utf8") : "";
-  };
-  let evidenceFailure: unknown;
-  let stdout = child?.stdout ?? "", stderr = child?.stderr ?? "";
-  try { stdout = child?.stdout ?? logs("stdout"); stderr = child?.stderr ?? logs("stderr"); } catch (error) { evidenceFailure = error; }
-  const status = failure || cleanupFailure || evidenceFailure ? "FAIL" as const : "PASS" as const;
-  const retainedChild = failure instanceof Error && "childResult" in failure ? failure.childResult as {
-    code?: number | null; signal?: string | null; durationMs?: number; reason?: string | null;
-    identity?: { pid: number | null; ppid: number; spawnedAtUtc: string }; rawExit?: { code: number | null; signal: string | null };
-    stdout?: string | null; stderr?: string | null; cleanup?: unknown;
-  } : undefined;
-  const rawExit = child ? child.rawExit : retainedChild ? retainedChild.rawExit
-    ?? { code: retainedChild.code === undefined ? null : retainedChild.code, signal: retainedChild.signal ?? null } : null;
-  if (!child && retainedChild?.durationMs !== undefined) phaseTimings.executionMs += retainedChild.durationMs;
-  const originalCause = failure ? localVerificationFailureClassification({ stage: failureStage, error: failure,
-    exitCode: rawExit?.code, childReason: retainedChild?.reason,
-    nativeEvidence: { stderr, stderrSha256: digest(stderr), signal: rawExit?.signal } }) : null;
-  const cause = originalCause ?? (status === "PASS" ? null : localVerificationFailureClassification({
-    stage: cleanupFailure ? "cleanup" : evidenceFailure ? "evidence" : failureStage,
-    error: cleanupFailure ?? evidenceFailure ?? failure, exitCode: rawExit?.code, childReason: retainedChild?.reason,
-    nativeEvidence: { stderr, stderrSha256: digest(stderr), signal: rawExit?.signal },
-  }));
-  phaseTimings.evidenceAndCleanupMs += performance.now() - cleanupStarted;
-  const result = { status, runId: invocationId, commitSha: input.finalHead, sourceSha256: input.sourceSha256, owners: target.owners, capabilities: target.capabilities,
-    contracts: target.contracts, consumers: target.consumers, test: target.entry, canonicalChecks: target.canonicalChecks, command: target.step,
-    durationMs: child?.durationMs ?? retainedChild?.durationMs ?? performance.now() - started, attempt: 1, retry: 0,
-    flakyStatus: "NOT_ASSESSED_SINGLE_ATTEMPT", attempts: [{ attempt: 1, retry: 0, status, cause }], cause, originalCause,
-    cleanupCause: cleanupFailure ? localVerificationFailureClassification({ stage: "cleanup", error: cleanupFailure }) : null,
-    exitCode: rawExit?.code === undefined ? null : rawExit.code,
-    childOutcome: retainedChild ? { ...retainedChild, rawExit } : child ? { code: child.code, rawExit, identity: child.identity, cleanup: child.cleanup } : null,
-    timings: { ...phaseTimings, source: input.timings, fixture: fixture?.timings ?? null, finalReceiptWriteIncluded: false },
-    proofLevel: target.proofLevel, behavioralPass: target.kind === "browser_behavior" && status === "PASS", fixture: fixture ?? null, nativePersistenceVerified: false, businessConsumerAdoptionVerified: false,
-    selected: true, reason: target.reasons, owner: target.owners, contract: target.contracts,
-    evidenceReference: ".tmp-qa/" + runDirectory.slice(evidenceRoot.length + 1).replaceAll("\\", "/") + "/" + targetName + "-result.json",
-    evidence: { stdoutSha256: digest(stdout), stderrSha256: digest(stderr), stdout, stderr },
-    cleanup: { childProcessesClosed: children.size === 0, ownedTempRemoved: !existsSync(tempDirectory), status: cleanupFailure ? "FAIL" : "PASS" },
-    failurePreserved: failure instanceof Error ? failure.message.split(/\r?\n/u)[0] : failure ? "Original execution failed" : null,
-    cleanupFailurePreserved: cleanupFailure instanceof Error ? cleanupFailure.message.split(/\r?\n/u)[0] : cleanupFailure ? "Owned cleanup failed" : null };
-  const receiptStarted = performance.now();
-  try { receipt(context, targetName + "-result.json", result); } catch (error) { evidenceFailure = error; }
-  const receiptPersistenceMs = performance.now() - receiptStarted;
-  const finalStatus = evidenceFailure ? "FAIL" as const : status;
-  results.push(evidenceFailure ? { ...result, status: "FAIL" as const, evidencePersistence: "FAIL", originalCause,
-      originalAttempt: { status: result.status, cause: result.cause, exitCode: result.exitCode },
-      attempts: [{ attempt: 1, retry: 0, status: "FAIL" as const, cause: localVerificationFailureClassification({ stage: "evidence", error: evidenceFailure }) }],
-      cause: localVerificationFailureClassification({ stage: "evidence", error: evidenceFailure }),
-      evidenceFailurePreserved: evidenceFailure instanceof Error ? evidenceFailure.message.split(/\r?\n/u)[0] : "Evidence persistence failed" }
-    : { ...result, originalCause, receiptPersistenceMs });
-  executedCommands += child || retainedChild?.identity && Number.isSafeInteger(retainedChild.identity.pid) && retainedChild.identity.pid! > 0 ? 1 : 0;
-  browserExecuted ||= fixture?.browserExecuted === true;
-  if (finalStatus !== "PASS") break;
-  }
-  const preflight = qualified.selections.map(selection => {
-    const result = results.find(row => row.command === selection.command);
-    return { ...selection, sourceSha256: input.sourceSha256, durationMs: result?.durationMs ?? 0,
-      result: result?.status ?? "NOT RUN", evidence: result?.evidenceReference ?? null,
-      reason: result ? selection.reason : selection.selected && selection.qualified ? "blocked_or_prior_leaf_failed" : selection.reason };
-  });
-  const status = results.length !== qualified.targets.length || results.some(result => result.status !== "PASS") ? "FAIL" as const
-    : qualified.blocking.length ? "BLOCKED" as const : "PASS" as const;
-  const report = { sourceReport: input, status, exitCode: status === "PASS" ? 0 : 1, commitSha: input.finalHead, sourceSha256: input.sourceSha256,
-    results, preflight, processReadiness, executedCommands, commandAttempts: results.length, runId: invocationId, flakyStatus: "NOT_ASSESSED_SINGLE_ATTEMPT",
-    timings: { ...phaseTimings, source: input.timings }, browserExecuted,
-    qualifiedBehavioralPass: results.some(result => result.proofLevel === "shared_owner_controlled_browser_behavior" && result.status === "PASS"),
-    behavioralPass: false, releaseEvidence: false, durationMs: performance.now() - started, attempt: 1, retry: 0, fullGatesPreserved: true };
-  try { receipt({ runDirectory, sanitize: (value: string) => value }, "targeted-result.json", report); }
-  catch (error) { return { ...report, status: "FAIL" as const, exitCode: 1,
-    evidenceFailurePreserved: error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Evidence persistence failed" }; }
-  return report;
-}
+
 
 /** Inspect literal registered command chains without executing or expanding the gate prefix. */
 export function registeredVerificationNodeEntries(scripts: Readonly<Record<string, string>>, check: string): string[] {
@@ -5779,6 +5131,107 @@ function receipt(context: Pick<PrivatePublicVerificationContext, "runDirectory" 
   assert.equal(context.sanitize(text), text, "Public receipt contains a generated credential.");
   writeFileSync(ownedPath(context, name), `${text}\n`, { flag: "wx", mode: 0o600 });
 }
+
+/** Driver artifacts are fresh; the existing native broker retains its canonical control root. */
+function prepareOwnedAdminAdoptionOutput(context: Pick<PrivatePublicVerificationContext, "runDirectory">, sourceDirectory: string) {
+  const controlDirectory = realpathSync(context.runDirectory);
+  assert.equal(controlDirectory, resolve(context.runDirectory));
+  assert.ok(controlDirectory.startsWith(join(ROOT, ".tmp-qa") + sep));
+  assert.equal(sourceDirectory, join(controlDirectory, "public-build-source"));
+  assert.equal(realpathSync(sourceDirectory), sourceDirectory);
+  const outputDirectory = assertFreshEvidenceDirectory(join(sourceDirectory, ".tmp-qa/admin-adoption-output"), { root: sourceDirectory });
+  const archiveDirectory = assertFreshEvidenceDirectory(join(controlDirectory, "admin-adoption-evidence"), { root: ROOT });
+  const canonicalNames = ["core-sitemap-action-response.json", "admin-adoption-browser.json"] as const;
+  for (const name of canonicalNames) {
+    try { lstatSync(join(controlDirectory, name)); assert.fail("Canonical Admin artifact already exists."); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  const identity = lstatSync(controlDirectory);
+  assert.ok(identity.isDirectory() && !identity.isSymbolicLink());
+  const archive = allocateEvidenceRun("owned-admin-adoption-output", { root: ROOT, requested: archiveDirectory });
+  return Object.freeze({ controlDirectory, sourceDirectory, outputDirectory, archive, canonicalNames,
+    controlIdentity: { dev: identity.dev, ino: identity.ino } });
+}
+type OwnedAdminAdoptionOutput = ReturnType<typeof prepareOwnedAdminAdoptionOutput>;
+
+function assertOwnedAdminAdoptionOutput(state: OwnedAdminAdoptionOutput) {
+  assert.equal(realpathSync(state.controlDirectory), state.controlDirectory);
+  const current = lstatSync(state.controlDirectory);
+  assert.ok(current.isDirectory() && !current.isSymbolicLink());
+  assert.equal(current.dev, state.controlIdentity.dev); assert.equal(current.ino, state.controlIdentity.ino);
+  assert.equal(state.sourceDirectory, join(state.controlDirectory, "public-build-source"));
+  assert.equal(state.outputDirectory, join(state.sourceDirectory, ".tmp-qa/admin-adoption-output"));
+  assert.equal(state.archive.directory, join(state.controlDirectory, "admin-adoption-evidence"));
+}
+
+function adminAdoptionEvidenceTree(directory: string) {
+  assert.equal(realpathSync(directory), directory);
+  const directories: string[] = [], files: Array<{ file: string; bytes: number; sha256: string }> = [];
+  const visit = (base: string) => {
+    const stat = lstatSync(base); assert.ok(stat.isDirectory() && !stat.isSymbolicLink());
+    for (const name of readdirSync(base).sort()) {
+      const file = join(base, name), entry = lstatSync(file);
+      assert.equal(entry.isSymbolicLink(), false, "Admin evidence cannot contain links.");
+      assert.equal(realpathSync(file), file);
+      const relativeName = relative(directory, file).replaceAll("\\", "/");
+      if (entry.isDirectory()) { directories.push(relativeName); visit(file); }
+      else { assert.ok(entry.isFile(), "Admin evidence must contain only regular files and directories.");
+        const bytes = readFileSync(file); assert.equal(bytes.length, entry.size);
+        files.push({ file: relativeName, bytes: bytes.length, sha256: digest(bytes) }); }
+    }
+  };
+  visit(directory); return { directories, files };
+}
+
+/** Called after the child settles, including failed/partial runs, before source deletion. */
+function preserveOwnedAdminAdoptionOutput(state: OwnedAdminAdoptionOutput, driverCode: number | undefined) {
+  assertOwnedAdminAdoptionOutput(state);
+  let present = false;
+  try { lstatSync(state.outputDirectory); present = true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  if (!present) {
+    writeEvidenceArtifact(state.archive, "preservation.json", JSON.stringify({ status: "NO_DRIVER_OUTPUT", driverCode: driverCode ?? null,
+      canonicalReceiptPublished: false, sourceDirectory: state.sourceDirectory }, null, 2) + "\n");
+    assert.notEqual(driverCode, 0, "Successful Admin driver omitted its evidence directory.");
+    return { terminal: false, files: [] as Array<{ file: string; bytes: number; sha256: string }> };
+  }
+  const before = adminAdoptionEvidenceTree(state.outputDirectory);
+  const destination = join(state.archive.directory, "driver"); mkdirSync(destination);
+  for (const directory of before.directories) mkdirSync(join(destination, directory), { recursive: true });
+  for (const row of before.files) {
+    const bytes = readFileSync(join(state.outputDirectory, row.file));
+    assert.equal(bytes.length, row.bytes); assert.equal(digest(bytes), row.sha256);
+    writeEvidenceArtifact(state.archive, "driver/" + row.file, bytes);
+  }
+  assert.deepEqual(adminAdoptionEvidenceTree(state.outputDirectory), before, "Driver evidence changed during preservation.");
+  assert.deepEqual(adminAdoptionEvidenceTree(destination), before, "Archived Admin evidence differs from original bytes.");
+  const terminal = before.files.some(row => row.file === "admin-adoption-browser.json");
+  writeEvidenceArtifact(state.archive, "preservation.json", JSON.stringify({ status: "PRESERVED", driverCode: driverCode ?? null,
+    terminal, canonicalReceiptPublished: false, originalDirectory: state.outputDirectory, preservedDirectory: destination,
+    ...before }, null, 2) + "\n");
+  assert.ok(driverCode !== 0 || terminal, "Successful Admin driver omitted its terminal receipt.");
+  return { terminal, files: before.files };
+}
+
+/** Complete archived bytes become canonical only after successful child and lifecycle cleanup. */
+function publishOwnedAdminAdoptionOutput(state: OwnedAdminAdoptionOutput,
+  preserved: ReturnType<typeof preserveOwnedAdminAdoptionOutput>, driverCode: number | undefined, cleanupComplete: boolean) {
+  assertOwnedAdminAdoptionOutput(state);
+  assert.equal(driverCode, 0); assert.equal(cleanupComplete, true); assert.equal(preserved.terminal, true);
+  assert.equal(existsSync(state.sourceDirectory), false, "Staged source cleanup must precede canonical receipt publication.");
+  const terminalFile = join(state.archive.directory, "driver/admin-adoption-browser.json");
+  const terminal = JSON.parse(readFileSync(terminalFile, "utf8")) as { status?: unknown; driverCompleted?: unknown; inventoryOnly?: unknown; sourceSha256?: unknown };
+  assert.equal(terminal.status, "pass"); assert.equal(terminal.driverCompleted, true); assert.equal(terminal.inventoryOnly, false);
+  const source = JSON.parse(readFileSync(join(state.controlDirectory, "public-source-manifest.json"), "utf8")) as { sourceSha256?: unknown };
+  assert.match(String(source.sourceSha256), /^[a-f0-9]{64}$/u); assert.equal(terminal.sourceSha256, source.sourceSha256);
+  for (const name of state.canonicalNames) {
+    const row = preserved.files.find(item => item.file === name); if (!row) continue;
+    const original = join(state.archive.directory, "driver", name), destination = join(state.controlDirectory, name);
+    assert.equal(realpathSync(original), original); assert.ok(lstatSync(original).isFile() && !lstatSync(original).isSymbolicLink());
+    const bytes = readFileSync(original); assert.equal(bytes.length, row.bytes); assert.equal(digest(bytes), row.sha256);
+    linkSync(original, destination); // Exclusive publication of already-complete bytes; never replace or partially write.
+  }
+}
 const identifier = (value: string) => {
   assert.match(value, /^[a-z_][a-z0-9_]*$/u); return `"${value}"`;
 };
@@ -6704,22 +6157,8 @@ export async function verifyOwnedProcessReadiness(options: {
 }
 
 export async function runOwnedPublicVerification(context: PrivatePublicVerificationContext, request: PublicGateRequest, signal: AbortSignal, drainControlPulse: (phase?: "archive-preservation") => Promise<void>) {
-  assert.ok(request.admissionQualification, "Public execution requires fresh live source qualification before dependency staging or Build; conservative Full Gate fallback remains required.");
-  const preallocationAdmission = localVerificationAdmissionInvocations.get(request.admissionQualification);
-  assert.ok(preallocationAdmission, "Public execution requires this owner's live source qualification; serialized or old receipts cannot authorize it.");
-  assert.equal(request.admissionQualification.status, "PASS");
-  assert.equal(digest(JSON.stringify(request.admissionQualification)), preallocationAdmission.sha256, "Admission receipt was altered after qualification.");
-  const operationalBudget = request.admissionQualification.operationalBudget;
-  localVerificationOperationalDeadlineMs(1, operationalBudget);
-  if (operationalBudget !== undefined) {
-    assert.equal(request.selection, "admin-adoption", "Temporary PR #229 budget requires the complete Public/Admin release path.");
-    assert.equal(request.adoptionScope, undefined); assert.equal(request.adoptionCohort, undefined);
-    assert.equal(request.adoptionJourneySelection, undefined); assert.equal(request.adminMeasurement, undefined);
-  }
-  assert.equal(digest(JSON.stringify(preallocationAdmission.sourceFloor)), preallocationAdmission.sourceFloorSha256, "Private ordered source floor was altered after qualification.");
-  if (request.localVerification && request.finalQualityGate === true)
-    assert.ok(request.admissionQualification,
-      "Final Quality source admission requires this owner's preallocation live qualification before an active database control connection.");
+  assert.equal(request.admissionQualification, undefined, "Retired admission receipts cannot authorize current verification.");
+  const operationalBudget = undefined;
   if (request.finalQualityGate && !ownedProcessCleanupQualification().fullEProcessCleanupQualified) {
     const failure = new Error("Final quality requires qualified owned descendant cleanup after root exit.");
     Object.defineProperty(failure, "code", { value: "FINAL_QUALITY_PROCESS_CLEANUP_UNQUALIFIED" });
@@ -6887,6 +6326,8 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
     }
   })();
   let publicFailed = false, publicFailure: unknown;
+  let adoptionOutput: OwnedAdminAdoptionOutput | undefined;
+  let adoptionDriverCode: number | undefined;
   const reports: Array<{ name: string; code: number; stdoutSha256: string; stderrSha256: string }> = [];
   const qualityReports: Array<{ script: string; code: number; stdoutSha256: string; stderrSha256: string }> = [];
   let buildIdSha256: string | null = null;
@@ -7020,13 +6461,12 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
         if (!bindingChecked) {
           assert.equal(digest(readFileSync(ownedPath(context, "public-source-manifest.json"))), nativeArchiveBinding.sourceManifestSha256);
           assert.equal(nativeArchiveBinding.sourceSha256, digest(JSON.stringify(manifest)));
-          assert.equal(nativeArchiveBinding.headSha, request.admissionQualification!.finalHead);
-          assert.equal(nativeArchiveBinding.sourceSha256, request.admissionQualification!.sourceSha256);
-          assert.equal(nativeArchiveBinding.runtimeSha256, digest(JSON.stringify(request.admissionQualification!.runtime)));
+          assert.equal(nativeArchiveBinding.headSha, execFileSync("git", ["rev-parse", "HEAD"], {
+            cwd: ROOT, env: context.cleanEnvironment(), windowsHide: true, encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "ignore"],
+          }).trim());
+          assert.equal(nativeArchiveBinding.runtimeSha256, digest(JSON.stringify(localVerificationAdmissionRuntimeIdentity([]))));
           assert.equal(digest(readFileSync(join(ROOT, "package-lock.json"))), nativeArchiveBinding.projectLockSha256);
           assert.equal(digest(readFileSync(join(ROOT, "node_modules/.package-lock.json"))), nativeArchiveBinding.installedLockSha256);
-          assertLocalVerificationAdmissionQualification(request.admissionQualification!, { baselineHead: request.admissionQualification!.baselineHead,
-            finalHead: request.admissionQualification!.finalHead, sourceSha256: request.admissionQualification!.sourceSha256 });
           verifySource(); bindingChecked = true;
         }
         for (const declaration of declarations) {
@@ -7258,7 +6698,7 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
       byteSource: frozenManifest ? "reviewed-frozen-directory" : "working-tree", additionalSourceFiles: request.additionalSourceFiles,
       fixtureContentSha256: readiness.fixtureContentSha256, collectorSha256,
       manifest, sourceSha256: digest(JSON.stringify(manifest)), privateEnvironmentFilesCopied: false, publicEnvironmentTemplateCopied: manifest.some(row => row.file === ".env.example"), generatedLocalCredentialsOnly: true });
-    const archiveRuntime = request.admissionQualification!.runtime as ReturnType<typeof localVerificationAdmissionRuntimeIdentity>;
+    const archiveRuntime = localVerificationAdmissionRuntimeIdentity([]);
     nativeArchiveBinding = Object.freeze({ headSha, sourceSha256: digest(JSON.stringify(manifest)),
       sourceManifestSha256: digest(readFileSync(ownedPath(context, "public-source-manifest.json"))),
       runtimeSha256: digest(JSON.stringify(archiveRuntime)), projectLockSha256: archiveRuntime.projectLockSha256,
@@ -7297,23 +6737,17 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
       if (localPlan?.mode === "bounded") { await drainControlPulse(); verifySource(); assert.equal(localInputs!.finalHead, headSha); activeLocalVerifications.add(originalContext); }
     }
     const qualityPrefix = qualityScripts.map((script, index) => ({ name: `quality-${index + 1}-${script.replace(/[^a-zA-Z0-9_-]/gu, "-")}`, qualityScript: script, limitMs: localVerificationOperationalDeadlineMs(script === "verify:admin-runtime" ? 2_220_000 : localVerificationQualityPrefixDeadlineMs(), operationalBudget) }));
-    const liveAdmission = request.admissionQualification ? assertLocalVerificationAdmissionQualification(request.admissionQualification,
-      { baselineHead: request.admissionQualification.baselineHead, finalHead: headSha, sourceSha256: digest(JSON.stringify(manifest)) }) : undefined;
     if (qualityPrefix.length) assert.deepEqual(qualityScripts.slice(0, 2), ["lint", "typecheck"], "Canonical quality must start with ESLint then TypeScript.");
     const sourceFloor = await runLocalVerificationSourceFloor({ sourceDirectory, context, signal,
       operationalBudget,
       sources: new Map(manifest.map(row => [row.file, readFileSync(join(sourceDirectory, row.file))] as const)),
-      changedFiles: liveAdmission?.sourceDiscovery.changes.map(change => change.file) ?? localInputs?.changes.map(change => change.file) ?? [],
-      verifySource, drainControlPulse, governance: [],
-      governanceQualified: Boolean(liveAdmission),
+      changedFiles: localInputs?.changes.map(change => change.file) ?? [],
+      verifySource, drainControlPulse, admissionTypeScriptHeap: true,
       ...(qualityPrefix.length ? { canonical: { npmCli: npmCli!, environment: qualityEnvironment,
         childNames: [qualityPrefix[0]!.name, qualityPrefix[1]!.name] as const,
         onStart: (name: string) => context.record("public-gate-start", { gate: name }) } } : {}) });
     receipt(context, "ordered-public-prerequisites.json", { sourceSha256: digest(JSON.stringify(manifest)),
-      sourceFloorContextSha256: sourceFloor.contextSha256, governance: liveAdmission!.sourceFloor.checks
-        .filter(check => check.stage === "governance").map(check => ({ step: check.step, code: check.result.code })),
-      governanceContextSha256: liveAdmission!.sourceFloor.contextSha256, governanceExecutionContext: "original-live-admission-source",
-      governanceClaimedAsCopiedContextExecution: false, canonicalCopiedContextLeavesPreserved: true });
+      sourceFloorContextSha256: sourceFloor.contextSha256 });
     // These two canonical npm leaves already executed above in this exact copy,
     // environment and lifecycle. Keep all named gates/receipts, never run them twice.
     for (const [index, check] of sourceFloor.checks.slice(0, qualityPrefix.length ? 2 : 0).entries()) {
@@ -7335,6 +6769,10 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
       if (gate.name === "normal-build" || gate.name === "hero-compatibility-build") env = childEnvironment;
       if (!("qualityScript" in gate) && gate.name !== "normal-build" && gate.name !== "hero-compatibility-build") assert.equal(digest(readFileSync(join(sourceDirectory, ".next/BUILD_ID"))), buildIdSha256);
       if (gate.name === "public-e2e" || gate.name === "admin-interactions" || gate.name === "admin-adoption" || gate.name === "media-upload-limit" || gate.name === "hero-compatibility") {
+        if (gate.name === "admin-adoption") {
+          assert.equal(adoptionOutput, undefined, "Admin evidence output is one-shot for this context.");
+          adoptionOutput = prepareOwnedAdminAdoptionOutput(context, sourceDirectory);
+        }
         const measurementHarness = measurement ? ["scripts/qa-admin-production-interactions.mjs","scripts/fixtures/admin-atomic-readiness.mjs","scripts/fixtures/admin-core-auth-entry-journeys.mjs","scripts/fixtures/admin-measurement-restore-transition.mjs","scripts/fixtures/admin-interaction-server-trace.cjs"]
           .map(file=>({file,sha256:digest(readFileSync(safeSourcePath(file)))})) : null;
         if (measurement?.study === "heavy-editor-performance") {
@@ -7407,6 +6845,10 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
           QA_ADMIN_OUTPUT: context.runDirectory, QA_ADMIN_FIXTURES: ownedPath(originalContext, "admin-adoption-fixtures.json"),
           QA_ADMIN_SOURCE_SHA256: digest(JSON.stringify(manifest)),
           QA_ADMIN_STORAGE_PUBLIC_PREFIXES: JSON.stringify(["cms-images", "cms-documents"].map(bucket => `http://127.0.0.1:${context.apiPort}/storage/v1/object/public/${bucket}/`)) };
+        if (gate.name === "admin-adoption") {
+          assert.ok(adoptionOutput);
+          env = { ...env, QA_ADMIN_OUTPUT: adoptionOutput.outputDirectory, QA_ADMIN_CONTROL_OUTPUT: adoptionOutput.controlDirectory };
+        }
         if (heroCompatibility) env = { ...env, QA_HERO_FIXTURES: ownedPath(originalContext, "hero-compatibility-fixtures.json"), QA_HERO_CONTROL: ownedPath(originalContext, "hero-compatibility-control") };
         if (measurement && credentials) env = { ...env, QA_ADMIN_USERNAME: credentials.username, QA_ADMIN_PASSWORD: credentials.password,
           QA_ADMIN_PHASE: measurement.phase, QA_ADMIN_CONTROL: resolve(measurement.controlDirectory), QA_ADMIN_OUTPUT: context.runDirectory,
@@ -7424,6 +6866,7 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
           Object.defineProperty(first, "applicationDriverFailure", { value: error });
         throw first;
       });
+      if (gate.name === "admin-adoption") adoptionDriverCode = result.code;
       if ("qualityScript" in gate) {
         const report = { script: gate.qualityScript, code: result.code, stdoutSha256: digest(result.stdout), stderrSha256: digest(result.stderr) };
         qualityReports.push(report); receipt(context, `${gate.name}.json`, report);
@@ -7491,23 +6934,41 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
       Promise.allSettled([...children].filter(child => !nativeApplications.has(child)).map(child => stopChild(child, context.cleanEnvironment()))),
       Promise.allSettled([...nativeApplications.values()].map(stopNativeApplication)),
     ]);
-    assert.ok(childCleanup.every(result => result.status === "fulfilled"), "An owned Public process could not be stopped.");
-    for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;
-    if (appPort !== null) {
-      const releasedPort = appPort;
-      await new Promise<void>((done, reject) => { const probe = net.createServer(); probe.once("error", reject);
-        probe.listen(releasedPort, "127.0.0.1", () => probe.close(error => error ? reject(error) : done())); });
-    }
+    let lifecycleCleanupFailure: unknown;
+    try {
+      assert.ok(childCleanup.every(result => result.status === "fulfilled"), "An owned Public process could not be stopped.");
+      for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;
+      if (retainedAdmission) assert.equal(retainedAdmission.workerStopped, true, "Retained evidence worker must stop before cleanup completes.");
+      for (const settled of workerCleanup) if (settled.status === "rejected") throw settled.reason;
+      if (appPort !== null) {
+        const releasedPort = appPort;
+        await new Promise<void>((done, reject) => { const probe = net.createServer(); probe.once("error", reject);
+          probe.listen(releasedPort, "127.0.0.1", () => probe.close(error => error ? reject(error) : done())); });
+      }
+    } catch (error) { lifecycleCleanupFailure = error; }
     assert.equal(realpathSync(sourceDirectory), sourceDirectory);
     assert.ok(sourceDirectory.startsWith(realpathSync(context.runDirectory) + sep));
     let preservationFailed = false, preservationFailure: unknown;
-    try { await preserveClosedNativeArchives(); } catch (error) { preservationFailed = true; preservationFailure = error; }
-    rmSync(sourceDirectory, { recursive: true, force: false });
-    receipt(context, "public-process-cleanup.json", { ownedProcessesStopped: true, loopbackPortReleased: true, buildWorkspaceRemoved: !existsSync(sourceDirectory), otherResourcesTouched: false,
+    let adoptionPreserved: ReturnType<typeof preserveOwnedAdminAdoptionOutput> | undefined;
+    if (adoptionOutput) {
+      try { adoptionPreserved = preserveOwnedAdminAdoptionOutput(adoptionOutput, adoptionDriverCode); }
+      catch (error) { preservationFailed = true; preservationFailure = error; }
+    }
+    try { await preserveClosedNativeArchives(); } catch (error) {
+      preservationFailed = true;
+      if (preservationFailure === undefined) preservationFailure = error;
+      else if (preservationFailure instanceof Error && Object.isExtensible(preservationFailure))
+        Object.defineProperty(preservationFailure, "nativeArchivePreservationFailure", { value: error });
+    }
+    if (!preservationFailed && lifecycleCleanupFailure === undefined) rmSync(sourceDirectory, { recursive: true, force: false });
+    receipt(context, "public-process-cleanup.json", { ownedProcessesStopped: lifecycleCleanupFailure === undefined, loopbackPortReleased: lifecycleCleanupFailure === undefined, buildWorkspaceRemoved: !existsSync(sourceDirectory), otherResourcesTouched: false,
       ...(retainedAdmission ? { retainedEvidenceWorkerStopped: retainedAdmission.workerStopped } : {}) });
-    if (retainedAdmission) assert.equal(retainedAdmission.workerStopped, true, "Retained evidence worker must stop before cleanup completes.");
-    for (const settled of workerCleanup) if (settled.status === "rejected") throw settled.reason;
+    if (lifecycleCleanupFailure !== undefined) throw lifecycleCleanupFailure;
     if (preservationFailed) throw preservationFailure;
+    if (adoptionOutput && !publicFailed) {
+      assert.ok(adoptionPreserved);
+      publishOwnedAdminAdoptionOutput(adoptionOutput, adoptionPreserved, adoptionDriverCode, true);
+    }
     } catch (cleanupFailure) {
       if (!publicFailed) throw cleanupFailure;
       if (publicFailure instanceof Error && Object.isExtensible(publicFailure) && !Object.hasOwn(publicFailure, "publicCleanupFailure"))

@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { requireAdminSession } from "../../../../lib/admin/auth/require-admin-session";
 import { buildCmsAuditAction } from "../../../../lib/admin/audit/cms-audit-actions";
 import { recordCmsAdminAudit } from "../../../../lib/admin/audit-log";
-import { revalidatePublicCacheTags } from "../../../../lib/cache/revalidate-public-cache-tags";
+import { revalidatePublicCacheTags, runBoundedPublicCacheRevalidation } from "../../../../lib/cache/revalidate-public-cache-tags";
 import { normalizePath } from "../../../../lib/seo/seo-utils";
 import {
   readEntitySeoFormData,
@@ -109,13 +109,15 @@ export async function savePageSeoAction(formData: FormData) {
     ));
   }
 
-  revalidatePublicCacheTags(["page-seo", "pages"]);
-  if (page?.path) {
-    const normalizedPath = normalizePath(page.path);
-    revalidatePath(normalizedPath, "page");
-    revalidateTag(`page-seo:${normalizedPath}`, "max");
-  }
-  revalidatePath(`/admin/pages-blocks/pages/${pageId}`);
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => {
+    revalidatePublicCacheTags(["page-seo", "pages"]);
+    if (page?.path) {
+      const normalizedPath = normalizePath(page.path);
+      revalidatePath(normalizedPath, "page");
+      revalidateTag(`page-seo:${normalizedPath}`, "max");
+    }
+    revalidatePath(`/admin/pages-blocks/pages/${pageId}`);
+  });
 
   await recordCmsAdminAudit({
     action: buildCmsAuditAction("page", "update"),
@@ -124,6 +126,10 @@ export async function savePageSeoAction(formData: FormData) {
     metadata: { scope: "page_seo", score: score.seo_score, scoreVersion: score.seo_score_version },
   });
 
-  if (mediaWarning) redirect(appendSeoQuery(redirectTo, "seo_error", mediaWarning));
+  if (mediaWarning) {
+    const warning = cacheRevalidation.ok ? mediaWarning : `${mediaWarning} تعذر تحديث العرض فورًا؛ لا يلزم تكرار الحفظ.`;
+    redirect(appendSeoQuery(appendSeoQuery(redirectTo, "seo_notice", "saved_with_media_sync_warning"), "seo_error", warning));
+  }
+  if (!cacheRevalidation.ok) redirect(appendSeoQuery(redirectTo, "seo_notice", "saved_cache_pending"));
   redirect(appendSeoQuery(redirectTo, "seo_notice", "saved"));
 }

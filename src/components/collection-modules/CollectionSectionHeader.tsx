@@ -37,31 +37,37 @@ export default function CollectionSectionHeader({
   href,
   actions,
 }: CollectionSectionHeaderProps) {
+  const showEyebrow = presentation.showEyebrow !== false && Boolean(presentation.eyebrow?.trim());
+  const showTitle = presentation.showTitle !== false && Boolean(presentation.title?.trim());
+  const showDescription = presentation.showDescription !== false && Boolean(presentation.description?.trim());
+  const ctaHref = presentation.showCta !== false && presentation.ctaText?.trim() ? href : null;
+  if (!showEyebrow && !showTitle && !showDescription && !ctaHref && !actions) return null;
+
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5">
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-5" data-collection-section-header="">
       <div className="min-w-0">
-        {presentation.showEyebrow !== false && presentation.eyebrow ? (
+        {showEyebrow ? (
           <p className={`text-xs uppercase tracking-[0.28em] text-[#D8B87A]/70 ${pageBlockTextAlignClass(presentation.eyebrowAlignment ?? "right")} ${presentation.eyebrowBold ? "font-bold" : "font-normal"}`}>
             {presentation.eyebrow}
           </p>
         ) : null}
-        {presentation.showTitle !== false && presentation.title ? (
-          <h2 className={`mt-3 text-2xl text-white @xl/slot-module:text-3xl ${pageBlockTextAlignClass(presentation.titleAlignment ?? "right")} ${presentation.titleBold === false ? "font-normal" : "font-bold"}`}>
+        {showTitle ? (
+          <h2 className={`not-first:mt-3 text-2xl text-white @xl/slot-module:text-3xl ${pageBlockTextAlignClass(presentation.titleAlignment ?? "right")} ${presentation.titleBold === false ? "font-normal" : "font-bold"}`}>
             {presentation.title}
           </h2>
         ) : null}
-        {presentation.showDescription !== false && presentation.description ? (
-          <p className={`mt-3 max-w-2xl text-sm leading-7 text-white/55 ${pageBlockTextAlignClass(presentation.descriptionAlignment ?? "right")} ${pageBlockTextPlacementClass(presentation.descriptionAlignment ?? "right")} ${presentation.descriptionBold ? "font-bold" : "font-normal"}`}>
+        {showDescription ? (
+          <p className={`not-first:mt-3 max-w-2xl text-sm leading-7 text-white/55 ${pageBlockTextAlignClass(presentation.descriptionAlignment ?? "right")} ${pageBlockTextPlacementClass(presentation.descriptionAlignment ?? "right")} ${presentation.descriptionBold ? "font-bold" : "font-normal"}`}>
             {presentation.description}
           </p>
         ) : null}
       </div>
-      {actions || (href && presentation.ctaText && presentation.showCta !== false) ? (
+      {actions || ctaHref ? (
         <div className="flex shrink-0 items-center gap-3">
           {actions}
-          {href && presentation.ctaText && presentation.showCta !== false ? (
+          {ctaHref ? (
             <Link
-              href={href}
+              href={ctaHref}
               className={`min-w-28 text-sm text-[#D8B87A] transition hover:text-white ${pageBlockTextAlignClass(presentation.ctaAlignment ?? "right")} ${presentation.ctaBold ? "font-bold" : "font-medium"}`}
             >
               {presentation.ctaText}

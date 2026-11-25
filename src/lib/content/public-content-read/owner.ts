@@ -35,8 +35,8 @@ import { getSupabaseAdmin } from "../../supabase-admin";
 import { estimateReadingTimeLabel } from "../reading-time";
 import { resolvePublicContentPath } from "../public-content-path";
 import {
-  applyPublicContentTextSearch,
   normalizePublicContentCollectionInput,
+  normalizePublicContentSearchQuery,
   PUBLIC_CONTENT_COLLECTION_MAX_PAGE_SIZE,
   type PublicContentCollectionInput,
   type PublicContentCollectionResult,
@@ -44,7 +44,6 @@ import {
   type PublicContentFeedSeries,
   type PublicContentFeedTaxonomyInput,
   type PublicContentSummary,
-  type PublicContentTextSearchQuery,
 } from "./contract";
 
 const PUBLIC_CONTENT_CACHE_TAG = "public-content";
@@ -454,6 +453,51 @@ function mapCollectionRows(
   }
 
   return value.map(mapCollectionRow);
+}
+
+// Database columns and PostgREST grammar belong to this server-only read owner.
+// Public consumers supply normalized search intent through the shared contract.
+const PUBLIC_CONTENT_SEARCH_FIELDS = [
+  "title",
+  "excerpt",
+  "seo_description",
+  "slug",
+  "category",
+  "category_slug",
+  "series",
+  "series_slug",
+  "date_label",
+  "media_project",
+] as const;
+
+function escapePublicContentSearchTerm(term: string) {
+  return normalizePublicContentSearchQuery(term)
+    .replace(/\\/gu, "\\\\")
+    .replace(/"/gu, '\\"')
+    .replace(/[%_*]/gu, "\\$&");
+}
+
+function buildPublicContentSearchOrFilter(term: string) {
+  const escaped = escapePublicContentSearchTerm(term);
+  if (!escaped) return "";
+
+  const pattern = `"%${escaped}%"`;
+  return PUBLIC_CONTENT_SEARCH_FIELDS.map(
+    (field) => `${field}.ilike.${pattern}`,
+  ).join(",");
+}
+
+interface PublicContentTextSearchQuery {
+  or(filter: string): this;
+}
+
+// Supabase changes the query-builder type after each filter. This function owns
+// the single allowlisted text predicate used by the Public Collection owner.
+function applyPublicContentTextSearch<
+  Query extends PublicContentTextSearchQuery,
+>(query: Query, term: string | null | undefined): Query {
+  const filter = buildPublicContentSearchOrFilter(term ?? "");
+  return filter ? query.or(filter) : query;
 }
 
 interface PublicContentFilterQuery extends PublicContentTextSearchQuery {

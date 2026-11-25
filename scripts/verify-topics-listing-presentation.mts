@@ -559,6 +559,13 @@ check(
       name === "content_type" || name === "presentation" || name === "item_limit")) ===
     JSON.stringify([["content_type", "gallery"], ["presentation", "list"], ["item_limit", "6"]]),
 );
+check(
+  "Topics and Media Listing inherit the canonical total item count label without changing their native selections",
+  [listingConfiguration, gridConfiguration, mediaGalleryListing].every(html =>
+    html.includes(">عدد العناصر</span>") && !html.includes("عدد العناصر التي يتم عرضها") && !html.includes(">العناصر المعروضة</span>")) &&
+    collectionEditor.includes("display.itemLimit.label ?? MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr") &&
+    !topicsEditor.includes('label: "العناصر المعروضة"'),
+);
 const premiumFormatting = collectionEditor.replaceAll("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow cardPresentation="premium"');
 assert.notEqual(premiumFormatting, collectionEditor);
 assert.ok(!hasTopicsCompactFormatting(createTopicsRenderer(new Map([[collectionEditorFile, premiumFormatting]]))("list", "display")));

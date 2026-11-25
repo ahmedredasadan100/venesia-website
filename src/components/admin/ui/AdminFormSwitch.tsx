@@ -1,5 +1,5 @@
 import type { ChangeEventHandler, ReactNode } from "react";
-import { ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES, ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME, adminFormLabelClassName, type AdminFormControlSize } from "../../../lib/admin/admin-ui-styles";
 import AdminCard from "./AdminCard";
 
 export const ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME =
@@ -33,6 +33,8 @@ export type AdminFormSwitchProps = {
   className?: string;
   describedBy?: string;
   wrapLabel?: boolean;
+  /** Size the standalone field surface; the native switch track keeps its geometry. */
+  controlSize?: AdminFormControlSize;
 };
 
 export default function AdminFormSwitch({
@@ -55,6 +57,7 @@ export default function AdminFormSwitch({
   className = "",
   describedBy,
   wrapLabel = false,
+  controlSize,
 }: AdminFormSwitchProps) {
   const switchControl = (
     <span className="relative inline-flex h-5 w-9 shrink-0">
@@ -116,7 +119,7 @@ export default function AdminFormSwitch({
         <label
           id={id}
           data-admin-form-switch-surface="premium"
-          className={`flex h-full min-w-0 cursor-pointer items-center justify-between text-xs leading-5 text-white/70 ${fieldCard ? ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME : "gap-2"} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
+          className={`flex h-full min-w-0 cursor-pointer items-center justify-between text-xs leading-5 text-white/70 ${fieldCard ? ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME : "gap-2"} ${fieldCard && controlSize === "compact" ? "min-h-9" : ""} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
         >
           {labelContent}
           {switchControl}
@@ -134,7 +137,7 @@ export default function AdminFormSwitch({
         className={`${embeddedLayout === "inline" ? `flex min-w-0 cursor-pointer items-center justify-between ${ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME}` : "flex h-full min-w-0 cursor-pointer flex-col items-start justify-between gap-3"} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
       >
         {labelContent}
-        <span className={embeddedLayout === "inline" ? "inline-flex shrink-0 items-center" : "inline-flex min-h-11 items-center"}>{switchControl}</span>
+        <span className={embeddedLayout === "inline" ? `inline-flex ${showLabel ? "min-h-[var(--admin-inline-switch-row-min,0px)] " : ""}shrink-0 items-center` : "inline-flex min-h-11 items-center"}>{switchControl}</span>
       </label>
     );
   }
@@ -143,9 +146,12 @@ export default function AdminFormSwitch({
     <label
       id={id}
       data-admin-form-switch-surface={surface ? "card" : "compact"}
+      data-admin-form-switch-control-size={controlSize}
       className={`${surface ? "grid grid-cols-[minmax(0,1fr)_auto] gap-3" : "inline-flex gap-2"} min-w-0 cursor-pointer items-center text-xs text-white/70 ${surface || wrapLabel ? "leading-5" : "lg:whitespace-nowrap"} ${
         surface
-          ? ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME
+          ? controlSize === "compact"
+            ? `min-h-9 rounded-xl border border-white/10 bg-black/16 ${ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.self}`
+            : ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME
           : ADMIN_FORM_SWITCH_COMPACT_SURFACE_CLASS_NAME
       } ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
     >

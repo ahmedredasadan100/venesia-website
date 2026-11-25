@@ -1,15 +1,14 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun } from './lib/verification-evidence.mjs';
 /**
  * Visual/layout QA: compare /admin/pages-blocks/menus vs /admin/pages-blocks/pages.
  * Usage: node scripts/admin-menus-pages-visual-qa.mjs [port]
  */
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const port = process.argv[2] || "3021";
 const baseUrl = `http://127.0.0.1:${port}`;
-const shotsDir = resolve(dirname(fileURLToPath(import.meta.url)), "screenshots", "admin-menus-pages-qa");
+const shotsDir = allocateEvidenceRun('admin-menus-pages-visual-qa').directory;
 mkdirSync(shotsDir, { recursive: true });
 
 const routes = {
@@ -68,7 +67,7 @@ async function measurePage(page, routeKey, path) {
     };
   });
 
-  await page.screenshot({
+  await captureEvidenceScreenshot(page, {
     path: resolve(shotsDir, `${routeKey}-list.png`),
     fullPage: false,
   });
@@ -100,7 +99,7 @@ async function measureMenusModal(page) {
   const modalBox = modalVisible ? await modal.boundingBox() : null;
   const panelClasses = modalVisible ? await modal.getAttribute("class") : null;
 
-  await page.screenshot({
+  await captureEvidenceScreenshot(page, {
     path: resolve(shotsDir, "menus-add-modal.png"),
     fullPage: false,
   });

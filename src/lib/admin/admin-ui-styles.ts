@@ -1,4 +1,5 @@
 import { VENESIA_SCROLLBAR_VISUAL_CLASSES } from "../../components/venesia-scrollbar-styles";
+import type { CSSProperties } from "react";
 
 /** Administrative identity fields; unrelated form compositions retain their existing grid. */
 export const ADMIN_FORM_IDENTITY_COLUMN_WIDTHS = {
@@ -53,6 +54,8 @@ export const ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME =
 
 export const ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES = {
   self: "px-3 py-1.5",
+  children: "[&>*]:px-3 [&>*]:py-1.5",
+  mixed: "[&>[data-admin-form-field]:not([data-admin-form-listbox])]:py-1.5",
 } as const;
 
 /** Cinematic Gold v1.1 is the official Admin presentation; prior names remain compatible aliases.
@@ -278,6 +281,8 @@ export const ADMIN_LIST_PAGE = {
     "flex flex-col gap-4 rounded-[18px] border border-[#D8B87A]/14 bg-[#080B10]/92 px-4 py-4 shadow-[0_18px_70px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.035)] md:flex-row md:items-center md:justify-between",
 } as const;
 
+const ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME = "items-center gap-x-3 gap-y-2";
+
 export const ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME = "gap-x-[var(--admin-inline-field-gap)]";
 
 export const ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME =
@@ -288,8 +293,23 @@ export const ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME =
 export const ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME =
   "admin-inline-field:[--admin-inline-control-flex:0_1_5rem] admin-inline-field:[&>[data-admin-form-field-control]]:max-w-full";
 
+/** Opt-in text controls fill the row after their natural-width label. */
+export const ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME =
+  "admin-inline-field:[--admin-inline-label-flex:0_1_auto] admin-inline-field:[--admin-inline-control-flex:1_1_7rem]";
+
+/** Preserve a control's preferred width; wrapping moves its caption before shrinking the control. */
+export function adminFormInlineControlWidthStyle(width?: number): CSSProperties | undefined {
+  return width === undefined ? undefined : { inlineSize: width, maxInlineSize: width, flexBasis: width };
+}
+
 export const ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME =
   "admin-inline-field:[--admin-inline-label-flex:1_1_auto] admin-inline-field:[--admin-inline-control-flex:0_1_auto]";
+
+const ADMIN_FORM_LEGACY_INLINE_FIELD_LAYOUT_CLASS_NAME =
+  `grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] ${ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME}`;
+
+const ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME =
+  `grid grid-cols-[minmax(0,1fr)_minmax(0,5rem)] ${ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME}`;
 
 export const ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME =
   "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
@@ -312,19 +332,17 @@ export function adminFormFieldClassName(extra = "", controlSize: AdminFormContro
     .join(" ");
 }
 
-const ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME = "items-center gap-x-3 gap-y-2";
-
-const ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME =
-  `grid grid-cols-[minmax(0,1fr)_minmax(0,5rem)] ${ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME}`;
-
 /** Opt-in 12px logical inset for marked title rows only; control and card padding stay unchanged. */
 export function adminFormLabelClassName({
   textInset = false,
   layout = "stack",
-}: { textInset?: boolean; layout?: "stack" | "inline-compact-control" } = {}) {
-  const fieldLayout = layout === "inline-compact-control"
-    ? `min-w-0 ${ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME}`
-    : ADMIN_FORM.labelStack;
+}: { textInset?: boolean; layout?: "stack" | "inline" | "inline-compact-control" } = {}) {
+  const fieldLayouts = {
+    stack: ADMIN_FORM.labelStack,
+    inline: `min-w-0 ${ADMIN_FORM_LEGACY_INLINE_FIELD_LAYOUT_CLASS_NAME}`,
+    "inline-compact-control": `min-w-0 ${ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME}`,
+  };
+  const fieldLayout = fieldLayouts[layout];
   const label = `${fieldLayout} text-right text-xs font-medium text-white/48`;
   return textInset
     ? `${label} [&>[data-admin-form-label-text]]:min-w-0 [&>[data-admin-form-label-text]]:ps-3`
@@ -344,6 +362,6 @@ export const ADMIN_MEDIA_DIMENSION_DISCLOSURE = {
 } as const;
 
 /** Shared textarea adapter; scroll geometry remains owned by the field. */
-export function adminFormTextareaClassName(extra = "") {
-  return adminFormFieldClassName(`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`);
+export function adminFormTextareaClassName(extra = "", controlSize: AdminFormControlSize = "default") {
+  return adminFormFieldClassName(`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`, controlSize);
 }

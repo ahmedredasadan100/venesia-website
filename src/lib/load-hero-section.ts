@@ -12,7 +12,11 @@ import { getPublishedPageStateBySlug } from "./pages/get-published-page-by-slug"
 import { getSupabaseAdmin } from "./supabase-admin";
 import { logError } from "./logging";
 import { getDefaultAssignmentPosition } from "./page-composition/page-assignment-contract";
-import type { HeroDomainBackedTemplateVariant } from "./hero/hero-content-controls";
+import { isSingletonHeroTemplateVariant, resolveHeroImageCompositionPreset, type HeroSingletonTemplateVariant } from "./hero/hero-content-controls";
+import type { HeroDomainSlide } from "./hero/domain-backed-slides";
+import { parseProjectsHubHeroPublicConfig } from "./page-blocks/projects-hub-config";
+import { loadPublishedProjects } from "./projects/load-published-projects";
+import { adaptProjectsToHeroSlides } from "./projects/project-hero-adapter";
 import type {
   HeroSectionData,
   HeroSourceType,
@@ -118,8 +122,13 @@ export type DomainBackedHeroTemplateState = {
 };
 
 async function queryDomainBackedHeroTemplateState(
-  variant: HeroDomainBackedTemplateVariant,
+  variant: HeroSingletonTemplateVariant,
 ): Promise<DomainBackedHeroTemplateState> {
+  // Variant-wide lookup is reserved for the existing singleton presentation.
+  // Reusable Projects Hub Templates resolve through their actual page assignment.
+  if (!isSingletonHeroTemplateVariant(variant)) {
+    return { hero: null, visibility: "error", sourceIssue: "Hero variant does not use singleton lookup." };
+  }
   const { data, error } = await getSupabaseAdmin()
     .from("hero_templates")
     .select("id,name,slug,variant,style_preset,status,is_visible,sort_order,config")
@@ -162,13 +171,14 @@ async function queryDomainBackedHeroTemplateState(
 }
 
 /**
- * Loads presentation for a domain-backed Hero variant from the existing
- * hero_templates owner. Missing/error states deliberately fall back at the
- * consumer; an explicitly unpublished template remains hidden.
+ * Loads the singleton domain-backed presentation from the existing Hero owner.
+ * Reusable Hub Templates resolve by page assignment through getHeroSectionState.
+ * Missing/error states deliberately fall back at the Project Detail consumer;
+ * an explicitly unpublished template remains hidden.
  */
 export const getDomainBackedHeroTemplateState = cache(
   async function getDomainBackedHeroTemplateState(
-    variant: HeroDomainBackedTemplateVariant,
+    variant: HeroSingletonTemplateVariant,
   ): Promise<DomainBackedHeroTemplateState> {
     try {
       return await cachePublicRead(
@@ -198,9 +208,9 @@ function templateToHeroSection(template: HeroTemplateRecord, page: PageRecord): 
     slot: getDefaultAssignmentPosition("hero"),
     variant: template.variant,
     style_preset: template.style_preset,
-    source_type: "manual" satisfies HeroSourceType,
+    source_type: (template.variant === "projects-hub" ? "domain-backed" : "manual") satisfies HeroSourceType,
     source_id: null,
-    source_slug: null,
+    source_slug: template.variant === "projects-hub" ? "projects" : null,
     limit_count: 1,
     is_visible: isPageModulePubliclyVisible(template.is_visible, template.status),
     sort_order: template.sort_order,
@@ -224,7 +234,11 @@ async function resolvePublicHeroConfig(config: JsonObject | null) {
 
 async function templateToHeroSectionResolved(template: HeroTemplateRecord, page: PageRecord): Promise<HeroSectionData> {
   const hero = templateToHeroSection(template, page);
-  hero.config = await resolvePublicHeroConfig(template.config);
+  // Hub links and images belong to Projects. Do not resolve stale/manual Hero
+  // fields before the domain config is validated and projected below.
+  hero.config = template.variant === "projects-hub"
+    ? template.config
+    : await resolvePublicHeroConfig(template.config);
   return hero;
 }
 
@@ -337,7 +351,56 @@ export type HeroSectionState = {
   assignmentId: number | null;
   hasAnyAssignmentRows: boolean;
   sourceIssue?: string;
+  /** Runtime-only Projects projection; never persisted as authored Hero content. */
+  domainSlides?: readonly HeroDomainSlide[];
+  autoplayMs?: number;
+  emptyState?: string | null;
 };
+
+async function resolveAssignedHeroDomainState(state: HeroSectionState): Promise<HeroSectionState> {
+  if (state.visibility !== "visible" || !state.hero || state.hero.variant !== "projects-hub") {
+    return state;
+  }
+
+  const hero = state.hero;
+  try {
+    const parsed = parseProjectsHubHeroPublicConfig(hero.config);
+    if (!parsed.ok) throw new Error(`Invalid Projects Hub Hero config: ${parsed.reason}`);
+    const config = parsed.value;
+    const projects = await loadPublishedProjects();
+    return {
+      ...state,
+      hero: {
+        ...hero,
+        source_type: "domain-backed",
+        source_slug: "projects",
+        limit_count: config.limit,
+        config: {
+          ...config,
+          imageComposition: resolveHeroImageCompositionPreset(
+            hero.config?.imageComposition ?? hero.config?.image_composition ?? hero.config?.imagePositionClassName,
+          ),
+        },
+      },
+      // An empty array is intentional: the renderer must not resurrect manual images.
+      domainSlides: adaptProjectsToHeroSlides(projects, config),
+      autoplayMs: config.autoplayMs,
+      emptyState: config.emptyState,
+    };
+  } catch (error) {
+    logError("Assigned Projects Hub Hero domain read failed", error, {
+      pageId: hero.page_id,
+      templateId: hero.template?.id ?? hero.id,
+      assignmentId: state.assignmentId,
+    });
+    return {
+      ...state,
+      hero: null,
+      visibility: "error",
+      sourceIssue: "Projects Hub Hero domain source could not be resolved.",
+    };
+  }
+}
 
 /**
  * Resolves hero visibility for CMS pages — distinguishes missing assignment from admin-hidden.
@@ -346,7 +409,7 @@ export const getHeroSectionState = cache(async function getHeroSectionState(
   pageSlug: string,
 ): Promise<HeroSectionState> {
   try {
-    return await cachePublicRead(
+    const state = await cachePublicRead(
       async () => {
         const state = await queryHeroSectionState(pageSlug);
         if (state.visibility === "error") throw new HeroReadFailure(state);
@@ -355,6 +418,9 @@ export const getHeroSectionState = cache(async function getHeroSectionState(
       ["hero-section-state", pageSlug],
       { revalidate: 300, tags: ["page-composition", "hero"] },
     )();
+    // Keep Projects outside the persistent Hero cache. Its existing `projects`
+    // cache tag remains authoritative when a project is edited/published/hidden.
+    return await resolveAssignedHeroDomainState(state);
   } catch (error) {
     logError("Page Hero safe rendering after source failure", error, { pageSlug });
     return error instanceof HeroReadFailure

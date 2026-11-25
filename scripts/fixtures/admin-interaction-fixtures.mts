@@ -16,8 +16,9 @@ const credentialsByHandle = new WeakMap<OwnedLocalHandle, { username: string; pa
 const originalTopicByHandle = new WeakMap<OwnedLocalHandle, Record<string, unknown>>();
 
 /** Credentials remain in the canonical lifecycle process and never enter receipts. */
-export async function prepareOwnedAdminMeasurementAccount(handle: OwnedLocalHandle) {
+export async function prepareOwnedAdminMeasurementAccount(handle: OwnedLocalHandle, options?: { retainedQaAdminId: 2 }) {
   assertOwnedLocalHandle(handle);
+  assert.ok(!options || options.retainedQaAdminId === 2, "Retained account preparation is restricted to QA ID2.");
   let credentials = credentialsByHandle.get(handle);
   if (!credentials) {
     credentials = { username: "qa_admin_interaction", password: randomBytes(32).toString("base64url"), secret: randomBytes(48).toString("base64url") };
@@ -25,7 +26,32 @@ export async function prepareOwnedAdminMeasurementAccount(handle: OwnedLocalHand
       alias: { "server-only": resolve(root, "node_modules/next/dist/compiled/server-only/empty.js") } });
     const owner = await jiti.import<{ hashPassword(value: string): Promise<string> }>(resolve(root, "src/lib/admin/auth/password.ts"));
     const passwordHash = await owner.hashPassword(credentials.password);
-    await handle.query(`insert into public.admin_users(email,username,password_hash,full_name,role,is_active,session_version)
+    if (options) {
+      // Reattachment may rotate only this existing synthetic identity's password.
+      // Lock and update share the same owned connection; no account upsert or
+      // session/activation normalization is authorized in this mode.
+      await handle.withDatabaseConnection(async connection => {
+        await connection.query("begin");
+        try {
+          const rows = (await connection.query(`select id::text as id,username,email,role,is_active,session_version
+            from public.admin_users where id=$1 for update`, [options.retainedQaAdminId])).rows;
+          assert.equal(rows.length, 1, "Retained QA account must already exist.");
+          const account = rows[0];
+          assert.ok(account.id === "2" && account.username === "qa_admin_interaction"
+            && account.email === "qa-admin-interaction@example.invalid" && account.role === "admin"
+            && account.is_active === true && account.session_version === 1, "Retained QA account identity changed.");
+          const changed = await connection.query(`update public.admin_users set password_hash=$1
+            where id=$2 and username=$3 and email=$4 and role='admin' returning id::text as id`,
+          [passwordHash, options.retainedQaAdminId, credentials!.username, "qa-admin-interaction@example.invalid"]);
+          assert.equal(changed.rowCount, 1, "Only the retained QA password may change.");
+          assert.equal(changed.rows[0]?.id, "2", "Only the retained QA password may change.");
+          await connection.query("commit");
+        } catch (error) {
+          await connection.query("rollback");
+          throw error;
+        }
+      });
+    } else await handle.query(`insert into public.admin_users(email,username,password_hash,full_name,role,is_active,session_version)
       values('qa-admin-interaction@example.invalid',$1,$2,'QA Local Admin','admin',true,1)
       on conflict (username) do update set password_hash=excluded.password_hash,is_active=true,session_version=1`, [credentials.username, passwordHash]);
     credentialsByHandle.set(handle, credentials);

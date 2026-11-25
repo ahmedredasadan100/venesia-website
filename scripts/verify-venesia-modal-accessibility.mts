@@ -9,6 +9,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const normalizePath = (value: string) => value.replaceAll("\\", "/");
 const read = (sourceFile: string) =>
   readFileSync(join(ROOT, sourceFile), "utf8").replaceAll("\r\n", "\n");
+const argumentsList = process.argv.slice(2);
+assert.ok(argumentsList.length === 0 || (argumentsList.length === 1 && argumentsList[0] === "--confirmation-focus"), "Unknown modal verification arguments");
 
 function collectTsxFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -472,7 +474,10 @@ function canonicalLifecycleListboxStyles(
       local: node.name.text,
       exported: (node.propertyName ?? node.name).text,
     })),
-    [{ local: "ADMIN_CINEMATIC_GOLD_V1", exported: "ADMIN_CINEMATIC_GOLD_V1" }],
+    [
+      { local: "ADMIN_CINEMATIC_GOLD_V1", exported: "ADMIN_CINEMATIC_GOLD_V1" },
+      { local: "ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES", exported: "ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES" },
+    ],
   );
   const scrollbar = loadModule<Props>(
     "src/components/venesia-scrollbar-styles.ts",
@@ -486,6 +491,8 @@ function canonicalLifecycleListboxStyles(
   );
   assert.equal(typeof port.ADMIN_CINEMATIC_GOLD_V1, "object");
   assert.notEqual(port.ADMIN_CINEMATIC_GOLD_V1, null);
+  assert.equal(typeof port.ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES, "object");
+  assert.notEqual(port.ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES, null);
   return { source, importSource: imports[0]!.getText(tree), port };
 }
 
@@ -581,12 +588,22 @@ function domPorts() {
     getClientRects() { return this.isConnected && this.style.display !== "none" ? [this.getBoundingClientRect()] : []; }
     querySelectorAll(): FixtureElement[] { return this.children.flatMap(child => [child, ...child.querySelectorAll()]); }
     querySelector(selector: string) { return this.querySelectorAll().find(child => selector.startsWith("[") ? child.hasAttribute(selector.slice(1, -1)) : true) ?? null; }
-    focus() { doc.activeElement = this; }
+    focus() { if (!this.disabled) doc.activeElement = this; }
     remove() { this.isConnected = false; this.children.forEach(child => child.remove()); }
   }
   class FixtureForm extends FixtureElement {
     constructor() { super("form"); }
     get elements() { return this.children; }
+  }
+  class FixtureInput extends FixtureElement {
+    type = "text";
+    readOnly = false;
+    validity = { customError: false };
+    validationReports = 0;
+    constructor(attrs: Record<string, string> = {}) { super("input", attrs); }
+    get willValidate() { return !this.disabled && !this.readOnly && this.type !== "hidden"; }
+    setCustomValidity(message: string) { this.validity.customError = message.length > 0; }
+    reportValidity() { this.validationReports += 1; return !this.willValidate || !this.validity.customError; }
   }
   class FixtureFormData {
     form: FixtureForm;
@@ -608,8 +625,8 @@ function domPorts() {
     location: { href: "http://fixture.local/admin/content/topics", origin: "http://fixture.local", assign() { throw new Error("Navigation outside fixture callback scope"); } },
   });
   return {
-    document: doc, window: win, FixtureElement, FixtureForm,
-    globals: { document: doc, window: win, Node: FixtureElement, Element: FixtureElement, HTMLElement: FixtureElement, HTMLFormElement: FixtureForm, FormData: FixtureFormData },
+    document: doc, window: win, FixtureElement, FixtureForm, FixtureInput,
+    globals: { document: doc, window: win, Node: FixtureElement, Element: FixtureElement, HTMLElement: FixtureElement, HTMLInputElement: FixtureInput, HTMLFormElement: FixtureForm, FormData: FixtureFormData },
     frames,
     flushFrames() { const queued = [...frames.values()]; frames.clear(); queued.forEach(callback => callback()); },
     key(key = "Escape", options: { prevented?: boolean; shift?: boolean; targetHandler?: (event: Event) => void } = {}) {
@@ -627,13 +644,13 @@ function domPorts() {
   };
 }
 
-function lifecycleFixture(modalSource = modal, runtimeSource = formRuntime) {
+function lifecycleFixture(modalSource = modal, runtimeSource = formRuntime, confirmationSource = confirmDialog) {
   const dom = domPorts(), controlled = controlledHooks();
   const empty = () => null;
   const buttons = { AdminModalCancelButton: empty, AdminModalDangerButton: empty, AdminModalPrimaryButton: empty };
   const stylePorts = { ADMIN_FORM: {}, ADMIN_MODAL: {}, ADMIN_MODAL_COMPACT: {}, ADMIN_MODAL_SIZES: { md: "" } };
   const commonPorts = { react: controlled.hooks, "react-dom": { createPortal: (tree: unknown) => tree }, "../../../hooks/use-client-mounted": { useClientMounted: () => true }, "../../../lib/admin/admin-ui-styles": stylePorts, "./AdminModalButtons": buttons };
-  const Confirm = loadModule<{ default: Component }>("AdminConfirmDialog.tsx", confirmDialog, commonPorts, dom.globals).default;
+  const Confirm = loadModule<{ default: Component }>("AdminConfirmDialog.tsx", confirmationSource, commonPorts, dom.globals).default;
   const Modal = loadModule<{ default: Component }>("VenesiaModal.tsx", modalSource, {
     react: controlled.hooks, "react-dom": { createPortal: (tree: unknown) => tree },
     "../../lib/admin/admin-ui-styles": stylePorts, "./ui/AdminModalButtons": buttons,
@@ -646,17 +663,18 @@ function lifecycleFixture(modalSource = modal, runtimeSource = formRuntime) {
   const formDecision = pure<Props>("src/lib/admin/form-runtime.ts", { "../security/safe-internal-path.ts": safe });
   const formDom = pure<Props>("src/lib/admin/form-dom-preservation.ts");
   const tabIconBoundary = canonicalLifecycleTabIconPort(runtimeSource);
+  const listboxStyles = canonicalLifecycleListboxStyles();
   type Guard = { isDirty: boolean; dialog: unknown; requestCallback: (callback: () => void) => void };
   const Runtime = loadModule<{ useAdminUnsavedChangesGuard: (props: Props) => Guard }>("AdminFormRuntime.tsx", runtimeSource, {
     react: controlled.hooks, "react-dom": {}, "next/navigation": { useRouter: () => ({ push() { throw new Error("Unexpected fixture navigation"); } }) },
     "@tanstack/react-query": {}, "../../../lib/admin/form-dom-preservation": formDom,
     "../../../lib/admin/form-runtime": formDecision,
     "../../../lib/admin/entity-list/data-engine/instant-mutation-cache": {},
+    "../../../lib/admin/admin-ui-styles": listboxStyles.port,
     "../../../lib/security/safe-internal-path": safe,
     "../AdminFeedbackProvider": {}, "./AdminConfirmDialog": { default: Confirm }, "./AdminForm": {},
     "./AdminModuleTabs": tabIconBoundary.port,
   }, dom.globals);
-  const listboxStyles = canonicalLifecycleListboxStyles();
   const Listbox = loadModule<{ default: Component }>("AdminListboxSelect.tsx", listboxStyles.source, {
     react: controlled.hooks, "react-dom": { createPortal: (tree: unknown) => tree },
     "../../../hooks/use-client-mounted": { useClientMounted: () => true },
@@ -668,7 +686,7 @@ function lifecycleFixture(modalSource = modal, runtimeSource = formRuntime) {
     const runner = controlled.runner(component);
     const panel = new dom.FixtureElement("section", { role: "dialog", "aria-modal": "true" });
     panel.tabIndex = -1;
-    const first = new dom.FixtureElement("button", { "data-admin-confirm-cancel": "" }), last = new dom.FixtureElement("button");
+    const first = new dom.FixtureElement("button", { "data-admin-confirm-cancel": "" }), last = new dom.FixtureElement("button", { "data-admin-confirm-submit": "" });
     panel.append(first); panel.append(last);
     let current = props;
     const render = () => {
@@ -679,6 +697,11 @@ function lifecycleFixture(modalSource = modal, runtimeSource = formRuntime) {
       } else {
         assert.ok(ref, "Actual owner panel ref exists"); ref.current = panel;
         panel.isConnected = true; panel.children.forEach(child => { child.isConnected = true; });
+        if (panelAttribute === "data-admin-confirm-dialog") {
+          const rendered = trees(tree);
+          first.disabled = Boolean(rendered.find(node => Object.hasOwn(node.props, "data-admin-confirm-cancel"))?.props.disabled);
+          last.disabled = Boolean(rendered.find(node => Object.hasOwn(node.props, "data-admin-confirm-submit"))?.props.disabled);
+        }
       }
       runner.effects(); return tree;
     };
@@ -689,6 +712,57 @@ function lifecycleFixture(modalSource = modal, runtimeSource = formRuntime) {
 }
 
 function execute(label: string, proof: () => void) { proof(); check(label, true); }
+
+execute("fixture input constructor distinguishes native inputs and preserves actual invalid-date dirty state", () => {
+  const fixture = domPorts();
+  const form = new fixture.FixtureForm();
+  const input = new fixture.FixtureInput({ name: "title" });
+  const date = new fixture.FixtureInput({ "data-admin-date-editor": "" });
+  const button = new fixture.FixtureElement("button", { "data-admin-date-editor": "" });
+  assert.ok(input instanceof fixture.globals.HTMLInputElement);
+  assert.equal(button instanceof fixture.globals.HTMLInputElement, false);
+  assert.equal(form instanceof fixture.globals.HTMLInputElement, false);
+  const validationProbe = new fixture.FixtureInput();
+  assert.equal(validationProbe.reportValidity(), true);
+  validationProbe.setCustomValidity("Incomplete date");
+  assert.equal(validationProbe.reportValidity(), false);
+  const owner = loadModule<{
+    serializeAdminForm(form: unknown): string;
+    reportInvalidAdminDateDraft(form: unknown): boolean;
+  }>("form-dom-preservation.ts", read("src/lib/admin/form-dom-preservation.ts"), {}, fixture.globals);
+  form.append(input); form.append(date); form.append(button);
+  const original = owner.serializeAdminForm(form);
+  assert.equal(owner.reportInvalidAdminDateDraft(form), false);
+  date.value = "14/"; date.setCustomValidity("Incomplete date");
+  assert.notEqual(owner.serializeAdminForm(form), original);
+  assert.equal(owner.reportInvalidAdminDateDraft(form), true);
+  assert.equal(date.validationReports, 1);
+  for (const ineligible of ["disabled", "readOnly", "hidden"] as const) {
+    date.disabled = ineligible === "disabled";
+    date.readOnly = ineligible === "readOnly";
+    date.type = ineligible === "hidden" ? "hidden" : "text";
+    validationProbe.disabled = date.disabled;
+    validationProbe.readOnly = date.readOnly;
+    validationProbe.type = date.type;
+    assert.equal(validationProbe.reportValidity(), true);
+    assert.equal(owner.serializeAdminForm(form), original);
+    assert.equal(owner.reportInvalidAdminDateDraft(form), false);
+  }
+  date.disabled = false; date.readOnly = false; date.type = "text";
+  date.setCustomValidity("");
+  assert.equal(owner.serializeAdminForm(form), original);
+  assert.equal(date.validationReports, 1);
+});
+
+if (process.argv.includes("--confirmation-focus")) {
+  execute("actual confirmation Escape cancels when editable and protects pending actions", confirmationEscapePolicy);
+  execute("actual Media preview confirmation retains initial focus while pending and keyboard ownership after settlement", pendingConfirmationFocus);
+  execute("confirmation focus negatives reject a disabled Cancel target and loss of ordinary Cancel focus", confirmationFocusNegatives);
+  await confirmationInvocationSafety();
+  check("actual confirmation preserves pending lock, single invocation, success/failure, latest callbacks and focus return contracts", true);
+  console.log("Scoped Confirmation focus lifecycle passed; the unrelated aggregate Runtime fixture is not executed.");
+  process.exit(0);
+}
 
 function ordinaryClose(source = modal) {
   const fixture = lifecycleFixture(source);
@@ -778,7 +852,7 @@ function listboxFirst(source = modal) {
   const modal = fixture.mount({ closeOnEscape: true, onClose() { closed += 1; } });
   const runner = fixture.controlled.runner(fixture.Listbox);
   let layer: string | null = "inner";
-  const trigger = new fixture.FixtureElement("button"), search = new fixture.FixtureElement("input");
+  const trigger = new fixture.FixtureElement("button"), search = new fixture.FixtureInput();
   modal.panel.append(trigger);
   const props: Props = { layerId: "inner", value: "one", searchable: true, options: [{ value: "one", label: "الأول" }], onChange() {}, onOpenLayer(next: string | null) { layer = next; render(); } };
   function render() {
@@ -821,7 +895,7 @@ function requestCloseFromSource(source: string, bindings: Props) {
 function runtimeDismissal(runtimeSource = formRuntime, modalSource = modal) {
   for (const state of ["clean", "dirty", "pending"] as const) {
     const fixture = lifecycleFixture(modalSource, runtimeSource);
-    const form = new fixture.FixtureForm(), field = new fixture.FixtureElement("input", { name: "title" }); form.append(field);
+    const form = new fixture.FixtureForm(), field = new fixture.FixtureInput({ name: "title" }); form.append(field);
     const rootRef = { current: form };
     const runner = fixture.controlled.runner(props => fixture.Runtime.useAdminUnsavedChangesGuard(props));
     const options = { rootRef, pending: state === "pending" };
@@ -860,14 +934,106 @@ function runtimeDismissal(runtimeSource = formRuntime, modalSource = modal) {
 }
 execute("actual Runtime requestClose and unsaved guard preserve clean, dirty cancellation/confirmation and pending paths", runtimeDismissal);
 
-execute("actual confirmation Escape cancels when editable and protects pending actions", () => {
+function confirmationEscapePolicy() {
   for (const pending of [false, true]) {
     const fixture = lifecycleFixture(); let cancelled = 0;
     const confirmation = fixture.mount({ pending, onCancel() { cancelled += 1; }, onConfirm() {} }, fixture.Confirm, "data-admin-confirm-dialog");
     fixture.key(); assert.equal(cancelled, pending ? 0 : 1);
     confirmation.close(); fixture.flushFrames();
   }
-});
+}
+execute("actual confirmation Escape cancels when editable and protects pending actions", confirmationEscapePolicy);
+
+// MediaLibraryCore opens its existing confirmation while previewDelete is
+// checking references. Both action buttons are disabled until that read settles.
+// Native disabled buttons cannot receive focus; the dialog must own initial focus.
+function pendingConfirmationFocus(confirmationSource = confirmDialog) {
+  for (const pending of [false, true]) {
+    const fixture = lifecycleFixture(modal, formRuntime, confirmationSource);
+    const opener = new fixture.FixtureElement("button", { id: "media-delete-preview" });
+    opener.focus();
+    let cancelled = 0;
+    const confirmation = fixture.mount({ pending, onCancel() { cancelled += 1; }, onConfirm() {} }, fixture.Confirm, "data-admin-confirm-dialog");
+    fixture.flushFrames();
+    assert.equal(confirmation.first.disabled, pending, "The actual owner locks Cancel while preview is pending");
+    assert.ok(fixture.document.activeElement === (pending ? confirmation.panel : confirmation.first), "Initial focus stays inside confirmation even when its actions are disabled");
+    fixture.key(); assert.equal(cancelled, pending ? 0 : 1);
+    if (pending) {
+      confirmation.update({ pending: false });
+      assert.ok(fixture.document.activeElement === confirmation.panel, "Read settlement does not steal the retained dialog focus");
+      assert.equal(confirmation.first.disabled, false);
+      confirmation.first.focus(); fixture.key("Tab", { shift: true });
+      assert.ok(fixture.document.activeElement === confirmation.last, "Editable confirmation retains its backward focus wrap");
+      fixture.key("Tab");
+      assert.ok(fixture.document.activeElement === confirmation.first, "Editable confirmation retains its forward focus wrap");
+      fixture.key(); assert.equal(cancelled, 1);
+    }
+    confirmation.close(); fixture.flushFrames();
+    assert.ok(fixture.document.activeElement === opener, "Confirmation restores its existing opener");
+    assert.equal(fixture.document.body.style.overflow, "auto");
+    assert.equal(fixture.document.count("keydown"), 0);
+  }
+}
+execute("actual Media preview confirmation retains initial focus while pending and keyboard ownership after settlement", pendingConfirmationFocus);
+function confirmationFocusNegatives() {
+  const selection = "(cancel && !cancel.disabled ? cancel : panel).focus();";
+  for (const replacement of ["cancel?.focus();", "panel.focus();"]) {
+    const mutated = confirmDialog.replace(selection, replacement);
+    assert.notEqual(mutated, confirmDialog, "The focus mutation must reach the actual owner");
+    assert.throws(() => pendingConfirmationFocus(mutated), { name: "AssertionError", message: /Initial focus stays inside confirmation/u });
+  }
+}
+execute("confirmation focus negatives reject a disabled Cancel target and loss of ordinary Cancel focus", confirmationFocusNegatives);
+
+async function confirmationInvocationSafety() {
+  const button = (tree: unknown, marker: string) => {
+    const found = trees(tree).find(node => Object.hasOwn(node.props, marker));
+    assert.ok(found, `Actual confirmation owns ${marker}`);
+    return found.props;
+  };
+  for (const outcome of ["success", "failure"] as const) {
+    const fixture = lifecycleFixture();
+    let invoked = 0, cancelled = 0, finish!: () => void, fail!: () => void;
+    const command = new Promise<void>((resolve, reject) => { finish = resolve; fail = () => reject(new Error("Controlled command failure")); });
+    const returnTarget = new fixture.FixtureElement("button", { id: "existing-return-target" });
+    const confirmation = fixture.mount({ onCancel() { cancelled += 1; }, onConfirm() { invoked += 1; return command; }, returnFocusRef: { current: returnTarget } }, fixture.Confirm, "data-admin-confirm-dialog");
+    fixture.flushFrames();
+    const invoke = button(confirmation.render(), "data-admin-confirm-submit").onClick as () => Promise<void>;
+    const firstInvocation = invoke();
+    await invoke();
+    assert.equal(invoked, 1, "Duplicate invocation cannot repeat the command");
+    const busyTree = confirmation.render();
+    assert.equal(button(busyTree, "data-admin-confirm-submit").disabled, true);
+    assert.equal(button(busyTree, "data-admin-confirm-cancel").disabled, true);
+    fixture.key(); assert.equal(cancelled, 0, "An invoking command retains Escape protection");
+    if (outcome === "failure") fail(); else finish();
+    await firstInvocation;
+    const settledTree = confirmation.render();
+    assert.equal(button(settledTree, "data-admin-confirm-submit").disabled, false);
+    assert.equal(button(settledTree, "data-admin-confirm-cancel").disabled, false);
+    assert.ok(trees(settledTree).some(node => Object.hasOwn(node.props, "data-admin-confirm-dialog")), "The consumer retains ownership of closing on either result");
+    fixture.flushFrames();
+    if (outcome === "failure") assert.ok(fixture.document.activeElement === confirmation.last, "Failed invocation restores its existing confirm focus");
+    let latestCancelled = 0;
+    confirmation.update({ onCancel() { latestCancelled += 1; } });
+    const cancel = button(confirmation.render(), "data-admin-confirm-cancel").onClick as () => void;
+    cancel(); assert.equal(latestCancelled, 1); assert.equal(cancelled, 0);
+    confirmation.close(); fixture.flushFrames();
+    assert.ok(fixture.document.activeElement === returnTarget, "Configured focus return still takes precedence");
+  }
+  const fixture = lifecycleFixture();
+  let invoked = 0;
+  const confirmation = fixture.mount({ pending: true, onCancel() {}, onConfirm() { invoked += 1; } }, fixture.Confirm, "data-admin-confirm-dialog");
+  const invoke = button(confirmation.render(), "data-admin-confirm-submit").onClick as () => Promise<void>;
+  await invoke(); assert.equal(invoked, 0, "External pending prevents even direct duplicate dispatch");
+  confirmation.update({ pending: false, confirmDisabled: true });
+  assert.equal(button(confirmation.render(), "data-admin-confirm-submit").disabled, true, "Eligibility remains consumer supplied");
+  confirmation.update({ showConfirm: false });
+  assert.equal(trees(confirmation.render()).some(node => Object.hasOwn(node.props, "data-admin-confirm-submit")), false, "Read-only confirmations do not acquire a command button");
+  confirmation.close(); fixture.flushFrames();
+}
+await confirmationInvocationSafety();
+check("actual confirmation preserves pending lock, single invocation, success/failure, latest callbacks and focus return contracts", true);
 
 const modalMutants = [
   { name: "old document ordering", source: modal.replaceAll('window.addEventListener("keydown", handleKeyDown)', 'document.addEventListener("keydown", handleKeyDown)').replaceAll('window.removeEventListener("keydown", handleKeyDown)', 'document.removeEventListener("keydown", handleKeyDown)'), probe: listboxFirst },
@@ -957,18 +1123,23 @@ execute("unexpected icon execution in the actual Runtime dirty hook fails the li
 execute("actual Listbox styles import uses the canonical pure modules and rejects missing bindings", () => {
   const actual = canonicalLifecycleListboxStyles();
   const evaluate = (importSource: string, ports: Props) => {
-    const imported = loadModule<{ token: unknown }>(
+    const imported = loadModule<{ token: unknown; heights: unknown }>(
       "ActualListboxStylesImport.tsx",
-      importSource + "\nexports.token = ADMIN_CINEMATIC_GOLD_V1;",
+      importSource + "\nexports.token = ADMIN_CINEMATIC_GOLD_V1; exports.heights = ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES;",
       ports,
     );
     assert.equal(typeof imported.token, "object");
     assert.notEqual(imported.token, null);
+    assert.equal(typeof imported.heights, "object");
+    assert.notEqual(imported.heights, null);
     return imported.token;
   };
   assert.equal(evaluate(actual.importSource, {
     "../../../lib/admin/admin-ui-styles": actual.port,
   }) === actual.port.ADMIN_CINEMATIC_GOLD_V1, true);
+  assert.throws(() => evaluate(actual.importSource, {
+    "../../../lib/admin/admin-ui-styles": { ...actual.port, ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES: undefined },
+  }), { name: "AssertionError" });
   assert.throws(() => evaluate(actual.importSource, {}), {
     name: "AssertionError",
     message: /Unexpected lifecycle fixture import .*admin-ui-styles in ActualListboxStylesImport/u,

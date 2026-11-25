@@ -12,6 +12,7 @@ import {
 } from "../src/lib/page-blocks/layout-slots.ts";
 import {
   MODULE_POSITION_CAPABILITIES,
+  comparePageAssignmentOrder,
   getAssignablePositions,
   getPageCompositionPositions,
   getUnsupportedAssignmentPositionMessage,
@@ -30,6 +31,79 @@ const withoutComments = (source) =>
     .replace(/^\s*\/\/.*$/gmu, "");
 const constitution = read("AI_ARCHITECTURE_PRINCIPLES.md");
 const ownershipMap = read("docs/SYSTEMS_RUNTIMES_CAPABILITIES.md");
+
+const orderingJiti = createJiti(import.meta.url, { fsCache: false, moduleCache: false });
+const { sortPageBlocks, getPageBlocksForSlot } = await orderingJiti.import("../src/lib/page-blocks/page-block-layout.ts");
+const { buildProjectsHubRenderPlan } = await orderingJiti.import("../src/lib/projects/build-projects-hub-render-plan.ts");
+const projectsHubConfig = await orderingJiti.import("../src/lib/page-blocks/projects-hub-config.ts");
+const assignmentOrder = block => ({ sortOrder: block.sortOrder, moduleKind: block.blockType, assignmentId: block.assignmentId });
+const identity = block => `${block.blockType}:${block.assignmentId}`;
+function permutations(values) {
+  if (!values.length) return [[]];
+  return values.flatMap((value, index) => permutations(values.filter((_, position) => position !== index)).map(tail => [value, ...tail]));
+}
+const samePositionBlocks = [
+  { blockType: "content", assignmentId: 2, sortOrder: 10, slot: "main" },
+  { blockType: "cta", assignmentId: 1, sortOrder: 10, slot: "main" },
+  { blockType: "cards", assignmentId: 2, sortOrder: 10, slot: "main" },
+  { blockType: "breadcrumb", assignmentId: 3, sortOrder: 10, slot: "main" },
+  { blockType: "content", assignmentId: 1, sortOrder: 10, slot: "main" },
+];
+const expectedMainIdentities = ["breadcrumb:3", "cards:2", "content:1", "content:2", "cta:1"];
+let assignmentOrderPermutations = 0;
+for (const main of permutations(samePositionBlocks)) {
+  const input = [
+    { blockType: "content", assignmentId: 8, sortOrder: 0, slot: "footer" },
+    ...main,
+    { blockType: "cards", assignmentId: 9, sortOrder: 0, slot: "sidebar" },
+  ];
+  const before = structuredClone(input);
+  assert.deepEqual(getPageBlocksForSlot(input, "main").map(identity), expectedMainIdentities, "Assignment IDs are local to each module family; same-Position ties must use the canonical family discriminator");
+  const sorted = sortPageBlocks(input);
+  assert.deepEqual(sorted.map(identity), [...expectedMainIdentities, "cards:9", "content:8"], "Existing semantic Region order must remain intact");
+  assert.deepEqual(input, before, "Read-model ordering must not mutate caller-owned assignments");
+  // The live Composition owner re-sorts every populated Position using this
+  // canonical comparator. Its output was already independent of the old raw
+  // loader's numeric-id tie order; preserve that final public contract.
+  const previousRaw = [...main].sort((a, b) => a.sortOrder - b.sortOrder || a.assignmentId - b.assignmentId);
+  const finalOrder = values => [...values].sort((a, b) => comparePageAssignmentOrder(assignmentOrder(a), assignmentOrder(b))).map(identity);
+  assert.deepEqual(finalOrder(previousRaw), finalOrder(getPageBlocksForSlot(input, "main")), "Raw loader consolidation must preserve the final canonical Public order");
+  assignmentOrderPermutations += 1;
+}
+for (const sourcePath of ["src/lib/page-blocks/page-block-layout.ts", "src/lib/projects/build-projects-hub-render-plan.ts"]) {
+  assert.match(read(sourcePath), /import\s*\{\s*comparePageAssignmentOrder\s*\}\s*from\s*["'][^"']*page-assignment-contract["']/u, `${sourcePath} must bind the existing assignment-order owner`);
+  assert.ok(read(sourcePath).includes("comparePageAssignmentOrder("), `${sourcePath} must execute the shared ordering contract`);
+}
+const compositionOrderingSource = read("src/lib/page-blocks/load-page-composition.ts");
+assert.ok(compositionOrderingSource.includes("comparePageAssignmentOrder(") && compositionOrderingSource.includes("slots[key] = sortEntries(slots[key])"), "Final Public Position ordering must retain the canonical comparator binding");
+
+const numericOrderingCases = [0, 1, 10, Number.MAX_SAFE_INTEGER].flatMap(sortOrder => [1, 2, Number.MAX_SAFE_INTEGER].map(assignmentId => ({ sortOrder, assignmentId })));
+for (const first of numericOrderingCases) for (const second of numericOrderingCases) {
+  assert.equal(comparePageAssignmentOrder({ ...first, moduleKind: "content" }, { ...second, moduleKind: "content" }), first.sortOrder - second.sortOrder || first.assignmentId - second.assignmentId, "Projects Hub contains only Content assignments, so delegation must preserve its exact comparator result");
+}
+const projectModules = [
+  ["projects-hub-hero", projectsHubConfig.asProjectsHubHeroConfig({})],
+  ["projects-hub-featured", projectsHubConfig.asProjectsHubFeaturedConfig({})],
+  ["projects-hub-listing", projectsHubConfig.asProjectsHubListingConfig({})],
+  ["projects-hub-map", projectsHubConfig.asProjectsHubMapConfig({ mapImage: "/images/projects/beit-elwatan-map1.webp", mapPins: [{ code: "P101", district: "حي", right: "34%", top: "52%" }] })],
+].map(([templateSlug, config], index) => ({ assignmentId: index + 1, templateId: index + 1, slot: "main", sortOrder: 10, isVisible: true, templateSlug, templateVariant: templateSlug, templateStatus: "published", config }));
+const filteredProjectRecords = [
+  { ...projectModules[0], assignmentId: 11, isVisible: false },
+  { ...projectModules[1], assignmentId: 12, templateStatus: "unpublished" },
+  { ...projectModules[2], assignmentId: 13, templateSlug: "unknown", templateVariant: "unknown" },
+  { ...projectModules[3], assignmentId: 14, sortOrder: 0, config: null },
+  { ...projectModules[0], assignmentId: 15 },
+];
+for (const modules of permutations(projectModules)) {
+  const assignments = [...filteredProjectRecords, ...modules];
+  const before = structuredClone(assignments);
+  const plan = buildProjectsHubRenderPlan({ assignments });
+  assert.equal(plan.status, "ready");
+  assert.deepEqual(plan.modules.map(module => module.assignmentId), [1, 2, 3, 4], "Projects Hub tie order and duplicate winner must remain unchanged");
+  assert.deepEqual(plan.skipped.map(item => [item.assignmentId, item.reason]), [[14, "config_not_object"], [11, "hidden"], [12, "template_unpublished"], [13, "unsupported_slug"], [15, "duplicate_supported_slug"]], "Ordering delegation must preserve filtering and diagnostic order");
+  assert.deepEqual(assignments, before, "Projects Hub planning must not mutate its source composition");
+}
+console.log(`PASS Assignment ordering: ${assignmentOrderPermutations} mixed-family permutations, 144 Content-only comparator pairs, 24 Projects Hub tie/filter permutations; final Public ordering and input ownership preserved.`);
 
 assert.ok(
   constitution.includes("## 12.7 Page Composition Space and Module Presentation Ownership"),
@@ -302,6 +376,17 @@ assert.ok(
     globalStyles.includes(".page-layout-main-sidebar-grid:not(") &&
     globalStyles.includes("grid-template-columns: minmax(0, 1fr)"),
   "an empty client-rendered Sections widget must collapse both the Sidebar Region and its Theme column",
+);
+const leadingInsetRule = globalStyles.match(
+  /[^{}]+> \[data-slot-module-leading-inset\] \{[^{}]+\}/u,
+)?.[0] ?? "";
+assert.ok(
+  leadingInsetRule.includes(".page-layout--main-sidebar > [data-page-layout-body] > .page-layout-main-sidebar-grid:has(") &&
+    leadingInsetRule.includes("> .page-layout-slot--sidebar > [data-slot-module-container]:not(:empty)") &&
+    leadingInsetRule.includes('> :is([data-layout-slot="main"], [data-layout-slot="sidebar"])') &&
+    leadingInsetRule.includes("> :nth-child(1 of [data-slot-module-container]:not(:empty))") &&
+    leadingInsetRule.includes("padding-block-start: 0;"),
+  "the Theme body must align opted-in leading modules in populated columns while preserving later modules and single-column layouts",
 );
 assert.ok(
   topicDetail.includes('className="page-layout-main-sidebar-grid grid gap-8') &&

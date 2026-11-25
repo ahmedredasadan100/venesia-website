@@ -6,10 +6,7 @@ import {
   ModuleEditorVisibilityAlignRow,
 } from "../ModuleEditorPresentation";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import {
-  ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES,
-  adminFormTextareaClassName,
-} from "../../../../lib/admin/admin-ui-styles";
+import { adminFormTextareaClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import {
   resolvePageBlockTextFormat,
@@ -68,7 +65,7 @@ export default function GenericContentModuleEditor({
                 name={item.name}
                 defaultValue={item.value}
                 aria-label={item.label}
-                className={fieldClassName("h-11")}
+                className={fieldClassName()}
               />
             </ModuleEditorVisibilityAlignRow>
             </ModuleEditorField>
@@ -91,7 +88,7 @@ export default function GenericContentModuleEditor({
               name="body"
               defaultValue={config.body ?? ""}
               aria-label="الوصف"
-              className={fieldClassName("h-11")}
+              className={fieldClassName()}
             />
           ) : (
             <textarea
@@ -100,8 +97,8 @@ export default function GenericContentModuleEditor({
               aria-label="الوصف"
               rows={2}
               className={compactTextCards
-                ? adminFormTextareaClassName(`block ${ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES.default} field-sizing-fixed resize-y overflow-auto`)
-                : fieldClassName("h-[72px] resize-none overflow-hidden leading-6")}
+                ? adminFormTextareaClassName("block field-sizing-fixed resize-y overflow-auto", "compact")
+                : fieldClassName("h-[72px] resize-none overflow-hidden leading-6", "default")}
             />
           )}
         </ModuleEditorVisibilityAlignRow>
