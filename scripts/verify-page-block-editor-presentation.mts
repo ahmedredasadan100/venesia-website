@@ -7627,7 +7627,8 @@ check(
     assert.ok(ctaEditor.includes("preserveUnsetBold") && ctaEditor.includes("boldDefault={config.ctaBold}"));
     assert.ok(presentation.includes("preserveUnsetBold?: boolean") && presentation.includes("preserveUnsetBold = false"));
     assert.ok(presentation.includes("useState<boolean | undefined>") && presentation.includes("boldName && submittedBold !== undefined"));
-    assert.ok(presentation.includes("bold={hasBoldControl ? (bold ?? false) : undefined}") && presentation.includes("onBoldChange={hasBoldControl ? setBold : undefined}"));
+    assert.ok(presentation.includes("bold={hasBoldControl ? (bold ?? false) : undefined}"));
+    assert.match(presentation, /onBoldChange=\{hasBoldControl \? \(value\) => \{\s*setBold\(value\);\s*runtime\?\.notifyProjectionChange\(\);\s*\} : undefined\}/u);
     const action = read("src/app/admin/pages-blocks/blocks/cta/actions.ts");
     assertCtaBoldSaveContract(action);
     for (const value of ["true", "false"]) {
@@ -9608,7 +9609,7 @@ check(
     assert.ok(mediaFields.includes('variant="card"') && mediaFields.includes('browseFolder="images/about"'));
     assert.ok(!mediaFields.includes('onClick=') && !mediaFields.includes('useState') && !mediaFields.includes('AdminFormSwitch'));
     assert.ok(presentation.includes('<AdminFormGrid columns={columns} className={className}>{children}</AdminFormGrid>'));
-    assert.ok(presentation.includes('<AdminCard presentation="premium" className={`h-full p-3 ${className}`.trim()}>'));
+    assert.ok(presentation.includes('<AdminCard presentation="premium" className={`${stretch ? "h-full" : "self-start"} p-3 ${className}`.trim()}>'));
     return true;
   })(),
 );
@@ -9813,7 +9814,7 @@ check(
     assert.ok(hasPrinciplesRepeaterDefault(editor, presentation));
     for (const [consumer, owner] of [
       [editor.replace("<ModuleEditorRepeaterCard", '<ModuleEditorRepeaterCard presentation="premium"'), presentation],
-      [editor, presentation.replace('<AdminCard presentation="premium" className={`h-full p-3 ${className}`.trim()}>', '<AdminCard presentation="default" className={`h-full p-3 ${className}`.trim()}>')],
+      [editor, presentation.replace('<AdminCard presentation="premium" className={`${stretch ? "h-full" : "self-start"} p-3 ${className}`.trim()}>', '<AdminCard presentation="default" className={`${stretch ? "h-full" : "self-start"} p-3 ${className}`.trim()}>')],
       [editor, presentation.replace('        {children}\n      </div>\n    </AdminCard>', '        {null}\n      </div>\n    </AdminCard>')],
     ]) {
       assert.ok(consumer !== editor || owner !== presentation);
@@ -10005,9 +10006,9 @@ check(
         }
         assert.equal(attribute(root, "className") !== undefined, false, "The Header alone owns the Header-to-body gap");
         const body = nodes.find(node => group.body === "configuration-grid"
-          ? tag(node) === "AdminFormGrid" && value(node, "columns") === "{4}"
+          ? tag(node) === "AdminFormGrid" && value(node, "columns") === "{supportsItemsPerRow ? 4 : columnsWithoutItemsPerRow}"
           : Boolean(attribute(node, group.body)));
-        assert.ok(body && section(body) === root && header.end < body.pos, "The full Header precedes its sibling body instead of nesting inside it");
+        assert.ok(body && section(body) === root && header.end < body.pos, `${group.id}: the full Header precedes its sibling body`);
         return { id: group.id, header, body, root, tree };
       });
     };
@@ -10124,14 +10125,21 @@ check(
       if (!ts.isObjectLiteralExpression(tab) || !tab.properties.some(property => ts.isPropertyAssignment(property) && property.name.getText(x.tree) === "contentSurface" && x.literal(property.initializer, "neutral"))) return false;
       const references = (node: ts.Node) => {
         const result: string[] = [];
-        const visit = (n: ts.Node) => { if (ts.isJsxExpression(n) && !ts.isJsxAttribute(n.parent) && n.expression && ts.isIdentifier(n.expression)) result.push(n.expression.text); ts.forEachChild(n, visit); };
+        const visit = (n: ts.Node) => {
+          if (ts.isJsxExpression(n) && !ts.isJsxAttribute(n.parent) && n.expression &&
+              (ts.isIdentifier(n.expression) || ts.isCallExpression(n.expression))) result.push(n.expression.getText(x.tree));
+          ts.forEachChild(n, visit);
+        };
         visit(node); return result;
       };
       const unwrap = (node: ts.Expression | undefined) => node && ts.isParenthesizedExpression(node) ? node.expression : node;
       const tabBody = unwrap(content);
       if (!tabBody || !ts.isJsxElement(tabBody) || x.attribute(tabBody, "className")?.getText(x.tree) !== "{ADMIN_FORM_STACK_CLASS_NAME}" ||
-        references(content).join(",") !== "styleField,sourceFields,variantFields" || text.getText(x.tree) !== "textFields" || display.getText(x.tree) !== "displayFields") return false;
-      const style = unwrap(x.variables.get("styleField")), sourceGroup = unwrap(x.variables.get("sourceFields")), variantGroup = x.variables.get("variantFields");
+        references(content).join(",") !== "styleField,sourceFields(notifyProjectionChange),variantFields" || text.getText(x.tree) !== "textFields" || display.getText(x.tree) !== "displayFields") return false;
+      const sourceFields = x.variables.get("sourceFields");
+      if (!sourceFields || !ts.isArrowFunction(sourceFields) || sourceFields.parameters.length !== 1 ||
+          sourceFields.parameters[0].name.getText(x.tree) !== "notifyProjectionChange" || ts.isBlock(sourceFields.body)) return false;
+      const style = unwrap(x.variables.get("styleField")), sourceGroup = unwrap(sourceFields.body), variantGroup = x.variables.get("variantFields");
       if (!style || !ts.isJsxElement(style) || x.tag(style) !== "ModuleEditorSection" ||
         !x.literal(x.attribute(style, "id"), "featured-style-selection-panel") || !sourceGroup || !ts.isJsxElement(sourceGroup) || x.tag(sourceGroup) !== "ModuleEditorSection" ||
         !ast.canonical("ModuleEditorSection", "/ModuleEditorPresentation") || !x.literal(x.attribute(sourceGroup, "id"), "featured-source-settings-panel") || !variantGroup) return false;
@@ -10139,7 +10147,9 @@ check(
         const slot = x.attribute(section, "header");
         const header = slot && ts.isJsxExpression(slot) ? slot.expression : undefined;
         return header && ts.isJsxSelfClosingElement(header) && x.tag(header) === "AdminModuleSectionHeader" &&
-          ast.canonical("AdminModuleSectionHeader", "/AdminModuleTabs") && x.within(section, "AdminModuleSectionHeader").length === 1 &&
+          ast.canonical("AdminModuleSectionHeader", "/AdminModuleTabs") &&
+          x.within(section, "AdminModuleSectionHeader").filter(candidate =>
+            !x.within(section, "ModuleEditorSection").some(nested => x.contains(nested, candidate))).length === 1 &&
           x.literal(x.attribute(header, "id"), id) && x.literal(x.attribute(header, "sectionHeading"), heading) &&
           x.literal(x.attribute(header, "icon"), icon) && x.attribute(header, "standalone")?.getText(x.tree) === "{false}" && !x.attribute(header, "sectionDescription");
       };
@@ -10172,18 +10182,22 @@ check(
         unwrap(choice.whenTrue) !== x.named("category_slug") || unwrap(choice.whenFalse) !== x.named("content_type") ||
         !limit || !ts.isJsxElement(limitSlot) || x.tag(limitSlot) !== "AdminFormField" || limit.parent !== limitSlot) return false;
       const [manual, duplicateManual] = x.within(sourceGroup, "fieldset");
-      if (!manual || duplicateManual || x.contains(sourceGrid, manual) || !x.within(manual, "AdminCard").some(card => x.literal(x.attribute(card, "presentation"), "premium"))) return false;
+      if (!manual || duplicateManual || x.contains(sourceGrid, manual)) return false;
+      const [manualSection, duplicateManualSection] = x.within(manual, "ModuleEditorSection");
+      if (!manualSection || duplicateManualSection || !x.literal(x.attribute(manualSection, "id"), "featured-manual-selection-panel") ||
+          !x.within(manualSection, "AdminCard").some(card => x.literal(x.attribute(card, "presentation"), "field"))) return false;
       const assignments = x.within(pages, "ModuleEditorPagesTab");
       return assignments.length === 1 && ast.canonical("ModuleEditorPagesTab", "/ModuleEditorPresentation") && x.attribute(assignments[0], "presentation") === undefined &&
         x.attribute(assignments[0], "moduleName")?.getText(x.tree) === "{block.name}" && x.attribute(assignments[0], "assignmentContext")?.getText(x.tree) === "{assignmentContext}";
     };
     const featured = read("src/components/admin/page-blocks/FeaturedModuleEditClient.tsx");
     assert.ok(featuredComposition(featured));
-    const contentOrder = "{styleField}{sourceFields}{variantFields}";
+    const contentOrder = "{styleField}{sourceFields(notifyProjectionChange)}{variantFields}";
     assert.ok(featured.includes(contentOrder));
-    assert.ok(!featuredComposition(featured.replace(contentOrder, "{styleField}{sourceFields}{textFields}{variantFields}")), "Mixing copy with source configuration must fail");
+    assert.ok(!featuredComposition(featured.replace(contentOrder, "{styleField}{sourceFields(notifyProjectionChange)}{textFields}{variantFields}")), "Mixing copy with source configuration must fail");
     assert.ok(!featuredComposition(featured.replaceAll("AdminCard", "div")), "Shared imports alone cannot prove actual grouping");
-    assert.ok(!featuredComposition(featured.replace(contentOrder, "{sourceFields}{styleField}{variantFields}")), "The Style Section must precede Source and Selected Style Settings");
+    assert.ok(!featuredComposition(featured.replace(contentOrder, "{sourceFields(notifyProjectionChange)}{styleField}{variantFields}")), "The Style Section must precede Source and Selected Style Settings");
+    assert.ok(!featuredComposition(featured.replace("sourceFields(notifyProjectionChange)", "sourceFields()")), "Source controls must keep the runtime notification");
     const styleGroup = inspect(featured).variables.get("styleField")!.getText();
     const headedStyleMutants = [
       ["A headless Style card cannot replace the shared Section and its embedded Header", styleGroup.replace(/<ModuleEditorSection[\s\S]*?(?=<AdminFormGrid)/u, '<AdminCard id="featured-style-selection-panel">').replace("</ModuleEditorSection>", "</AdminCard>")],
