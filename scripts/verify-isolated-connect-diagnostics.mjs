@@ -26,7 +26,7 @@ export async function verifyIsolatedConnectDiagnostics(source){
  const options=[],capacityBudgets=[];
  class ControlledClient{constructor(config){options.push(config);this.backendPid=options.length;this.queries=[];this.closed=false;}async connect(){attempts++;if(failure)throw failure;}async query(sql){this.queries.push(sql);return {rows:[{database:'postgres',role:'postgres',backend_pid:this.backendPid}]};}async end(){ended++;this.closed=true;}}
  function owner(extra={}){
-  const loaded={exports:{}},ports={waitForOwnedDatabaseCapacity:async bridge=>{const budget=await waitForOwnedDatabaseCapacity(bridge);capacityBudgets.push(budget);return budget;},pg:{Client:ControlledClient},inspectCaptured:async()=>{inspections++;},serviceResource:()=>({owned:true}),databaseUrl:()=>marker,hostBridge:{snapshot:()=>{snapshots++;return {accepted:snapshots,rejected:0,failed:0,closed:0,active:1,localProcesses:1,stopping:false,listeners:[{host:marker,port:99}]};}},safeRecord:(stage,metadata)=>{if(recordFailure)throw Error(marker);records.push({stage,...metadata});},performance:{now:()=>{time+=4.8;return time;}},IsolatedSupabaseCliError:CliFailure,...extra};
+  const loaded={exports:{}},ports={retainedAttachment:false,attachmentIdentityVerified:false,waitForOwnedDatabaseCapacity:async bridge=>{const budget=await waitForOwnedDatabaseCapacity(bridge);capacityBudgets.push(budget);return budget;},pg:{Client:ControlledClient},inspectCaptured:async()=>{inspections++;},serviceResource:()=>({owned:true}),databaseUrl:()=>marker,hostBridge:{snapshot:()=>{snapshots++;return {accepted:snapshots,rejected:0,failed:0,closed:0,active:1,localProcesses:1,stopping:false,listeners:[{host:marker,port:99}]};}},safeRecord:(stage,metadata)=>{if(recordFailure)throw Error(marker);records.push({stage,...metadata});},performance:{now:()=>{time+=4.8;return time;}},IsolatedSupabaseCliError:CliFailure,...extra};
   new Function(...Object.keys(ports),'module','exports',compiled)(...Object.values(ports),loaded,loaded.exports);return loaded.exports;
  }
  const actualOwner=owner();const test=async(name,work)=>{await work();checks.push(name);};
@@ -116,6 +116,11 @@ export async function verifyIsolatedConnectDiagnostics(source){
  await test('Invalid/throwing snapshot fields cannot leak or replace connect failure',()=>{
   const snapshot={accepted:marker,rejected:-1,failed:0.5,closed:Infinity,active:NaN,localProcesses:{secret:marker},get stopping(){throw Error(marker);}};
   const value=actualOwner.describeOwnedPgConnectFailure(new Error(),1,snapshot,null);assert.ok(Object.entries(value).filter(([key])=>key.startsWith('beforeBridge')).every(([,value])=>value===null));assert.ok(!JSON.stringify(value).includes(marker));
+ });
+ await test('Retained connection refuses missing identity before inspection or connection',async()=>{
+  const before={attempts,inspections};
+  await assert.rejects(owner({retainedAttachment:true}).connect('postgres'),error=>error.code==='RETAINED_ATTACHMENT_IDENTITY_NOT_VERIFIED');
+  assert.deepEqual({attempts,inspections},before);
  });
  await test('Actual connect boundary records one failed attempt and retains pinned config/cleanup',async()=>{
   failure=new Error('timeout expired');const before=attempts;await assert.rejects(actualOwner.connect('postgres'),error=>error.code==='DB_CONNECTION_TIMEOUT'&&error.stage==='database-connect');

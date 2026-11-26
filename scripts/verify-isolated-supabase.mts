@@ -2363,8 +2363,12 @@ async function verifyOrderedLocalVerificationControls() {
       && Object.getOwnPropertyDescriptor(error, "sourceFloorCleanupFailure")?.value === cleanup);
     assert.equal(value.events.at(-1), "cleanup-complete");
   });
+  await control("source drift during immutable syntax parsing blocks publication and execution", async () => {
+    const value = fixture({ driftAt: 2 }); await assert.rejects(value.run(), /Controlled ordered source drift/u);
+    assert.deepEqual(value.launches, []); assert.deepEqual(value.saved, []);
+  });
   await control("source drift between Syntax and ESLint blocks execution", async () => {
-    const value = fixture({ driftAt: 5 }); await assert.rejects(value.run(), /Controlled ordered source drift/u); assert.deepEqual(value.launches, []);
+    const value = fixture({ driftAt: 3 }); await assert.rejects(value.run(), /Controlled ordered source drift/u); assert.deepEqual(value.launches, []);
   });
   await control("same live execution context reuses exact passed leaves without executing duplicates", async () => {
     const value = fixture(), prior = await value.run(); value.options.prior = prior; value.launches.length = 0;

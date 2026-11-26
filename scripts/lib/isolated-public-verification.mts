@@ -188,14 +188,18 @@ async function runLocalVerificationSourceFloor(options: {
     .filter(file => /\.[cm]?[jt]sx?$/u.test(file) && options.sources.has(file)))].sort();
   const checks: Array<{ stage: string; step: string; limitMs: number; result: Awaited<ReturnType<typeof runOwnedVerificationChild>> }> = [];
   const prior = options.prior?.contextSha256 === contextSha256 && options.prior.sourceSha256 === sourceSha256 ? options.prior : undefined;
+  if (options.drainControlPulse) await checkpoint();
+  options.signal.throwIfAborted(); options.verifySource();
   for (const file of syntaxFiles) {
     if (options.drainControlPulse) await checkpoint();
-    options.signal.throwIfAborted(); options.verifySource();
+    options.signal.throwIfAborted();
     const parsed = ts.createSourceFile(file, options.sources.get(file)!.toString(), ts.ScriptTarget.Latest, false,
       /\.[cm]?tsx?$/u.test(file) ? (/\.tsx$/u.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS) : /\.jsx$/u.test(file) ? ts.ScriptKind.JSX : ts.ScriptKind.JS);
     const diagnostics = (parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics;
     assert.equal(diagnostics.length, 0, "Ordered Syntax check failed: " + file + "; diagnostic=" + (diagnostics[0]?.code ?? "none"));
   }
+  if (options.drainControlPulse) await checkpoint();
+  options.signal.throwIfAborted(); options.verifySource();
   receipt(options.context, "ordered-source-syntax.json", { status: "PASS", sourceSha256, syntaxFiles,
     fallback: options.changedFiles.length ? "affected_source" : "complete_source_without_affected_qualification", behaviorExecuted: false });
   const children = new Set<ChildProcess>(), seen = new Set<string>();

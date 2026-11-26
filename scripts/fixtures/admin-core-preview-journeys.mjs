@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { expect } from "playwright/test";
 
-// Fixed verification adapters for the current canonical Preview consumers.
-// The authoritative matrix comes from the existing adoption driver; a new
-// consumer or state fails coverage validation until its real contract is added.
+// Fixed verification adapters for the four Topic Preview consumers.
+// CTA resolves a published Page assignment, which has no Topic fixture.
 const CONTRACTS = {
   "topic-article-edit-preview-public": { table: "topics", kind: "article", collection: "topics", editor: true, publicArticle: true },
   "topic-media-edit-preview": { table: "topics", kind: "news", collection: "topics", editor: true, publicArticle: false },
   "topic-category-collection-preview": { table: "topic_categories", kind: "category", collection: "categories", editor: false, publicCategory: true },
   "topic-series-collection-preview": { table: "topic_series", kind: "series", collection: "series", editor: false, publicCategory: false },
 };
+const CTA_PREVIEW_CONSUMER = "cta-template-library-preview-public";
 const PUBLICATIONS = ["published", "unpublished", "deleted"];
 const SESSIONS = ["authorized", "revoked"];
 const fixtureKey = row => `${row.consumer}:${row.publication}`;
@@ -18,12 +18,13 @@ const cellKey = row => `${fixtureKey(row)}:${row.session}`;
 function validateFixturePlan(fixtures, previewMatrix) {
   assert.ok(Array.isArray(previewMatrix), "The canonical Preview matrix is required.");
   const consumers = [...new Set(previewMatrix.map(row => row.consumer))].sort();
-  assert.deepEqual(consumers, Object.keys(CONTRACTS).sort(), "Preview verification adapters must cover the current canonical consumer inventory exactly.");
+  assert.deepEqual(consumers, [...Object.keys(CONTRACTS), CTA_PREVIEW_CONSUMER].sort(), "Every current Preview consumer needs an explicit fixture scope.");
   const expected = consumers.flatMap(consumer => PUBLICATIONS.flatMap(publication => SESSIONS.map(session => cellKey({ consumer, publication, session })))).sort();
   assert.deepEqual(previewMatrix.map(cellKey).sort(), expected, "Every canonical publication/session cell must occur exactly once.");
+  assert.ok(previewMatrix.filter(row => row.consumer === CTA_PREVIEW_CONSUMER).every(row => row.status === "open" && row.evidence === null), "Topic Preview cannot claim CTA assignment behavior.");
   assert.ok(Array.isArray(fixtures.previewClosure), "The owned native fixture preparer must supply previewClosure.");
   const rows = fixtures.previewClosure;
-  assert.deepEqual(rows.map(fixtureKey).sort(), consumers.flatMap(consumer => PUBLICATIONS.map(publication => fixtureKey({ consumer, publication }))).sort(), "Preview fixtures must cover every canonical consumer/publication pair exactly once.");
+  assert.deepEqual(rows.map(fixtureKey).sort(), Object.keys(CONTRACTS).flatMap(consumer => PUBLICATIONS.map(publication => fixtureKey({ consumer, publication }))).sort(), "Preview fixtures must cover every canonical consumer/publication pair exactly once.");
   const physicalRows = new Set();
   for (const row of rows) {
     assert.equal(row.table, CONTRACTS[row.consumer].table, "Fixture table must match the actual consumer contract.");
@@ -290,6 +291,6 @@ export async function runCorePreviewJourneys(ctx) {
     for (const cell of cells) completed.add(cellKey(cell));
     return { observations, existingLogoutRevokedRetainedSignedCookie: true, cookieArtifactsWritten: false, nativeStateReadbackRequired: true, previewCells: cells };
   });
-  assert.deepEqual([...completed].sort(), previewMatrix.map(cellKey).sort(), "Every canonical Preview cell must have completed real browser assertions.");
+  assert.deepEqual([...completed].sort(), previewMatrix.filter(row => Object.hasOwn(CONTRACTS, row.consumer)).map(cellKey).sort(), "Every Topic Preview cell must have completed real browser assertions.");
   return { consumerCount: Object.keys(CONTRACTS).length, physicalFixtures: rows.length, previewCells: completed.size, nativeStateReadbackRequired: true };
 }
