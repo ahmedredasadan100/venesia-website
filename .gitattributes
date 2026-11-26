@@ -2,3 +2,4 @@
 /scripts/fixtures/isolated-supabase/compose.test.yml text eol=lf
 /scripts/lib/isolated-supabase-transport.mjs text eol=lf
 /scripts/fixtures/internal-hero-before-action-frame.txt -text
+/scripts/fixtures/admin-card-before-intrinsic-sizing.txt -text

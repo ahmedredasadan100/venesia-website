@@ -802,7 +802,10 @@ async function verifyAdminModuleBatchControls() {
   assert.deepEqual(orderedProjectNative(renderProjectHero(heroSource, sampleHero)), orderedProjectNative(renderProjectHero(packedRowMutants[0]!, sampleHero)), "Packing the same three source fields preserves every ordered native value, option and validation bound");
   const cardOwnerSource = read("src/components/admin/ui/AdminCard.tsx");
   const compileProjectCardOwner = (source: string) => compile(source, owners).default as typeof card.default;
-  const previousCard = compileProjectCardOwner(read(".tmp-qa/hero-canonical-toolbar-20261112/AdminCard.tsx.before"));
+  const previousCardFixture = readFileSync(resolve(ROOT, "scripts/fixtures/admin-card-before-intrinsic-sizing.txt"));
+  assert.equal(createHash("sha256").update(previousCardFixture).digest("hex"),
+    "f71a3f90438a2e9aa84fc6ea72453ed970aed24cc631086f3bf78f8b45bdae96");
+  const previousCard = compileProjectCardOwner(normalizeVerificationText(previousCardFixture.toString("utf8")));
   let unchangedCardOutputs = 0;
   for (const presentation of [undefined, "default", "premium", "field"] as const) for (const interactive of [undefined, false, true]) for (const contentAlignment of [undefined, "center"] as const) {
     const props = { id: "card-default-parity", className: "existing-consumer-class", children: createElement("input", { name: "card_native", defaultValue: "نص محفوظ", required: true }),
