@@ -7538,11 +7538,11 @@ check(
     blockManager.includes("slug?: string") &&
     blockManager.includes("variant?: string") &&
     breadcrumbListRoute.includes(
-      '.select("id,name,description,status,updated_at")',
+      '.select("id,name,description,status,updated_at,page_breadcrumb_block_assignments(is_visible,pages(id,path,status))")',
     ) &&
     !breadcrumbListRoute.includes('select("id,name,slug') &&
     breadcrumbEditRoute.includes(
-      '.select("id,name,description,style_preset,status,config")',
+      '.select("id,name,description,style_preset,status,config,updated_at")',
     ) &&
     !breadcrumbEditRoute.includes('.select("*")') &&
     pagesClient.includes(

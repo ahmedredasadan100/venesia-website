@@ -483,9 +483,7 @@ for (const forbidden of [
     `Hero owner must not contain ${forbidden}`,
   );
 }
-assert.ok(heroOwner.includes('source_type: "manual"'));
-assert.ok(heroOwner.includes("source_id: null"));
-assert.ok(heroOwner.includes("source_slug: null"));
+assert.match(heroOwner, /source_type:\s*\(template\.variant === "projects-hub" \? "domain-backed" : "manual"\) satisfies HeroSourceType,\s*source_id:\s*null,\s*source_slug:\s*template\.variant === "projects-hub" \? "projects" : null/u);
 
 const dynamicHero = read("src/components/sections/DynamicHeroSection.tsx");
 assert.ok(dynamicHero.includes("resolveDistinctHeroDescription"));
@@ -524,7 +522,7 @@ assert.match(
   /source_type:\s*isDomainBackedHeroTemplateVariant\(variant\)\s*\?\s*"domain-backed"\s*:\s*"manual"/,
   "Hero template writes must classify domain-backed variants without reviving Media Center content sourcing",
 );
-assert.equal(heroActions.match(/source_type: "manual"/g)?.length, 1);
+assert.equal(heroActions.match(/source_type:\s*isDomainBackedHeroTemplateVariant\((?:hero\.)?variant\)\s*\?\s*"domain-backed"\s*:\s*"manual",\s*source_id:\s*null,\s*source_slug:\s*null/gu)?.length, 3);
 assert.equal(heroActions.match(/source_id: null/g)?.length, 3);
 assert.equal(heroActions.match(/source_slug: null/g)?.length, 3);
 
@@ -871,7 +869,8 @@ assert.equal(
 assert.ok(editor.includes("CollectionModuleDisplayFormattingFields"));
 assert.ok(editor.includes('name="presentation_description"'));
 assert.ok(editor.includes('aria-label="وصف السكشن"'));
-assert.ok(editor.includes('className={fieldClassName("h-11 min-w-0")}'));
+assert.match(editor, /<input\s+name="presentation_description"\s+aria-label="وصف السكشن"\s+value=\{description\}\s+onChange=\{\(event\) => setDescription\(event\.target\.value\)\}\s+className=\{fieldClassName\("min-w-0"\)\}/u);
+assert.equal(actionUtils.fieldClassName("min-w-0"), actionUtils.fieldClassName("min-w-0", "compact"));
 assert.ok(!editor.includes('<textarea\n                              name="presentation_description"'));
 assert.ok(!editor.includes('className={fieldClassName("h-[72px]'));
 for (const retiredField of [
@@ -983,7 +982,8 @@ function hasCanonicalLayoutSelection(input: string) {
   return Boolean(canonical("AdminFormListboxSelect") && canonical("AdminFormControlHeader") && controls.length === 1 && headers.length === 1 &&
     control && header && label && ts.isJsxExpression(label) && label.expression === header && text(header, "title") === '"طريقة العرض"' &&
     text(header, "presentation") === '"compact-inline"' && text(control, "name") === '"collection_layout"' &&
-    text(control, "value") === "{activeLayout}" && text(control, "sizing") === '"full"' &&
+    text(control, "value") === "{activeLayout}" && text(control, "sizing") === '"content"' && text(control, "layout") === '"inline"' &&
+    text(control, "inlineControlWidth") === '"intrinsic"' && text(control, "controlSize") === '"compact"' &&
     text(control, "options")?.includes("capabilities.layouts.map") && text(control, "options")?.includes("LAYOUT_LABELS[layout]") &&
     changeExpression && ts.isArrowFunction(changeExpression) && ts.isCallExpression(changeExpression.body) && changeExpression.body.expression.getText(tree) === "onLayoutChange" &&
     order.join("|") === "CollectionLayoutField|CollectionItemLimitField|CollectionViewVariantFields|CollectionContentHierarchyFields");

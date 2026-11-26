@@ -431,8 +431,9 @@ check(
   "inactive tabs remain mounted under the existing tabs and native save owners",
   sharedTabs.includes("hidden={tab.id !== activeId}") &&
     sharedTabs.includes("{tab.content}") &&
-    editor.includes("<form action={updateAction}>") &&
-    editor.includes("<AdminFormPendingFields>") &&
+    /<AdminFormRuntime\b[^>]*\bredirectAction=\{updateAction\}/u.test(editor) &&
+    gridOwner.includes("action={formAction}") &&
+    /<fieldset\s+disabled=\{pending\}\s+data-admin-form-fields=""/u.test(gridOwner) &&
     editor.includes("<ModuleEditorIdentitySection") &&
     editor.includes("<ModuleEditorSaveArea />") &&
     editor.includes('name="description"') &&

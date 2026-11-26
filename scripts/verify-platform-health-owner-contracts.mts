@@ -160,7 +160,7 @@ assert.match(richTextEditor, /editor\?\.setEditable\(!editorReadOnly\)/u);
 assert.match(richTextEditor, /disabled=\{editorReadOnly\}/u);
 assert.match(shell, /name="expected_updated_at"/u);
 assert.match(shell, /data-admin-form-server-owned/u);
-assert.match(formDomPreservation, /!serverOwnedNames\.has\(name\)/u);
+assert.match(formDomPreservation, /const nonContentNames = new Set\([\s\S]*?!element\.hasAttribute\("data-admin-form-server-owned"\)\s*&&\s*!element\.hasAttribute\("data-admin-form-navigation-context"\)[\s\S]*?\.filter\(\(\[name\]\) => !nonContentNames\.has\(name\)\)/u);
 assert.match(shell, /Content edit forms require a baseline revision/u);
 assert.match(articleEditor, /baselineRevision=\{topic\.updated_at\}/u);
 assert.match(mediaForm, /baselineRevision=\{mode === "edit"/u);
