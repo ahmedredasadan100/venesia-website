@@ -158,6 +158,15 @@ check(
   ].every((token) => owner.includes(token)),
 );
 check(
+  "shared cursor presentation distinguishes clickable controls from disabled navigation and Admin active buttons",
+  /navigationInteractive:\s*"cursor-pointer/u.test(owner) &&
+    /navigationDisabled:\s*"cursor-not-allowed/u.test(owner) &&
+    /pageControl:\s*"[^"\n]*cursor-pointer[^"\n]*disabled:cursor-default/u.test(owner) &&
+    !/ellipsis:\s*"[^"\n]*cursor-pointer/u.test(owner) &&
+    projectsListing.includes("disabled={currentPage === totalPages}") &&
+    read("src/components/admin/ui/AdminTablePagination.tsx").includes("disabled:cursor-default"),
+);
+check(
   "canonical URL renderer consumes only the shared presentation contract",
   owner.includes("className={PUBLIC_PAGINATION_PRESENTATION.root}") &&
     owner.includes("className={PUBLIC_PAGINATION_PRESENTATION.ellipsis}") &&
