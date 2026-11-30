@@ -182,7 +182,7 @@ export default async function TopicDetailsPage({
                   </div>
                 ) : null}
 
-                {topic.showTitleOnPage ? (
+                {topic.showTitleOnPage && topic.showExcerptOnPage ? (
                   <h2 className="text-3xl font-semibold leading-[1.4] text-white md:text-2xl">
                     {topic.title}
                   </h2>

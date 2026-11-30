@@ -494,6 +494,18 @@ const publicMediaImageSource = readFileSync(
   "utf8",
 );
 const globalStylesSource = readFileSync(resolve("src/app/globals.css"), "utf8");
+function hasStaticHeroImageCentering(source) {
+  const declarations = source.match(/\.hero-slide-ken-burns-image\s*\{([^}]*)\}/u)?.[1] ?? "";
+  return /left:\s*50%\s*!important/u.test(declarations) &&
+    /top:\s*50%\s*!important/u.test(declarations) &&
+    /transform:\s*translate\(\s*-50%,\s*-50%\s*\)/u.test(declarations);
+}
+assert(
+  hasStaticHeroImageCentering(globalStylesSource) &&
+    !hasStaticHeroImageCentering(globalStylesSource.replace("transform: translate(-50%, -50%);", "transform: none;")) &&
+    !hasStaticHeroImageCentering(globalStylesSource.replace("left: 50% !important;", "left: 0 !important;")),
+  "Shared Hero images retain their base center when reduced motion disables animation; lost static transform or anchor fails",
+);
 const heroContractSource = readFileSync(
   resolve("src/lib/hero/hero-content-controls.ts"),
   "utf8",
@@ -854,10 +866,10 @@ assert(
     ) &&
     heroSource.includes('data-hero-composition-root="standard-internal"') &&
     heroSource.includes("HERO_MEDIA_GEOMETRY.internal.containerClass") &&
-    HERO_MEDIA_GEOMETRY.internal.containerClass === "h-[min(62vh,580px)] min-h-[440px]" &&
+    HERO_MEDIA_GEOMETRY.internal.containerClass === "min-h-[max(440px,min(62vh,580px))]" &&
     !heroSource.includes("h-[min(46vh,500px)]") &&
     !heroSource.includes("config.heroLayout"),
-  "Family B owns one height and one composition anchor",
+  "Family B owns one minimum-height baseline and one composition anchor while allowing content and Breadcrumb growth",
 );
 assert(
   heroSource.includes("STANDARD_INTERNAL_HERO_ELEMENT_ORDER.map") &&

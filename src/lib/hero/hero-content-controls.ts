@@ -587,7 +587,7 @@ export const HERO_ELEMENT_LABELS_AR: Record<string, string> = {
 /** Same presentation geometry consumed by Public and Admin guidance. */
 export const HERO_MEDIA_GEOMETRY = {
   cinematic: { containerClass: "min-h-screen", description: "عرض متجاوب بارتفاع أدنى 100vh، وقد يزيد مع المحتوى. لا توجد نسبة ثابتة أو أبعاد بكسل مطلوبة للصورة." },
-  internal: { containerClass: "h-[min(62vh,580px)] min-h-[440px]", description: "عرض متجاوب؛ ارتفاع الحاوية min(62vh, 580px) بحد أدنى 440px. لا توجد نسبة ثابتة أو أبعاد بكسل مطلوبة للصورة." },
+  internal: { containerClass: "min-h-[max(440px,min(62vh,580px))]", description: "عرض متجاوب؛ ارتفاع الحاوية الأدنى max(440px, min(62vh, 580px))، وتتمدد مع المحتوى لإظهار النصوص والأزرار ومسار التنقل كاملة. لا توجد نسبة ثابتة أو أبعاد بكسل مطلوبة للصورة." },
 } as const;
 
 export function resolveHeroMediaSlot(variant: string, device: "desktop" | "mobile"): import("../media/media-slot-contract").MediaSlotContract {

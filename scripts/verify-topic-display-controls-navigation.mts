@@ -244,7 +244,7 @@ async function renderArticleTitleStates(pageSource: string) {
     "src/lib/admin/links/static-routes.ts",
   ]);
   const title = "Article semantic title";
-  let showTitle = true, showIntro = true, detailReads = 0, networkAttempts = 0;
+  let showTitle = true, showIntro = true, showExcerpt = true, detailReads = 0, networkAttempts = 0;
   const emptySurface = { __esModule: true, default: () => null };
   const forbidden = () => { throw new Error("Unexpected surface in bounded Article title fixture"); };
   const ports: Record<string, unknown> = {
@@ -259,7 +259,7 @@ async function renderArticleTitleStates(pageSource: string) {
           series: "", seriesSlug: "", date: "", publishedAt: "2026-01-01T00:00:00Z", readingTime: "",
           isFeatured: false, isPopular: false, seoTitle: "", seoDescription: "", seoKeywords: [], canonicalUrl: "",
           robotsIndex: null, robotsFollow: null, faq: [], showFaqOnPage: false, showFaqTitleOnPage: false,
-          display: { title: showTitle, image: false, excerpt: true, date: false, category: false, series: false, introCard: showIntro },
+          display: { title: showTitle, image: false, excerpt: showExcerpt, date: false, category: false, series: false, introCard: showIntro },
         };
       },
       loadPublicContentCollection: forbidden,
@@ -309,11 +309,11 @@ async function renderArticleTitleStates(pageSource: string) {
   try {
     const page = loadSource(pageFile).default as (props: { params: Promise<{ slug: string }> }) => Promise<ReactNode>;
     const states = [];
-    for (showTitle of [true, false]) for (showIntro of [true, false]) {
+    for (showTitle of [true, false]) for (showIntro of [true, false]) for (showExcerpt of [true, false]) {
       const html = renderToStaticMarkup(await page({ params: Promise.resolve({ slug: "article-semantic-title" }) }));
-      states.push({ showTitle, showIntro, html });
+      states.push({ showTitle, showIntro, showExcerpt, html });
     }
-    assert.equal(detailReads, 4, "Every title state executes the real public Topic adapter with one in-memory read");
+    assert.equal(detailReads, 8, "Every title/intro/excerpt state executes the real public Topic adapter with one in-memory read");
     assert.equal(networkAttempts, 0, "Article title renders never attempt network access");
     for (const owner of [pageFile, "src/components/InternalPageLayout.tsx", "src/components/sections/DynamicHeroSection.tsx", "src/components/content/RichTextContent.tsx", "src/lib/topics/load-public-topics.ts"]) {
       assert.ok(cache.has(owner), "Article title render retains real owner: " + owner);
@@ -324,7 +324,7 @@ async function renderArticleTitleStates(pageSource: string) {
   }
 }
 
-function assertArticleTitleState(state: { showTitle: boolean; showIntro: boolean; html: string }) {
+function assertArticleTitleState(state: { showTitle: boolean; showIntro: boolean; showExcerpt: boolean; html: string }) {
   const label = `Article title=${state.showTitle} intro=${state.showIntro}`;
   const headings = [...state.html.matchAll(/<h1\b([^>]*)>([\s\S]*?)<\/h1>/gu)];
   assert.equal(headings.length, 1, label + " has exactly one page-level H1");
@@ -333,6 +333,9 @@ function assertArticleTitleState(state: { showTitle: boolean; showIntro: boolean
   assert.equal(screenReaderOnly, !state.showTitle, label + " preserves the visible Hero title setting");
   assert.ok(!/\baria-hidden(?:=|\s|$)/u.test(headings[0]![1]!), label + " keeps the semantic title accessible");
   assert.ok(state.html.includes('<h2 data-article-heading-level="1">Stored body heading</h2>'), label + " keeps stored Article headings demoted");
+  const introTitles = [...state.html.matchAll(/<h2\b[^>]*>Article semantic title<\/h2>/gu)];
+  assert.equal(introTitles.length, Number(state.showTitle && state.showIntro && state.showExcerpt), label + " hides the excerpt card title with its description");
+  assert.equal(state.html.includes("Article excerpt"), state.showExcerpt, label + " preserves excerpt visibility in the Hero and introduction");
 }
 
 const fields = [
@@ -711,7 +714,7 @@ check(
   "the Topic detail intro card has one complete visibility gate and respects every item control",
   topicDetail.includes("{topic.showIntroCardOnPage ? (") &&
     topicDetail.includes("topic.showImageOnPage ? (") &&
-    topicDetail.includes("topic.showTitleOnPage ? (") &&
+    topicDetail.includes("topic.showTitleOnPage && topic.showExcerptOnPage ? (") &&
     topicDetail.includes("topic.showExcerptOnPage ? (") &&
     topicDetail.includes("topic.showDateOnPage") &&
     topicDetail.includes("topic.showCategoryOnPage") &&
@@ -733,7 +736,16 @@ check(
 
 for (const state of await renderArticleTitleStates(topicDetail)) {
   assertArticleTitleState(state);
-  check(`real Article/standard Hero title=${state.showTitle} intro=${state.showIntro} keeps one semantic H1 and the requested visible title`, true);
+  check(`real Article/standard Hero title=${state.showTitle} intro=${state.showIntro} excerpt=${state.showExcerpt} keeps one semantic H1 and the paired excerpt title/description visibility`, true);
+}
+
+for (const [label, condition] of [["detached excerpt title", "topic.showTitleOnPage"], ["inverted excerpt title", "topic.showTitleOnPage && !topic.showExcerptOnPage"]]) {
+  const mutated = topicDetail.replace("topic.showTitleOnPage && topic.showExcerptOnPage ? (", condition + " ? (");
+  assert.notEqual(mutated, topicDetail, "Excerpt negative changes the actual intro title gate: " + label);
+  await assert.rejects(async () => {
+    for (const state of await renderArticleTitleStates(mutated)) assertArticleTitleState(state);
+  }, /hides the excerpt card title with its description/u, "Real Article render rejects " + label);
+  check("real Article render rejects " + label, true);
 }
 
 const topicDetailTree = ts.createSourceFile("TopicDetailsPage.tsx", topicDetail, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
