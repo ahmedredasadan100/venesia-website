@@ -11026,7 +11026,7 @@ async function changeImpactOnly() {
       const baseline = /^--impact-baseline=([a-f0-9]{40})$/u.exec(args[2])?.[1];
       assert.ok(baseline, "Supply --impact-baseline=<40sha> for direct execution.");
       const { inspectVerificationEnvelope } = await import("./lib/isolated-public-verification.mts");
-      const { executionAuthorized: _previewOnly, checksExecuted: _previewCount, ...plan } = inspectVerificationEnvelope(baseline);
+      const plan = inspectVerificationEnvelope(baseline);
       assert.ok(plan.cleanTrackedSource, "Direct verification requires an unchanged tracked checkout of the candidate SHA.");
       const npm = process.env.npm_execpath;
       assert.ok(npm && path.isAbsolute(npm), "Run direct verification through the existing npm script.");
@@ -11065,7 +11065,7 @@ async function changeImpactOnly() {
       const baseline = /^--impact-baseline=([a-f0-9]{40})$/u.exec(args[2] ?? "")?.[1];
       assert.ok(baseline, "Supply --impact-baseline=<40sha> for planning.");
       const owner = await import("./lib/isolated-public-verification.mts");
-      console.log(JSON.stringify(owner.inspectVerificationEnvelope(baseline), null, 2));
+      console.log(JSON.stringify({ ...owner.inspectVerificationEnvelope(baseline), executionAuthorized: false, checksExecuted: 0 }, null, 2));
       return;
     }
     const ciMode = args.includes("--ci-change-impact");

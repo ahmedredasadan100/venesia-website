@@ -3309,7 +3309,7 @@ export function inspectVerificationEnvelope(baseline: string) {
     }
   }
   const plan = planVerificationEnvelope(changes, scripts, presentationOnly);
-  return { baseline, head, cleanTrackedSource, changes, ...plan, executionAuthorized: false, checksExecuted: 0,
+  return { baseline, head, cleanTrackedSource, changes, ...plan,
     elapsedMs: performance.now() - started };
 }
 
