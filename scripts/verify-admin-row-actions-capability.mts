@@ -179,7 +179,7 @@ function verifyOpaqueWebpackEntryGraph() {
     ["substituted resource", "const file=context.resourcePath;", "const file=otherSource;"],
     ["wrong compiler hook", "compiler.hooks.compilation.tap('AdminFormFixtureResources'", "otherCompiler.hooks.compilation.tap('AdminFormFixtureResources'"],
     ["inactive hook", "webpack.NormalModule.getCompilationHooks(compilation).readResource.for(undefined).tapPromise", "false && webpack.NormalModule.getCompilationHooks(compilation).readResource.for(undefined).tapPromise"],
-    ["shadowed native read", "{ readFile } from 'node:fs/promises'", "{ readFile as nativeReadFile } from 'node:fs/promises'"],
+    ["shadowed native read", "{ lstat, readFile, realpath } from 'node:fs/promises'", "{ lstat, readFile as nativeReadFile, realpath } from 'node:fs/promises'"],
     ["shadowed evidence writer", "writeEvidenceFile as writeFile", "writeEvidenceFile as unboundWriteFile"],
     ["reader parameter shadow", "function fixtureSource(file)", "function fixtureSource(file, readFile = substitute)"],
     ["source writer drift", "generatedSources.set(file, source)", "generatedSources.set(file, 'substitute')"],
