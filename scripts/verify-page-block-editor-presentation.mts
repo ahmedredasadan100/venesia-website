@@ -4370,8 +4370,11 @@ async function verifyOwnerReviewContentDescendants() {
   }
   check("Actual shared whole-module row SSR preserves every existing visibility/bold/alignment value including legacy justify without duplicate native projections", true);
 
-  for (const [file, handler, collection] of [["AboutPrinciplesModuleEditor", "removeItem", "items"], ["ProjectsHubMapModuleEditor", "removePin", "pins"]]) {
-    const source = read(`src/components/admin/page-blocks/editors/${file}.tsx`);
+  for (const [file, handler, collection] of [
+    ["src/components/admin/page-blocks/editors/AboutPrinciplesModuleEditor.tsx", "removeItem", "items"],
+    ["src/components/admin/page-blocks/editors/ProjectsHubMapModuleEditor.tsx", "removePin", "pins"],
+  ]) {
+    const source = read(file);
     const hasCanonicalDelete = (candidate: string) => {
       const ast = pageCompositionAst(candidate);
       const button = ast.owned("AdminActionButton").find(node => ast.attr(node, "onClick") === `{() => ${handler}(index)}`);
@@ -4438,12 +4441,17 @@ async function verifyOwnerReviewGridAndFooter() {
 }
 
 function verifyOwnerReviewFooterFields() {
-  const footerFiles = ["FooterBuilderClient", "FooterBuilderEditors", "FooterSlotConfigFields", "FooterSlotEditorCard"];
-  check("Footer actual descendant fields and existing semantic Sections use canonical owners without raw label or two-column CSS substitutes", footerFiles.every(name => {
-    const source = read(`src/app/admin/pages-blocks/footer/${name}.tsx`), ast = pageCompositionAst(source);
+  const footerFiles = [
+    "src/app/admin/pages-blocks/footer/FooterBuilderClient.tsx",
+    "src/app/admin/pages-blocks/footer/FooterBuilderEditors.tsx",
+    "src/app/admin/pages-blocks/footer/FooterSlotConfigFields.tsx",
+    "src/app/admin/pages-blocks/footer/FooterSlotEditorCard.tsx",
+  ];
+  check("Footer actual descendant fields and existing semantic Sections use canonical owners without raw label or two-column CSS substitutes", footerFiles.every(file => {
+    const source = read(file), ast = pageCompositionAst(source);
     const fields = ast.owned("AdminFormField"), controls = [...ast.owned("input"), ...ast.owned("textarea"), ...ast.owned("AdminListboxSelect")];
     return controls.every(control => fields.some(field => ast.inside(control, field.parent))) && ast.owned("label").length === 0 && !source.includes("ADMIN_FORM.gridTwoCol") &&
-      ast.owned("AdminFormSection").length > 0 && (name !== "FooterBuilderClient" || ast.owned("AdminModuleTabs").length > 0);
+      ast.owned("AdminFormSection").length > 0 && (!file.endsWith("/FooterBuilderClient.tsx") || ast.owned("AdminModuleTabs").length > 0);
   }));
 }
 
