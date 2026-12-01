@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { currentArchitectureBoundaryFiles, evaluateArchitectureBoundaries } from "./lib/architecture-boundary-guard.mts";
 import { assertFreshMeasurementControl, createAdminMeasurementRestoreTransition, readCompletedRestoreReceipt } from "./fixtures/admin-measurement-restore-transition.mjs";
 import { classifyVerificationImport, loadVerificationOwner } from "./lib/verification-module-loader.mjs";
@@ -183,7 +184,7 @@ for (const stale of ["before-current-job.json", "before-ready.json", "before-res
   assert.throws(() => assertFreshMeasurementControl([stale], "before"), /cannot resume/u);
 
 /** Protect the existing CI integration; this is not another runner or release profile. */
-function assertDirectQualityWorkflow(source: string, scripts: Readonly<Record<string, string>>) {
+function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Record<string, string>>) {
   const yaml = createRequire(import.meta.url)("js-yaml") as { load(value: string): unknown };
   const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
   const workflow = yaml.load(source);
@@ -227,18 +228,31 @@ function assertDirectQualityWorkflow(source: string, scripts: Readonly<Record<st
   const setup = exactly(step => typeof step.uses === "string" && step.uses.startsWith("actions/setup-node@"), "Use one explicit primary-job Node setup");
   assert.equal(setup.uses, "actions/setup-node@v5", "Keep the existing Node setup action");
   assert.ok(active(setup) && record(setup.with), "Primary Node setup must run unconditionally and propagate failure");
-  assert.deepEqual(setup.with, { "node-version": "22.23.4", cache: "npm" }, "Primary CI requires its pinned Node release without alternate version, architecture or download inputs");
+  assert.deepEqual(setup.with, { "node-version": "22.23.4", cache: "npm" }, "Primary Admission requires its exact reviewed Node release without alternate version, architecture or download inputs");
   assert.equal(Object.hasOwn(setup, "env"), false, "Primary Node setup cannot override its runtime or PATH environment");
   const install = exactly(step => step.run === "npm ci", "Keep canonical dependency installation once");
   assert.ok(steps.indexOf(setup) < steps.indexOf(install), "Set the pinned primary runtime before installing or inspecting dependencies");
-  assert.ok(active(install));
-  assert.equal(steps.some(step => step.id === "qa-change-impact" || typeof step.run === "string" && /--(?:ci-change-impact|admission-qualification-only|execute-qualified-impact)\b/u.test(step.run)), false, "Required CI runs the direct gates without a recursive admission step");
-  assert.equal(scripts["verify:executable-governance"], "node --experimental-strip-types scripts/verify-executable-governance.mts && node --experimental-strip-types scripts/verify-verification-infrastructure.mts");
-  assert.deepEqual(scripts["ci:check"].split(" && ").slice(0, 3), ["npm run lint", "npm run typecheck", "npm run verify:executable-governance"]);
+  const impact = exactly(step => step.id === "qa-change-impact", "The existing primary job must run source consistency once");
+  assert.ok(active(install) && active(impact));
+  assert.equal(impact.run, 'npm run --silent verify:isolated-supabase -- --ci-change-impact > "$RUNNER_TEMP/qa-change-impact.json"', "Run only the existing source consistency adapter; event values never become shell commands");
+  assert.equal(scripts["verify:isolated-supabase"], "node --experimental-strip-types scripts/verify-isolated-supabase.mts", "Keep the canonical verifier owner");
+  const emptySecrets = { NEXT_PUBLIC_SUPABASE_URL: "", NEXT_PUBLIC_SUPABASE_ANON_KEY: "", SUPABASE_SERVICE_ROLE_KEY: "" };
+  assert.deepEqual(impact.env, emptySecrets, "Source-only inspection must not inherit database credentials or override event provenance");
+  const artifact = exactly(step => step.uses === "actions/upload-artifact@v4" && record(step.with) && step.with.name === "qa-change-impact-${{ github.run_id }}-${{ github.run_attempt }}", "Preserve the exact sanitized report for this attempt");
+  assert.equal(typeof artifact.if, "string");
+  assert.equal((artifact.if as string).replace(/\s+/gu, ""), "${{always()&&steps.qa-change-impact.outcome!='skipped'&&steps.qa-change-impact.outcome!=''}}", "Publish after success/failure/cancellation only when the source step started");
+  assert.ok(!Object.hasOwn(artifact, "continue-on-error") || artifact["continue-on-error"] === false);
+  assert.ok(record(artifact.with));
+  assert.equal(artifact.with.path, "${{ runner.temp }}/qa-change-impact.json\n.tmp-qa/admission-qualification-*/**\n.tmp-qa/owned-process-controls-*/**\n", "Upload only the exact source report and owned qualification evidence; exclude the source workspace, private files and unrelated proof");
+  assert.equal(artifact.with["include-hidden-files"], true, "Preserve the explicitly selected owned evidence beneath .tmp-qa");
+  assert.equal(artifact.with["if-no-files-found"], "error");
+  assert.ok(!Object.hasOwn(artifact.with, "overwrite") || artifact.with.overwrite === false);
   const browser = exactly(step => step.run === "npx playwright install --with-deps chromium", "Preserve the existing browser installation");
   const gate = exactly(step => step.run === "npm run ci:check", "Preserve the complete canonical required gate once");
   assert.ok(active(browser) && active(gate));
-  assert.ok(steps.indexOf(browser) > steps.indexOf(install) && steps.indexOf(gate) > steps.indexOf(browser), "Run the direct gate once after dependency and browser setup");
+  assert.equal(steps.indexOf(impact), steps.indexOf(install) + 1, "Inspect source before expensive browser setup");
+  assert.equal(steps.indexOf(artifact), steps.indexOf(impact) + 1, "Keep failed source evidence before later steps");
+  assert.ok(steps.indexOf(browser) > steps.indexOf(artifact) && steps.indexOf(gate) > steps.indexOf(browser), "Source consistency does not replace Browser or the full required gate");
 }
 
 {
@@ -247,10 +261,12 @@ function assertDirectQualityWorkflow(source: string, scripts: Readonly<Record<st
   const scripts = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> }).scripts;
   type Workflow = { on: Record<string, unknown>; jobs: Record<string, { name: string; steps: Array<Record<string, unknown>>; services?: Record<string, unknown>; [key: string]: unknown }> };
   const current = yaml.load(source) as Workflow;
-  assertDirectQualityWorkflow(source, scripts);
-  assertDirectQualityWorkflow(yaml.dump(current, { lineWidth: -1 }), scripts);
+  assertQualityChangeImpactWorkflow(source, scripts);
+  assertQualityChangeImpactWorkflow(yaml.dump(current, { lineWidth: -1 }), scripts);
   const primary = (value: Workflow) => value.jobs["quality-gate"]!;
   const setup = (value: Workflow) => primary(value).steps.find(step => step.uses === "actions/setup-node@v5")!;
+  const impact = (value: Workflow) => primary(value).steps.find(step => step.id === "qa-change-impact")!;
+  const artifact = (value: Workflow) => primary(value).steps.find(step => step.uses === "actions/upload-artifact@v4")!;
   const gate = (value: Workflow) => primary(value).steps.find(step => step.run === "npm run ci:check")!;
   const negatives: Array<[string, (value: Workflow) => void]> = [
     ["floating primary Node major", value => { (setup(value).with as Record<string, unknown>)["node-version"] = "22"; }],
@@ -270,9 +286,25 @@ function assertDirectQualityWorkflow(source: string, scripts: Readonly<Record<st
     ["conditional primary Node setup", value => { setup(value).if = false; }],
     ["ignored primary Node setup failure", value => { setup(value)["continue-on-error"] = true; }],
     ["late primary Node setup", value => { const selected = setup(value); primary(value).steps = primary(value).steps.filter(step => step !== selected); primary(value).steps.push(selected); }],
+    ["missing fast integration", value => { primary(value).steps = primary(value).steps.filter(step => step.id !== "qa-change-impact"); }],
+    ["ignored fast failure", value => { impact(value)["continue-on-error"] = true; }],
+    ["conditional fast step", value => { impact(value).if = false; }],
+    ["wrong source mode", value => { impact(value).run = String(impact(value).run).replace("--ci-change-impact", "--change-impact-only"); }],
+    ["failure bypass", value => { impact(value).run = String(impact(value).run) + " || true"; }],
+    ["untrusted event shell interpolation", value => { impact(value).run = String(impact(value).run) + " ${{ github.event.pull_request.title }}"; }],
+    ["inherited database credentials", value => { delete (impact(value).env as Record<string, unknown>).SUPABASE_SERVICE_ROLE_KEY; }],
+    ["restored database secret", value => { (impact(value).env as Record<string, unknown>).SUPABASE_SERVICE_ROLE_KEY = "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}"; }],
+    ["forged event environment", value => { (impact(value).env as Record<string, unknown>).GITHUB_EVENT_PATH = "candidate-event.json"; }],
     ["shallow checkout", value => { (primary(value).steps.find(step => step.uses === "actions/checkout@v5")!.with as Record<string, unknown>)["fetch-depth"] = 1; }],
     ["retained checkout credential", value => { (primary(value).steps.find(step => step.uses === "actions/checkout@v5")!.with as Record<string, unknown>)["persist-credentials"] = true; }],
-    ["restored recursive admission", value => { primary(value).steps.push({ run: "npm run verify:isolated-supabase -- --ci-change-impact" }); }],
+    ["missing source report", value => { primary(value).steps = primary(value).steps.filter(step => step.uses !== "actions/upload-artifact@v4"); }],
+    ["success-only evidence", value => { artifact(value).if = "success()"; }],
+    ["missing-report skip", value => { (artifact(value).with as Record<string, unknown>)["if-no-files-found"] = "ignore"; }],
+    ["broad evidence upload", value => { (artifact(value).with as Record<string, unknown>).path = "."; }],
+    ["private or unrelated evidence upload", value => { (artifact(value).with as Record<string, unknown>).path = String((artifact(value).with as Record<string, unknown>).path) + ".tmp-qa/**\n.env.local\n"; }],
+    ["hidden qualification evidence omitted", value => { (artifact(value).with as Record<string, unknown>)["include-hidden-files"] = false; }],
+    ["overwritten attempt", value => { (artifact(value).with as Record<string, unknown>).overwrite = true; }],
+    ["late source inspection", value => { const selected = impact(value); primary(value).steps = primary(value).steps.filter(step => step !== selected); primary(value).steps.push(selected); }],
     ["missing full gate", value => { primary(value).steps = primary(value).steps.filter(step => step.run !== "npm run ci:check"); }],
     ["ignored full gate failure", value => { gate(value)["continue-on-error"] = true; }],
     ["conditional full gate", value => { gate(value).if = false; }],
@@ -286,11 +318,58 @@ function assertDirectQualityWorkflow(source: string, scripts: Readonly<Record<st
   ];
   for (const [label, mutate] of negatives) {
     const changed = structuredClone(current); mutate(changed);
-    assert.throws(() => assertDirectQualityWorkflow(yaml.dump(changed, { lineWidth: -1 }), scripts), label);
+    assert.throws(() => assertQualityChangeImpactWorkflow(yaml.dump(changed, { lineWidth: -1 }), scripts), label);
   }
-  assert.throws(() => assertDirectQualityWorkflow(source, { ...scripts, "verify:executable-governance": "node scripts/parallel-qa.mjs" }), "Canonical contract owners cannot be redirected");
-  assert.throws(() => assertDirectQualityWorkflow("jobs: [", scripts), "Malformed workflow must fail closed");
-  console.log(`PASS direct Quality Gate workflow: 2 positive forms and ${negatives.length + 2} rejection controls; no workflow or integration runtime is executed.`);
+  assert.throws(() => assertQualityChangeImpactWorkflow(source, { ...scripts, "verify:isolated-supabase": "node scripts/parallel-qa.mjs" }), "Canonical source driver cannot be redirected");
+  assert.throws(() => assertQualityChangeImpactWorkflow("jobs: [", scripts), "Malformed workflow must fail closed");
+  console.log(`PASS existing QA change-impact workflow: 2 positive forms and ${negatives.length + 2} rejection controls; no workflow or integration runtime is executed.`);
+}
+
+{
+  const file = "scripts/lib/isolated-public-verification.mts";
+  const source = ts.createSourceFile(file, readFileSync(join(root, file), "utf8"), ts.ScriptTarget.Latest, true);
+  const owner = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "planVerificationEnvelope");
+  assert.ok(owner, "The existing source owner provides the execution envelope");
+  const code = ts.transpileModule(owner.getText(source).replace(/^export /u, ""), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const plan = new Function("assert", code + "\nreturn planVerificationEnvelope;")(assert) as
+    typeof import("./lib/isolated-public-verification.mts").planVerificationEnvelope;
+  const { scripts } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const readme = { status: "M", file: "README.md" };
+  const bounded = plan([readme], scripts);
+  assert.equal(bounded.profile, "bounded_documentation");
+  assert.deepEqual(bounded.commands, ["lint", "typecheck", "verify:executable-governance"]);
+  for (const delta of [
+    [], [{ status: "T", file: "README.md" }], [{ status: "D", file: "README.md" }],
+    [{ status: "M", file: "readme.md" }], [{ status: "M", file: "docs/unreviewed.md" }],
+    [readme, { status: "M", file }], [{ status: "M", file: "src/app/page.tsx" }],
+  ]) assert.deepEqual(plan(delta, scripts).commands, ["ci:check"], "Unknown impact must select the canonical complete gate");
+  assert.throws(() => plan([readme], { ...scripts, "ci:check": "" }), /Missing canonical verification command/u);
+  const productCases = [
+    ["src/components/admin/page-blocks/FeaturedModuleEditClient.tsx", "verify:featured-module"],
+    ["src/components/admin/page-blocks/FeedModuleEditClient.tsx", "verify:feed-module-contract-integrity"],
+    ["src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx", "verify:internal-hero-config"],
+  ];
+  for (const [file, ownerCheck] of productCases) {
+    const delta = [{ status: "M", file }];
+    assert.deepEqual(plan(delta, scripts).commands, ["ci:check"]);
+    const candidate = plan(delta, scripts, new Set([file]));
+    assert.equal(candidate.profile, "bounded_product_candidate");
+    assert.deepEqual(candidate.commands, [
+      ...bounded.commands, ownerCheck, "verify:page-block-editor-presentation", "verify:specialized-editor-presentation",
+      "build", "verify:product-surface-identity-build", "verify:platform-contracts", "test:e2e:public",
+    ]);
+    assert.throws(() => plan(delta, { ...scripts, [ownerCheck]: "" }, new Set([file])), /Missing canonical verification command/u);
+  }
+  for (const file of [
+    "src/components/admin/ui/AdminCard.tsx", "src/components/admin/ui/AdminForm.tsx",
+    "src/components/page-composition/PageSlotLayout.tsx", "src/lib/SharedRuntime.tsx",
+    "src/lib/auth/permissions.ts", "sql/schema.sql", ".github/workflows/quality-gate.yml",
+  ]) {
+    assert.deepEqual(plan([{ status: "M", file }], scripts, new Set([file])).commands, ["ci:check"]);
+  }
+  console.log("PASS Git verification envelope: documentation, product, and conservative fallback controls.");
 }
 
 console.log("PASS verification infrastructure: source, loader, owner boundaries and restore transition positive/negative controls.");

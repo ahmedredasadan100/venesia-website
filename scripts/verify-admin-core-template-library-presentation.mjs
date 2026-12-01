@@ -256,7 +256,30 @@ async function verifyMediaPublicRendering(){
  console.log(JSON.stringify({status:'pass',selector:'hub-public-rendering',cases,listingRequests:state.queries.length,actualOwners:['renderMediaHubSections','MediaCenterHubGallery','MediaListingModule','MediaListingContent','MediaSidebarWidget','PublicNavigationProvider'],boundary:'Actual React SSR; controlled content read and Next transport ports. Existing Gallery Hub/listing, not a standalone Gallery Page Block. Sidebar visibility is asserted at public loader/composition boundary in the lifecycle selector. No Browser, hosted writes, SQL/RLS or persistent cache proof.',globalClosed:false}));
 }
 
-async function verifyFullTemplateLibrary(){
+async function verifyHubReadiness(){
+ const plan=await loadCoreTemplatePresentationPlan();
+ verifyPagePreviewProjections(plan);verifyLibraryPreviewPolicies();
+ const content=plan.find(spec=>spec.kind==='content'),state={rows:[],denied:false,failed:false,select:''};
+ const owner=createRemainingContentOwnerHarness(projectDirectory,{additionalPorts:new Map([
+  ['src/lib/admin/auth/require-admin-session',{async requireAdminSession(){if(state.denied)throw Error('isolated_content_read_denied');return{id:7};}}],
+  ['src/lib/supabase-admin',{getSupabaseAdmin:()=>({from(table){assert.equal(table,'content_block_templates');const query={select(value){state.select=value;return query;},order(){return query;},then(accept,reject){return Promise.resolve(state.failed?{data:null,error:{message:'isolated_content_read_failed'}}:{data:structuredClone(state.rows),error:null}).then(accept,reject);}};return query;}})}],
+ ])});
+ const readContent=owner.load(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks/content/actions.ts'),['getContentBlockRows']).getContentBlockRows;
+ const sample={id:701,name:'Readback',slug:'readback',description:null,status:'published',variant:'default',config:{}};
+ const page={id:7,path:'/about',status:'published'};
+ for(const assignments of [[],[{is_visible:false,pages:page}],[{is_visible:true,pages:null}],[{is_visible:true,pages:{...page,status:'unpublished'}}],[{is_visible:true,pages:{...page,path:'//example.invalid'}}],[{is_visible:true,pages:page}]]){
+  state.rows=[{...sample,page_content_block_assignments:assignments},{...sample,id:702,slug:'media-center-news-listing-shell',page_content_block_assignments:assignments}];const before=JSON.stringify(state.rows);assert.deepEqual(await readContent(),content.pageProjection(state.rows));assert.equal(JSON.stringify(state.rows),before);assert.ok(state.select.includes('page_content_block_assignments(is_visible,pages(id,path,status))'));controls++;
+ }
+ state.denied=true;await assert.rejects(readContent(),/isolated_content_read_denied/);state.denied=false;state.failed=true;await assert.rejects(readContent(),/isolated_content_read_failed/);controls+=2;
+ console.log('PASS Content Preview actual refresh/readback (six projection states plus denied/error paths; no writes)');
+ const hero=await verifyHeroPreviewProof();
+ const lifecycle=await verifyRemainingLifecycle();
+ console.log(JSON.stringify({status:'pass',selector:'hub-readiness',controls,heroWinnerCases:hero.cases,lifecycle,fullGuard:'not run by this selector; separate attempt1 failed at inherited Hero Create recipe',proofBoundary:'Actual source owners with isolated in-memory DB/auth/cache ports. No hosted writes, SQL/RLS, Browser or persistent-cache proof.',globalClosed:false}));
+}
+if(process.argv.includes('--hub-readiness')||process.argv.includes('--hub-public-rendering')){
+ const originalFetch=globalThis.fetch;globalThis.fetch=async()=>{throw Error('Hub readiness fixture forbids network');};
+ try{if(process.argv.includes('--hub-public-rendering'))await verifyMediaPublicRendering();else await verifyHubReadiness();}finally{globalThis.fetch=originalFetch;}
+} else {
 const worker='app/admin/pages-blocks/blocks/cards/[id]/page',actionId='a'.repeat(40),origin='http://127.0.0.1:3000',pathname='/admin/pages-blocks/blocks/cards/52';
 const actionManifest={node:{[actionId]:{filename:'src/lib/admin/links/actions.ts',exportedName:'resolveAdminLinkAjax',workers:{[worker]:{}}}}};
 const buildMetadata={appDir:projectDirectory,relativeAppDir:'',config:{outputFileTracingRoot:projectDirectory,turbopack:{root:projectDirectory}}},context={buildMetadata,projectDirectory};
@@ -525,28 +548,3 @@ await verifyHeroPreviewProof();
 console.log(JSON.stringify({status:'pass',controls,libraries:plan.length,declaredVisibleSortKeys:plan.reduce((sum,spec)=>sum+spec.sorts.length,0),searchCases:plan.length*coreTemplateSearchCases('qa-library-presentation-abcdef012345-controlled').length,blockRoundTrips,proofBoundary:'Canonical source-derived list projection and actual create/update Action owners on memory-only Supabase/RPC ports; verifier SQL on controlled PGlite. No real database writes, authenticated Browser or native PostgreSQL claim.',globalClosed:false}));
 
 }
-
-async function verifyHubReadiness(){
- const plan=await loadCoreTemplatePresentationPlan();
- verifyPagePreviewProjections(plan);verifyLibraryPreviewPolicies();
- const content=plan.find(spec=>spec.kind==='content'),state={rows:[],denied:false,failed:false,select:''};
- const owner=createRemainingContentOwnerHarness(projectDirectory,{additionalPorts:new Map([
-  ['src/lib/admin/auth/require-admin-session',{async requireAdminSession(){if(state.denied)throw Error('isolated_content_read_denied');return{id:7};}}],
-  ['src/lib/supabase-admin',{getSupabaseAdmin:()=>({from(table){assert.equal(table,'content_block_templates');const query={select(value){state.select=value;return query;},order(){return query;},then(accept,reject){return Promise.resolve(state.failed?{data:null,error:{message:'isolated_content_read_failed'}}:{data:structuredClone(state.rows),error:null}).then(accept,reject);}};return query;}})}],
- ])});
- const readContent=owner.load(resolve(projectDirectory,'src/app/admin/pages-blocks/blocks/content/actions.ts'),['getContentBlockRows']).getContentBlockRows;
- const sample={id:701,name:'Readback',slug:'readback',description:null,status:'published',variant:'default',config:{}};
- const page={id:7,path:'/about',status:'published'};
- for(const assignments of [[],[{is_visible:false,pages:page}],[{is_visible:true,pages:null}],[{is_visible:true,pages:{...page,status:'unpublished'}}],[{is_visible:true,pages:{...page,path:'//example.invalid'}}],[{is_visible:true,pages:page}]]){
-  state.rows=[{...sample,page_content_block_assignments:assignments},{...sample,id:702,slug:'media-center-news-listing-shell',page_content_block_assignments:assignments}];const before=JSON.stringify(state.rows);assert.deepEqual(await readContent(),content.pageProjection(state.rows));assert.equal(JSON.stringify(state.rows),before);assert.ok(state.select.includes('page_content_block_assignments(is_visible,pages(id,path,status))'));controls++;
- }
- state.denied=true;await assert.rejects(readContent(),/isolated_content_read_denied/);state.denied=false;state.failed=true;await assert.rejects(readContent(),/isolated_content_read_failed/);controls+=2;
- console.log('PASS Content Preview actual refresh/readback (six projection states plus denied/error paths; no writes)');
- const hero=await verifyHeroPreviewProof();
- const lifecycle=await verifyRemainingLifecycle();
- console.log(JSON.stringify({status:'pass',selector:'hub-readiness',controls,heroWinnerCases:hero.cases,lifecycle,fullGuard:'not run by this selector; separate attempt1 failed at inherited Hero Create recipe',proofBoundary:'Actual source owners with isolated in-memory DB/auth/cache ports. No hosted writes, SQL/RLS, Browser or persistent-cache proof.',globalClosed:false}));
-}
-if(process.argv.includes('--hub-readiness')||process.argv.includes('--hub-public-rendering')){
- const originalFetch=globalThis.fetch;globalThis.fetch=async()=>{throw Error('Hub readiness fixture forbids network');};
- try{if(process.argv.includes('--hub-public-rendering'))await verifyMediaPublicRendering();else await verifyHubReadiness();}finally{globalThis.fetch=originalFetch;}
-}else await verifyFullTemplateLibrary();

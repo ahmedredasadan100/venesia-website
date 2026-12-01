@@ -871,6 +871,7 @@ assert.ok(editor.includes('name="presentation_description"'));
 assert.ok(editor.includes('aria-label="وصف السكشن"'));
 assert.match(editor, /<input\s+name="presentation_description"\s+aria-label="وصف السكشن"\s+value=\{description\}\s+onChange=\{\(event\) => setDescription\(event\.target\.value\)\}\s+className=\{fieldClassName\("min-w-0"\)\}/u);
 assert.equal(actionUtils.fieldClassName("min-w-0"), actionUtils.fieldClassName("min-w-0", "compact"));
+assert.doesNotMatch(actionUtils.fieldClassName("min-w-0"), /(?:^|\s)min-h-11(?:\s|$)/u, "The Hub description must not regress to default-height input geometry");
 assert.ok(!editor.includes('<textarea\n                              name="presentation_description"'));
 assert.ok(!editor.includes('className={fieldClassName("h-[72px]'));
 for (const retiredField of [

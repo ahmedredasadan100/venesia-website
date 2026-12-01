@@ -49,9 +49,37 @@ const editorOptions = read("src/lib/featured-modules/load-editor-options.ts");
 const editor = read(
   "src/components/admin/page-blocks/FeaturedModuleEditClient.tsx",
 );
+const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+assertFeaturedQuantitySource(editor);
+check("CMS source and count fields adopt shared inline rows and retain native quantity policies and controlled callbacks", true);
+const styleField = featuredElements(tree, "AdminFormListboxSelect").find(node => featuredAttribute(node, "name", tree) === "presentation_variant");
+assert.ok(styleField);
+const styleSource = styleField.getText(tree);
+for (const [name, source] of [
+  ["missing numeric Field label", editor.replace(/(<AdminFormField\b[^>]*?)\blabel="العناصر الظاهرة"(?=[^>]*\brequired\b)/u, "$1")],
+  ["stacked numeric field", editor.replace(/(<AdminFormField\b(?=[^>]*\blabel="العناصر الظاهرة")(?=[^>]*\brequired\b)[^>]*\blayout=)"inline-compact-control"/u, '$1"stack"')],
+  ["stacked source field", editor.replace(/(<AdminFormListboxSelect\b(?=[^>]*\bname="source_kind")[^>]*\blayout=)"inline"/u, '$1"stack"')],
+  ["local source row override", editor.replace('name="source_kind"', 'name="source_kind" className="flex flex-col"')],
+  ["old selection-mode caption", editor.replace('label="النوع"', 'label="طريقة الاختيار"')],
+  ["wrong quantity callback", editor.replace("onChange(event.currentTarget.value)", 'onChange("wrong")')],
+  ["wrong item-limit callback", editor.replace("setItemLimit(input.value)", 'setItemLimit("wrong")')],
+  ["normalizing invalid native edits", editor.replace("if (input.validity.valid)", "if (true)")],
+  ["lost native item-limit name", editor.replace('name="item_limit"', 'name="parallel_item_limit"')],
+  ["local item-limit height", editor.replace(' [color-scheme:dark]`, "compact")', ' h-11 [color-scheme:dark]`, "compact")')],
+  ["default-height quantity", editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME)')],
+  ["default-height item limit", editor.replace(' [color-scheme:dark]`, "compact")', ' [color-scheme:dark]`)')],
+  ["quantity browser spinners", editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName("", "compact")')],
+  ["item-limit browser spinners", editor.replace('`${ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME} [color-scheme:dark]`', '"[color-scheme:dark]"')],
+  ["default-height readonly quantity", editor.replace('adminFormFieldClassName("block", "compact")', 'adminFormFieldClassName("block")')],
+  ["default-height Style Listbox", editor.replace(styleSource, styleSource.replace('controlSize="compact"', 'controlSize="default"'))],
+] as const) {
+  assert.notEqual(source, editor, "Effective negative " + name);
+  assert.throws(() => assertFeaturedQuantitySource(source), name);
+  check("Featured quantity source rejects " + name, true);
+}
+verifyFeaturedQuantitySource(editor, tree);
 if (process.argv.includes("--system1-featured-fields")) {
   assertFeaturedPresentationSource(editor);
-  verifyFeaturedQuantitySource(editor);
   console.log(`Featured scoped presentation verification passed (${passed} checks; source and callback proof).`);
   process.exit(0);
 }
@@ -1395,35 +1423,7 @@ assert.ok(
   assert.equal(featuredAttribute(styleFields[0], "controlSize", tree), "compact");
   assert.equal(featuredAttribute(styleFields[0], "sizing", tree), "full");
 }
-function verifyFeaturedQuantitySource(editor: string) {
-  assertFeaturedQuantitySource(editor);
-  check("CMS source and count fields adopt shared inline rows and retain native quantity policies and controlled callbacks", true);
-  const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const styleField = featuredElements(tree, "AdminFormListboxSelect").find(node => featuredAttribute(node, "name", tree) === "presentation_variant");
-  assert.ok(styleField);
-  const styleSource = styleField.getText(tree);
-  for (const [name, source] of [
-    ["missing numeric Field label", editor.replace(/(<AdminFormField\b[^>]*?)\blabel="العناصر الظاهرة"(?=[^>]*\brequired\b)/u, "$1")],
-    ["stacked numeric field", editor.replace(/(<AdminFormField\b(?=[^>]*\blabel="العناصر الظاهرة")(?=[^>]*\brequired\b)[^>]*\blayout=)"inline-compact-control"/u, '$1"stack"')],
-    ["stacked source field", editor.replace(/(<AdminFormListboxSelect\b(?=[^>]*\bname="source_kind")[^>]*\blayout=)"inline"/u, '$1"stack"')],
-    ["local source row override", editor.replace('name="source_kind"', 'name="source_kind" className="flex flex-col"')],
-    ["old selection-mode caption", editor.replace('label="النوع"', 'label="طريقة الاختيار"')],
-    ["wrong quantity callback", editor.replace("onChange(event.currentTarget.value)", 'onChange("wrong")')],
-    ["wrong item-limit callback", editor.replace("setItemLimit(input.value)", 'setItemLimit("wrong")')],
-    ["normalizing invalid native edits", editor.replace("if (input.validity.valid)", "if (true)")],
-    ["lost native item-limit name", editor.replace('name="item_limit"', 'name="parallel_item_limit"')],
-    ["local item-limit height", editor.replace(' [color-scheme:dark]`, "compact")', ' h-11 [color-scheme:dark]`, "compact")')],
-    ["default-height quantity", editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME)')],
-    ["default-height item limit", editor.replace(' [color-scheme:dark]`, "compact")', ' [color-scheme:dark]`)')],
-    ["quantity browser spinners", editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName("", "compact")')],
-    ["item-limit browser spinners", editor.replace('`${ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME} [color-scheme:dark]`', '"[color-scheme:dark]"')],
-    ["default-height readonly quantity", editor.replace('adminFormFieldClassName("block", "compact")', 'adminFormFieldClassName("block")')],
-    ["default-height Style Listbox", editor.replace(styleSource, styleSource.replace('controlSize="compact"', 'controlSize="default"'))],
-  ] as const) {
-    assert.notEqual(source, editor, "Effective negative " + name);
-    assert.throws(() => assertFeaturedQuantitySource(source), name);
-    check("Featured quantity source rejects " + name, true);
-  }
+function verifyFeaturedQuantitySource(editor: string, tree: ts.SourceFile) {
   const names = ["source_kind", "category_slug", "content_type", "selection_mode"];
   const fields = featuredElements(tree, "AdminFormListboxSelect").filter(node => names.includes(featuredAttribute(node, "name", tree) ?? ""));
   assert.equal(fields.length, names.length);
@@ -1455,7 +1455,6 @@ function verifyFeaturedQuantitySource(editor: string) {
     check(`Featured quantity source rejects lost shared numeric caption port in branch ${index + 1}`, true);
   }
 }
-verifyFeaturedQuantitySource(editor);
 check(
   "Cards and list expose a real per-view count while list remains intentionally static",
   /"three-cards":\s*\{[\s\S]*?itemsPerView:\s*\{[\s\S]*?mode:\s*"configurable"[\s\S]*?min:\s*1,[\s\S]*?max:\s*4,/u.test(

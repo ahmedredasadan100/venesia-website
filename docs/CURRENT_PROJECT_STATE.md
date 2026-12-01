@@ -1,20 +1,15 @@
 # Current Project State
 
 **Status:** Official volatile state record
-**Updated:** 2026-11-26 — Owner adopted direct verification; candidate review and release checks remain pending
+**Updated:** 2026-12-01 — Main governs QA and release qualification
 **Repository:** `ahmedredasadan100/venesia-website`
 **Default branch:** `main`
 
 This file records the minimum current facts needed to begin work safely. Architecture authority remains `../AI_ARCHITECTURE_PRINCIPLES.md`; executable manifests and guards remain the authority for adopter details.
 
-## Current local phase — Direct verification
+## Current local phase — QA governance reconciliation
 
-The Owner retired recursive Admission and fingerprint DRIFT as release prerequisites.
-The existing CI job and isolated local owner execute the registered checks directly.
-Product, database and permission owners are unchanged. Earlier qualification
-results and failed receipts remain historical evidence. The candidate requires
-visual and functional review before the authorized Full Local Gate. See the
-[current execution contract](QA_RELEASE_CLOSURE.md). **globalClosed=false.**
+The Owner confirmed Main `5a16bb951fa292d734669dafae7dd74dd5ba5cf7` as the authority for QA and release. The candidate is being reconciled against that contract. Prior qualification receipts retain their original outcomes. **globalClosed=false.**
 
 ## Previous local phase — Qualification source protection closure, 15 November 2026
 

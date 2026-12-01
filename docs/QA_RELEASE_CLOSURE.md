@@ -3,37 +3,17 @@
 **Status:** Canonical verification and delivery contract
 **Applies to:** Codex, Cursor, Claude, developers, and reviewers
 
-## Current execution contract — direct verification
+## QA/Release authority
 
-The Owner-approved simplification supersedes instructions in the historical
-notes below that require live Admission, automatic verifier qualification,
-approved verifier fingerprint pairs, recursive qualification observations,
-or the CI change-impact gate. They document earlier attempts and retain their
-original PASS, FAIL and BLOCKED boundaries.
+The Project Owner records the final QA/Release decision after an evidence-backed technical review. The Owner may perform the review or delegate it. No separate external reviewer or account is required. Use the existing review record with the exact source identity, affected owners and contracts, retained results, disposition of coverage changes, and the Owner decision. A technical observation alone does not approve a release. Failed, blocked, and unresolved required checks keep their original status. Ready and Merge require separate authorization.
 
-1. During development run the applicable owner tests, TypeScript and ESLint
-   according to impact. Keep functional, integration, permission, data and
-   Browser proof at the existing product owners. Reuse unchanged valid evidence.
-2. Obtain visual and functional Owner review of the local candidate. After
-   authorized Git capture, run the risk-selected local checks on the frozen
-   committed source. For a Full Local Gate use
-   `npm run qa:isolated-supabase -- --full-local-gate --output .tmp-qa/<fresh-run>`.
-   The existing isolated owner requires a clean tracked checkout, binds source
-   and runtime inputs, executes the ordered `ci:check` checks and the applicable
-   full Admin journey, and requires owned cleanup. The release path supplies no
-   additional source manifest or retained Admission receipt.
-3. The existing primary CI job calls `npm run ci:check` directly and keeps
-   the specialized PostgreSQL jobs. Governance and Infrastructure are ordered
-   contract checks in that command. Failures stop dependent checks. Risk
-   classification, Required CI and all release authorizations remain in force.
-4. After separately authorized merge and deployment, verify the Production
-   SHA and execute the affected Production smoke. Routine local verification
-   requires no release authorization artifact.
+## Impact-based verification qualification
 
-`--change-impact-only` is an optional source inspection aid supplying an
-explicit Git baseline. Its report has no execution or release authority.
-Source manifests, input and output integrity checks, actual SQL and Browser
-coverage, owned resource fences, and logs proving failure and cleanup remain.
+The existing change-impact owner first plans the execution envelope from an explicit Git ancestor and the tracked delta. The preview invocation is `npm run verify:isolated-supabase -- --change-impact-only --plan-only --impact-baseline=<sha>`. Its output includes the candidate HEAD, tracked cleanliness, selected commands, and planning time. Preview results authorize no execution or release.
+
+The direct execution entry is `npm run --silent verify:isolated-supabase -- --change-impact-only --run-direct --impact-baseline=<sha>`. It requires a clean tracked checkout, checks the candidate identity around each command, and reports completed commands and durations against that SHA. A bounded profile covers a `README.md` modification or literal spacing or radius changes in the Featured, Feed, and Hero editors. The editor profiles run owner and consumer checks and retain the baseline and Public checks. Material product changes, shared owners, toolchain and QA files, unknown paths, additions or deletions, and empty deltas select the complete gate. Required CI remains in force while direct and indirect coverage is qualified for release.
+
+Count repeated literal command leaves as review candidates. Deduplicate only when actual invocation, configuration, fixtures, runtime, and evidence obligations match. Measure planning separately from executable qualification. Use the same candidate and required scope for before/after runtime comparisons.
 
 ## 1. Testing philosophy
 
@@ -540,6 +520,10 @@ expand verification or block the unsupported claim, never prove exclusion.
 The existing focused contract guard is
 `node --experimental-strip-types scripts/verify-isolated-supabase.mts --local-risk-verification-only`.
 
+For an authorized committed E candidate, invoke the existing Full Local Gate with
+`npm run qa:isolated-supabase -- --full-local-gate --baseline-head=<strict-ancestor-sha> --output <fresh-owned-output>`.
+The owner requires a clean tracked candidate and live Admission on that exact HEAD before allocating its isolated database. The same invocation passes that live receipt to Public and Admin verification.
+
 For a bounded A/B plan, the same selector removes an additional named check only
 when another selected command literally invokes that exact registered npm check
 and contains its complete ordered leaf argv chain. Both executions would use
@@ -708,9 +692,7 @@ qualification from another Linux distribution or a Windows-mounted dependency
 tree does not qualify the fresh GNU/Linux installation. Runtime or installed-lock
 drift requires actual execution of the affected canonical leaves and retained
 source, input and cleanup receipts before renewing their paired context binding.
-Keep the installed lock bound to its raw bytes; do not normalize it or approve an
-observed fingerprint merely because CI rejected it. Unknown, retired or mixed
-contexts remain blocked before dependent verification work.
+Keep the installed lock bound to its raw bytes. Review the two exact effect fingerprints together for each runtime context using the existing evidence record. The Project Owner approves the pair after the required leaf executions, effect review, and coverage dispositions. Use one pair per reviewed context in the existing verifier. Unknown, retired or mixed pairs remain blocked before dependent verification work. A new pair does not clear coverage DRIFT.
 This does not qualify their named composite commands, Database effects or
 Browser behavior. QA/fixture changes automatically nominate these
 existing quality owners even without an import-graph edge; unresolved fixture
@@ -727,6 +709,9 @@ Loss of AST-observed assertion count blocks source coherence; this bounded
 protection does not claim to detect every semantic assertion weakening or prove
 equivalent protection. Contract-specific relevance and Owner review remain
 required. No mandatory machine hook, new workflow or parallel registry is added.
+
+Retained Section evidence may follow an evolved consumer compiler when the receipt binds the actual current compiler and callback, the emitted Section matches each source candidate, and the original predicates and rejection vectors still execute. Read-only source assertions preceding the delegate are permitted when the original inputs and execution order remain bound. The proof retains the reachable component and style contracts and eager module effects. A changed reachable dependency requires behavioral equivalence evidence. Group the dependency's original and current contract projections across applicable consumers and qualify the shared owner once for that pair. Reuse requires the same protected behavior, effective inputs, and rejection cases in each consuming scope. A local success marker, a fresh fingerprint alone, or matching source does not qualify a changed behavior.
+If equivalence cannot be established, restore the original positive and rejection obligations as executable checks at their canonical owner. Run them through the existing required command. Preserve the original input cases, owner bindings, and observable assertions; a replacement count alone does not establish coverage. Evidence-output relocation must preserve the original containment and link protections.
 
 This leaf mounts the actual Form Runtime, Entity List controller and QueryClient
 with controlled action results and an in-memory source. It covers confirmed

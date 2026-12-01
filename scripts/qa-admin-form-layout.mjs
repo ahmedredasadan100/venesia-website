@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import { allocateEvidenceRun, writeEvidenceFile as writeFile, captureEvidenceScreenshot } from './lib/verification-evidence.mjs';
 import path from 'node:path';
 import { chromium } from 'playwright';
@@ -18,7 +18,12 @@ function selectAdminFormLayoutProfile(args, environment) {
 }
 
 async function prepareAdminFormLayoutProfileOutput(workspaceRoot) {
-    return allocateEvidenceRun('admin-form-layout-taxonomy-current', { root: workspaceRoot }).directory;
+    const { directory } = allocateEvidenceRun('admin-form-layout-taxonomy-current', { root: workspaceRoot });
+    const evidenceRoot = path.dirname(directory);
+    assert(!(await lstat(evidenceRoot)).isSymbolicLink(), 'Registered layout evidence cannot follow a symlink or junction');
+    assert.equal(await realpath(directory), path.join(await realpath(workspaceRoot), '.tmp-qa', path.basename(directory)),
+        'Registered layout output must remain inside the canonical workspace');
+    return directory;
 }
 
 const selectedProfile = selectAdminFormLayoutProfile(process.argv.slice(2), process.env);

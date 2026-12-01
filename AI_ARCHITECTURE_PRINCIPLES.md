@@ -3784,19 +3784,15 @@ architecture, adoption, behavior, or release proof.
 
 **Batch Release Verification**, when the group of changes is complete:
 
-The Project Owner-approved direct verification model supersedes recursive QA
-Admission, Qualification DRIFT, and approved verifier fingerprint pairs as
-release prerequisites. Required checks execute their actual contracts against
-the candidate. Repository safety still requires candidate source identity,
-owned database and process isolation, failed-check propagation, cleanup, and
-separate release authorizations. Historical qualification receipts retain
-their original outcomes and grant no current execution or release credit.
-
 1. Freeze the committed Final HEAD and combined scope.
 2. Select and complete local release verification on that state under the risk classification below. Proven bounded A/B changes do not automatically require Full Local Gate; C/D require it, and E follows the highest risk with Full Local Gate whenever impact cannot be bounded. Do not run included steps twice.
 3. Prove fixture/process cleanup and environment integrity while preserving retained evidence.
 4. Perform authorized Push and PR, then require the existing GitHub CI on the current PR head.
 5. Proceed to separately authorized Ready and Standard Merge; the existing integration deploys Production automatically, with scoped Production proof before claiming Production closure.
+
+The Project Owner is the final QA/Release approval authority. Technical review must bind the candidate and affected contracts to retained evidence, including failure and coverage dispositions. It may be performed by the Project Owner or a delegated technical reviewer. Release does not require an external person or account. Owner approval cannot substitute for mandatory execution, clear a failed guard, or authorize Ready or Merge implicitly.
+
+Impact-based verification uses one existing verification owner, the committed Git delta, and the canonical owner/contract/consumer bindings. A bounded plan requires positive coverage for affected owners and consumers, including runtime and non-import dependencies. Shared execution can be reused only when the owner, effective inputs, environment, and failure obligations match. Keep the fixed safety checks and use the complete canonical gate for material, mixed, unknown, or periodically sampled changes. A plan by itself cannot approve a release. Retire a previous proof mechanism only after the replacement demonstrates its protected coverage and rejection behavior.
 
 **Risk-Based Local Verification** (Project Owner-approved, 2026-10-22):
 

@@ -7,7 +7,7 @@ import { dirname, resolve, sep } from "node:path";
 import { runApplicationHandoff } from "./lib/isolated-public-application.mts";
 import { assertDatabaseSecurityCatalog, captureDatabaseSecurityCatalog, loadDatabaseSecurityContract } from "./lib/database-rls-security-contract.mts";
 import { IsolatedSupabaseError, runIsolatedSupabase, type IsolatedSupabaseOptions, type OwnedLocalHandle } from "./lib/isolated-supabase.mts";
-import { localVerificationOperationalDeadlineMs, ownedProcessCleanupQualification } from "./lib/isolated-public-verification.mts";
+import { localVerificationOperationalDeadlineMs, ownedProcessCleanupQualification, qualifyLocalVerificationAdmission } from "./lib/isolated-public-verification.mts";
 
 const root = resolve(import.meta.dirname, "..");
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -226,7 +226,11 @@ async function finalPublicProof(argv: string[]) {
 
 /** Execute the complete product verification on one frozen source snapshot. */
 async function fullLocalGate(argv: string[]) {
-  const { parsed, output, sourceHash, files } = proofInputs(argv, true);
+  const baselines = argv.filter(arg => arg.startsWith("--baseline-head="));
+  const baselineHead = baselines[0]?.slice("--baseline-head=".length);
+  if (baselines.length !== 1 || !baselineHead || !/^[0-9a-f]{40}$/u.test(baselineHead))
+    throw new IsolatedSupabaseError("FULL_GATE_BASELINE_REQUIRED", "cli");
+  const { parsed, output, sourceHash, files } = proofInputs(argv.filter(arg => !arg.startsWith("--baseline-head=")), true);
   assert.deepEqual(files, [], "Full Local Gate uses the committed source inventory.");
   assert.equal(parsed.retainedProof, undefined, "Full Local Gate uses fresh verification.");
   const gitOptions = { cwd: root, encoding: "utf8" as const, timeout: 30_000 };
@@ -240,6 +244,14 @@ async function fullLocalGate(argv: string[]) {
   assertCandidate();
   if (!ownedProcessCleanupQualification().fullEProcessCleanupQualified)
     throw new IsolatedSupabaseError("FINAL_QUALITY_PROCESS_CLEANUP_UNQUALIFIED", "preflight");
+  try {
+    assert.notEqual(baselineHead, head);
+    execFileSync("git", ["merge-base", "--is-ancestor", baselineHead, head], { ...gitOptions, stdio: "ignore" });
+  } catch { throw new IsolatedSupabaseError("FULL_GATE_BASELINE_NOT_ANCESTOR", "preflight"); }
+  const admission = await qualifyLocalVerificationAdmission({ baselineHead }, new AbortController().signal);
+  if (admission.status !== "PASS" || admission.finalHead !== head)
+    throw new IsolatedSupabaseError("FULL_GATE_SOURCE_ADMISSION_BLOCKED", "preflight");
+  assertCandidate();
   const save = createProofRecorder(output, sourceHash, files);
   const runDirectory = resolve(output, "run");
   await runIsolatedSupabase({ ...parsed, artifactDir: runDirectory, async handoff(handle) {
@@ -247,7 +259,7 @@ async function fullLocalGate(argv: string[]) {
     await runApplicationHandoff(handle);
     await handle.preparePublicVerification();
     await handle.prepareAdminInteractions();
-    const result = await handle.runPublicVerification({ additionalSourceFiles: [], selection: "admin-adoption", finalQualityGate: true });
+    const result = await handle.runPublicVerification({ additionalSourceFiles: [], selection: "admin-adoption", finalQualityGate: true, admissionQualification: admission });
     assertCandidate();
     save("full-local-gates.json", result);
   } });

@@ -260,8 +260,8 @@ async function verifyAdminFormLayoutProfile() {
   });
   type Environment = Record<string, string | undefined>;
   type Profile = { name: string; selectors: Record<string, string> } | null;
-  const actual = new Function("assert", "allocateEvidenceRun", helpers.join("\n") + ";return { selectAdminFormLayoutProfile, prepareAdminFormLayoutProfileOutput };")(
-    assert, allocateEvidenceRun,
+  const actual = new Function("assert", "allocateEvidenceRun", "lstat", "realpath", "path", helpers.join("\n") + ";return { selectAdminFormLayoutProfile, prepareAdminFormLayoutProfileOutput };")(
+    assert, allocateEvidenceRun, fs.lstat, fs.realpath, path,
   ) as { selectAdminFormLayoutProfile(args: string[], environment: Environment): Profile; prepareAdminFormLayoutProfileOutput(root: string): Promise<string> };
   const select = actual.selectAdminFormLayoutProfile, prepare = actual.prepareAdminFormLayoutProfileOutput;
   const argument = "--profile=taxonomy-current-after";
@@ -915,14 +915,22 @@ async function verifyUnifiedCardAndHeader() {
     switchSource.replace("h-5 w-9 shrink-0", "h-4 w-8 shrink-0"),
   ]) { assert.notEqual(mutant, switchSource); assert.throws(() => verifyFieldSwitchSize(mutant), assert.AssertionError); }
   const props = { id: "original-section", sectionHeading: "Original heading", sectionDescription: "Original hint", sectionSummary: child, icon: "content" as const };
-  for (const standalone of [false, true]) for (const sectionHeaderPresentation of [undefined, "default", "control", "panel", "premium"] as const) {
-    const markup = renderToStaticMarkup(createElement(headers.AdminModuleSectionHeader, { ...props, sectionHeaderPresentation, standalone }));
-    assert.ok(markup.includes(styles.ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME));
-    assert.ok(markup.includes("Original heading") && markup.includes("Original hint"));
-    assert.equal((markup.match(/data-admin-tab-section-accent=/gu) ?? []).length, 1);
-    assert.equal((markup.match(/name="original_name"/gu) ?? []).length, 1);
-    assert.equal(markup.includes("-mx-3"), !standalone);
-  }
+  const assertHeaderContract = (Header: typeof headers.AdminModuleSectionHeader) => {
+    for (const standalone of [false, true]) for (const sectionHeaderPresentation of [undefined, "default", "control", "panel", "premium"] as const) {
+      const markup = renderToStaticMarkup(createElement(Header, { ...props, sectionHeaderPresentation, standalone }));
+      assert.ok(markup.includes(styles.ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME));
+      assert.ok(markup.includes("Original heading") && markup.includes("Original hint"));
+      assert.equal((markup.match(/data-admin-tab-section-accent=/gu) ?? []).length, 1);
+      assert.equal((markup.match(/name="original_name"/gu) ?? []).length, 1);
+      assert.equal(markup.includes("-mx-3"), !standalone);
+    }
+  };
+  assertHeaderContract(headers.AdminModuleSectionHeader);
+  for (const mutate of [
+    (value: Parameters<typeof headers.AdminModuleSectionHeader>[0]) => ({ ...value, sectionDescription: undefined }),
+    (value: Parameters<typeof headers.AdminModuleSectionHeader>[0]) => ({ ...value, sectionSummary: null }),
+    (value: Parameters<typeof headers.AdminModuleSectionHeader>[0]) => ({ ...value, standalone: false }),
+  ]) assert.throws(() => assertHeaderContract(value => headers.AdminModuleSectionHeader(mutate(value))), assert.AssertionError);
   const source = read("src/components/admin/ui/AdminCard.tsx"), header = read("src/components/admin/ui/AdminModuleTabs.tsx");
   assert.doesNotMatch(source.replaceAll('presentation === "field"', ""), /presentation\s*===/u,
     "Only the existing field card can select a distinct inset and row scope");

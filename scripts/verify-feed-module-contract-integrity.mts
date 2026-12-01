@@ -80,8 +80,144 @@ function verifyFeedEmptyMediaOutputContract() {
   console.log(`PASS Feed fresh output contract: fresh default/literal selection and ${rejected} malformed, existing, symlink/junction and non-directory rejections; 2 effective cleanup/publication negatives; no output allocated`);
 }
 if (process.argv.includes("--feed-output-contract")) { verifyFeedEmptyMediaOutputContract(); process.exit(0); }
+// The normal check and its scoped entry share this one set of actual source vectors.
+if (!process.argv.includes("--batch-02-feed-fields") || process.argv.includes("--system1-feed-fields")) {
+  const source = readFileSync("src/components/admin/page-blocks/FeedPresentationVariantFields.tsx", "utf8");
+  const negatives = [
+    ["stacked number field", source.replace('layout="inline-compact-control"', 'layout="stack"')],
+    ["stacked layout or density selector", source.replace('layout="inline"', 'layout="stack"')],
+    ["stretched selector restored", source.replace('sizing="content"', 'sizing="full"')],
+    ["natural-width sizing omitted", source.replace('sizing="content"', '')],
+    ["intrinsic row port lost", source.replace('inlineControlWidth="intrinsic"', '')],
+    ["44px selector restored", source.replace('controlSize="compact"', 'controlSize="default"')],
+    ["compact selector size omitted", source.replace('controlSize="compact"', '')],
+    ["number spinner token lost", source.replace('ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact"', '"", "compact"')],
+    ["44px number restored", source.replace('ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact"', 'ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "default"')],
+    ["deprecated wrapping override", source.replace('layout="inline"', 'layout="inline" inlineWrap={false}')],
+    ["local Listbox layout override restored", source.replace('layout="inline"', 'layout="inline" className="flex-wrap justify-between"')],
+    ["stacked navigation switch", source.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
+    ["restored helper copy", source.replace('title={label}', 'title={label} description="إجمالي العناصر المسترجعة للعرض."')],
+    ["noncanonical grid spacing", source.replace('density="sections"', 'density="default"')],
+    ["uncoordinated grid rows", source.replace('presentation="equal-height-columns"', 'presentation="plain"')],
+    ["detached card content alignment", source.replace('contentAlignment="center"', '')],
+    ["local natural-height override", source.replace('contentAlignment="center"', 'contentAlignment="center" className="self-start"')],
+  ] as const;
+  for (const [label, mutant] of negatives) assert.notEqual(mutant, source, label);
+  for (const [label, candidate] of [[null, source] as const, ...negatives]) {
+    let failure: unknown;
+    try {
+      const source = candidate;
+      assertFeedNamedOwner(source, "AdminCard", "../ui");
+      assertFeedNamedOwner(source, "AdminFormGrid", "../ui");
+      assertFeedNamedOwner(source, "AdminFormField", "../ui");
+      assertFeedNamedOwner(source, "AdminFormListboxSelect", "../ui");
+      assertFeedNamedOwner(source, "adminFormLabelClassName", "../../../lib/admin/admin-ui-styles");
+      assertFeedNamedOwner(source, "adminFormFieldClassName", "../../../lib/admin/admin-ui-styles");
+      assertFeedNamedOwner(source, "ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME", "../../../lib/admin/admin-ui-styles");
+      assert.ok(!source.includes("إجمالي العناصر المسترجعة للعرض.") && !source.includes("اختر طريقة عرض عناصر المحتوى."));
+      const variantJsx = feedJsxSurface(source);
+      const totalCount = variantJsx.tagged("NumberField").find(node => variantJsx.value(node, "name") === '"limit"');
+      assert.ok(totalCount, "Keep the native Feed total count field");
+      assert.equal(variantJsx.value(totalCount, "label"), "{MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr}");
+      assert.equal(MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr, "عدد العناصر");
+      const grids = variantJsx.tagged("AdminFormGrid");
+      assert.equal(grids.length, 1);
+      assert.equal(variantJsx.value(grids[0], "columns"), "{3}");
+      assert.equal(variantJsx.value(grids[0], "density"), '"sections"');
+      assert.equal(variantJsx.value(grids[0], "presentation"), '"equal-height-columns"', "The shared Grid coordinates each row without changing the existing tracks");
+      assert.equal(variantJsx.tagged("AdminCard").length, 6, "Each existing setting template owns one canonical Field Card");
+      assert.equal(variantJsx.tagged("AdminFormControlHeader").length, 6, "Every setting card delegates its sole title to the shared header owner");
+      for (const card of variantJsx.tagged("AdminCard")) {
+        assert.equal(variantJsx.value(card, "presentation"), '"field"');
+        assert.equal(variantJsx.value(card, "contentAlignment"), '"center"', "The shared Field Card centers natural control content in the coordinated row");
+        assert.equal(variantJsx.attr(card, "className"), undefined, "Setting cards inherit their Grid alignment without local geometry overrides");
+      }
+      for (const header of variantJsx.tagged("AdminFormControlHeader")) {
+        assert.equal(variantJsx.value(header, "presentation"), '"compact-inline"');
+        assert.equal(variantJsx.attr(header, "description"), undefined, "The field label replaces its redundant helper copy");
+      }
+      const settingTemplateControls = {
+        NumberField: "input",
+        DensityField: "AdminFormListboxSelect",
+        SwitchField: "AdminFormSwitch",
+        LatestFields: "AdminFormListboxSelect",
+        StaticFields: "AdminFormListboxSelect",
+        SeriesFields: "AdminFormListboxSelect",
+      } as const;
+      for (const [templateName, controlTag] of Object.entries(settingTemplateControls)) {
+        const declaration = variantJsx.tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === templateName);
+        assert.ok(declaration, "Existing setting template retained: " + templateName);
+        const template = feedJsxSurface(declaration.getText(variantJsx.tree));
+        const cards = template.tagged("AdminCard");
+        const headers = template.tagged("AdminFormControlHeader");
+        const controls = template.tagged(controlTag);
+        assert.equal(cards.length, 1, templateName + " has one leaf card rather than nested surfaces");
+        assert.equal(headers.length, 1, templateName + " has one visual title owner");
+        assert.equal(controls.length, 1, templateName + " retains its original control");
+        assert.equal(template.tagged("AdminFormGrid").length, 0, templateName + " leaves responsive placement to the shared master grid");
+        assert.equal(template.tagged("label").length, 0, templateName + " delegates label markup to the shared Field, Listbox or Switch owner");
+        for (const tag of ["h1", "h2", "h3", "h4"]) assert.equal(template.tagged(tag).length, 0, "The tab owns the section heading; setting titles remain label-safe");
+        const assertNoDuplicateTitle = (node: ts.Node) => {
+          if (ts.isJsxText(node)) assert.equal(node.text.trim(), "", templateName + " must not add a second text title outside the shared header");
+          if (ts.isJsxExpression(node) && node.expression && ts.isIdentifier(node.expression) && node.expression.text === "label" && ts.isJsxElement(node.parent)) {
+            assert.fail(templateName + " duplicates its title outside the header/control label property");
+          }
+          ts.forEachChild(node, assertNoDuplicateTitle);
+        };
+        assertNoDuplicateTitle(template.tree);
+        if (controlTag === "AdminFormListboxSelect") {
+          const label = template.attr(controls[0], "label")?.initializer;
+          assert.ok(label && ts.isJsxExpression(label) && label.expression === headers[0], templateName + " passes the single header through the existing accessible label slot");
+          const title = template.value(headers[0], "title");
+          if (templateName === "DensityField") assert.equal(title, "{label}");
+          else assert.ok(title === "{MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr}" || title === '"النمط"', "Layout retains its field label");
+          assert.equal(template.value(controls[0], "layout"), '"inline"');
+          assert.equal(template.value(controls[0], "sizing"), '"content"', "Layout and density controls delegate natural width to the Listbox owner");
+          assert.equal(template.value(controls[0], "inlineControlWidth"), '"intrinsic"', "Layout and density controls share the reference row allocation");
+          assert.equal(template.value(controls[0], "labelClassName"), "{adminFormLabelClassName()}", "The setting label retains the reference shared inset");
+          assert.equal(template.attr(controls[0], "inlineWrap"), undefined, "Responsive wrapping is part of the shared inline row");
+          assert.equal(template.attr(controls[0], "className"), undefined, "No local Listbox layout override");
+          assert.equal(template.value(controls[0], "controlSize"), '"compact"', "Listbox adopts the existing 36px trigger token");
+        } else if (controlTag === "AdminFormSwitch") {
+          const label = template.attr(controls[0], "label")?.initializer;
+          assert.ok(label && ts.isJsxExpression(label) && label.expression === headers[0], "Embedded switch owns the single clickable label supplied by the shared header");
+          assert.equal(template.value(headers[0], "title"), "{label}");
+          assert.ok(template.attr(controls[0], "embedded"));
+          assert.equal(template.attr(controls[0], "embedded")?.initializer, undefined, "Feed opts into the existing switch owner without changing its boolean contract");
+          assert.equal(template.attr(controls[0], "className"), undefined, "No local switch frame or size override");
+          assert.equal(template.attr(controls[0], "surface"), undefined, "Embedded appearance is explicit and leaves legacy surface defaults alone");
+          assert.equal(template.value(controls[0], "embeddedLayout"), '"inline"');
+          assert.equal(template.value(controls[0], "name"), "{name}");
+          assert.equal(template.value(controls[0], "defaultChecked"), "{defaultChecked}");
+          assert.equal(template.value(controls[0], "uncheckedValue"), '"false"');
+          assert.equal(template.value(controls[0], "value"), '"true"');
+          assert.equal(template.attr(controls[0], "describedBy"), undefined);
+        } else {
+          assert.equal(template.value(headers[0], "title"), "{label}");
+          for (const [name, expected] of Object.entries({ name: "{name}", "aria-label": "{label}", type: '"number"', min: "{min}", max: "{max}", defaultValue: "{defaultValue}" })) {
+            assert.equal(template.value(controls[0], name), expected, "Number control preserves " + name);
+          }
+          assert.equal(template.attr(controls[0], "aria-describedby"), undefined);
+          assert.equal(template.value(controls[0], "className"), '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}', "Native Number retains the shared compact/no-spinner presentation");
+          const fields = template.tagged("AdminFormField");
+          assert.equal(fields.length, 1);
+          const fieldLabel = template.attr(fields[0], "label")?.initializer;
+          assert.ok(fieldLabel && ts.isJsxExpression(fieldLabel) && fieldLabel.expression === headers[0]);
+          assert.equal(template.value(fields[0], "layout"), '"inline-compact-control"');
+          assert.equal(template.value(fields[0], "labelClassName"), "{adminFormLabelClassName()}");
+          assert.equal(template.attr(fields[0], "className"), undefined);
+        }
+      }
+    } catch (error) { failure = error; }
+    if (label === null) {
+      if (failure !== undefined) throw failure;
+    } else {
+      assert.ok(failure instanceof assert.AssertionError, "Expected rejection: " + label);
+      scopedPresentationNegatives++;
+    }
+  }
+}
 if (process.argv.includes("--system1-feed-fields")) {
-  verifyFeedInlinePresentation(readFileSync("src/components/admin/page-blocks/FeedPresentationVariantFields.tsx", "utf8"));
   const editor = readFileSync("src/components/admin/page-blocks/FeedModuleEditClient.tsx", "utf8");
   const filters = readFileSync("src/components/admin/page-blocks/FeedModuleFilterFields.tsx", "utf8");
   const presentationOwner = readFileSync("src/components/admin/page-blocks/ModuleEditorPresentation.tsx", "utf8");
@@ -1927,136 +2063,7 @@ assert.ok(filters.includes("onChange={(event) => toggleCategory(category.slug, e
 assert.ok(filters.includes("onChange={(event) => toggleSeries(event.currentTarget.value)}"));
 assert.ok(filters.includes("seriesSlugs: current.seriesSlugs.filter((slug) => allowedSeriesSlugs.has(slug))"));
 assert.ok(filters.includes("seriesSlugs: []"));
-function assertFeedInlinePresentation(source: string) {
-  assertFeedNamedOwner(source, "AdminCard", "../ui");
-  assertFeedNamedOwner(source, "AdminFormGrid", "../ui");
-  assertFeedNamedOwner(source, "AdminFormField", "../ui");
-  assertFeedNamedOwner(source, "AdminFormListboxSelect", "../ui");
-  assertFeedNamedOwner(source, "adminFormLabelClassName", "../../../lib/admin/admin-ui-styles");
-  assertFeedNamedOwner(source, "adminFormFieldClassName", "../../../lib/admin/admin-ui-styles");
-  assertFeedNamedOwner(source, "ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME", "../../../lib/admin/admin-ui-styles");
-  assert.ok(!source.includes("إجمالي العناصر المسترجعة للعرض.") && !source.includes("اختر طريقة عرض عناصر المحتوى."));
-  const variantJsx = feedJsxSurface(source);
-  const totalCount = variantJsx.tagged("NumberField").find(node => variantJsx.value(node, "name") === '"limit"');
-  assert.ok(totalCount, "Keep the native Feed total count field");
-  assert.equal(variantJsx.value(totalCount, "label"), "{MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr}");
-  assert.equal(MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr, "عدد العناصر");
-  const grids = variantJsx.tagged("AdminFormGrid");
-  assert.equal(grids.length, 1);
-  assert.equal(variantJsx.value(grids[0], "columns"), "{3}");
-  assert.equal(variantJsx.value(grids[0], "density"), '"sections"');
-  assert.equal(variantJsx.value(grids[0], "presentation"), '"equal-height-columns"', "The shared Grid coordinates each row without changing the existing tracks");
-  assert.equal(variantJsx.tagged("AdminCard").length, 6, "Each existing setting template owns one canonical Field Card");
-  assert.equal(variantJsx.tagged("AdminFormControlHeader").length, 6, "Every setting card delegates its sole title to the shared header owner");
-  for (const card of variantJsx.tagged("AdminCard")) {
-    assert.equal(variantJsx.value(card, "presentation"), '"field"');
-    assert.equal(variantJsx.value(card, "contentAlignment"), '"center"', "The shared Field Card centers natural control content in the coordinated row");
-    assert.equal(variantJsx.attr(card, "className"), undefined, "Setting cards inherit their Grid alignment without local geometry overrides");
-  }
-  for (const header of variantJsx.tagged("AdminFormControlHeader")) {
-    assert.equal(variantJsx.value(header, "presentation"), '"compact-inline"');
-    assert.equal(variantJsx.attr(header, "description"), undefined, "The field label replaces its redundant helper copy");
-  }
-  const settingTemplateControls = {
-    NumberField: "input",
-    DensityField: "AdminFormListboxSelect",
-    SwitchField: "AdminFormSwitch",
-    LatestFields: "AdminFormListboxSelect",
-    StaticFields: "AdminFormListboxSelect",
-    SeriesFields: "AdminFormListboxSelect",
-  } as const;
-  for (const [templateName, controlTag] of Object.entries(settingTemplateControls)) {
-    const declaration = variantJsx.tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === templateName);
-    assert.ok(declaration, "Existing setting template retained: " + templateName);
-    const template = feedJsxSurface(declaration.getText(variantJsx.tree));
-    const cards = template.tagged("AdminCard");
-    const headers = template.tagged("AdminFormControlHeader");
-    const controls = template.tagged(controlTag);
-    assert.equal(cards.length, 1, templateName + " has one leaf card rather than nested surfaces");
-    assert.equal(headers.length, 1, templateName + " has one visual title owner");
-    assert.equal(controls.length, 1, templateName + " retains its original control");
-    assert.equal(template.tagged("AdminFormGrid").length, 0, templateName + " leaves responsive placement to the shared master grid");
-    assert.equal(template.tagged("label").length, 0, templateName + " delegates label markup to the shared Field, Listbox or Switch owner");
-    for (const tag of ["h1", "h2", "h3", "h4"]) assert.equal(template.tagged(tag).length, 0, "The tab owns the section heading; setting titles remain label-safe");
-    const assertNoDuplicateTitle = (node: ts.Node) => {
-      if (ts.isJsxText(node)) assert.equal(node.text.trim(), "", templateName + " must not add a second text title outside the shared header");
-      if (ts.isJsxExpression(node) && node.expression && ts.isIdentifier(node.expression) && node.expression.text === "label" && ts.isJsxElement(node.parent)) {
-        assert.fail(templateName + " duplicates its title outside the header/control label property");
-      }
-      ts.forEachChild(node, assertNoDuplicateTitle);
-    };
-    assertNoDuplicateTitle(template.tree);
-    if (controlTag === "AdminFormListboxSelect") {
-      const label = template.attr(controls[0], "label")?.initializer;
-      assert.ok(label && ts.isJsxExpression(label) && label.expression === headers[0], templateName + " passes the single header through the existing accessible label slot");
-      const title = template.value(headers[0], "title");
-      if (templateName === "DensityField") assert.equal(title, "{label}");
-      else assert.ok(title === "{MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr}" || title === '"النمط"', "Layout retains its field label");
-      assert.equal(template.value(controls[0], "layout"), '"inline"');
-      assert.equal(template.value(controls[0], "sizing"), '"content"', "Layout and density controls delegate natural width to the Listbox owner");
-      assert.equal(template.value(controls[0], "inlineControlWidth"), '"intrinsic"', "Layout and density controls share the reference row allocation");
-      assert.equal(template.value(controls[0], "labelClassName"), "{adminFormLabelClassName()}", "The setting label retains the reference shared inset");
-      assert.equal(template.attr(controls[0], "inlineWrap"), undefined, "Responsive wrapping is part of the shared inline row");
-      assert.equal(template.attr(controls[0], "className"), undefined, "No local Listbox layout override");
-      assert.equal(template.value(controls[0], "controlSize"), '"compact"', "Listbox adopts the existing 36px trigger token");
-    } else if (controlTag === "AdminFormSwitch") {
-      const label = template.attr(controls[0], "label")?.initializer;
-      assert.ok(label && ts.isJsxExpression(label) && label.expression === headers[0], "Embedded switch owns the single clickable label supplied by the shared header");
-      assert.equal(template.value(headers[0], "title"), "{label}");
-      assert.ok(template.attr(controls[0], "embedded"));
-      assert.equal(template.attr(controls[0], "embedded")?.initializer, undefined, "Feed opts into the existing switch owner without changing its boolean contract");
-      assert.equal(template.attr(controls[0], "className"), undefined, "No local switch frame or size override");
-      assert.equal(template.attr(controls[0], "surface"), undefined, "Embedded appearance is explicit and leaves legacy surface defaults alone");
-      assert.equal(template.value(controls[0], "embeddedLayout"), '"inline"');
-      assert.equal(template.value(controls[0], "name"), "{name}");
-      assert.equal(template.value(controls[0], "defaultChecked"), "{defaultChecked}");
-      assert.equal(template.value(controls[0], "uncheckedValue"), '"false"');
-      assert.equal(template.value(controls[0], "value"), '"true"');
-      assert.equal(template.attr(controls[0], "describedBy"), undefined);
-    } else {
-      assert.equal(template.value(headers[0], "title"), "{label}");
-      for (const [name, expected] of Object.entries({ name: "{name}", "aria-label": "{label}", type: '"number"', min: "{min}", max: "{max}", defaultValue: "{defaultValue}" })) {
-        assert.equal(template.value(controls[0], name), expected, "Number control preserves " + name);
-      }
-      assert.equal(template.attr(controls[0], "aria-describedby"), undefined);
-      assert.equal(template.value(controls[0], "className"), '{adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}', "Native Number retains the shared compact/no-spinner presentation");
-      const fields = template.tagged("AdminFormField");
-      assert.equal(fields.length, 1);
-      const fieldLabel = template.attr(fields[0], "label")?.initializer;
-      assert.ok(fieldLabel && ts.isJsxExpression(fieldLabel) && fieldLabel.expression === headers[0]);
-      assert.equal(template.value(fields[0], "layout"), '"inline-compact-control"');
-      assert.equal(template.value(fields[0], "labelClassName"), "{adminFormLabelClassName()}");
-      assert.equal(template.attr(fields[0], "className"), undefined);
-    }
-  }
-}
-function verifyFeedInlinePresentation(source: string) {
-  assertFeedInlinePresentation(source);
-  for (const [label, mutant] of [
-    ["stacked number field", source.replace('layout="inline-compact-control"', 'layout="stack"')],
-    ["stacked layout or density selector", source.replace('layout="inline"', 'layout="stack"')],
-    ["stretched selector restored", source.replace('sizing="content"', 'sizing="full"')],
-    ["natural-width sizing omitted", source.replace('sizing="content"', '')],
-    ["intrinsic row port lost", source.replace('inlineControlWidth="intrinsic"', '')],
-    ["44px selector restored", source.replace('controlSize="compact"', 'controlSize="default"')],
-    ["compact selector size omitted", source.replace('controlSize="compact"', '')],
-    ["number spinner token lost", source.replace('ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact"', '"", "compact"')],
-    ["44px number restored", source.replace('ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact"', 'ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "default"')],
-    ["deprecated wrapping override", source.replace('layout="inline"', 'layout="inline" inlineWrap={false}')],
-    ["local Listbox layout override restored", source.replace('layout="inline"', 'layout="inline" className="flex-wrap justify-between"')],
-    ["stacked navigation switch", source.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
-    ["restored helper copy", source.replace('title={label}', 'title={label} description="إجمالي العناصر المسترجعة للعرض."')],
-    ["noncanonical grid spacing", source.replace('density="sections"', 'density="default"')],
-    ["uncoordinated grid rows", source.replace('presentation="equal-height-columns"', 'presentation="plain"')],
-    ["detached card content alignment", source.replace('contentAlignment="center"', '')],
-    ["local natural-height override", source.replace('contentAlignment="center"', 'contentAlignment="center" className="self-start"')],
-  ] as const) {
-    assert.notEqual(mutant, source, label);
-    assert.throws(() => assertFeedInlinePresentation(mutant), assert.AssertionError, label);
-    scopedPresentationNegatives++;
-  }
-}
-verifyFeedInlinePresentation(presentationEditor);
+
 const variantJsx = feedJsxSurface(presentationEditor);
 const headerPresentationOwner = readFileSync("src/components/admin/ui/AdminForm.tsx", "utf8");
 const headerPresentationBarrel = readFileSync("src/components/admin/ui/index.ts", "utf8");

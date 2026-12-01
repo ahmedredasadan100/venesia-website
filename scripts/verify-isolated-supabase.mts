@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { constants as fsConstants, unlinkSync } from "node:fs";
 import * as asyncFs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createServer, type IncomingMessage } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
-import { createRequire } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -20,6 +20,7 @@ import { collectExecutableSourceGraph } from "./lib/typescript-executable-graph.
 import { normalizeVerificationText } from "./lib/verification-text.mjs";
 import { windowsOwnedProcessCapability, spawnWindowsOwnedProcess, requestWindowsClosureCheckpoint,
   startWindowsClosureObservation, qualifyWindowsClosureEvidence } from "./lib/windows-owned-process.mts";
+import type { LocalVerificationInputObservations } from "./lib/isolated-public-verification.mts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sha256 = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -378,6 +379,8 @@ async function currentInfrastructureOnly() {
   await verifyOrderedLocalVerificationControls();
   await verifyOwnedAdminFixtureDelivery();
   await verifyLocalRiskExecutionControls(["lint", "typecheck", "verify:dashboard-truth"], true);
+  await verifyAdmissionQualificationControls();
+  await verifyQualifiedSelectionControls();
   const sources = ["scripts/lib/isolated-supabase.mts", "scripts/qa-isolated-supabase.mts", "scripts/lib/isolated-public-application.mts", "scripts/lib/isolated-supabase-cli.mts", "scripts/verify-isolated-supabase.mts", "scripts/fixtures/isolated-supabase/stack.lock.json", "scripts/fixtures/isolated-supabase/compose.test.yml", "scripts/lib/isolated-public-verification.mts"];
   const texts = Object.fromEntries(sources.map(file => [file, readSource(file)]));
   const sourceHashes = Object.fromEntries(sources.map(file => [file, sha256(texts[file])]));
@@ -2843,11 +2846,10 @@ async function verifyPublicSourceHeartbeatBoundary(owner: typeof import("./lib/i
     const archiveSourceIndex = archiveBinding.statements.indexOf(archiveSource.parent);
     assert.equal(archiveSourceIndex, archiveBinding.statements.length - 2);
     assert.equal(archiveBinding.statements[archiveSourceIndex + 1].getText(file), "bindingChecked = true;");
-    const headBinding = archiveBinding.statements[archiveSourceIndex - 4];
-    assert.ok(ts.isExpressionStatement(headBinding) && ts.isCallExpression(headBinding.expression));
-    assert.equal(headBinding.expression.expression.getText(file), "assert.equal");
-    assert.equal(headBinding.expression.arguments[0].getText(file), "nativeArchiveBinding.headSha");
-    assert.match(headBinding.expression.arguments[1].getText(file), /^execFileSync\("git", \["rev-parse", "HEAD"\], \{[\s\S]*\}\)\.trim\(\)$/u);
+    const admission = archiveBinding.statements[archiveSourceIndex - 1];
+    assert.ok(ts.isExpressionStatement(admission) && ts.isCallExpression(admission.expression));
+    assert.equal(admission.expression.expression.getText(file), "assertLocalVerificationAdmissionQualification");
+    assert.equal(admission.expression.arguments[0].getText(file), "request.admissionQualification!");
     const archiveTryBody = archiveCondition.parent; assert.ok(ts.isBlock(archiveTryBody));
     assert.equal(archiveTryBody.statements[archiveTryBody.statements.indexOf(archiveCondition) - 1].getText(file), 'stage = "source_runtime_binding";');
     const archiveTry = archiveTryBody.parent; assert.ok(ts.isTryStatement(archiveTry) && archiveTry.tryBlock === archiveTryBody);
@@ -2887,7 +2889,7 @@ async function verifyPublicSourceHeartbeatBoundary(owner: typeof import("./lib/i
     const drains = all(candidate, node => ts.isCallExpression(node) && node.expression.getText(file) === "drainControlPulse") as ts.CallExpression[];
     assert.deepEqual(drains.map(node => node.getStart(file)).sort((a, b) => a - b),
       [...sourceDrains, ...stagingDrain, archiveDrain].map(node => node.getStart(file)).sort((a, b) => a - b), "Every drain must belong to an original source pass, the checked dependency step, or the passive archive entry.");
-    return { sourceDrains, stagingDrain: stagingDrain[0], stage, step, candidate, archiveBody, archiveEntry, archiveDrain, archiveSource, archiveBinding, headBinding };
+    return { sourceDrains, stagingDrain: stagingDrain[0], stage, step, candidate, archiveBody, archiveEntry, archiveDrain, archiveSource, archiveBinding, admission };
   };
   const drainBoundaries = inspectDrainBoundaries(publicFile);
   const replaceNode = (node: ts.Node, replacement: string) => publicFile.text.slice(0, node.getStart(publicFile)) + replacement + publicFile.text.slice(node.end);
@@ -2923,7 +2925,7 @@ async function verifyPublicSourceHeartbeatBoundary(owner: typeof import("./lib/i
     drainBoundaries.archiveBinding.getText(publicFile).replace("verifySource();", "").replace("bindingChecked = true;", "bindingChecked = true; verifySource();")));
   rejectBoundary("archive source binding cannot move outside its qualified block", replaceNode(drainBoundaries.archiveBody,
     drainBoundaries.archiveBody.getText(publicFile).replace("verifySource();", "").slice(0, -1) + "verifySource(); }"));
-  rejectBoundary("archive source binding retains the live Git HEAD check", replaceNode(drainBoundaries.headBinding, ""));
+  rejectBoundary("archive source binding retains live admission qualification", replaceNode(drainBoundaries.admission, ""));
   rejectBoundary("archive source verifier cannot be shadowed", replaceNode(drainBoundaries.archiveBody,
     "{ const verifySource = () => {};" + drainBoundaries.archiveBody.getText(publicFile).slice(1)));
   rejectBoundary("unclassified extra source verification", replaceNode(runBody, runBody.getText(publicFile).slice(0, -1) + "verifySource(); }"));
@@ -3358,7 +3360,483 @@ async function verifyOwnedPublicImageConfig(network = false) {
 
 
 /** Full admission controls use the maintained function, real SHA256 and memory-only artifact ports. */
+async function verifyRetainedFinalQualityAdmissionControls(admissionControls: Awaited<ReturnType<typeof verifyAdmissionQualificationControls>>) {
+  const source = readSource("scripts/lib/isolated-public-verification.mts");
+  const file = ts.createSourceFile("isolated-public-verification.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const statement = (name: string) => {
+    const rows = file.statements.filter(node => ts.isFunctionDeclaration(node) ? node.name?.text === name : ts.isVariableStatement(node) && node.declarationList.declarations.some(row => row.name.getText(file) === name));
+    assert.equal(rows.length, 1, name); return rows[0];
+  };
+  const compile = (value: string) => ts.transpileModule(value, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const constants = ["FINAL_QUALITY_ACCOUNTING", "FINAL_QUALITY_READINESS", "RETAINED_FINAL_QUALITY_AUTHORITY"].map(name => statement(name).getText(file)).join("\n");
+  const config = new Function(compile(constants) + ";return {base:FINAL_QUALITY_ACCOUNTING,admission:FINAL_QUALITY_READINESS,authority:RETAINED_FINAL_QUALITY_AUTHORITY};")() as {
+    base: string; admission: string; authority: { predicateCorrectionManifest: { path: string; historicalSha256: string }; retainedQualificationRoot: string; operationIdentitySha256: string; caseIdentitySha256: string; priorAccounting: { path: string; sha256: string }; final27Plan: { path: string; sha256: string } };
+  };
+  assert.equal(config.authority.operationIdentitySha256, "15721c1324f7123bcdbb6d72669ff81cf34229ff748e0e04ffbd39709f42d517");
+  assert.equal(config.authority.caseIdentitySha256, "f8a774a6e85c6ab9ec0bce374a5e18f286e8b840ed5b46349714ee00dae44d71");
+  assert.equal(config.authority.priorAccounting.sha256, "34f9f296582055191d68b8415f44324587b68a77d29169317f159c84d3f573ab");
+  assert.ok(!statement("loadRetainedFinalQualityAdmission").getText(file).includes("process.env"));
+  const { sourceIncluded } = await import("./lib/verification-source-inventory.mts");
+  type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+  const memoryRoot = path.resolve(tmpdir(), "venisia-memory-only-quality-contract");
+  const base = ".tmp-qa/core-final-closure/", b = config.base, retainedBase = config.authority.retainedQualificationRoot, h = "b".repeat(40), oldHead = "a".repeat(40);
+  const operationIds = [...Array.from({ length: 73 }, (_, index) => "retained-" + index), ...Array.from({ length: 10 }, (_, index) => "media-" + index), ...Array.from({ length: 27 }, (_, index) => "final-" + index), "footer-na"];
+  const caseKeys = Array.from({ length: 959 }, (_, index) => "case-" + String(index).padStart(3, "0"));
+  const rolePaths: Record<string, string> = { admission: config.admission, candidate: b + "final-source-manifest.json", ledger: b + "final-current-accounting-successor.json", operations: b + "final-111-reconciliation.json", integrity: b + "final-evidence-integrity.json", impact: b + "source-impact-current-to-final.json", producer: b + "final-accounting-producer-execution.json", review: b + "final-accounting-root-review.json", parent: config.authority.priorAccounting.path,
+    progress: base + "final-accounting-interim/progress-73-retained-1-na-0-hard-37-held-after-hard-open-2026-10-03.json", old: retainedBase + "retained-qualification.json", media7: retainedBase + "r144-partial/partial-qualification.json", media3: retainedBase + "browser-r145-qualified-observations.json", final: retainedBase + "browser-r146-qualified-observations.json", owner: path.posix.dirname(config.authority.priorAccounting.path) + "/materialize.mjs", blocker: b + "domain-blocker.json", na: b + "footer-disposition.json", proof: b + "scoped-proof.json", log: base + "browser-r146/public-admin-adoption.stdout.log", product: "src/app/page.tsx", package: "package.json" };
+  for (const name of ["public-source-manifest.json", "public-and-admin-adoption-gates.json", "admin-adoption-browser.json", "admin-adoption-database-readback.json", "core-native-control-readback.json", "admin-core-draft-restoration.json", "cleanup.json", "public-process-cleanup.json", "host-access-closed.json", "selected-journey-canonical-inventory/admin-adoption-browser.json"]) rolePaths[name] = base + "browser-r146/" + name;
+  Object.assign(rolePaths, { partial: retainedBase + "browser-r148-qualified-observations.json", composition: retainedBase + "final27-composite-qualification.json", compositeImpact: retainedBase + "source-impact-partial148-to-final-six.json", originalPlan: config.authority.final27Plan.path, verifyowner: "scripts/verify-admin-core-date-controls.mjs" });
+  for (const name of ["public-source-manifest.json", "admin-adoption-browser.json", "partial-native-readback.json", "core-native-control-readback.json", "admin-core-draft-restoration.json", "cleanup.json", "public-process-cleanup.json", "host-access-closed.json", "public-normal-build.json", "public-product-surface-build.json", "public-platform-contracts.json", "public-admin-adoption.json"]) rolePaths["partial-" + name] = base + "browser-r148/" + name;
+  for (const name of ["normal-build", "product-surface-build", "platform-contracts", "admin-adoption"]) for (const stream of ["stdout", "stderr"]) rolePaths["partial-public-" + name + "." + stream + ".log"] = base + "browser-r148/public-" + name + "." + stream + ".log";
+  Object.assign(rolePaths, { middle: retainedBase + "browser-r149-qualified-observations.json", compositeUpdateImpact: retainedBase + "source-impact-partial148-to-final-update.json", residualImpact: retainedBase + "source-impact-partial149-to-final-update.json" });
+  for (const [role, file] of Object.entries(rolePaths)) if (role.startsWith("partial-")) rolePaths["middle-" + role.slice("partial-".length)] = file.replace("browser-r148/", "browser-r149/");
+  rolePaths.corrections = base + "ledger959-reconciliation-2026-10-04/root/specialized-atomic-integrated-proof.json";
+  const marker = (role: string): Json => ({ fixtureRef: role });
+  const fixture = (mutate?: (edit: (role: string, keys: Array<string | number>, value: Json | undefined) => void) => void, composite: boolean | "three" = false, corrections = false) => {
+    const models = new Map<string, Json | Buffer>();
+    const put = (role: string, value: Json | Buffer) => models.set(role, value);
+    put("package", Buffer.from('{}\n')); put("product", Buffer.from('export default function Page() { return null; }\n'));
+    if (composite) put("verifyowner", Buffer.from("revised-verification-owner"));
+    const manifest = ["package", "product", ...(composite ? ["verifyowner"] : [])].map(role => ({ file: rolePaths[role], sha256: sha256(models.get(role) as Buffer) }));
+    const sourceSha = sha256(JSON.stringify(manifest)), expected = { invocationHeadSha: h, sourceSha256: sourceSha, manifest };
+    const oldSourceSha = sha256("retained-source"), oldOwned = "owned-retained", owned = "owned-final";
+    put("candidate", { ...expected, inventoryOnly: true, buildClaimed: false }); put("public-source-manifest.json", expected);
+    for (const role of ["na", "proof", "blocker"]) put(role, { status: "controlled-evidence", globalClosed: false });
+    put("log", Buffer.from("not JSON: captured synthetic log\n")); put("owner", Buffer.from("export function materializeFinalAccountingReviewed() {}\n"));
+    put("corrections", { status: "PURE_COMPOSED_EXISTING_OWNER_SPECIALIZED_ATOMIC_PASS", deltas: [], globalClosed: false });
+    put("old", { run: "browser-r90", sourceHead: oldHead, sourceSha256: oldSourceSha, ownedRunId: oldOwned });
+    const retained = operationIds.slice(0, 73).map(id => ({ id, run: "browser-r90", sourceHead: oldHead, qualification: marker("old") }));
+    const mediaIds = operationIds.slice(73, 83), finalIds = operationIds.slice(83, 110);
+    put("progress", { retained, held: [...mediaIds.map(id => ({ id, run: "browser-r101" })), ...finalIds.map(id => ({ id, run: "browser-r52" }))], notApplicable: [{ id: "footer-na", disposition: marker("na") }] });
+    const observation = (id: string, sha: string, runId: string) => ({ status: "QUALIFIED_SCOPED_BEHAVIORAL_OBSERVATION", journeyId: id, sourceSha256: sha, ownedRunId: runId });
+    for (const [role, ids, run] of [["media7", mediaIds.slice(0, 7), "browser-r144"], ["media3", mediaIds.slice(7), "browser-r145"]] as const) put(role, { status: role === "media7" ? "SCOPED_MEDIA_SEVEN_QUALIFIED_ORIGINAL_FAILED" : "QUALIFIED_SCOPED_COHORT_OBSERVATIONS_NO_AUTOMATIC_AXIS_CREDIT", run, sourceHead: oldHead, sourceSha256: oldSourceSha, ownedRunId: "owned-" + role, observations: ids.map(id => observation(id, oldSourceSha, "owned-" + role)), globalClosed: false });
+    const rawRoles = Object.keys(rolePaths).filter(role => rolePaths[role].startsWith(base + "browser-r146/"));
+    for (const role of rawRoles.filter(role => !["log", "public-source-manifest.json"].includes(role))) put(role, { status: "pass" });
+    const inventory = [{ boundary: "form", id: "one", surfaces: ["edit"], domainJourneyInventoryComplete: true }, { boundary: "collection", id: "two", surfaces: ["list"], domainJourneyInventoryComplete: false }];
+    const preview = [{ consumer: "one", publication: "published", session: "authorized" }, { consumer: "one", publication: "unpublished", session: "authorized" }];
+    put("selected-journey-canonical-inventory/admin-adoption-browser.json", { inventoryOnly: true, driverCompleted: false, globalClosed: false, inventory, previewMatrix: preview });
+    put("public-and-admin-adoption-gates.json", { status: "pass", selection: "admin-adoption", sourceSha256: sourceSha, buildIdSha256: sha256("same-valid-build-id"), gates: ["normal-build", "product-surface-build", "platform-contracts", "admin-adoption"].map(name => ({ name, code: 0 })) });
+    put("final", { status: "QUALIFIED_SCOPED_COHORT_OBSERVATIONS_NO_AUTOMATIC_AXIS_CREDIT", statusEnvelope: "qualified-sealed-cohort-envelope", cohort: "domain-forms", run: "browser-r146", sourceHead: h, sourceSha256: sourceSha, ownedRunId: owned, originalHookRun: "browser-r52", deferredFinalQuality: true, finalQuality: false, journeyCount: 27, observations: finalIds.map(id => observation(id, sourceSha, owned)), inputArtifacts: rawRoles.map(marker), automaticCoverage: [], globalClosed: false });
+    const qualified = [...retained.map(row => ({ ...row, sourceSha256: oldSourceSha, ownedRunId: oldOwned })), ...mediaIds.map((id, index) => ({ id, qualification: marker(index < 7 ? "media7" : "media3"), run: index < 7 ? "browser-r144" : "browser-r145", sourceHead: oldHead, sourceSha256: oldSourceSha, ownedRunId: index < 7 ? "owned-media7" : "owned-media3" })), ...finalIds.map(id => ({ id, qualification: marker("final"), run: "browser-r146", sourceHead: h, sourceSha256: sourceSha, ownedRunId: owned }))];
+    const counts = { qualified: 110, notApplicable: 1, hardOpen: 0, held: 0, total: 111 };
+    put("operations", { status: "EXACT_ORIGINAL111_RECONCILED", sourceHead: h, originalIdentitySha256: sha256(JSON.stringify([...operationIds].sort())), retained73Authority: marker("progress"), partitions: { qualified, notApplicable: [{ id: "footer-na", authority: marker("na"), countsAsPass: false }], hardOpen: [], held: [] }, counts, globalClosed: false });
+    const modules = Object.fromEntries(["U02", "U04", "U05"].map((key, index) => [key, [{ key: caseKeys[index], status: "OPEN_WITH_EXACT_PREDICATES", completeNamedContract: false, qualifiedPredicates: [], openPredicates: [{ id: "predicate-" + index }] }]]));
+    const u01 = { lifecycle: { denominator: 2, qualified: 1, remaining: 1 }, scopedFormRuntime: { denominator: 2, qualified: 1, open: 1 } };
+    const u03 = { cells: [{ key: caseKeys[3], status: "OPEN", qualifiedNamedCell: false, remainingConditions: ["condition"] }] };
+    put("parent", { modules, U01: u01, U03: u03, predicateCorrections: [] });
+    const namedCells = caseKeys.map((key, index) => ({ key, disposition: index === 957 ? "PROVEN_NOT_APPLICABLE" : index === 958 ? "NOT_APPLICABLE_PENDING_PROOF" : "OPEN", evidence: index === 957 ? [marker("proof")] : [] }));
+    const namedCellCounts = { historical: 959, applicable: 957, qualifiedApplicable: 0, openApplicable: 957, pendingNotApplicable: 1, provenNotApplicable: 1 };
+    put("ledger", { sourceHead: h, globalClosed: false, automaticCoverage: [], modules: structuredClone(modules), U01: structuredClone(u01), U03: structuredClone(u03), predicateCorrections: [], accounting: { historical: 959, applicable: 957, pendingNotApplicable: 1, provenNotApplicable: 1, pending: [{ key: caseKeys[958] }], proven: [{ key: caseKeys[957] }] }, closureEligibility: { eligible: false, namedCells, namedCellCounts, remainingPredicates: 3, incompleteDomainInventories: 1, openPreviewStates: 1, domainInventories: inventory.map(row => ({ boundary: row.boundary, id: row.id, surfaces: row.surfaces, asRecordedComplete: row.domainJourneyInventoryComplete, complete: row.domainJourneyInventoryComplete })), previewStates: preview.map((row, index) => ({ ...row, status: index === 0 ? "pass" : "open", evidence: index === 0 ? [marker("proof")] : [] })) } });
+    if (corrections) {
+      const predicates = Array.from({ length: 8 }, (_, index) => ({ id: "predicate-1-" + index, status: "OPEN", expectedEvidence: "Exact current route; reconcile absent affordance." }));
+      const evidence = { sourceManifest: marker("candidate"), formManifest: marker("product"), collectionManifest: marker("product"), review: marker("proof"), analysis: marker("proof"),
+        sourceGraph: { owner: marker("product"), entry: rolePaths.product, sources: [marker("product")] } };
+      const added = predicates.map(previousPredicate => ({ moduleId: "U04", key: caseKeys[1], predicateId: previousPredicate.id, kind: "PREDICATE_CONTRACT_DISPOSITION", previousPredicate,
+        countsAsPass: false, qualifiedNamedCell: false, wholeCellNotApplicable: false, evidence }));
+      const prefix = [{ classification: "prior-correction-one" }, { classification: "prior-correction-two" }];
+      const parent = models.get("parent") as Record<string, Json>, ledger = models.get("ledger") as Record<string, Json>;
+      ((parent.modules as Record<string, Json>).U04 as Array<Record<string, Json>>)[0].openPredicates = predicates;
+      parent.predicateCorrections = prefix;
+      ledger.predicateCorrections = [...prefix, ...added];
+      const cell = ((ledger.modules as Record<string, Json>).U04 as Array<Record<string, Json>>)[0];
+      cell.openPredicates = []; cell.completeNamedContract = true;
+      cell.dispositionEvidence = { status: "PREDICATE_CONTRACT_CORRECTIONS_ONLY", previousOpenPredicates: predicates };
+      cell.predicateDispositions = added.map(row => ({ predicateId: row.predicateId, status: "PROVEN_NO_DIRTY_FORM_AFFORDANCE", previousPredicate: row.previousPredicate,
+        countsAsPass: false, qualifiedNamedCell: false, wholeCellNotApplicable: false, evidence }));
+      (ledger.closureEligibility as Record<string, Json>).remainingPredicates = 2;
+      put("corrections", { status: "PURE_COMPOSED_EXISTING_OWNER_SPECIALIZED_ATOMIC_PASS", deltas: added, globalClosed: false });
+    }
+    put("impact", { status: "ROOT_REVIEWED_EXACT_REPORT_ONLY_SOURCE_IMPACT", retained: { sourceHead: h, sourceSha256: sourceSha, sourceManifest: marker("public-source-manifest.json") }, candidate: { sourceHead: h, sourceSha256: sourceSha, sourceManifest: marker("candidate") }, changes: [], retainedBehaviorRelabelled: false, retainedBehaviorReexecuted: false, automaticCoverage: [], globalClosed: false });
+    const ownerRef = { fixtureRef: "owner", export: "materializeFinalAccountingReviewed" };
+    const producerInputs = ["progress", "parent", "old", "media7", "media3", "final", "impact", "proof"].map(marker);
+    put("review", { status: "ROOT_REVIEWED_FINAL_ACCOUNTING_MATERIALIZATION", sourceHead: h, accountingOwner: ownerRef, inputs: producerInputs, qualifiedOperations: ["old", "media7", "media3", "final"].map(marker) });
+    put("producer", { status: "FINAL_ACCOUNTING_MATERIALIZED_REVIEWED", sourceHead: h, accountingOwner: ownerRef, review: marker("review"), inputs: producerInputs, outputs: { accounting: marker("ledger"), operations: marker("operations") }, automaticCoverage: [], globalClosed: false });
+    if (composite) {
+      const fields = ["draftRestoration", "companyImages", "trackingDates", "trackingMedia", "trackingMediaApplicability", "writes"];
+      const failedIds = [0, 1, 17, 18, 19, 20].map(index => finalIds[index]), partialIds = finalIds.filter(id => !failedIds.includes(id));
+      const priorManifest = manifest.map(row => row.file === rolePaths.verifyowner ? { ...row, sha256: sha256("original-verification-owner") } : row);
+      const priorSource = { invocationHeadSha: oldHead, sourceSha256: sha256(JSON.stringify(priorManifest)), manifest: priorManifest };
+      put("originalPlan", { cohortHooks: [{ run: "browser-r52", cohort: "domain-forms", expectedJourneyIds: finalIds, privateCompletionFields: fields, finalQuality: true }] });
+      const partialRaw = ["public-source-manifest.json", "admin-adoption-browser.json", "partial-native-readback.json", "core-native-control-readback.json", "admin-core-draft-restoration.json", "cleanup.json", "public-process-cleanup.json", "host-access-closed.json", "public-normal-build.json", "public-product-surface-build.json", "public-platform-contracts.json", "public-admin-adoption.json"];
+      for (const name of ["normal-build", "product-surface-build", "platform-contracts", "admin-adoption"]) for (const stream of ["stdout", "stderr"]) partialRaw.push("public-" + name + "." + stream + ".log");
+      for (const name of partialRaw) put("partial-" + name, name.endsWith(".log") ? Buffer.from(name.includes(".stdout.") ? "stdout" : "stderr") : { status: "controlled-original-evidence" });
+      put("partial-public-source-manifest.json", priorSource);
+      put("partial-admin-adoption-browser.json", { status: "fail", sourceSha256: priorSource.sourceSha256, journeySelection: null,
+        evidence: [{ id: "existing-auth-login", status: "pass" }, ...finalIds.map(id => ({ id, status: failedIds.includes(id) ? "fail" : "pass" }))] });
+      for (const name of ["normal-build", "product-surface-build", "platform-contracts", "admin-adoption"]) put("partial-public-" + name + ".json", { name, code: name === "admin-adoption" ? 1 : 0, stdoutSha256: sha256("stdout"), stderrSha256: sha256("stderr") });
+      const partialCompletion = { pointers: ["/draftRestoration", "/companyImages", "/writes", "/currentIdentityProtection"],
+        fields: { draftRestoration: { status: "scoped" }, companyImages: { status: "scoped" }, writes: [], currentIdentityProtection: { status: "scoped" } },
+        missingOriginalFields: ["trackingDates", "trackingMedia", "trackingMediaApplicability"] };
+      put("partial", { status: "QUALIFIED_SCOPED_DOMAIN_FORM_PARTIAL_OBSERVATIONS_ORIGINAL_FAILED", statusEnvelope: "qualified-sealed-partial-cohort-envelope", cohort: "domain-forms",
+        run: "browser-r148", sourceHead: oldHead, sourceSha256: priorSource.sourceSha256, ownedRunId: "owned-partial", originalHookRun: "browser-r52", deferredFinalQuality: true, finalQuality: false,
+        partialOriginalHook: true, originalJourneyCount: 27, journeyCount: 21, originalPrivateCompletionFields: fields, completion: partialCompletion,
+        observations: partialIds.map(id => observation(id, priorSource.sourceSha256, "owned-partial")), inputArtifacts: partialRaw.map(name => marker("partial-" + name)), automaticCoverage: [], globalClosed: false });
+      const current = models.get("final") as Record<string, Json>; current.journeyCount = 6; current.observations = failedIds.map(id => observation(id, sourceSha, owned));
+      current.completion = { pointers: ["/selectedJourneys", "/draftRestoration", "/trackingDates", "/trackingMedia", "/trackingMediaApplicability", "/writes"] };
+      put("admin-adoption-browser.json", { status: "pass", sourceSha256: sourceSha, scope: "core-closure", cohort: "domain-forms", journeySelection: "domain-forms-final-six-followup",
+        driverCompleted: true, wholeCohortExecuted: false, selectedJourneyIds: failedIds, executedJourneyIds: failedIds,
+        evidence: [{ id: "existing-auth-login", status: "pass" }, ...failedIds.map(id => ({ id, status: "pass" }))] });
+      const operation = models.get("operations") as { partitions: { qualified: Array<Record<string, Json>> } };
+      for (const row of operation.partitions.qualified) if (partialIds.includes(row.id as string)) Object.assign(row, { qualification: marker("partial"), run: "browser-r148", sourceHead: oldHead, sourceSha256: priorSource.sourceSha256, ownedRunId: "owned-partial" });
+      put("compositeImpact", { status: "ROOT_REVIEWED_EXACT_VERIFICATION_ONLY_SOURCE_IMPACT", retained: { sourceHead: oldHead, sourceSha256: priorSource.sourceSha256, sourceManifest: marker("partial-public-source-manifest.json") },
+        candidate: { sourceHead: h, sourceSha256: sourceSha, sourceManifest: marker("public-source-manifest.json") },
+        changes: [{ path: rolePaths.verifyowner, beforeSha256: priorManifest.at(-1)!.sha256, afterSha256: manifest.at(-1)!.sha256, role: "verification-only-residual-correction" }],
+        retainedBehaviorRelabelled: false, retainedBehaviorReexecuted: false, automaticCoverage: [], globalClosed: false });
+      put("composition", { status: "QUALIFIED_SCOPED_DOMAIN_FORM_COMPOSITE_OBSERVATIONS_NO_AUTOMATIC_AXIS_CREDIT", statusEnvelope: "qualified-sealed-composite-cohort-envelope", cohort: "domain-forms", originalHookRun: "browser-r52",
+        originalPlan: marker("originalPlan"), originalProgress: marker("progress"), originalJourneyIds: finalIds, journeyCount: 27, sameRun: false, deferredFinalQuality: true, finalQuality: false,
+        qualifications: [{ role: "partial-original-failed", qualification: marker("partial"), run: "browser-r148", sourceHead: oldHead, sourceSha256: priorSource.sourceSha256, ownedRunId: "owned-partial", sourceManifest: marker("partial-public-source-manifest.json"), rawArtifacts: partialRaw.map(name => marker("partial-" + name)) },
+          { role: "fresh-final-six", qualification: marker("final"), run: "browser-r146", sourceHead: h, sourceSha256: sourceSha, ownedRunId: owned, sourceManifest: marker("public-source-manifest.json"), gateReceipt: marker("public-and-admin-adoption-gates.json"), rawArtifacts: rawRoles.map(marker) }],
+        sourceCompatibility: marker("compositeImpact"), completionAssignments: fields.map(field => ({ field, qualifications: field === "draftRestoration" || field === "writes" ? [marker("partial"), marker("final")] : field === "companyImages" ? [marker("partial")] : [marker("final")] })), automaticCoverage: [], globalClosed: false });
+      if (composite === "three") {
+        const middleHead = "c".repeat(40), middleOwned = "owned-middle", middleIds = failedIds.slice(0, 5), updateIds = failedIds.slice(5);
+        const middleManifest = manifest.map(row => row.file === rolePaths.verifyowner ? { ...row, sha256: sha256("intermediate-verification-owner") } : row);
+        const middleSource = { invocationHeadSha: middleHead, sourceSha256: sha256(JSON.stringify(middleManifest)), manifest: middleManifest };
+        for (const name of partialRaw) put("middle-" + name, name.endsWith(".log") ? Buffer.from(name.includes(".stdout.") ? "stdout" : "stderr") : { status: "controlled-failed-followup" });
+        put("middle-public-source-manifest.json", middleSource);
+        put("middle-admin-adoption-browser.json", { status: "fail", sourceSha256: middleSource.sourceSha256, scope: "core-closure", cohort: "domain-forms", journeySelection: "domain-forms-final-six-followup",
+          driverCompleted: true, wholeCohortExecuted: false, selectedJourneyIds: failedIds, executedJourneyIds: failedIds,
+          evidence: [{ id: "existing-auth-login", status: "pass" }, ...failedIds.map(id => ({ id, status: middleIds.includes(id) ? "pass" : "fail" }))] });
+        for (const name of ["normal-build", "product-surface-build", "platform-contracts", "admin-adoption"]) put("middle-public-" + name + ".json", { name, code: name === "admin-adoption" ? 1 : 0, stdoutSha256: sha256("stdout"), stderrSha256: sha256("stderr") });
+        const fragment = { status: "partial-not-global-pass", recipeKinds: ["profile", "stage", "item"], completeTrackingFamily: false };
+        put("middle", { status: "QUALIFIED_SCOPED_DOMAIN_FORM_PARTIAL_OBSERVATIONS_ORIGINAL_FAILED", statusEnvelope: "qualified-sealed-partial-cohort-envelope", cohort: "domain-forms",
+          run: "browser-r149", sourceHead: middleHead, sourceSha256: middleSource.sourceSha256, ownedRunId: middleOwned, originalHookRun: "browser-r52", deferredFinalQuality: true, finalQuality: false,
+          partialOriginalHook: true, originalJourneyCount: 27, journeyCount: 5, selectedJourneyCount: 6, selectedJourneyIds: failedIds, excludedJourneyIds: updateIds, originalPrivateCompletionFields: fields,
+          completion: { pointers: ["/draftRestoration", "/trackingDates", "/trackingMediaApplicability", "/writes"], fields: { draftRestoration: { status: "scoped" }, writes: [],
+            trackingDates: { ...fragment, familyAxisQualified: false }, trackingMediaApplicability: { ...fragment, dispositions: [], dispositionCandidates: ["form", "collection"] } }, missingOriginalFields: ["companyImages", "trackingMedia"] },
+          observations: middleIds.map(id => observation(id, middleSource.sourceSha256, middleOwned)), inputArtifacts: partialRaw.map(name => marker("middle-" + name)), automaticCoverage: [], globalClosed: false });
+        current.journeyCount = 1; current.observations = updateIds.map(id => observation(id, sourceSha, owned));
+        const dateRows = ["update-create", "update-edit"].map((surface, index) => ({ journeyId: updateIds[0], surface, nativeId: "fresh-update-native-" + index, sourceSha256: sourceSha, ownedRunId: owned }));
+        const nativeIds = dateRows.map(row => row.nativeId), dateCase = "collection:project-tracking-updates:capability:date_picker";
+        put("admin-adoption-database-readback.json", { status: "pass", globalClosed: false, companyImages: null,
+          trackingDates: { status: "pass", recipeKinds: ["update"], completeTrackingFamily: false, familyAxisQualified: false, qualified: dateRows,
+            aliases: [{ candidateRequiredCase: dateCase, childSurfaces: ["update-create", "update-edit"], nativeIds }], candidateRequiredCases: [dateCase], automaticCoverage: [], globalClosed: false },
+          trackingMediaApplicability: { status: "pass", recipeKinds: ["update"], completeTrackingFamily: false, mounted: dateRows.map(row => ({ ...row, kind: "update" })), nativeSaveCount: 2,
+            dispositions: [], positiveControl: { consumer: "project-tracking-updates", nativeIds, mediaApplicable: true }, automaticCoverage: [], globalClosed: false },
+          trackingMedia: { status: "partial-not-global-pass", exactWrites: 2, nativeSaveReceipts: nativeIds, automaticCoverage: [], globalClosed: false } });
+        put("admin-adoption-browser.json", { status: "pass", sourceSha256: sourceSha, scope: "core-closure", cohort: "domain-forms", journeySelection: "domain-forms-update-followup",
+          driverCompleted: true, wholeCohortExecuted: false, selectedJourneyIds: updateIds, executedJourneyIds: updateIds,
+          evidence: [{ id: "existing-auth-login", status: "pass" }, ...updateIds.map(id => ({ id, status: "pass" }))] });
+        for (const row of operation.partitions.qualified) if (middleIds.includes(row.id as string)) Object.assign(row, { qualification: marker("middle"), run: "browser-r149", sourceHead: middleHead, sourceSha256: middleSource.sourceSha256, ownedRunId: middleOwned });
+        put("compositeUpdateImpact", structuredClone(models.get("compositeImpact") as Json));
+        put("residualImpact", { status: "ROOT_REVIEWED_EXACT_VERIFICATION_ONLY_SOURCE_IMPACT", retained: { sourceHead: middleHead, sourceSha256: middleSource.sourceSha256, sourceManifest: marker("middle-public-source-manifest.json") },
+          candidate: { sourceHead: h, sourceSha256: sourceSha, sourceManifest: marker("public-source-manifest.json") },
+          changes: [{ path: rolePaths.verifyowner, beforeSha256: middleManifest.at(-1)!.sha256, afterSha256: manifest.at(-1)!.sha256, role: "verification-only-residual-correction" }], retainedBehaviorRelabelled: false, retainedBehaviorReexecuted: false, automaticCoverage: [], globalClosed: false });
+        const composition = models.get("composition") as Record<string, Json>, leaves = composition.qualifications as Array<Record<string, Json>>;
+        leaves[1].role = "fresh-final-update";
+        leaves.splice(1, 0, { role: "partial-final-six-failed", qualification: marker("middle"), run: "browser-r149", sourceHead: middleHead, sourceSha256: middleSource.sourceSha256, ownedRunId: middleOwned,
+          sourceManifest: marker("middle-public-source-manifest.json"), rawArtifacts: partialRaw.map(name => marker("middle-" + name)) });
+        composition.sourceCompatibility = marker("compositeUpdateImpact"); composition.residualSourceCompatibility = marker("residualImpact");
+        composition.completionAssignments = fields.map(field => ({ field, qualifications: field === "draftRestoration" || field === "writes" ? [marker("partial"), marker("middle"), marker("final")]
+          : field === "companyImages" ? [marker("partial")] : field === "trackingMedia" ? [marker("final")] : [marker("middle"), marker("final")] }));
+        composition.completionRecipeAssignments = fields.filter(field => field.startsWith("tracking")).map(field => ({ field,
+          qualifications: [...(field === "trackingMedia" ? [] : [{ qualification: marker("middle"), recipeKinds: ["profile", "stage", "item"] }]), { qualification: marker("final"), recipeKinds: ["update"] }] }));
+        producerInputs.push(marker("middle"), marker("compositeUpdateImpact"), marker("residualImpact"));
+        (models.get("review") as { qualifiedOperations: Json[] }).qualifiedOperations.push(marker("middle"));
+      }
+      producerInputs.push(marker("partial"), marker("composition"), marker("compositeImpact"), marker("originalPlan"));
+      (models.get("review") as { qualifiedOperations: Json[] }).qualifiedOperations.push(marker("partial"));
+    }
+    put("integrity", { status: "FINAL_EVIDENCE_INTEGRITY_PASS", sourceHead: h, requiredReferences: [...models.keys()].map(marker), checkedReferences: [...models.keys()].map(marker), failedReferences: [], historicalFailedSealsPreserved: true, qualifiedSourceIdentitiesPreserved: true, remainingOwnedResources: 0, remainingOwnedProcesses: 0 });
+    put("admission", { status: "ROOT_REVIEWED_FINAL_BEHAVIOR_READY_FOR_QUALITY", sourceHead: h, sourceManifest: marker("candidate"), accounting: marker("ledger"), operations: marker("operations"), integrity: marker("integrity"), sourceCompatibility: marker("impact"), accountingOwner: ownerRef, producerExecution: marker("producer"), closureEligible: false, closureBlockers: [marker("blocker")], final27: { qualification: marker("final"), sourceManifest: marker("public-source-manifest.json"), gateReceipt: marker("public-and-admin-adoption-gates.json"), originalHookRun: "browser-r52", ...(composite ? { composition: marker("composition") } : {}) }, operationCounts: counts, namedCellCounts, remainingPredicates: corrections ? 2 : 3, incompleteDomainInventories: 1, openPreviewStates: 1, cleanup: { remainingOwnedResources: 0, remainingOwnedProcesses: 0 }, automaticCoverage: [], globalClosed: false });
+    const edit = (role: string, keys: Array<string | number>, value: Json | undefined) => {
+      let node = models.get(role) as Json;
+      for (const key of keys.slice(0, -1)) { assert.ok(node && typeof node === "object"); node = (node as Record<string, Json>)[String(key)]; }
+      assert.ok(node && typeof node === "object"); const key = String(keys.at(-1));
+      if (value === undefined) delete (node as Record<string, Json>)[key]; else (node as Record<string, Json>)[key] = value;
+    };
+    const bytes = new Map<string, Buffer>(), refs = new Map<string, { path: string; sha256: string }>();
+    const expand = (value: Json): Json => {
+      if (Array.isArray(value)) return value.map(expand);
+      if (value && typeof value === "object") { if (typeof value.fixtureRef === "string") { const { fixtureRef, ...extra } = value; return { ...seal(fixtureRef as string), ...extra }; } return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expand(item)])); }
+      return value;
+    };
+    const seal = (role: string): { path: string; sha256: string } => {
+      const cached = refs.get(role); if (cached) return cached;
+      assert.ok(models.has(role), role); const value = models.get(role)!;
+      const raw = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(expand(value)));
+      const ref = { path: rolePaths[role], sha256: sha256(raw) }; assert.ok(ref.path, role); refs.set(role, ref); bytes.set(path.resolve(memoryRoot, ref.path), raw); return ref;
+    };
+    const priorAuthority = seal("parent");
+    const authority = { predicateCorrectionManifest: config.authority.predicateCorrectionManifest, retainedQualificationRoot: config.authority.retainedQualificationRoot, operationIdentitySha256: sha256(JSON.stringify([...operationIds].sort())), caseIdentitySha256: sha256(JSON.stringify(caseKeys)), priorAccounting: priorAuthority, predicateCorrectionProof: seal("corrections"), final27Plan: composite ? seal("originalPlan") : config.authority.final27Plan };
+    mutate?.(edit); refs.clear(); bytes.clear(); const admission = seal("admission");
+    return { authority, expected, admission, bytes, refs, links: new Map<string, string>() };
+  };
+  const code = ["assertRetainedFinalQualitySource", "assertRetainedFinalQualityCompositeSource", "loadRetainedFinalQualityAdmission"].map(name => statement(name).getText(file).replace(/^export /u, "")).join("\n");
+  type Loaded = ReturnType<typeof import("./lib/isolated-public-verification.mts").loadRetainedFinalQualityAdmission>;
+  const invoke = (frame: ReturnType<typeof fixture>, expected = frame.expected) => {
+    const read = (name: string) => { const value = frame.bytes.get(name); assert.ok(value, "Missing memory-only artifact: " + name); return value; };
+    const ports = { assert, digest: sha256, ROOT: memoryRoot, sourceIncluded, resolve: path.resolve, sep: path.sep,
+      FINAL_QUALITY_ACCOUNTING: config.base, FINAL_QUALITY_READINESS: config.admission, RETAINED_FINAL_QUALITY_AUTHORITY: frame.authority,
+      readFileSync: read, realpathSync: (name: string) => frame.links.get(name) ?? name, lstatSync: (name: string) => ({ isFile: () => frame.bytes.has(name) }) };
+    const load = new Function(...Object.keys(ports), compile(code) + ";return loadRetainedFinalQualityAdmission;")(...Object.values(ports)) as (sha: string, source: typeof expected) => Loaded;
+    return load(frame.admission.sha256, expected);
+  };
+  check("retained Quality accepts sealed partial7 plus fresh3 and Final27 with honest OPEN959 and explicit Closure blockers", () => {
+    const f = fixture(), result = invoke(f); result.verify(); assert.equal(result.receipt.reexecuted, false);
+    assert.equal(result.receipt.accountingState.namedCellCounts.openApplicable, 957); assert.equal(result.receipt.accountingState.incompleteDomainInventories, 1); assert.equal(result.receipt.globalClosed, false);
+  });
+  check("retained artifact roles preserve old qualifications and new successor outputs with distinct fixed roots", () => {
+    assert.equal(retainedBase, ".tmp-qa/core-final-closure/held37-final52-closure-2026-10-03/accounting/");
+    assert.equal(b, ".tmp-qa/core-final-closure/ledger959-reconciliation-2026-10-04/accounting/");
+    assert.notEqual(retainedBase, b);
+    const f = fixture(undefined, "three"), admitted = invoke(f); admitted.verify();
+    for (const role of ["final", "partial", "middle", "composition", "compositeUpdateImpact", "residualImpact"]) assert.ok(f.refs.get(role)!.path.startsWith(retainedBase));
+    for (const role of ["candidate", "ledger", "operations", "integrity", "impact", "producer", "review"]) assert.ok(f.refs.get(role)!.path.startsWith(b));
+    assert.equal(admitted.receipt.reexecuted, false);
+  });
+  for (const role of ["final", "partial", "middle", "composition", "compositeUpdateImpact", "residualImpact"]) check("retained artifact roles reject relocated historical " + role + " after all metadata is resealed", () => {
+    const originalPath = rolePaths[role];
+    try { rolePaths[role] = b + originalPath.slice(retainedBase.length); assert.throws(() => invoke(fixture(undefined, "three"))); }
+    finally { rolePaths[role] = originalPath; }
+  });
+  for (const role of ["candidate", "ledger", "operations", "integrity", "impact", "producer", "review"]) check("retained artifact roles reject predecessor-root current " + role + " after all metadata is resealed", () => {
+    const originalPath = rolePaths[role];
+    try { rolePaths[role] = retainedBase + originalPath.slice(b.length); assert.throws(() => invoke(fixture(undefined, "three"))); }
+    finally { rolePaths[role] = originalPath; }
+  });
+  check("retained Quality accepts only approved non-pass predicate corrections with every old identity retained", () => {
+    const f = fixture(undefined, false, true), result = invoke(f); result.verify();
+    assert.equal(result.receipt.accountingState.remainingPredicates, 2); assert.equal(result.receipt.accountingState.namedCellCounts.qualifiedApplicable, 0);
+    assert.equal(result.receipt.accountingState.namedCellCounts.openApplicable, 957);
+  });
+  const correctionNegatives: Array<[string, string, Array<string | number>, Json | undefined]> = [
+    ["changed prior correction", "ledger", ["predicateCorrections", 0, "classification"], "rewritten"],
+    ["unapproved appended correction", "ledger", ["predicateCorrections", 2, "predicateId"], "foreign"],
+    ["correction counted as behavior", "ledger", ["predicateCorrections", 2, "countsAsPass"], true],
+    ["missing disposition", "ledger", ["modules", "U04", 0, "predicateDispositions"], []],
+    ["orphan correction history", "ledger", ["modules", "U04", 0, "dispositionEvidence", "previousOpenPredicates"], []],
+    ["altered original predicate", "ledger", ["modules", "U04", 0, "predicateDispositions", 0, "previousPredicate", "status"], "PASS"],
+    ["nonpass disposition qualified", "ledger", ["modules", "U04", 0, "predicateDispositions", 0, "qualifiedNamedCell"], true],
+    ["nonpass disposition promotes whole cell", "ledger", ["modules", "U04", 0, "predicateDispositions", 0, "wholeCellNotApplicable"], true],
+    ["whole-cell N/A substitution", "ledger", ["modules", "U04", 0, "status"], "PROVEN_NOT_APPLICABLE"],
+    ["unapproved disposition status", "ledger", ["modules", "U04", 0, "predicateDispositions", 0, "status"], "QUALIFIED"],
+    ["proof source changed independently", "ledger", ["modules", "U04", 0, "predicateDispositions", 0, "evidence", "sourceGraph", "entry"], "src/app/foreign.tsx"],
+    ["missing correction", "ledger", ["predicateCorrections"], []],
+    ["duplicate original open predicate", "ledger", ["modules", "U02", 0, "openPredicates"], [{ id: "predicate-0" }, { id: "predicate-0" }]],
+    ["qualified/open overlap", "ledger", ["modules", "U02", 0, "qualifiedPredicates"], [{ id: "predicate-0" }]],
+    ["disposed/qualified overlap", "ledger", ["modules", "U04", 0, "qualifiedPredicates"], [{ id: "predicate-1-0" }]],
+    ["duplicate disposed identity", "ledger", ["modules", "U04", 0, "predicateDispositions", 1, "predicateId"], "predicate-1-0"],
+  ];
+  for (const [name, role, keys, value] of correctionNegatives) check("retained corrections reject " + name + " after resealing", () => assert.throws(() => invoke(fixture(edit => edit(role, keys, value), false, true))));
+  check("retained corrections reject changed authority bytes and current source before every later gate", () => {
+    for (const role of ["corrections", "product"]) { const f = fixture(undefined, false, true), admitted = invoke(f); f.bytes.set(path.resolve(memoryRoot, rolePaths[role]), Buffer.from("changed")); assert.throws(admitted.verify); assert.throws(() => invoke(f)); }
+  });
+  check("retained admission hashes non-JSON raw logs/owner source and exact finite tracked source without executing or parsing them", () => { const f = fixture(); invoke(f).verify(); assert.ok(f.bytes.get(path.resolve(memoryRoot, rolePaths.log))!.toString().startsWith("not JSON")); });
+  const negatives: Array<[string, string, Array<string | number>, Json | undefined]> = [
+    ["unreviewed admission", "admission", ["status"], "DRAFT"], ["wrong current head", "admission", ["sourceHead"], oldHead],
+    ["stale source digest", "candidate", ["sourceSha256"], "0".repeat(64)], ["changed executable manifest", "candidate", ["manifest", 1, "sha256"], "0".repeat(64)],
+    ["invented Final27 journey", "final", ["observations", 0, "journeyId"], "foreign"], ["wrong Final27 source", "final", ["observations", 0, "sourceSha256"], "0".repeat(64)],
+    ["wrong Final27 owned run", "final", ["ownedRunId"], "foreign"], ["missing deferred Quality provenance", "final", ["deferredFinalQuality"], false],
+    ["substituted retained qualification", "operations", ["partitions", "qualified", 0, "qualification"], marker("media7")],
+    ["relabelled retained source", "operations", ["partitions", "qualified", 0, "sourceHead"], h],
+    ["relabelled retained owned run", "operations", ["partitions", "qualified", 0, "ownedRunId"], "foreign"],
+    ["misbound Media observation", "media7", ["observations", 0, "journeyId"], "foreign"],
+    ["unqualified Media observation", "media7", ["observations", 0, "status"], "pass"],
+    ["remaining held original operation", "operations", ["partitions", "held"], ["final-0"]], ["N/A counted as pass", "operations", ["partitions", "notApplicable", 0, "countsAsPass"], true],
+    ["falsified original111 total", "operations", ["counts", "total"], 110], ["missing raw native input", "final", ["inputArtifacts"], []],
+    ["failed original Admin gate", "public-and-admin-adoption-gates.json", ["gates", 3, "code"], 1], ["fabricated public gate in targeted behavior", "public-and-admin-adoption-gates.json", ["gates", 3, "name"], "public-e2e"],
+    ["falsified open959 count", "admission", ["namedCellCounts", "openApplicable"], 0], ["replaced canonical959 key", "ledger", ["closureEligibility", "namedCells", 0, "key"], "foreign"],
+    ["dropped module cell", "ledger", ["modules", "U04"], []], ["dropped predicate", "ledger", ["modules", "U04", 0, "openPredicates"], []],
+    ["shrunk lifecycle denominator", "ledger", ["U01", "lifecycle", "denominator"], 1], ["falsified open predicate total", "admission", ["remainingPredicates"], 0],
+    ["concealed domain inventory gap", "admission", ["incompleteDomainInventories"], 0], ["dropped domain identity", "ledger", ["closureEligibility", "domainInventories"], []],
+    ["concealed Preview gap", "admission", ["openPreviewStates"], 0], ["dropped Preview identity", "ledger", ["closureEligibility", "previewStates"], []],
+    ["false Closure eligibility", "admission", ["closureEligible"], true], ["missing Closure blockers", "admission", ["closureBlockers"], []],
+    ["changed producer export", "admission", ["accountingOwner", "export"], "parallelOwner"], ["unreviewed producer", "producer", ["status"], "PASS"],
+    ["missing producer qualifier", "review", ["qualifiedOperations"], [marker("final")]], ["incomplete integrity", "integrity", ["checkedReferences"], []],
+    ["failed integrity", "integrity", ["failedReferences"], ["changed"]], ["resource leak", "admission", ["cleanup", "remainingOwnedResources"], 1],
+  ];
+  for (const [name, role, keys, value] of negatives) check("retained admission rejects " + name + " after all artifact hashes are resealed", () => assert.throws(() => invoke(fixture(edit => edit(role, keys, value)))));
+  check("retained admission rejects artifact-byte mutation after admission and again before a later gate", () => {
+    const f = fixture(), admitted = invoke(f); f.bytes.set(path.resolve(memoryRoot, rolePaths.log), Buffer.from("changed raw log")); assert.throws(admitted.verify); assert.throws(() => invoke(f));
+  });
+  check("retained admission rejects a symlink/junction escape", () => { const f = fixture(); f.links.set(path.resolve(memoryRoot, rolePaths.final), path.resolve(memoryRoot, "outside.json")); assert.throws(() => invoke(f)); });
+  check("retained admission rejects a private environment reference even with a known hash", () => { const f = fixture(edit => edit("integrity", ["requiredReferences", 0], { path: ".env.local", sha256: "0".repeat(64) })); assert.throws(() => invoke(f)); });
 
+  check("retained Quality accepts exact composite21 plus fresh6 while preserving failed148 and every per-leaf111 identity", () => {
+    const f = fixture(undefined, true), result = invoke(f); result.verify();
+    assert.equal(result.receipt.composition?.sameRun, false); assert.equal(result.receipt.qualifiedJourneyIds.length, 27);
+    assert.equal(result.receipt.primaryQualificationJourneyIds?.length, 6); assert.equal(result.receipt.composition?.qualifications[0].run, "browser-r148");
+    assert.equal(JSON.parse(f.bytes.get(path.resolve(memoryRoot, rolePaths["partial-admin-adoption-browser.json"]))!.toString()).status, "fail");
+    assert.equal(JSON.parse(f.bytes.get(path.resolve(memoryRoot, rolePaths["partial-public-admin-adoption.json"]))!.toString()).code, 1);
+  });
+  const compositeNegatives: Array<[string, string, Array<string | number>, Json | undefined]> = [
+    ["missing composite authority", "admission", ["final27", "composition"], undefined],
+    ["fabricated one run", "composition", ["sameRun"], true], ["invented shared build", "composition", ["buildIdSha256"], "a".repeat(64)],
+    ["duplicate original27", "composition", ["originalJourneyIds", 0], "final-1"], ["missing original27", "composition", ["journeyCount"], 26],
+    ["wrong original progress", "composition", ["originalProgress"], marker("proof")], ["missing original plan", "composition", ["originalPlan"], marker("proof")],
+    ["partial relabelled complete", "partial", ["status"], "QUALIFIED_SCOPED_COHORT_OBSERVATIONS_NO_AUTOMATIC_AXIS_CREDIT"],
+    ["raw failed Browser relabelled PASS", "partial-admin-adoption-browser.json", ["status"], "pass"],
+    ["raw failed Admin relabelled success", "partial-public-admin-adoption.json", ["code"], 0],
+    ["partial build failed", "partial-public-normal-build.json", ["code"], 1],
+    ["resealed partial log digest differs from raw bytes", "partial-public-normal-build.json", ["stdoutSha256"], "0".repeat(64)],
+    ["partial build missing", "partial", ["inputArtifacts"], []], ["partial fabricated build", "partial", ["buildIdSha256"], "a".repeat(64)],
+    ["failed case promoted inside partial", "partial-admin-adoption-browser.json", ["evidence", 1, "status"], "pass"],
+    ["partial missing current identity proof", "partial", ["completion", "fields", "currentIdentityProtection"], undefined],
+    ["wrong leaf source", "composition", ["qualifications", 0, "sourceSha256"], "0".repeat(64)],
+    ["wrong partial observation source", "partial", ["observations", 0, "sourceSha256"], "0".repeat(64)],
+    ["partial row assigned latest run", "operations", ["partitions", "qualified", 85, "run"], "browser-r146"],
+    ["partial row assigned latest qualification", "operations", ["partitions", "qualified", 85, "qualification"], marker("final")],
+    ["fresh whole-cohort claim", "admin-adoption-browser.json", ["wholeCohortExecuted"], true],
+    ["wrong fresh selector", "admin-adoption-browser.json", ["journeySelection"], "text-topic-forms"],
+    ["fresh missing selected case", "admin-adoption-browser.json", ["selectedJourneyIds"], []],
+    ["fresh missing full gate", "public-and-admin-adoption-gates.json", ["gates"], []],
+    ["wrong completion assignment", "composition", ["completionAssignments", 1, "qualifications"], [marker("final")]],
+    ["missing fresh draft assignment", "composition", ["completionAssignments", 0, "qualifications"], [marker("partial")]],
+    ["missing fresh draft proof", "final", ["completion", "pointers"], ["/selectedJourneys", "/trackingDates", "/trackingMedia", "/trackingMediaApplicability", "/writes"]],
+    ["missing partial company proof", "partial", ["completion", "pointers"], ["/draftRestoration", "/writes", "/currentIdentityProtection"]],
+    ["unreviewed intermediate impact", "compositeImpact", ["status"], "DRAFT"],
+    ["omitted intermediate change", "compositeImpact", ["changes"], []],
+    ["wrong exact prior digest", "compositeImpact", ["changes", 0, "beforeSha256"], "0".repeat(64)],
+    ["wrong exact latest digest", "compositeImpact", ["changes", 0, "afterSha256"], "0".repeat(64)],
+    ["relabelled partial behavior", "compositeImpact", ["retainedBehaviorRelabelled"], true],
+    ["wrong latest docs-only impact", "impact", ["status"], "ROOT_REVIEWED_EXACT_VERIFICATION_ONLY_SOURCE_IMPACT"],
+  ];
+  for (const [name, role, keys, value] of compositeNegatives) check("composite Quality rejects " + name + " after resealing metadata", () => assert.throws(() => invoke(fixture(edit => edit(role, keys, value), true))));
+  check("composite source guard rejects a fully rehashed Product/config/migration delta and unrelated Verification owner", () => {
+    const body = compile(statement("assertRetainedFinalQualityCompositeSource").getText(file).replace(/^export /u, ""));
+    const guard = new Function("assert", "digest", "sourceIncluded", body + ";return assertRetainedFinalQualityCompositeSource;")(assert, sha256, sourceIncluded);
+    for (const name of ["src/app/page.tsx", "next.config.ts", "supabase/migrations/20261004000000_change.sql", "scripts/verify-platform.mts"]) {
+      const retained = { invocationHeadSha: oldHead, manifest: [{ file: name, sha256: sha256("before") }], sourceSha256: "" };
+      const candidate = { invocationHeadSha: h, manifest: [{ file: name, sha256: sha256("after") }], sourceSha256: "" };
+      retained.sourceSha256 = sha256(JSON.stringify(retained.manifest)); candidate.sourceSha256 = sha256(JSON.stringify(candidate.manifest));
+      assert.throws(() => guard({ status: "ROOT_REVIEWED_EXACT_VERIFICATION_ONLY_SOURCE_IMPACT", retained: { sourceHead: oldHead, sourceSha256: retained.sourceSha256 }, candidate: { sourceHead: h, sourceSha256: candidate.sourceSha256 }, changes: [{ path: name, beforeSha256: retained.manifest[0].sha256, afterSha256: candidate.manifest[0].sha256, role: "verification-only-residual-correction" }], retainedBehaviorRelabelled: false, retainedBehaviorReexecuted: false, automaticCoverage: [], globalClosed: false }, retained, candidate));
+    }
+  });
+  check("composite Quality rejects a missing individual build even when both raw-input lists agree", () => {
+    const refs = Object.keys(rolePaths).filter(role => role.startsWith("partial-") && role !== "partial-public-normal-build.json").map(marker);
+    assert.throws(() => invoke(fixture(edit => { edit("partial", ["inputArtifacts"], refs); edit("composition", ["qualifications", 0, "rawArtifacts"], refs); }, true)));
+  });
+  check("retained Quality accepts exact21 plus partial5 plus fresh Update1 without promoting either failed raw run", () => {
+    const f = fixture(undefined, "three"), result = invoke(f); result.verify();
+    assert.equal(result.receipt.qualifiedJourneyIds.length, 27); assert.equal(result.receipt.primaryQualificationJourneyIds?.length, 1);
+    assert.deepEqual(result.receipt.composition?.qualifications.map(row => row.role), ["partial-original-failed", "partial-final-six-failed", "fresh-final-update"]);
+    assert.ok(result.receipt.composition?.residualSourceCompatibility); assert.equal(result.receipt.composition?.sameRun, false);
+    for (const prefix of ["partial-", "middle-"]) {
+      assert.equal(JSON.parse(f.bytes.get(path.resolve(memoryRoot, rolePaths[prefix + "admin-adoption-browser.json"]))!.toString()).status, "fail");
+      assert.equal(JSON.parse(f.bytes.get(path.resolve(memoryRoot, rolePaths[prefix + "public-admin-adoption.json"]))!.toString()).code, 1);
+    }
+  });
+  const threeNegatives: Array<[string, string, Array<string | number>, Json | undefined]> = [
+    ["latest missing raw date completion", "admin-adoption-database-readback.json", ["trackingDates"], undefined],
+    ["latest falsely complete family", "admin-adoption-database-readback.json", ["trackingDates", "completeTrackingFamily"], true],
+    ["latest falsely grants date family axis", "admin-adoption-database-readback.json", ["trackingDates", "familyAxisQualified"], true],
+    ["latest wrong scoped recipes", "admin-adoption-database-readback.json", ["trackingDates", "recipeKinds"], ["profile", "stage", "item", "update"]],
+    ["latest wrong date source", "admin-adoption-database-readback.json", ["trackingDates", "qualified", 0, "sourceSha256"], "0".repeat(64)],
+    ["latest wrong date owned run", "admin-adoption-database-readback.json", ["trackingDates", "qualified", 0, "ownedRunId"], "owned-middle"],
+    ["latest missing edit date", "admin-adoption-database-readback.json", ["trackingDates", "qualified", 1, "surface"], "stage-edit"],
+    ["latest duplicate native dates", "admin-adoption-database-readback.json", ["trackingDates", "qualified", 1, "nativeId"], "fresh-update-native-0"],
+    ["latest falsely adds family candidate", "admin-adoption-database-readback.json", ["trackingDates", "candidateRequiredCases"], ["form:project-tracking-create-edit:capability:date_picker"]],
+    ["latest foreign date alias", "admin-adoption-database-readback.json", ["trackingDates", "aliases", 0, "childSurfaces"], ["item-create", "item-edit"]],
+    ["latest missing mounted applicability", "admin-adoption-database-readback.json", ["trackingMediaApplicability", "mounted"], []],
+    ["latest wrong applicability native join", "admin-adoption-database-readback.json", ["trackingMediaApplicability", "mounted", 0, "nativeId"], "foreign"],
+    ["latest grants unrelated applicability disposition", "admin-adoption-database-readback.json", ["trackingMediaApplicability", "dispositions"], [{ status: "PROVEN_NOT_APPLICABLE" }]],
+    ["latest wrong positive-control IDs", "admin-adoption-database-readback.json", ["trackingMediaApplicability", "positiveControl", "nativeIds"], ["foreign"]],
+    ["latest lacks positive Media applicability", "admin-adoption-database-readback.json", ["trackingMediaApplicability", "positiveControl", "mediaApplicable"], false],
+    ["latest incomplete Media writes", "admin-adoption-database-readback.json", ["trackingMedia", "exactWrites"], 1],
+    ["latest Media uses another native save", "admin-adoption-database-readback.json", ["trackingMedia", "nativeSaveReceipts"], ["foreign", "fresh-update-native-1"]],
+    ["latest promotes Media to global pass", "admin-adoption-database-readback.json", ["trackingMedia", "status"], "pass"],
+    ["latest claims automatic coverage", "admin-adoption-database-readback.json", ["trackingDates", "automaticCoverage"], ["axis"]],
+    ["latest claims Company execution", "admin-adoption-database-readback.json", ["companyImages"], { status: "pass" }],
+    ["wrong middle role", "composition", ["qualifications", 1, "role"], "fresh-final-six"],
+    ["missing middle qualification", "composition", ["qualifications", 1, "qualification"], marker("partial")],
+    ["invented middle full gate", "composition", ["qualifications", 1, "gateReceipt"], marker("public-and-admin-adoption-gates.json")],
+    ["middle relabelled full success", "middle", ["status"], "QUALIFIED_SCOPED_COHORT_OBSERVATIONS_NO_AUTOMATIC_AXIS_CREDIT"],
+    ["middle raw relabelled pass", "middle-admin-adoption-browser.json", ["status"], "pass"],
+    ["middle admin failure concealed", "middle-public-admin-adoption.json", ["code"], 0],
+    ["middle public build failed", "middle-public-product-surface-build.json", ["code"], 1],
+    ["middle wrong raw log digest", "middle-public-normal-build.json", ["stdoutSha256"], "0".repeat(64)],
+    ["middle invented build identity", "middle", ["buildIdSha256"], "a".repeat(64)],
+    ["middle wrong source", "middle", ["sourceSha256"], "0".repeat(64)],
+    ["middle wrong owned run", "middle", ["ownedRunId"], "wrong"],
+    ["middle wrong selected count", "middle", ["selectedJourneyCount"], 5],
+    ["middle missing selection", "middle", ["selectedJourneyIds"], []],
+    ["middle missing failed exclusion", "middle", ["excludedJourneyIds"], []],
+    ["middle missing executed case", "middle-admin-adoption-browser.json", ["executedJourneyIds"], []],
+    ["middle whole cohort claim", "middle-admin-adoption-browser.json", ["wholeCohortExecuted"], true],
+    ["middle driver incomplete", "middle-admin-adoption-browser.json", ["driverCompleted"], false],
+    ["middle wrong selector", "middle-admin-adoption-browser.json", ["journeySelection"], "domain-forms-update-followup"],
+    ["failed Update promoted in middle", "middle-admin-adoption-browser.json", ["evidence", 6, "status"], "pass"],
+    ["middle duplicated observation", "middle", ["observations", 1, "journeyId"], "final-0"],
+    ["middle observation source mismatch", "middle", ["observations", 0, "sourceSha256"], "0".repeat(64)],
+    ["middle111 row assigned latest", "operations", ["partitions", "qualified", 83, "qualification"], marker("final")],
+    ["middle falsely complete Tracking family", "middle", ["completion", "fields", "trackingDates", "completeTrackingFamily"], true],
+    ["middle falsely qualifies family axis", "middle", ["completion", "fields", "trackingDates", "familyAxisQualified"], true],
+    ["middle prematurely grants applicability dispositions", "middle", ["completion", "fields", "trackingMediaApplicability", "dispositions"], [{ status: "PROVEN_NOT_APPLICABLE" }]],
+    ["middle falsely granted Update dates", "middle", ["completion", "fields", "trackingDates", "recipeKinds"], ["profile", "stage", "item", "update"]],
+    ["middle falsely granted Tracking media", "middle", ["completion", "fields", "trackingMedia"], { status: "pass" }],
+    ["middle missing scoped date pointer", "middle", ["completion", "pointers"], ["/draftRestoration", "/trackingMediaApplicability", "/writes"]],
+    ["missing middle draft assignment", "composition", ["completionAssignments", 0, "qualifications"], [marker("partial"), marker("final")]],
+    ["media assigned failed middle", "composition", ["completionAssignments", 3, "qualifications"], [marker("middle"), marker("final")]],
+    ["missing recipe assignment", "composition", ["completionRecipeAssignments"], undefined],
+    ["Update recipe assigned middle", "composition", ["completionRecipeAssignments", 0, "qualifications", 0, "recipeKinds"], ["update"]],
+    ["middle applicability assigned latest only", "composition", ["completionRecipeAssignments", 2, "qualifications"], [{ qualification: marker("final"), recipeKinds: ["update"] }]],
+    ["missing residual source impact", "composition", ["residualSourceCompatibility"], undefined],
+    ["substituted residual source impact", "composition", ["residualSourceCompatibility"], marker("compositeUpdateImpact")],
+    ["residual wrong source binding", "residualImpact", ["retained", "sourceManifest"], marker("partial-public-source-manifest.json")],
+    ["residual omitted source change", "residualImpact", ["changes"], []],
+    ["residual changed before digest", "residualImpact", ["changes", 0, "beforeSha256"], "0".repeat(64)],
+    ["original148 source impact omitted", "compositeUpdateImpact", ["changes"], []],
+    ["latest wrong subset selector", "admin-adoption-browser.json", ["journeySelection"], "domain-forms-final-six-followup"],
+    ["latest repeated five cases", "final", ["journeyCount"], 6],
+    ["latest fabricated full gate", "public-and-admin-adoption-gates.json", ["gates", 3, "code"], 1],
+    ["latest missing Tracking media pointer", "final", ["completion", "pointers"], ["/draftRestoration", "/trackingDates", "/trackingMediaApplicability", "/writes"]],
+    ["three leaf bypasses latest docs-only guard", "impact", ["status"], "ROOT_REVIEWED_EXACT_REPORT_AND_POST149_TEST_CORRECTION_SOURCE_IMPACT"],
+  ];
+  for (const [name, role, keys, value] of threeNegatives) check("three-leaf Quality rejects " + name + " after all hashes are resealed", () => assert.throws(() => invoke(fixture(edit => edit(role, keys, value), "three"))));
+  check("three-leaf Quality rejects missing middle raw native even when both input lists agree", () => {
+    const refs = Object.keys(rolePaths).filter(role => role.startsWith("middle-") && role !== "middle-core-native-control-readback.json").map(marker);
+    assert.throws(() => invoke(fixture(edit => { edit("middle", ["inputArtifacts"], refs); edit("composition", ["qualifications", 1, "rawArtifacts"], refs); }, "three")));
+  });
+  check("three-leaf Quality retains live byte verification across both historical leaves", () => {
+    const f = fixture(undefined, "three"), result = invoke(f); f.bytes.set(path.resolve(memoryRoot, rolePaths["middle-public-admin-adoption.stdout.log"]), Buffer.from("changed middle raw log")); assert.throws(result.verify);
+  });
+  const run = statement("runOwnedPublicVerification") as ts.FunctionDeclaration; assert.ok(run.body);
+  const beforeContext = run.body.statements.findIndex(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(row => row.name.getText(file) === "originalContext")); assert.ok(beforeContext > 0);
+  const requestCode = run.body.statements.slice(0, beforeContext).map(node => node.getText(file)).join("\n");
+  assert.equal(admissionControls.status, "PASS"); assert.equal(admissionControls.actualOsProcessesExecuted, false); assert.equal(admissionControls.actualFilesWritten, false);
+  // This actual executor fixture supplies private in-memory control authority only;
+  // it does not qualify the current runtime, source checkout or any owned resources.
+  const { qualification, privateInvocations } = admissionControls.requestGuardAdmission;
+  assert.equal(qualification.status, "PASS");
+  const guard = new Function("assert", "digest", "localVerificationAdmissionInvocations", "gitHead", "prepared", "adminCredentials", "CORE_PREVIEW_PUBLIC_IMPACT_SELECTION", "validateCorePreviewPublicImpactSelection", "validateCoreJourneySelection", "ownedProcessCleanupQualification", compile(["localVerificationOperationalDeadlineMs", "adminAdoptionGate"].map(name => statement(name).getText(file).replace(/^export /u, "")).join("\n") + "\nreturn async function(request) { const context={assertOwned:async()=>{}}; " + requestCode + ";return {adoption,retainedQuality}; }"))(assert, sha256, privateInvocations, async () => qualification.finalHead, { get: () => ({}) }, { get: () => ({}) }, "preview-public-impact", () => undefined, () => undefined,
+    () => ({ fullEProcessCleanupQualified: true })) as (request: Record<string, unknown>) => Promise<{ adoption: boolean; retainedQuality: boolean }>;
+  const requests = { retained: { additionalSourceFiles: [], finalQualityGate: true, retainedAdminBehaviorAdmissionSha256: "f".repeat(64), admissionQualification: qualification }, legacy: { additionalSourceFiles: [], finalQualityGate: true, selection: "admin-adoption", adoptionScope: "core-closure", adoptionCohort: "domain-forms", admissionQualification: qualification } };
+  assert.deepEqual(await guard(requests.retained), { adoption: false, retainedQuality: true }); assert.deepEqual(await guard(requests.legacy), { adoption: true, retainedQuality: false });
+  for (const patch of [{ finalQualityGate: undefined }, { selection: "admin-adoption" }, { selection: "build-contracts" }, { adoptionCohort: "domain-forms" }, { additionalSourceFiles: ["scripts/foreign.mts"] }, { retainedAdminBehaviorAdmissionSha256: "bad" }]) await assert.rejects(guard({ ...requests.retained, ...patch }), assert.AssertionError);
+  await assert.rejects(guard({ additionalSourceFiles: [], finalQualityGate: true, admissionQualification: qualification }), assert.AssertionError);
+  cases.push("actual request guard preserves legacy combined Quality and rejects mixed retained/subset/measurement admission");
+  await assert.rejects(guard({ ...requests.retained, admissionQualification: undefined }), error => error instanceof assert.AssertionError && /fresh live source qualification/u.test(error.message));
+  await assert.rejects(guard({ ...requests.retained, admissionQualification: JSON.parse(JSON.stringify(qualification)) }), error => error instanceof assert.AssertionError && /live source qualification/u.test(error.message));
+  const qualifiedReceiptSha256 = sha256(JSON.stringify(qualification));
+  for (const key of ["sourceSha256", "runtime"] as const) {
+    const original = qualification[key];
+    try {
+      if (key === "sourceSha256") qualification.sourceSha256 = "0".repeat(64); else qualification.runtime = { controlledReceiptMutation: true };
+      await assert.rejects(guard(requests.retained), error => error instanceof assert.AssertionError && /altered after qualification/u.test(error.message));
+    } finally {
+      if (key === "sourceSha256") qualification.sourceSha256 = original as string; else qualification.runtime = original;
+    }
+  }
+  assert.equal(sha256(JSON.stringify(qualification)), qualifiedReceiptSha256);
+  cases.push("actual controlled request prefix rejects missing or cloned qualification and altered source/runtime receipt fields without granting real live Admission");
+  const gateDeclaration = run.body.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(row => row.name.getText(file) === "gates")); assert.ok(gateDeclaration);
+  const gateDependencies = ["mediaUpload", "heroCompatibility", "heroGate"].map(name => {
+    const declaration = run.body!.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(row => row.name.getText(file) === name));
+    assert.ok(declaration); return declaration.getText(file);
+  }).join("\n");
+  const gates = new Function("assert", "request", "adoption", "measurement", compile(adminAdoptionControlSource(file) + "\n" + statement("GATES").getText(file) + "\n" + gateDependencies + "\n" + gateDeclaration.getText(file)) + ";return gates;").bind(null, assert) as (request: object, adoption: boolean, measurement?: unknown) => Array<{ name: string }>;
+  assert.deepEqual(gates(requests.retained, false).map(row => row.name), ["normal-build", "product-surface-build", "platform-contracts", "public-e2e"]);
+  assert.deepEqual(gates(requests.legacy, true).map(row => row.name), ["normal-build", "product-surface-build", "platform-contracts", "public-e2e", "admin-adoption"]);
+  assert.deepEqual(gates({ selection: "media-upload-limit" }, false).map(row => row.name), ["normal-build", "media-upload-limit"]);
+  assert.deepEqual(gates({ selection: "hero-compatibility" }, false).map(row => row.name), ["normal-build", "hero-compatibility"]);
+  cases.push("actual gate selection preserves retained, adoption and media gates while isolating the fixed Hero journey");
+  const finalBranch = run.body.statements.find(node => ts.isIfStatement(node) && node.expression.getText(file) === "retainedAdmission"); assert.ok(finalBranch);
+  const receipts: Array<[string, unknown]> = [], retained = invoke(fixture()), reports = gates(requests.retained, false).map(row => ({ ...row, code: 0 }));
+  const value = new Function("assert", "GATES", "reports", "retainedAdmission", "result", "qualityReports", "buildIdSha256", "receipt", "context", compile(finalBranch.getText(file)))(assert, reports, reports, retained, { status: "pass", gates: reports, sourceSha256: "a".repeat(64) }, [], retained.receipt.buildIdSha256, (_context: unknown, name: string, data: unknown) => receipts.push([name, data]), {}) as { finalQualityGate: { retainedAdminBehavior: { reexecuted: boolean }; buildIdSha256: string }; globalClosedClaimed: boolean };
+  assert.equal(value.finalQualityGate.retainedAdminBehavior.reexecuted, false); assert.equal(value.finalQualityGate.buildIdSha256, retained.receipt.buildIdSha256); assert.equal(value.globalClosedClaimed, false);
+  assert.deepEqual(receipts.map(row => row[0]), ["final-quality-gate.json", "public-four-gates.json"]);
+  cases.push("actual retained branch emits only real Public gate slots and separate behavior/build provenance; equal IDs alone are allowed, no fake Admin gate");
+}
 
 function verifyFinalQualityGatePlan() {
   const source = readSource("scripts/lib/isolated-public-verification.mts");
@@ -3436,9 +3914,9 @@ function verifyFinalQualityGatePlan() {
   const callback = tail.expression.arguments[0]; assert.ok(callback && ts.isArrowFunction(callback));
   const project = (error: unknown, argv: string[], names: string[]) => {
     const output: string[] = [], controlledProcess = { argv, exitCode: 0 }, mainPort = () => undefined;
-    const handler = new Function("assert", "sha256", "process", "cases", "main", "selectedVerification", "retainedProvisioningOnly", "retainedCleanupOnly", "retainedAttachmentOnly", "console",
+    const handler = new Function("assert", "sha256", "process", "cases", "main", "selectedVerification", "console",
       ts.transpileModule("return (" + callback.getText(verifier) + ");", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(
-      assert, sha256, controlledProcess, names, mainPort, mainPort, () => {}, () => {}, () => {}, { error: (text: string) => output.push(text) }) as (error: unknown) => void;
+      assert, sha256, controlledProcess, names, mainPort, mainPort, { error: (text: string) => output.push(text) }) as (error: unknown) => void;
     handler(error); assert.equal(controlledProcess.exitCode, 1); return output;
   };
   const privateValue = "controlled-private-error://user:password@private.invalid/private-sql";
@@ -3516,6 +3994,21 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
     }
   };
   const sourceMutation = (name: string, file: string, from: string, to: string, affected = file, reason?: RegExp) => reject(name, affected, (files, observations) => { replace(files, file, from, to); refresh(files, observations, file); }, reason);
+  const sectionCall = "verifyAdminFormSectionContract(formSource, {";
+  const readOnlyPrelude = 'const observedContract = read("src/components/admin/ui/AdminForm.tsx");';
+  const observedPredicate = 'assert.ok(observedContract.includes("export "), "Canonical source exports its form contract");';
+  {
+    const currentSources = new Map(input.currentSources), observations = JSON.parse(JSON.stringify(input.observations)) as Observation[];
+    replace(currentSources, page, sectionCall, `${readOnlyPrelude} ${observedPredicate} ${sectionCall}`);
+    refresh(currentSources, observations, page);
+    const result = api.validateLocalVerificationAssertionRelocations({ ...input, currentSources, observations });
+    assert.ok(result.relocations.some(row => row.file === page && row.scope === scopes.get(page) && row.matched === row.before),
+      "A literal source check cannot invalidate the unchanged Section inputs and native observation");
+  }
+  sourceMutation("Section prelude cannot suppress the original delegate", page, sectionCall,
+    `${readOnlyPrelude} ${observedPredicate} if (false) return; ${sectionCall}`, page, /inputs, or reachability/u);
+  sourceMutation("Section prelude cannot invoke arbitrary mutations", page, sectionCall,
+    `${readOnlyPrelude} ${observedPredicate} Object.assign(styles, {}); ${sectionCall}`, page, /inputs, or reachability/u);
   sourceMutation("actual predicate deletion with same-count tautological compensation", helper, "assert.ok(panel.includes(premiumSurfaceClassName));", "assert.ok(true);");
   sourceMutation("actual predicate operator reversal", helper, 'assert.equal(neutral.type, "section");', 'assert.notEqual(neutral.type, "section");');
   for (const file of [form, page]) {
@@ -3563,13 +4056,13 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
   const retained = input.baselineSources.get(form)?.toString().includes("verifyAdminFormSectionContract(source, {");
   if (retained) {
     const subject = "src/components/admin/ui/AdminForm.tsx", styles = "src/lib/admin/admin-ui-styles.ts", card = "src/components/admin/ui/AdminCard.tsx";
-    sourceMutation("retained Section implementation changes despite refreshed subject digest", subject, 'surface = "panel",', 'surface = "neutral",', form, /Retained Section source changed/u);
-    sourceMutation("retained Section premium style changes at the actual declaration", styles, '"rounded-2xl border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', '"rounded-none border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', page, /Retained Section dependency changed/u);
-    sourceMutation("retained Section Card changes at the actual render site", card, "className={`relative ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", "className={`static ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", form, /Retained Section dependency changed/u);
+    sourceMutation("retained Section implementation changes despite refreshed subject digest", subject, 'surface = "panel",', 'surface = "neutral",', form, /Retained Section dependencies require owner equivalence evidence:.*AdminForm.tsx/u);
+    sourceMutation("retained Section premium style changes at the actual declaration", styles, '"rounded-2xl border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', '"rounded-none border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', page, /Retained Section dependencies require owner equivalence evidence:.*admin-ui-styles.ts/u);
+    sourceMutation("retained Section Card changes at the actual render site", card, "className={`relative ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", "className={`static ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", form, /Retained Section dependencies require owner equivalence evidence:.*AdminCard.tsx/u);
     reject("retained Section rejects a JSX pragma that redirects the actual Card runtime", form, files => {
       const before = files.get(card)!.toString();
       files.set(card, before + "\n/** @jsxImportSource next/dist/compiled/react */\n");
-    }, /Retained Section dependency changed/u);
+    }, /Retained Section dependencies require owner equivalence evidence:.*AdminCard.tsx/u);
     reject("retained Section runtime manifest changes the React input", page, files => {
       const manifest = object(JSON.parse(files.get("package.json")!.toString()));
       const dependencies = object(manifest.dependencies); assert.equal(typeof dependencies.react, "string"); assert.notEqual(dependencies.react, "0.0.0");
@@ -5225,7 +5718,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
   const factory = new Function("ports", compile(`return async () => {
     const { assert, ts, join, sep, digest, context, runChild: driverChild, receipt, children, retainedAdmission,
       stopChild, sourceDirectory, realpathSync, rmSync, existsSync, readFileSync, activeLocalVerifications, originalContext, drainControlPulse,
-      lstatSync, readdirSync, writeFileSync, mkdirSync, dirname, isAbsolute, ownedPath, registeredVerificationNodeEntries, execFileSync, localVerificationAdmissionRuntimeIdentity } = ports;
+      lstatSync, readdirSync, writeFileSync, mkdirSync, dirname, isAbsolute, ownedPath, registeredVerificationNodeEntries } = ports;
     const request = ports.request ?? {admissionQualification:{baselineHead:"controlled-baseline"}}, heroCompatibility = false, measurement = undefined, ROOT = ports.ROOT ?? "controlled-root";
     const operationalBudget = request.admissionQualification?.operationalBudget;
     const headSha = ports.headSha ?? "controlled-head", localInputs = undefined, signal = ports.signal ?? new AbortController().signal;
@@ -5243,11 +5736,11 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
     const stageInstalledDependencies = ports.stageInstalledDependencies;
     const qualityScripts = ports.prefix, npmCli = "controlled-npm-cli", env = {};
     const reports = [], qualityReports = []; let buildIdSha256 = null, appPort = null, appFailed = false;
+    ${declaration("adoptionOutput", run.body.statements)}
+    ${declaration("adoptionDriverCode", run.body.statements)}
     ${declaration("nativeApplications", run.body.statements)}
     ${declaration("stopNativeApplication", run.body.statements)}
     ${declaration("publicFailed", run.body.statements)}
-    ${declaration("adoptionOutput", run.body.statements)}
-    ${declaration("adoptionDriverCode", run.body.statements)}
     ${orderedSourceFloorControlSource(file)}
     ${gates.getText(file)}
     const gates = GATES;
@@ -5339,13 +5832,12 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
     const cleanup = value.receipts.find(row => row.name === "public-process-cleanup.json");
     assert.ok(cleanup);
     assert.equal(cleanup.value.ownedProcessesStopped, false);
-    assert.equal(cleanup.value.loopbackPortReleased, false);
-    assert.equal(value.removed(), false);
+    assert.equal(cleanup.value.buildWorkspaceRemoved, false);
   });
-  await control("retained worker cleanup rejection remains fatal and preserves the owned workspace", async () => {
+  await control("retained worker cleanup rejection remains fatal and retains the owned workspace", async () => {
     const value = fixture({ failedWorker: true }); await assert.rejects(value.execute(), /controlled worker cleanup failure/u);
-    assert.ok(value.stopped() && value.workerStopped()); assert.equal(value.active(), false);
-    assert.equal(value.removed(), false);
+    assert.ok(value.stopped() && value.workerStopped());
+    assert.equal(value.removed(), false); assert.equal(value.active(), false);
   });
   await control("actual outer catch and finally preserve the first driver error when subsequent owned cleanup rejects", async () => {
     const original = Error("controlled first driver failure");
@@ -5359,8 +5851,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
     const cleanup = value.receipts.find(row => row.name === "public-process-cleanup.json");
     assert.ok(cleanup);
     assert.equal(cleanup.value.ownedProcessesStopped, false);
-    assert.equal(cleanup.value.loopbackPortReleased, false);
-    assert.equal(value.removed(), false);
+    assert.equal(cleanup.value.buildWorkspaceRemoved, false);
   });
   await control("actual closed-child capture retains exact success nonzero timeout and cancellation outcomes without granting a gate", async () => {
     const capture = new Function("ports", compile(`const {digest,runOwnedVerificationChild,sourceDirectory,context,children,signal,process,join}=ports;
@@ -5419,7 +5910,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
   }).join("\n")) + ";return registeredVerificationNodeEntries;")(assert, sourceIncluded) as
     (scripts: Record<string, string>, check: string) => string[];
   const buildPreservation = new Function("ports", compile(`const {assert,digest,receipt,lstatSync,realpathSync,readFileSync,readdirSync,writeFileSync,mkdirSync,existsSync,
-    join,dirname,isAbsolute,sep,ROOT,process,sourceDirectory,ownedPath,context,request,manifest,verifySource,drainControlPulse,registeredVerificationNodeEntries,execFileSync,localVerificationAdmissionRuntimeIdentity}=ports;
+    join,dirname,isAbsolute,sep,ROOT,process,sourceDirectory,ownedPath,context,request,manifest,verifySource,drainControlPulse,registeredVerificationNodeEntries,assertLocalVerificationAdmissionQualification}=ports;
     ${declaration("nativeArchiveBinding", run.body.statements)}
     nativeArchiveBinding=ports.nativeArchiveBinding;
     ${declaration("closedVerificationChildren", run.body.statements)}
@@ -5488,7 +5979,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
     const closed = [{ name, args, commandSha256: options.fault === "command-mismatch" ? "f".repeat(64) : sha256(JSON.stringify(args)),
       binding: options.fault === "cloned-child-binding" ? { ...binding } : binding, result }];
     const events: string[] = [], receipts: Array<{ name: string; value: Record<string, unknown> }> = [];
-    let removed = false, workerStopped = false, childStopped = false, preservationStarted = false, sourceReads = 0, runtimeChecks = 0, sourceChecks = 0;
+    let removed = false, workerStopped = false, childStopped = false, preservationStarted = false, sourceReads = 0, qualificationChecks = 0, sourceChecks = 0;
     const context = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({}), record: (event: string, data: { gate?: string }) => events.push(event + ":" + (data.gate ?? "")) };
     const retainedAdmission = { get workerStopped() { return workerStopped; }, async close() {
       await Promise.resolve(); workerStopped = true; events.push("worker-stopped"); if (options.cleanupFailure) throw options.cleanupFailure;
@@ -5505,8 +5996,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
         if (phase === "archive-preservation") events.push("archive-pulse-settled");
       },
       verifySource() { sourceChecks++; events.push("source-verified"); if (preservationStarted && options.sourceFailure) throw options.sourceFailure; },
-      execFileSync() { return headSha; },
-      localVerificationAdmissionRuntimeIdentity() { runtimeChecks++; return runtime; },
+      assertLocalVerificationAdmissionQualification(value: unknown) { assert.equal(value, qualification); qualificationChecks++; return { sourceDiscovery: { changes: [] }, sourceFloor: { checks: [] } }; },
       async runChild(_args: string[], _env: object, gate: string) {
         if (gate === name) { if (outcome === "timeout" || outcome === "cancelled") throw original; return result; }
         return { code: 0, rawExit: { code: 0, signal: null }, cleanup: { status: "PASS", liveProcesses: 0, processTreeVerified: true }, stdout: "", stderr: "" };
@@ -5529,7 +6019,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
       rmSync(at: string, settings: unknown) { assert.equal(at, workspace); assert.deepEqual(settings, { recursive: true, force: false }); rmSync(workspace, { recursive: true, force: false }); removed = true; events.push("workspace-removed"); },
     };
     return { execute: factory(ports), preserve: buildPreservation(ports), events, receipts, original, privateFailure, privateMessage, originalRoot, preservedRoot,
-      negativeBytes, binaryBytes, directory, workspace, runtimeChecks: () => runtimeChecks, sourceChecks: () => sourceChecks,
+      negativeBytes, binaryBytes, directory, workspace, qualificationChecks: () => qualificationChecks, sourceChecks: () => sourceChecks,
       setSignal(signal: AbortSignal) { ports.signal = signal; }, signal: () => ports.signal,
       stopped: () => childStopped && workerStopped, removed: () => removed,
       cleanup() { if (existsSync(link) && lstatSync(link).isSymbolicLink()) unlinkSync(link);
@@ -5561,7 +6051,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
       const firstRead = value.events.indexOf("native-file-read"), receiptAt = value.events.indexOf("native-preservation-receipt"), removedAt = value.events.indexOf("workspace-removed");
       assert.ok(firstRead > value.events.indexOf("child-stopped") && firstRead > value.events.indexOf("worker-stopped"));
       assert.ok(receiptAt > firstRead && removedAt > receiptAt);
-      assert.ok(value.runtimeChecks() >= 1 && value.sourceChecks() >= 1);
+      assert.ok(value.qualificationChecks() >= 1 && value.sourceChecks() >= 1);
       if (outcome !== "completed") assert.equal(value.events.includes("public-gate-pass:quality-3-verify-admin-runtime"), false);
     } finally { value.cleanup(); }
   });
@@ -6997,7 +7487,7 @@ async function verifyIsolatedCliInputContracts(errorType: typeof import("./lib/i
     const route = (name: string) => async (input: unknown) => { calls.push({ name, input }); return { controlledRoute: name }; };
     const handoff = () => { throw Error("CLI parser controls must not enter an application handoff."); };
     const ports = { assert, resolve: path.resolve, runApplicationHandoff: handoff, IsolatedSupabaseError: errorType, process: processPort,
-      connectionLifecycleProof: route("connectionLifecycleProof"), finalPublicProof: route("finalPublicProof"),
+      fullLocalGate: route("fullLocalGate"), connectionLifecycleProof: route("connectionLifecycleProof"), finalPublicProof: route("finalPublicProof"),
       buildContractsProof: route("buildContractsProof"), mediaUploadLimitProof: route("mediaUploadLimitProof"),
       heroCompatibilityProof: route("heroCompatibilityProof"), runIsolatedSupabase: route("runIsolatedSupabase") };
     const api = new Function(...Object.keys(ports), body + ";return {options,dispatchActualCli};")(...Object.values(ports)) as {
@@ -7015,7 +7505,13 @@ async function verifyIsolatedCliInputContracts(errorType: typeof import("./lib/i
   assert.equal(ordinary.api.options(["--output", output, "--platform-only", "--cleanup-only"]).cleanupOnly, true);
   assert.equal(ordinary.api.options(["--output", output, "--inject-failure", "before-handoff"]).failureInjection, "before-handoff");
   names.push("actual options preserve ordinary handoff platform cleanup and fixed port representations without invoking owners");
-  const routes = [["--connection-lifecycle-only", "connectionLifecycleProof"], ["--final-public-proof", "finalPublicProof"],
+  const retained = await invoke(["--output", output, "--provision-retained"]);
+  assert.equal(retained.exitCode, 0); assert.equal(retained.calls.length, 1);
+  assert.equal(retained.calls[0]!.name, "runIsolatedSupabase");
+  const provision = retained.calls[0]!.input as import("./lib/isolated-supabase.mts").IsolatedSupabaseOptions;
+  assert.equal(provision.provisionRetained, true); assert.equal(provision.handoff, undefined);
+  names.push("retained provisioning opens only its owned setup port");
+  const routes = [["--full-local-gate", "fullLocalGate"], ["--connection-lifecycle-only", "connectionLifecycleProof"], ["--final-public-proof", "finalPublicProof"],
     ["--build-contracts-proof", "buildContractsProof"], ["--media-upload-limit-proof", "mediaUploadLimitProof"],
     ["--hero-compatibility-proof", "heroCompatibilityProof"]] as const;
   for (const [flag, name] of routes) {
@@ -7030,6 +7526,8 @@ async function verifyIsolatedCliInputContracts(errorType: typeof import("./lib/i
     ["duplicate output", ["--output", output, "--output", output], "INVALID_ARGUMENT"],
     ["duplicate boolean", ["--output", output, "--platform-only", "--platform-only"], "DUPLICATE_ARGUMENT"],
     ["unknown failure injection", ["--output", output, "--inject-failure", "unqualified"], "INVALID_FAILURE_INJECTION"],
+    ["retained provisioning with another setup flag", ["--output", output, "--provision-retained", "--platform-only"], "RETAINED_PROVISIONING_SCOPE_CONFLICT"],
+    ["retained provisioning with an application proof", ["--output", output, "--provision-retained", "--full-local-gate"], "UNCLASSIFIED_FAILURE"],
     ["retained proof outside its mode", ["--output", output, "--retained-proof", "unqualified"], "UNCLASSIFIED_FAILURE"],
   ];
   for (let left = 0; left < routes.length; left++) for (let right = left; right < routes.length; right++)
@@ -7822,13 +8320,16 @@ async function verifySharedChildControls(options?: { admissionOnly?: boolean }) 
       await assert.rejects(buildCli(windows)([]), error => error === stop);
       await assert.rejects(buildCli(supported)(["--final-quality-head", finalHead]), error => error === stop);
       assert.equal(inputs, 2); assert.equal(recorders, 0); assert.equal(allocations, 0);
+      const directQualification = { status: "PASS" } as import("./lib/isolated-public-verification.mts").LocalVerificationAdmissionQualification;
+      const directFloor = { checks: [] }, directInvocations = new WeakMap([[directQualification,
+        { sha256: sha256(JSON.stringify(directQualification)), sourceFloor: directFloor, sourceFloorSha256: sha256(JSON.stringify(directFloor)) }]]);
       const operationalDeadline = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "localVerificationOperationalDeadlineMs"); assert.ok(operationalDeadline);
-      const buildDirect = new Function("assert", "ownedProcessCleanupQualification", compile(operationalDeadline.getText(file).replace(/^export /u, "") + "\n" + direct.getText(file).replace(/^export /u, ""))
-        + ";return runOwnedPublicVerification;")(assert, windows) as typeof import("./lib/isolated-public-verification.mts").runOwnedPublicVerification;
+      const buildDirect = new Function("assert", "digest", "localVerificationAdmissionInvocations", "ownedProcessCleanupQualification", compile(operationalDeadline.getText(file).replace(/^export /u, "") + "\n" + direct.getText(file).replace(/^export /u, ""))
+        + ";return runOwnedPublicVerification;")(assert, sha256, directInvocations, windows) as typeof import("./lib/isolated-public-verification.mts").runOwnedPublicVerification;
       const directContext: Parameters<typeof buildDirect>[0] = { ...context, apiPort: 0, anonKey: "controlled-noncredential",
         serviceKey: "controlled-noncredential", assertOwned: async () => { ownershipReads++; throw stop; }, record: () => { throw stop; } };
       await assert.rejects(buildDirect(directContext,
-        { additionalSourceFiles: [], finalQualityGate: true }, new AbortController().signal, async () => undefined),
+        { additionalSourceFiles: [], finalQualityGate: true, admissionQualification: directQualification }, new AbortController().signal, async () => undefined),
       error => error instanceof Error && "code" in error && error.code === "FINAL_QUALITY_PROCESS_CLEANUP_UNQUALIFIED");
       assert.equal(ownershipReads, 0);
       runtimeProofs.push({ control: "full_quality_admission", cliBeforeInputsRecorderAndResources: true, directBeforeGateOwnershipRead: true,
@@ -8400,12 +8901,295 @@ function verifyRegisteredNodeEntryControls() {
 }
 
 /** Pure adversarial inputs to the actual public qualifier; no receipt or platform lifecycle is fabricated. */
-
+function verifyInputObservationValidationControls(raw: LocalVerificationInputObservations) {
+  const ownerFile = "scripts/lib/isolated-public-verification.mts", source = readSource(ownerFile);
+  const tree = ts.createSourceFile(ownerFile, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const node = tree.statements.find((value): value is ts.FunctionDeclaration => ts.isFunctionDeclaration(value) && value.name?.text === "validateLocalVerificationInputObservations"); assert.ok(node?.body);
+  const attribution = tree.statements.find((value): value is ts.FunctionDeclaration => ts.isFunctionDeclaration(value) && value.name?.text === "qualifyOwnedCrashAttribution"); assert.ok(attribution?.body);
+  const api: Pick<typeof import("./lib/isolated-public-verification.mts"), "validateLocalVerificationInputObservations"> = {
+    validateLocalVerificationInputObservations: new Function("assert", "ts", "digest", ts.transpileModule(attribution.getText(tree).replace(/^export /u, "") + "\n" + node.getText(tree).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+      + ";return validateLocalVerificationInputObservations;")(assert, ts, sha256),
+  };
+  const validationOutcomes: Array<{ context: string; status: string; failures: string[]; coverageFiles: string[] }> = [];
+  const mutationWitnesses: Array<{ file: string; declaration: string; beforeSha256: string; afterSha256: string }> = [];
+  let validationContext = "actual_raw_positive";
+  const validate: typeof api.validateLocalVerificationInputObservations = input => { const result = api.validateLocalVerificationInputObservations(input);
+    validationOutcomes.push({ context: validationContext, status: result.status, failures: result.failures, coverageFiles: result.coverage.map(row => row.file) }); return result; };
+  try {
+  const sources = new Map(raw.sources.map(row => [row.file, readSource(row.file)]));
+  const actual = api.validateLocalVerificationInputObservations({ sources, observations: raw });
+  validationOutcomes.push({ context: validationContext, status: actual.status, failures: actual.failures, coverageFiles: actual.coverage.map(row => row.file) });
+  assert.equal(actual.status, "PASS");
+  assert.equal(actual.coverage.filter(row => row.file !== "scripts/lib/owned-process-crash-probe.cjs").length, 4);
+  assert.equal(actual.coverage.length, process.platform === "win32" ? 5 : 4);
+  const names: string[] = [];
+  const reject = (name: string, mutate: (value: LocalVerificationInputObservations, files: Map<string, string>) => void) => {
+    const value = structuredClone(raw), files = new Map(sources); mutate(value, files);
+    // Renew integrity metadata deliberately: these negatives must fail semantics, not a stale hash.
+    value.sources = value.sources.map(row => ({ file: row.file, sha256: sha256(files.get(row.file)!) }));
+    value.sourceWitnesses = value.sourceWitnesses.map(witness => {
+      const file = witness.file as string, declaration = witness.declaration as string;
+      const parsed = ts.createSourceFile(file, files.get(file)!, ts.ScriptTarget.Latest, true, /\.[cm]?ts$/u.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JS);
+      const actual = declaration === "$module" ? parsed : declaration === "$dispatch" ? parsed.statements.find(ts.isTryStatement)
+        : parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === declaration); assert.ok(actual);
+      const calls: Array<{ expression: string; arguments: string[]; position: number }> = [];
+      const visit = (node: ts.Node) => { if (ts.isCallExpression(node)) calls.push({ expression: node.expression.getText(parsed), arguments: node.arguments.map(argument => argument.getText(parsed)), position: node.getStart(parsed) }); ts.forEachChild(node, visit); };
+      visit(actual); return { file, declaration, kind: ts.SyntaxKind[actual.kind], text: actual.getText(parsed), sha256: sha256(actual.getText(parsed)), calls };
+    });
+    validationContext = name;
+    const result = validate({ sources: files, observations: value }); assert.equal(result.status, "BLOCKED", name); assert.deepEqual(result.coverage, []); names.push(name);
+  };
+  const edit = (files: Map<string, string>, file: string, before: string, after: string, declaration = "verifyReleaseLockInputContracts") => {
+    const source = files.get(file)!, parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const matches = declaration === "$module" ? [parsed] : declaration === "$dispatch" ? parsed.statements.filter(ts.isTryStatement)
+      : parsed.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === declaration);
+    assert.equal(matches.length, 1); const target = matches[0]!, original = target.getText(parsed);
+    assert.equal(original.split(before).length, 2, "A negative must mutate one occurrence in its actual declaration.");
+    const changed = original.replace(before, after); assert.notEqual(changed, original);
+    files.set(file, source.slice(0, target.getStart(parsed)) + changed + source.slice(target.end));
+    mutationWitnesses.push({ file, declaration, beforeSha256: sha256(original), afterSha256: sha256(changed) });
+  };
+  const transportLeaf = "scripts/qa-isolated-supabase-transport.mjs";
+  const editTransportTerminal = (value: LocalVerificationInputObservations, mutate: (cases: string[]) => void) => {
+    const proofs = value.observations.runtimeProofs as Array<Record<string, unknown>>;
+    const proof = proofs.find(row => row.control === "actual_owned_transport_leaf")!;
+    const actual = proof.actualResult as Record<string, unknown>, terminal = JSON.parse(String(actual.stdout)) as { cases: string[]; checks: number };
+    mutate(terminal.cases); terminal.checks = terminal.cases.length; proof.cases = [...terminal.cases]; proof.checks = terminal.checks;
+    actual.stdout = JSON.stringify(terminal, null, 2) + "\n";
+    const digest = sha256(String(actual.stdout)), archive = proofs.find(row => row.control === "windows_native_evidence_archive" || row.control === "owned_child_evidence_archive")!;
+    const files = archive.files as Array<{ file: string; sha256: string }>, archived = files.filter(row => row.file === "public-transport-contracts.stdout.log");
+    assert.equal(archived.length, 1); archived[0]!.sha256 = digest;
+    const artifacts = value.artifacts.filter(row => row.path.endsWith("/public-transport-contracts.stdout.log"));
+    assert.equal(artifacts.length, 1); artifacts[0]!.sha256 = digest;
+  };
+  reject("owned raw stream cannot borrow an unchanged archive fingerprint", value => {
+    const proof = (value.observations.runtimeProofs as Array<Record<string, unknown>>).find(row => row.control === "actual_owned_transport_leaf")!;
+    const result = proof.actualResult as Record<string, unknown>; result.stdout = String(result.stdout) + " ";
+  });
+  reject("missing original transport case rejects after raw archive metadata is retied", value => editTransportTerminal(value, cases => { cases.splice(0, 1); }));
+  reject("duplicate transport case rejects after raw archive metadata is retied", value => editTransportTerminal(value, cases => { cases[1] = cases[0]!; }));
+  reject("reordered transport cases reject after raw archive metadata is retied", value => editTransportTerminal(value, cases => { [cases[0], cases[1]] = [cases[1]!, cases[0]!]; }));
+  reject("unregistered transport case rejects after raw archive metadata is retied", value => editTransportTerminal(value, cases => { cases.push("unregistered transport receipt case"); }));
+  reject("conditional transport registration cannot borrow live receipt evidence", (_value, files) => edit(files, transportLeaf,
+    "cases.push('cleanup releases every owned listener');", "if (false) cases.push('cleanup releases every owned listener');", "$module"));
+  reject("dynamic transport case emission cannot replace a literal registration", (_value, files) => edit(files, transportLeaf,
+    "cases.push('all four ports can be bound after cleanup');", "cases.push(String('all four ports can be bound after cleanup'));", "$module"));
+  reject("transport helper cannot record a case without executing its actual callback", (_value, files) => edit(files, transportLeaf,
+    "run();", "void run;", "check"));
+  reject("new transport helper cannot record an unexecuted asynchronous callback", (_value, files) => edit(files, transportLeaf,
+    "await run();", "void run;", "transportSetupCase"));
+  const transportStatement = (files: Map<string, string>, helper: string) => {
+    const source = files.get(transportLeaf)!, tree = ts.createSourceFile(transportLeaf, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const statement = tree.statements.find(node => ts.isExpressionStatement(node) && (() => {
+      const expression = ts.isAwaitExpression(node.expression) ? node.expression.expression : node.expression;
+      return ts.isCallExpression(expression) && ts.isIdentifier(expression.expression) && expression.expression.text === helper;
+    })());
+    assert.ok(statement && ts.isExpressionStatement(statement));
+    const expression = ts.isAwaitExpression(statement.expression) ? statement.expression.expression : statement.expression;
+    assert.ok(ts.isCallExpression(expression)); const label = expression.arguments[0]; assert.ok(label && ts.isStringLiteral(label));
+    return { text: statement.getText(tree), name: label.text };
+  };
+  reject("missing new transport case rejects with renewed raw stdout and archive metadata", (value, files) => {
+    const target = transportStatement(files, "transportSetupCase"); editTransportTerminal(value, cases => {
+      const index = cases.indexOf(target.name); assert.ok(index >= 0); cases.splice(index, 1);
+    });
+  });
+  for (const helper of ["check", "transportSetupCase"]) reject("whole " + helper + " vector deletion cannot shrink its own transport obligations", (value, files) => {
+    const target = transportStatement(files, helper); edit(files, transportLeaf, target.text, "", "$module");
+    editTransportTerminal(value, cases => { const index = cases.indexOf(target.name); assert.ok(index >= 0); cases.splice(index, 1); });
+  });
+  const verifier = "scripts/verify-isolated-supabase.mts";
+  reject("genuine JSON assertion deletion with count replacement", (_value, files) => edit(files, verifier, "assert.deepEqual(actual, expected)", "assert.equal(true, true)"));
+  reject("same-count changed JSON assertion operator", (_value, files) => edit(files, verifier, "assert.deepEqual(actual, expected)", "assert.notDeepEqual(actual, expected)"));
+  reject("dead meaningful JSON assertion", (_value, files) => edit(files, verifier, "assert.deepEqual(actual, expected)", "if (false) assert.deepEqual(actual, expected)"));
+  reject("early return before meaningful JSON assertion", (_value, files) => edit(files, verifier, "const actual = read(input); assert.deepEqual(actual, expected)", "const actual = read(input); return {}; assert.deepEqual(actual, expected)"));
+  reject("swapped JSON mutation retains its old vector name and count", (_value, files) => edit(files, verifier, 'value.release.commit = "0".repeat(40)', 'value.release.sourceBaseUrl = "https://example.invalid/"'));
+  reject("dropped JSON mutation cannot be compensated by its retained label", (_value, files) => edit(files, verifier, "value.files = []", "Object.assign(value, {})"));
+  reject("JSON rejection operator contract cannot borrow another error code", (_value, files) => edit(files, verifier, '["schema drift", "UNAPPROVED_RELEASE"', '["schema drift", "INCOMPLETE_RELEASE_LOCK"'));
+  reject("uninvoked admission entry retains a helper name", (_value, files) => edit(files, verifier, "await verifySharedChildControls({ admissionOnly: true })", "await (false ? verifySharedChildControls({ admissionOnly: true }) : Promise.resolve([]))", "admissionQualificationOnly"));
+  reject("CLI loader substitutes cached source for actual options", (_value, files) => edit(files, verifier, "options.getText(tree) +", '"cached unrelated parser" +', "verifyIsolatedCliInputContracts"));
+  reject("changed actual CLI dispatcher cannot borrow old observations", (_value, files) => edit(files, "scripts/qa-isolated-supabase.mts", "runIsolatedSupabase(options(args))", "runIsolatedSupabase({})", "$dispatch"));
+  reject("C# compiler source snapshot substitution", (_value, files) => edit(files, "scripts/lib/windows-owned-process.mts", '"/r:" + reference.file), sourceSnapshot]', '"/r:" + reference.file), "unowned.cs"]', "nativeBuild"));
+  reject("corrupt actual child raw exit", value => { const proof = (value.observations.runtimeProofs as Array<Record<string, unknown>>).find(row => row.control === "actual_owned_transport_leaf")!;
+    (proof.actualResult as Record<string, unknown>).rawExit = { code: 9, signal: null }; });
+  reject("missing JSON negative artifact", value => { value.artifacts = value.artifacts.filter(row => !row.path.endsWith("release-lock-inputs/lock-2.json")); });
+  reject("native cleanup zero cannot be replaced by PID absence", value => { const proof = (value.observations.runtimeProofs as Array<Record<string, unknown>>).find(row => row.control === "actual_owned_transport_leaf")!;
+    const result = proof.actualResult as Record<string, unknown>, cleanup = result.cleanup as Record<string, unknown>; cleanup.processTreeVerified = false; });
+  if (process.platform === "win32") {
+    const preloadProof = (value: LocalVerificationInputObservations) => (value.observations.runtimeProofs as Array<Record<string, unknown>>).find(row => row.control === "actual_owned_preload_input")!;
+    const changeRaw = (value: LocalVerificationInputObservations, file: string, change: (text: string) => string) => {
+      const proof = preloadProof(value), records = proof.rawArtifacts as Array<{ file: string; text: string; sha256: string }>;
+      const artifact = records.find(row => row.file === file)!; assert.ok(artifact); artifact.text = change(artifact.text); artifact.sha256 = sha256(artifact.text);
+      const archive = (value.observations.runtimeProofs as Array<Record<string, unknown>>).find(row => row.control === "windows_native_evidence_archive")!;
+      const archived = (archive.files as Array<{ file: string; sha256: string }>).find(row => row.file === file)!; assert.ok(archived); archived.sha256 = artifact.sha256;
+      const recorded = value.artifacts.filter(row => row.path.endsWith("/" + file)); assert.equal(recorded.length, 1); recorded[0]!.sha256 = artifact.sha256;
+    };
+    const changeNode = (value: LocalVerificationInputObservations, mutate: (rows: Array<Record<string, unknown>>) => void) => {
+      const file = (preloadProof(value).rawArtifacts as Array<{ file: string }>).find(row => row.file.endsWith(".node.jsonl"))!.file;
+      changeRaw(value, file, text => { const rows = text.trim().split(/\r?\n/u).map(line => JSON.parse(line)); mutate(rows); return rows.map(row => JSON.stringify(row)).join("\n") + "\n"; });
+    };
+    reject("preload source hash without actual execution grants no fifth input", value => { delete preloadProof(value).actualResult; });
+    reject("preload proof cannot borrow a stale admission nonce", value => { preloadProof(value).nonce = randomUUID(); });
+    reject("preload proof cannot borrow another source hash", value => { preloadProof(value).sourceSha256 = "0".repeat(64); });
+    reject("preload raw bytes require their actual archived fingerprint", value => {
+      (preloadProof(value).rawArtifacts as Array<{ text: string }>)[0]!.text += " ";
+    });
+    reject("preload producer cannot be retained as an unexecuted source expression", (_value, files) => edit(files, verifier,
+      "const result = await api.run({ sourceDirectory: root, context, children, signal: new AbortController().signal,",
+      "const result = await (false ? api.run : (() => Promise.resolve({})))({ sourceDirectory: root, context, children, signal: new AbortController().signal,", "verifySharedChildControls"));
+    reject("preload stdout nonce assertion cannot become a tautology", (_value, files) => edit(files, verifier,
+      "assert.deepEqual(JSON.parse(result.stdout), { nonce: preloadNonce, pid: result.nativeJobIdentity?.rootPid, entrySha256: sha256(preloadLeafSource) })",
+      "assert.deepEqual(JSON.parse(result.stdout), JSON.parse(result.stdout))", "verifySharedChildControls"));
+    reject("preload config must bind the source bytes actually observed", value => changeRaw(value, "public-preload-input.crash-config.json", text => {
+      const config = JSON.parse(text); config.probeSha256 = "0".repeat(64); return JSON.stringify(config) + "\n";
+    }));
+    reject("preload config cannot substitute another consumer", value => changeRaw(value, "public-preload-input.crash-config.json", text => {
+      const config = JSON.parse(text); config.commands[0].id = "unrelated-consumer"; return JSON.stringify(config) + "\n";
+    }));
+    reject("preload config cannot substitute a foreign path with the same basename", value => changeRaw(value, "public-preload-input.crash-config.json", text => {
+      const config = JSON.parse(text); config.commands[0].entry = "C:\\foreign-owned-input\\preload-input-leaf.cjs"; return JSON.stringify(config) + "\n";
+    }));
+    reject("preload config cannot substitute a foreign Node evidence directory", value => changeRaw(value, "public-preload-input.crash-config.json", text => {
+      const config = JSON.parse(text); config.directory = "C:\\foreign-owned-input\\public-preload-input-crash-nodes"; return JSON.stringify(config) + "\n";
+    }));
+    reject("preload node start is required after artifact metadata renewal", value => changeNode(value, rows => { rows.shift(); }));
+    reject("preload node exit is required after artifact metadata renewal", value => changeNode(value, rows => { rows.pop(); }));
+    reject("preload process cannot borrow another native PID", value => changeNode(value, rows => { for (const row of rows) row.pid = Number(row.pid) + 1; }));
+    reject("preload node records cannot borrow another nonce gate", value => changeNode(value, rows => { for (const row of rows) row.gateId = "admission-preload:" + randomUUID(); }));
+    reject("preload native completeness is required after artifact metadata renewal", value => changeRaw(value, "public-preload-input.crash-native.jsonl", text =>
+      text.trim().split(/\r?\n/u).filter(line => JSON.parse(line).kind !== "diagnostic_terminal").join("\n") + "\n"));
+    reject("preload attribution summary cannot replace raw process evidence", value => changeRaw(value, "public-preload-input.crash-attribution.json", text => {
+      const evidence = JSON.parse(text); evidence.processRows = []; return JSON.stringify(evidence) + "\n";
+    }));
+    reject("preload controlled leaf bytes cannot drift behind the same nonce", value => changeRaw(value, "preload-input-leaf.cjs", text => text + "// changed\n"));
+  }
+  const linux = structuredClone(raw), proofs = linux.observations.runtimeProofs as Array<Record<string, unknown>>;
+  (linux.observations.runtime as Record<string, unknown>).platform = "linux";
+  linux.observations.native = { status: "BLOCKED", missingProof: "windows_native_job_launch_unavailable" };
+  const native = proofs.find(row => row.control === "windows_imported_type_and_source_contracts")!;
+  native.nativeIntegrity = { status: "PASS", scope: "non_windows_platform_rejection_before_compiler_or_spawn", capabilityStatus: "BLOCKED", platform: "linux", nativeExecuted: false, compilerProcessesExecuted: 0, actualRootProcessesAllocated: 0 };
+  const archive = proofs.find(row => row.control === "windows_native_evidence_archive" || row.control === "owned_child_evidence_archive")!; archive.control = "owned_child_evidence_archive";
+  const preloadIndex = proofs.findIndex(row => row.control === "actual_owned_preload_input"); assert.ok(preloadIndex >= 0);
+  proofs[preloadIndex] = { control: "actual_owned_preload_input", status: "NOT_EXECUTED_PLATFORM_UNSUPPORTED", platform: "linux",
+    nativeExecuted: false, preloadExecuted: false, actualRootProcessesAllocated: 0 };
+  for (const proof of proofs.filter(row => row.control === "actual_owned_transport_leaf" || row.control === "actual_cli_no_allocation_rejection")) {
+    const result = proof.actualResult as Record<string, unknown>, cleanup: Record<string, unknown> = { ...(result.cleanup as Record<string, unknown>), platform: "linux", method: "linux-marker-and-process-identity", processTreeVerified: true };
+    delete cleanup.nativeJobReceipt; result.cleanup = cleanup; proof.cleanup = cleanup;
+    delete result.nativeJobReceipt; delete result.nativeJobIdentity; delete result.nativeCapability;
+  }
+  validationContext = "controlled_linux_platform_positive";
+  const linuxResult = validate({ sources, observations: linux }); assert.equal(linuxResult.status, "PASS"); assert.equal(linuxResult.nativeExecuted, false);
+  assert.equal(linuxResult.coverage.length, 4); assert.equal(linuxResult.coverage.some(row => row.file === "scripts/lib/owned-process-crash-probe.cjs"), false);
+  assert.equal(linuxResult.nativeAcceptanceStatus, "PLATFORM_REJECTION_AND_SOURCE_CONTRACT_ONLY");
+  const forged = structuredClone(linux); (forged.observations.native as Record<string, unknown>).status = "PASS";
+  validationContext = "controlled_linux_native_claim_rejected"; assert.equal(validate({ sources, observations: forged }).status, "BLOCKED");
+  const forgedPreload = structuredClone(linux);
+  (forgedPreload.observations.runtimeProofs as Array<Record<string, unknown>>).find(row => row.control === "actual_owned_preload_input")!.preloadExecuted = true;
+  validationContext = "controlled_linux_preload_claim_rejected"; assert.equal(validate({ sources, observations: forgedPreload }).status, "BLOCKED");
+  const windowsWithoutNative = structuredClone(linux); (windowsWithoutNative.observations.runtime as Record<string, unknown>).platform = "win32";
+  validationContext = "windows_without_actual_native_rejected"; assert.equal(validate({ sources, observations: windowsWithoutNative }).status, "BLOCKED");
+  if (actual.nativeAcceptancePlatform === "win32") { assert.equal(actual.nativeExecuted, true); assert.equal(actual.nativeAcceptanceStatus, "ACTUAL_NATIVE_EXECUTION"); }
+  return { status: "PASS", sourceOwnerSha256: sha256(source), actualQualifierExecuted: true, actualPlatformPositive: actual.nativeAcceptancePlatform,
+    controlledLinuxPlatformOnlyPositive: true, controlledLinuxNativeClaimRejected: true, windowsWithoutActualNativeRejected: true, negatives: names, operatingSystemAllocations: 0,
+    controlledPlatformVectorsAreNotLifecycleEvidence: true, validationOutcomes, mutationWitnesses };
+  } catch (error) { if (error instanceof Error) Object.defineProperty(error, "inputValidationOutcomes", { value: validationOutcomes }); throw error; }
+}
 
 /** Raw observations only. The public execution owner independently qualifies these facts. */
+function verificationInputSourceObservations() {
+  const witnesses: Record<string, unknown>[] = [], observed = new Map<string, string>();
+  const declaration = (file: string, names: string[]) => {
+    const source = readSource(file); observed.set(file, source);
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, /\.[cm]?ts$/u.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JS);
+    assert.deepEqual((tree as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics, []);
+    for (const name of names) {
+      const matches = name === "$module" ? [tree] : name === "$dispatch" ? tree.statements.filter(ts.isTryStatement)
+        : tree.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+      assert.equal(matches.length, 1, "Input observation requires one actual declaration: " + file + "#" + name);
+      const node = matches[0]!, calls: Array<{ expression: string; arguments: string[]; position: number }> = [];
+      const visit = (part: ts.Node) => { if (ts.isCallExpression(part)) calls.push({ expression: part.expression.getText(tree),
+        arguments: part.arguments.map(argument => argument.getText(tree)), position: part.getStart(tree) }); ts.forEachChild(part, visit); };
+      visit(node); const text = node.getText(tree);
+      witnesses.push({ file, declaration: name, kind: ts.SyntaxKind[node.kind], text, sha256: sha256(text), calls });
+    }
+  };
+  declaration("scripts/verify-isolated-supabase.mts", ["readSource", "verifyReleaseLockInputContracts", "verifyIsolatedCliInputContracts", "verifyWindowsOwnedProcessContracts",
+    "verifySharedChildControls", "verifyRegisteredNodeEntryControls", "verifyInputObservationValidationControls", "verifyAdoptionDeadlineControls", "admissionQualificationOnly"]);
+  declaration("scripts/lib/isolated-supabase.mts", ["sourcePath", "requireThat", "readReleaseLock", "runIsolatedSupabase"]);
+  declaration("scripts/lib/windows-owned-process.mts", ["nativeBuild", "windowsOwnedProcessCapability", "spawnWindowsOwnedProcess"]);
+  declaration("scripts/lib/isolated-public-verification.mts", ["localVerificationCommandSteps", "registeredVerificationNodeEntries", "localVerificationQualityPrefixDeadlineMs", "localVerificationOperationalDeadlineMs", "qualifyOwnedCrashAttribution", "runOwnedVerificationChild", "stopChild"]);
+  declaration("scripts/qa-isolated-supabase.mts", ["options", "$dispatch"]);
+  declaration("scripts/qa-isolated-supabase-transport.mjs", ["$module"]);
+  declaration("scripts/lib/owned-process-crash-probe.cjs", ["$module"]);
+  const graph = collectExecutableSourceGraph({ root, entrySourceFiles: [...observed.keys()], symbolAware: false, nativeEagerImports: true });
+  // The existing graph caches parsed modules; raw evidence must reread every
+  // current dependency so its before/after check cannot reuse cached bytes.
+  for (const file of graph.keys()) observed.set(file, readSource(file));
+  const lockFile = "scripts/fixtures/isolated-supabase/stack.lock.json", lockSource = readSource(lockFile), lock = JSON.parse(lockSource) as StackLock;
+  observed.set(lockFile, lockSource);
+  for (const file of ["scripts/lib/windows-owned-process.cs", "scripts/lib/owned-process-crash-probe.cjs", lock.compose.path, lock.transport.path, "package.json", "package-lock.json", "tsconfig.json"])
+    observed.set(file, readSource(file));
+  return { sourceWitnesses: witnesses, sources: [...observed].map(([file, source]) => ({ file, sha256: sha256(source) })).sort((left, right) => left.file.localeCompare(right.file)) };
+}
 
-
-
+async function admissionQualificationOnly() {
+  assert.deepEqual(process.argv.slice(2), ["--admission-qualification-only"], "Admission observations accept exactly their one registered-entry flag.");
+  const nonce = process.env.VENESIA_QA_ADMISSION_NONCE;
+  assert.ok(nonce && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(nonce), "Admission observations require their owner's fresh UUID nonce.");
+  const installedLock = path.join(root, "node_modules/.package-lock.json");
+  const runtimeSnapshot = () => ({ node: process.version, v8: process.versions.v8, modules: process.versions.modules, platform: process.platform, arch: process.arch,
+    executable: process.execPath, executableSha256: sha256(readFileSync(process.execPath)), execArgv: process.execArgv,
+    installedLockSha256: existsSync(installedLock) ? sha256(readFileSync(installedLock)) : null });
+  const runtime = runtimeSnapshot();
+  const before = verificationInputSourceObservations();
+  const adoptionDeadline = await verifyAdoptionDeadlineControls();
+  const registeredEntries = verifyRegisteredNodeEntryControls();
+  const runtimeProofs = await verifySharedChildControls({ admissionOnly: true });
+  runtimeProofs.push({ control: "adoption_deadline", ...adoptionDeadline });
+  runtimeProofs.push({ control: "registered_node_entries", ...registeredEntries });
+  const after = verificationInputSourceObservations(); assert.deepEqual(after, before, "Input observation source closure changed during execution.");
+  const archived = runtimeProofs.find(row => row.control === "windows_native_evidence_archive" || row.control === "owned_child_evidence_archive") as {
+    directory: string; files: Array<{ file: string; sha256: string }> } | undefined;
+  const artifacts: Array<{ path: string; sha256: string }> = [];
+  const artifact = (absolute: string, expected?: string) => {
+    assert.equal(realpathSync(absolute), absolute); assert.equal(lstatSync(absolute).isFile(), true);
+    const relative = path.relative(root, absolute).replaceAll("\\", "/");
+    assert.ok(relative.startsWith(".tmp-qa/") && !relative.split("/").includes(".."));
+    const sha = sha256(readFileSync(absolute)); if (expected !== undefined) assert.equal(sha, expected);
+    assert.equal(artifacts.some(row => row.path === relative), false); artifacts.push({ path: relative, sha256: sha });
+  };
+  if (archived) {
+    for (const row of archived.files) artifact(path.join(archived.directory, row.file), row.sha256);
+    artifact(path.join(archived.directory, "evidence-index.json"));
+  }
+  const native = windowsOwnedProcessCapability();
+  if (native?.status === "PASS") for (const file of [native.native.sourceSnapshot, native.native.provenance, native.native.executable]) artifact(file);
+  assert.deepEqual(runtimeSnapshot(), runtime, "Input observation runtime inputs changed during execution.");
+  const raw: LocalVerificationInputObservations = { schema: 1, kind: "verification-input-observations", nonce,
+    entry: "scripts/verify-isolated-supabase.mts", executionScope: "affected_input_controls", sources: before.sources,
+    sourceWitnesses: before.sourceWitnesses, artifacts,
+    observations: { status: "PASS", checks: cases.length, cases, runtimeProofs, native,
+      runtime, runtimeInputsUnchanged: true,
+      actualOwnedChildrenExecuted: true, originalFinallyExecuted: true, sourceInputsUnchanged: true, dockerExecuted: false,
+      databaseCalls: 0, externalNetworkRequests: 0, ownedLoopbackTransportExecuted: true, unrelatedNativeLifecycleReexecuted: false,
+      automaticQualificationClaimed: false } };
+  assert.ok(archived, "Admission observations require their original owned evidence archive.");
+  writeFileSync(path.join(archived.directory, "input-observations-before-validation.json"), JSON.stringify(raw, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  try { raw.observations.qualificationValidatorControls = verifyInputObservationValidationControls(raw); }
+  catch (error) {
+    const controlled = error as { actual?: unknown; expected?: unknown; operator?: unknown; inputValidationOutcomes?: unknown };
+    const primitive = (value: unknown) => value === null || typeof value === "boolean" || typeof value === "number" || typeof value === "string" ? value : "<nonprimitive omitted>";
+    try { writeFileSync(path.join(archived.directory, "input-observations-validation-failure.json"), JSON.stringify({ schema: 1,
+      stage: "input_observation_validation_controls", originalFailurePreserved: true,
+      error: { name: error instanceof Error ? error.name : "NonError", message: error instanceof Error ? error.message : "Non-Error thrown value",
+        stack: error instanceof Error ? error.stack : null, actual: primitive(controlled.actual), expected: primitive(controlled.expected), operator: primitive(controlled.operator) },
+      validationOutcomes: controlled.inputValidationOutcomes ?? [] }, null, 2) + "\n", { flag: "wx", mode: 0o600 }); }
+    catch (evidenceError) { if (error instanceof Error) Object.defineProperty(error, "inputValidationEvidenceError", { value: evidenceError }); }
+    throw error;
+  }
+  if (archived) writeFileSync(path.join(archived.directory, "input-observations.json"), JSON.stringify(raw, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  console.log(JSON.stringify({ status: "PASS", rawObservations: raw }, null, 2));
+}
 
 /** Explicit diagnostics controls use only finite disposable Node jobs; no Product, Browser or DB transport. */
 async function verifyOwnedCrashAttributionControls() {
@@ -8679,7 +9463,613 @@ async function ownedChildControlsOnly() {
 }
 
 /** Execute the actual Admission data/authority declarations with bounded in-memory ports only. */
-
+async function verifyAdmissionQualificationControls() {
+  const sectionOwner: typeof import("./lib/isolated-public-verification.mts") = await import("./lib/isolated-public-verification.mts");
+  const sectionControls: Pick<typeof import("./verify-isolated-supabase.mts"), "verifyRetainedAssertionRelocationControls"> = {
+    verifyRetainedAssertionRelocationControls,
+  };
+  check("actual Section runtime identity binds the installed Next/link subtree and rejects an unqualified loader", () => {
+    const runtime = sectionOwner.localVerificationAdmissionRuntimeIdentity(["typescript", "jiti", "react", "react-dom"], ["next/link"]);
+    assert.ok(runtime.sectionModules?.some(([file, sha256]) => file === "node_modules/next/link.js" && /^[a-f0-9]{64}$/u.test(sha256)));
+    assert.ok(runtime.sectionModules?.some(([file]) => file === "node_modules/next/dist/client/link.js"));
+    assert.throws(() => sectionOwner.localVerificationAdmissionRuntimeIdentity([], ["next/unqualified"]), /qualified native loader/u);
+  });
+  check("actual retained Section validator and its controls reject a changed real guard with no current receipt", () => {
+    const entry = "scripts/verify-admin-form-system.mts", helper = "scripts/fixtures/admin-form-section-contract.mts";
+    const before = readSource(entry), candidate = before.replace('label: "Original label", required', 'label: "Changed label", required');
+    assert.notEqual(candidate, before);
+    const baselineSources = new Map([[entry, before], [helper, readSource(helper)]]), currentSources = new Map(baselineSources);
+    currentSources.set(entry, candidate);
+    const input = { baselineSources, currentSources, observations: [], nonce: randomUUID() };
+    assert.deepEqual(sectionOwner.validateLocalVerificationAssertionRelocations(input).failures, [
+      { file: entry, scope: "verifyUnifiedFormFields", reason: "Missing current native Section assertion observations" },
+    ]);
+    const api = { validateLocalVerificationAssertionRelocations: sectionOwner.validateLocalVerificationAssertionRelocations };
+    assert.throws(() => sectionControls.verifyRetainedAssertionRelocationControls(api, input), /actual positive scope must qualify/u);
+  });
+  const source = readSource("scripts/lib/isolated-public-verification.mts");
+  const tree = ts.createSourceFile("owner.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const declaration = (name: string) => {
+    const node = tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name
+      || ts.isVariableStatement(node) && node.declarationList.declarations.some(row => row.name.getText(tree) === name));
+    assert.ok(node, "Missing actual Admission declaration: " + name); return node.getText(tree).replace(/^export /u, "");
+  };
+  const compile = (text: string) => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const memoryRoot = path.join(root, ".tmp-qa", "controlled-admission-no-files");
+  const memory = (files: Map<string, Buffer>, links = new Set<string>(), linkTargets = new Map<string, string>()) => {
+    const directories = new Set<string>();
+    let indexedSize = -1;
+    const refresh = () => { if (indexedSize === files.size) return; indexedSize = files.size;
+      for (const file of files.keys()) for (let at = path.dirname(file); at !== path.dirname(at); at = path.dirname(at)) directories.add(at); };
+    const missing = (file: string) => Object.assign(Error("Missing controlled file: " + file), { code: "ENOENT" });
+    return {
+      exists(file: string) { refresh(); return files.has(file) || directories.has(file); },
+      read(file: string, encoding?: string) { const value = files.get(file); if (!value) throw missing(file); return encoding ? value.toString("utf8") : value; },
+      write(file: string, value: string | Buffer) { files.set(file, Buffer.isBuffer(value) ? value : Buffer.from(value)); },
+      list(directory: string) { refresh(); const prefix = directory + path.sep;
+        return [...new Set([...files.keys(), ...directories].filter(file => file.startsWith(prefix)).map(file => file.slice(prefix.length).split(path.sep)[0]!))]; },
+      stat(file: string) { refresh(); if (!files.has(file) && !directories.has(file)) throw missing(file);
+        return { isFile: () => files.has(file), isDirectory: () => directories.has(file), isSymbolicLink: () => links.has(file) }; },
+      real(file: string) { return linkTargets.has(file) ? path.resolve(path.dirname(file), linkTargets.get(file)!)
+        : links.has(file) ? path.join(memoryRoot, "outside", path.basename(file)) : file; },
+      readlink(file: string) { const value = linkTargets.get(file); if (value === undefined) throw missing(file); return value; },
+      mkdir(directory: string) { directories.add(directory); },
+    };
+  };
+  type RuntimeApi = Pick<typeof import("./lib/isolated-public-verification.mts"), "localVerificationInstalledRuntimePackages" | "localVerificationAdmissionRuntimeIdentity">;
+  const runtimeCode = compile(declaration("localVerificationInstalledRuntimePackages") + "\n" + declaration("localVerificationAdmissionRuntimeIdentity"));
+  const runtimeFixture = () => {
+    const files = new Map<string, Buffer>(), links = new Set<string>(), linkTargets = new Map<string, string>(), fs = memory(files, links, linkTargets), directory = path.join(memoryRoot, "node_modules");
+    const put = (file: string, value: unknown) => files.set(file, Buffer.from(typeof value === "string" ? value : JSON.stringify(value)));
+    const manifests: Record<string, object> = { typescript: {}, pkg: { dependencies: { dep: "1" }, optionalDependencies: { "@img/addon": "1", absent: "1" },
+      peerDependencies: { peer: "1", optionalPeer: "1" }, peerDependenciesMeta: { optionalPeer: { optional: true } } }, dep: {}, peer: {}, "@img/addon": { exports: { "./native": "./addon.node" } } };
+    const installed: Record<string, Record<string, unknown>> = {};
+    for (const [name, fields] of Object.entries(manifests)) {
+      put(path.join(directory, name, "package.json"), { name, version: "1.0.0", ...fields }); put(path.join(directory, name, name === "@img/addon" ? "addon.node" : "index.js"), "controlled bytes " + name);
+      installed["node_modules/" + name] = { version: "1.0.0", resolved: "https://registry.invalid/" + name, integrity: "controlled-integrity" };
+    }
+    put(path.join(directory, ".package-lock.json"), { packages: installed }); put(path.join(memoryRoot, "package-lock.json"), { packages: installed });
+    const executable = path.join(memoryRoot, "node.exe"); put(executable, "controlled-node-1");
+    let outside = false;
+    const resolver = Object.assign((name: string) => {
+      if (outside) return path.join(memoryRoot, "outside", name, "index.js");
+      if (name === "@img/addon") throw Object.assign(Error("Root export is restricted"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+      const entry = path.join(directory, name, "index.js"); if (!files.has(entry)) throw Object.assign(Error("Missing optional controlled package"), { code: "MODULE_NOT_FOUND" }); return entry;
+    }, { paths: () => [directory] });
+    const api = new Function("assert", "ROOT", "join", "dirname", "sep", "nodeModule", "existsSync", "readFileSync", "readdirSync", "lstatSync", "readlinkSync", "realpathSync", "digest", "process",
+      runtimeCode + ";return {localVerificationInstalledRuntimePackages,localVerificationAdmissionRuntimeIdentity};")(
+      assert, memoryRoot, path.join, path.dirname, path.sep, { createRequire: () => ({ resolve: resolver }) }, fs.exists, fs.read, fs.list, fs.stat, fs.readlink, fs.real, sha256,
+      { version: "controlled-node-version", versions: { v8: "controlled-v8", modules: "controlled-abi" }, platform: "win32", arch: "x64", execPath: executable, execArgv: ["--experimental-strip-types"] }) as RuntimeApi;
+    return { api, files, links, linkTargets, installed, directory, executable, put, fs, outside: () => { outside = true; } };
+  };
+  const verifyRuntime = (api: RuntimeApi) => {
+    const original = api.localVerificationInstalledRuntimePackages(["pkg"]);
+    assert.deepEqual(original.map(row => row.root), ["node_modules/dep", "node_modules/pkg"]);
+    const expanded = api.localVerificationInstalledRuntimePackages(["pkg"], true);
+    assert.deepEqual(expanded.map(row => row.root), ["node_modules/@img/addon", "node_modules/dep", "node_modules/peer", "node_modules/pkg"]);
+    assert.ok(expanded.every(row => row.files > 0 && row.bytes > 0 && /^[a-f0-9]{64}$/u.test(row.sha256)));
+    const identity = api.localVerificationAdmissionRuntimeIdentity(["pkg", "typescript"]);
+    assert.equal(identity.node, "controlled-node-version"); assert.equal(identity.v8, "controlled-v8"); assert.equal(identity.modules, "controlled-abi");
+    assert.equal(identity.installedDependenciesMatchProjectLock, true); assert.equal(identity.packages.length, 5);
+    assert.deepEqual(identity.execArgv, ["--experimental-strip-types"]); assert.match(identity.executableSha256, /^[a-f0-9]{64}$/u);
+    return identity;
+  };
+  check("actual Admission runtime closure preserves dependency-only policy and binds installed optional/native-subpath and peer bytes", () => verifyRuntime(runtimeFixture().api));
+  check("actual Admission runtime fingerprint changes for package and executable bytes", () => {
+    const fixture = runtimeFixture(), before = verifyRuntime(fixture.api);
+    fixture.put(path.join(fixture.directory, "pkg", "index.js"), "changed package bytes");
+    const changed = fixture.api.localVerificationAdmissionRuntimeIdentity(["pkg", "typescript"]); assert.notDeepEqual(changed.packages, before.packages);
+    fixture.put(fixture.executable, "controlled-node-2"); assert.notEqual(fixture.api.localVerificationAdmissionRuntimeIdentity(["pkg", "typescript"]).executableSha256, before.executableSha256);
+  });
+  check("actual Admission runtime closure rejects missing required peers links outside roots and byte-budget overflow", () => {
+    const missing = runtimeFixture(); for (const file of [...missing.files.keys()]) if (file.startsWith(path.join(missing.directory, "peer") + path.sep)) missing.files.delete(file);
+    assert.throws(() => missing.api.localVerificationInstalledRuntimePackages(["pkg"], true), (error: unknown) => error instanceof Error && "code" in error && error.code === "MODULE_NOT_FOUND");
+    for (const target of ["pkg", path.join("pkg", "index.js")]) { const fixture = runtimeFixture(); fixture.links.add(path.join(fixture.directory, target));
+      assert.throws(() => fixture.api.localVerificationInstalledRuntimePackages(["pkg"], true), /unqualified link/u); }
+    const escaped = runtimeFixture(); escaped.outside(); assert.throws(() => escaped.api.localVerificationInstalledRuntimePackages(["pkg"], true), /escaped the installed project/u);
+    assert.throws(() => escaped.api.localVerificationInstalledRuntimePackages(["../foreign"], true), /literal installed package names/u);
+    const tooLarge = runtimeFixture(); tooLarge.files.set(path.join(tooLarge.directory, "pkg", "oversized.bin"), { length: 96 * 1024 * 1024 + 1 } as Buffer);
+    assert.throws(() => tooLarge.api.localVerificationInstalledRuntimePackages(["pkg"], true), /bounded read budget/u);
+    const tooMany = runtimeFixture(), empty = Buffer.alloc(0);
+    for (let index = 0; index <= 10_000; index++) tooMany.files.set(path.join(tooMany.directory, "pkg", "entry-" + index + ".js"), empty);
+    assert.throws(() => tooMany.api.localVerificationInstalledRuntimePackages(["pkg"], true), /bounded read budget/u);
+  });
+  check("actual Admission runtime identity rejects absent and mismatched installed project or package metadata", () => {
+    const missing = runtimeFixture(); missing.files.delete(path.join(missing.directory, ".package-lock.json")); assert.throws(() => missing.api.localVerificationAdmissionRuntimeIdentity(["pkg"]), /Missing controlled file/u);
+    const absent = runtimeFixture(); delete absent.installed["node_modules/typescript"]; absent.put(path.join(absent.directory, ".package-lock.json"), { packages: absent.installed });
+    assert.throws(() => absent.api.localVerificationAdmissionRuntimeIdentity(["pkg"]), assert.AssertionError);
+    const mismatch = runtimeFixture(); mismatch.put(path.join(memoryRoot, "package-lock.json"), { packages: {} });
+    assert.throws(() => mismatch.api.localVerificationAdmissionRuntimeIdentity(["pkg"]), /differs from the current package lock/u);
+    const version = runtimeFixture(); version.put(path.join(version.directory, "pkg", "package.json"), { name: "pkg", version: "9.0.0" });
+    assert.throws(() => version.api.localVerificationAdmissionRuntimeIdentity(["pkg"]), /version differs from the installed lock/u);
+  });
+  const runtimeBinFixture = () => {
+    const fixture = runtimeFixture(), modules = path.join(fixture.directory, "pkg", "node_modules");
+    const packageDirectory = path.join(modules, "semver"), target = path.join(packageDirectory, "bin", "semver.js");
+    const link = path.join(modules, ".bin", "semver"), linkTarget = "../semver/bin/semver.js";
+    const manifestFile = path.join(packageDirectory, "package.json"), packageKey = "node_modules/pkg/node_modules/semver";
+    const manifest = { name: "semver", version: "7.8.5", bin: { semver: "bin/semver.js" } };
+    fixture.put(manifestFile, manifest); fixture.put(target, "controlled semver bin bytes");
+    fixture.put(link, ""); fixture.links.add(link); fixture.linkTargets.set(link, linkTarget);
+    fixture.installed[packageKey] = { version: "7.8.5", resolved: "https://registry.invalid/semver", integrity: "controlled-semver-integrity", bin: manifest.bin };
+    const syncLocks = () => { fixture.put(path.join(fixture.directory, ".package-lock.json"), { packages: fixture.installed });
+      fixture.put(path.join(memoryRoot, "package-lock.json"), { packages: fixture.installed }); };
+    syncLocks();
+    return { ...fixture, modules, packageDirectory, target, link, linkTarget, manifestFile, packageKey, manifest, syncLocks };
+  };
+  check("actual Admission alone qualifies the exact lock-bound npm nested semver bin link and charges target bytes", () => {
+    const fixture = runtimeBinFixture();
+    assert.throws(() => fixture.api.localVerificationInstalledRuntimePackages(["pkg"]), /unqualified link/u);
+    const identity = fixture.api.localVerificationAdmissionRuntimeIdentity(["pkg", "typescript"]);
+    const bound = identity.packages.find(row => row.root === "node_modules/pkg")!;
+    const entries = [...fixture.files].filter(([file]) => file.startsWith(path.join(fixture.directory, "pkg") + path.sep));
+    assert.equal(bound.files, entries.length);
+    assert.equal(bound.bytes, entries.reduce((sum, [, bytes]) => sum + bytes.length, 0)
+      + fixture.files.get(fixture.target)!.length + Buffer.byteLength(fixture.linkTarget));
+    fixture.put(fixture.target, "changed semver command bytes");
+    assert.notDeepEqual(fixture.api.localVerificationAdmissionRuntimeIdentity(["pkg", "typescript"]).packages, identity.packages);
+  });
+  check("actual Admission npm bin identity changes when the uniquely declared command link changes", () => {
+    const fixture = runtimeBinFixture(), before = fixture.api.localVerificationInstalledRuntimePackages(["pkg"], true);
+    const renamed = path.join(fixture.modules, ".bin", "semver-command");
+    fixture.files.delete(fixture.link); fixture.links.delete(fixture.link); fixture.linkTargets.delete(fixture.link);
+    fixture.put(renamed, ""); fixture.links.add(renamed); fixture.linkTargets.set(renamed, fixture.linkTarget);
+    fixture.put(fixture.manifestFile, { ...fixture.manifest, bin: { "semver-command": "bin/semver.js" } });
+    fixture.installed[fixture.packageKey].bin = { "semver-command": "bin/semver.js" }; fixture.syncLocks();
+    assert.notDeepEqual(fixture.api.localVerificationInstalledRuntimePackages(["pkg"], true), before);
+  });
+  for (const target of ["/outside/semver.js", "../../semver/bin/semver.js", "../semver/../escape.js", "../semver/bin/./semver.js",
+    "../semver//bin/semver.js", "..\\semver\\bin\\semver.js", "../semver/bin/%2e%2e/semver.js"]) {
+    check("actual Admission rejects noncanonical npm bin target " + target, () => {
+      const fixture = runtimeBinFixture(); fixture.linkTargets.set(fixture.link, target);
+      assert.throws(() => fixture.api.localVerificationInstalledRuntimePackages(["pkg"], true), /Runtime bin/u);
+    });
+  }
+  const binMutations: Array<[string, (fixture: ReturnType<typeof runtimeBinFixture>) => void]> = [
+    ["ordinary package link", fixture => { const file = path.join(fixture.directory, "pkg", "linked.js"); fixture.put(file, ""); fixture.links.add(file); fixture.linkTargets.set(file, fixture.linkTarget); }],
+    ["linked nested modules ancestor", fixture => fixture.links.add(fixture.modules)],
+    ["linked bin directory", fixture => fixture.links.add(path.dirname(fixture.link))],
+    ["linked target package", fixture => fixture.links.add(fixture.packageDirectory)],
+    ["linked target ancestor", fixture => fixture.links.add(path.dirname(fixture.target))],
+    ["chained or cyclic target", fixture => { fixture.links.add(fixture.target); fixture.linkTargets.set(fixture.target, "../../.bin/semver"); }],
+    ["linked target manifest", fixture => fixture.links.add(fixture.manifestFile)],
+    ["linked installed lock", fixture => fixture.links.add(path.join(fixture.directory, ".package-lock.json"))],
+    ["linked project lock", fixture => fixture.links.add(path.join(memoryRoot, "package-lock.json"))],
+    ["missing target", fixture => fixture.files.delete(fixture.target)],
+    ["directory target", fixture => { fixture.files.delete(fixture.target); fixture.put(path.join(fixture.target, "child.js"), "directory"); }],
+    ["wrong package name", fixture => fixture.put(fixture.manifestFile, { ...fixture.manifest, name: "other" })],
+    ["wrong package version", fixture => fixture.put(fixture.manifestFile, { ...fixture.manifest, version: "9.0.0" })],
+    ["missing bin mapping", fixture => fixture.put(fixture.manifestFile, { ...fixture.manifest, bin: undefined })],
+    ["wrong command name", fixture => fixture.put(fixture.manifestFile, { ...fixture.manifest, bin: { other: "bin/semver.js" } })],
+    ["wrong declared target", fixture => fixture.put(fixture.manifestFile, { ...fixture.manifest, bin: { semver: "other.js" } })],
+    ["ambiguous command mapping", fixture => fixture.put(fixture.manifestFile, { ...fixture.manifest, bin: { ...fixture.manifest.bin, other: "bin/semver.js" } })],
+    ["unsupported string bin", fixture => fixture.put(fixture.manifestFile, { ...fixture.manifest, bin: "bin/semver.js" })],
+    ["missing installed package", fixture => { delete fixture.installed[fixture.packageKey]; fixture.syncLocks(); }],
+    ["linked lock package", fixture => { fixture.installed[fixture.packageKey].link = true; fixture.syncLocks(); }],
+    ["mismatched project bin", fixture => { const locked = structuredClone(fixture.installed); locked[fixture.packageKey].bin = { semver: "other.js" }; fixture.put(path.join(memoryRoot, "package-lock.json"), { packages: locked }); }],
+    ["mismatched installed bin", fixture => { fixture.installed[fixture.packageKey].bin = { other: "bin/semver.js" }; fixture.syncLocks(); }],
+    ["mismatched package integrity", fixture => { const locked = structuredClone(fixture.installed); locked[fixture.packageKey].integrity = "different"; fixture.put(path.join(memoryRoot, "package-lock.json"), { packages: locked }); }],
+  ];
+  for (const [name, mutate] of binMutations) check("actual Admission npm bin rejects " + name, () => {
+    const fixture = runtimeBinFixture(); mutate(fixture);
+    assert.throws(() => fixture.api.localVerificationInstalledRuntimePackages(["pkg"], true), /unqualified link|Runtime bin|Missing controlled file/u);
+  });
+  for (const file of ["target", "metadata"] as const) check("actual Admission npm bin bounds " + file + " reads", () => {
+    const fixture = runtimeBinFixture(); fixture.files.set(file === "target" ? fixture.target : path.join(fixture.directory, ".package-lock.json"), { length: 96 * 1024 * 1024 + 1 } as Buffer);
+    assert.throws(() => fixture.api.localVerificationInstalledRuntimePackages(["pkg"], true), /bounded read budget/u);
+  });
+  type Qualification = import("./lib/isolated-public-verification.mts").LocalVerificationAdmissionQualification;
+  type Binding = { baselineHead: string; finalHead: string; sourceSha256: string };
+  type Inputs = import("./lib/isolated-public-verification.mts").LocalVerificationInputs;
+  type InputRequest = import("./lib/isolated-public-verification.mts").PublicGateRequest;
+  type InputImpact = import("./lib/isolated-public-verification.mts").LocalVerificationImpact;
+  type PrivateDiscovery = Binding & { additionalSourceFiles: readonly string[]; changes: Inputs["changes"]; changeImpact: NonNullable<Inputs["changeImpact"]> };
+  type ControlledInvocation = { sourceDiscovery?: PrivateDiscovery; sourceDiscoverySha256: string;
+    sourceFloor: { checks: Array<{ limitMs: number; result: { code: number } }> }; sourceFloorSha256: string };
+  const executorCode = compile(orderedSourceFloorControlSource(tree) + "\n" + ["localVerificationAdmissionInvocations", "localVerificationCommandSteps", "registeredVerificationNodeEntries",
+    "assertLocalVerificationAdmissionQualification", "qualifyLocalVerificationAdmission", "readLocalVerificationInputs"].map(declaration).join("\n"));
+  const executorFixture = (options: { raw?: "wrong-nonce" | "missing-schema" | "corrupt"; nonzero?: boolean; nativeFailure?: boolean; validatorFailure?: boolean;
+    childFailure?: boolean; cleanupFailure?: boolean; floorTypeScriptFailure?: boolean; budgetAncestorFailure?: boolean;
+    governance?: "qualified" | "unqualified" | "missing" | "failed" | "missing-marker";
+    qualifiedTargets?: ReturnType<typeof import("./lib/isolated-public-verification.mts").qualifyLocalVerificationTargets>; mutateAdditional?: () => void } = {}) => {
+    const files = new Map<string, Buffer>(), links = new Set<string>(), fs = memory(files, links), baselineHead = "a".repeat(40);
+    const entries = ["scripts/verify-admin-form-system.mts", "scripts/verify-page-block-editor-presentation.mts", "scripts/verify-isolated-supabase.mts"];
+    const sources = new Map<string, Buffer>(entries.map(entry => [entry, Buffer.from('import value from "jiti"; export const controlled = value;')]));
+    sources.set("scripts/lib/windows-owned-process.cs", Buffer.from("controlled native source"));
+    sources.set("package.json", Buffer.from(JSON.stringify({ scripts: { lint: "eslint --max-warnings=0", typecheck: "tsc --noEmit",
+      ...Object.fromEntries(entries.map((entry, index) => ["verify:controlled-" + index, "node --experimental-strip-types " + entry])) } })));
+    for (const [file, bytes] of sources) files.set(path.join(memoryRoot, file), bytes);
+    const selected = [...sources.keys()].sort(), runtime = { node: "controlled-node", dependencySha256: "d".repeat(64) };
+    let head = "b".repeat(40), inspections = 0, coldDiscoveries = 0;
+    const changedFiles: string[] = [], coverageRequests: string[] = [];
+    const sourceSha = () => sha256(JSON.stringify(selected.map(file => ({ file, sha256: sha256(files.get(path.join(memoryRoot, file))!) }))));
+    const binding = (): Binding => ({ baselineHead, finalHead: head, sourceSha256: sourceSha() });
+    const discovered: NonNullable<Inputs["changeImpact"]> = { proofBoundary: "source_discovery_only", sourceSha256: sourceSha(), deltaSha256: sha256("[]"),
+      changes: [], obligations: [], protections: [], qaQuality: [] };
+    const launches: Array<{ args: string[]; limitMs: number }> = [], floorLaunches: string[] = [], stops: string[] = [], observedPackages: string[][] = [], gitCalls: string[][] = [];
+    const nativePath = path.join(memoryRoot, ".tmp-qa", "admission-qualification-controlled", "input.native-result.json");
+    const api = new Function("assert", "ROOT", "digest", "process", "execFileSync", "inspectLocalVerificationChangeImpact", "selectSourceInventory", "sourceIncluded", "safeSourcePath",
+      "existsSync", "lstatSync", "realpathSync", "readFileSync", "collectExecutableSourceGraph", "ts", "nodeModule", "localVerificationAdmissionRuntimeIdentity", "resolve", "join", "sep",
+      "mkdirSync", "mkdtempSync", "runOwnedVerificationChild", "validateLocalVerificationAssertionRelocations", "validateLocalVerificationInputObservations", "stopChild", "readdirSync", "receipt",
+      "localVerificationNativeGate", "localVerificationCoverage", "deriveLocalVerificationSourceImpact",
+      executorCode + ";return {qualifyLocalVerificationAdmission,assertQualified:assertLocalVerificationAdmissionQualification,readInputs:readLocalVerificationInputs,privateInvocation:value=>localVerificationAdmissionInvocations.get(value),privateInvocations:localVerificationAdmissionInvocations};")(
+      assert, memoryRoot, sha256, { platform: "win32", env: {}, execPath: "controlled-node", version: "controlled-node-version", versions: { v8: "controlled-v8" }, execArgv: [] }, (_command: string, args: string[]) => {
+        gitCalls.push(args);
+        if (args[0] === "ls-files") return Buffer.from(selected.join("\0") + "\0");
+        if (args[0] === "rev-parse") return Buffer.from(args.includes("--verify") ? baselineHead : head);
+        if (args[0] === "merge-base") {
+          if (options.budgetAncestorFailure && args[2] === "9edaf02f4cd476315d71b306d5f786f3d8d1efd0") throw Error("Controlled operational scope ancestor mismatch");
+          return Buffer.alloc(0);
+        }
+        if (args[0] === "ls-tree") return Buffer.from(selected.join("\0") + "\0");
+        if (args[0] === "diff") return Buffer.from(changedFiles.length ? changedFiles.join("\0") + "\0" : "");
+        if (args[0] === "show") { const bytes = sources.get(args[1]!.slice(41)); assert.ok(bytes); return bytes; }
+        throw Error("Unexpected controlled Git operation.");
+      }, () => { inspections++; return { ...binding(), changeImpact: discovered, fast: { correspondence: [{ protected: true }] }, actualDelta: [],
+        ...(options.qualifiedTargets ? { qualifiedTargets: structuredClone(options.qualifiedTargets) } : options.governance ? { qualifiedTargets: {
+          selections: [{ family: "controlled-source-guard", selected: true, qualified: !["unqualified", "missing"].includes(options.governance), reason: options.governance }],
+          blocking: ["unqualified", "missing"].includes(options.governance) ? ["controlled_unqualified_effect"] : [],
+          targets: ["unqualified", "missing"].includes(options.governance) ? [] : [{ kind: "source_guard", step: "node --experimental-strip-types scripts/controlled-governance.mts", limitMs: 180_000, successMarker: "GOVERNANCE_CONTROL_PASS" }],
+        } } : {}) }; },
+      () => selected, (file: string) => entries.includes(file), (file: string) => path.join(memoryRoot, file), fs.exists, fs.stat, fs.real, fs.read,
+      () => new Map(entries.map(entry => [entry, ts.createSourceFile(entry, sources.get(entry)!.toString(), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)])),
+      ts, { isBuiltin }, (names: Iterable<string>) => { observedPackages.push([...names].sort()); return { ...runtime }; }, path.resolve, path.join, path.sep,
+      fs.mkdir, (prefix: string) => { const directory = prefix + "controlled"; fs.mkdir(directory); return directory; },
+      async (ports: { children: Set<ChildProcess> }, args: string[], env: Record<string, string>, name: string, limitMs: number) => {
+        if (name.startsWith("ordered-")) {
+          assert.ok(name === "ordered-1-eslint" || name === "ordered-2-typescript" || options.governance && name === "ordered-3-governance");
+          floorLaunches.push(name);
+          const code = options.floorTypeScriptFailure && name === "ordered-2-typescript" ? 2 : options.governance === "failed" && name === "ordered-3-governance" ? 9 : 0;
+          return { code, rawExit: { code, signal: null }, stdout: name === "ordered-3-governance" && options.governance !== "missing-marker" ? "GOVERNANCE_CONTROL_PASS" : "",
+            cleanup: { status: "PASS", liveProcesses: 0, processTreeVerified: true } };
+        }
+        launches.push({ args, limitMs }); const entry = args[1]!, nonce = options.raw === "wrong-nonce" ? "old-nonce" : env.VENESIA_QA_ADMISSION_NONCE;
+        if (launches.length === 1) options.mutateAdditional?.();
+        const raw = { schema: options.raw === "missing-schema" ? undefined : 1, kind: entry === entries[2] ? "verification-input-observations" : "assertion-relocation-observations",
+          nonce, consumer: entry, entry, artifacts: [] as Array<{ path: string; sha256: string }> };
+        files.set(nativePath, Buffer.from("controlled native cleanup PASS"));
+        if (entry === entries[2]) raw.artifacts.push({ path: path.relative(memoryRoot, nativePath).replaceAll("\\", "/"), sha256: sha256(files.get(nativePath)!) });
+        const stdout = options.raw === "corrupt" ? "{bad-json" : entry === entries[2] ? JSON.stringify({ status: "PASS", rawObservations: raw }) : JSON.stringify(raw) + "\n";
+        const code = options.nonzero || options.childFailure ? 7 : 0;
+        const native = { jobToken: "controlled-job", rootPid: 42, status: "PASS", reason: "completed", rootExitCode: code, nativeFailure: null,
+          cleanup: { activeProcessesAfterCleanup: options.nativeFailure ? 1 : 0, activeProcessIdsAfterCleanup: options.nativeFailure ? [42] : [], rootHandleExited: true, jobHandleClosed: true } };
+        const value = { code, rawExit: { code, signal: null }, stdout, stderr: "", cleanup: { status: "PASS", liveProcesses: 0, processTreeVerified: true }, helperExit: { code: 0, signal: null },
+          nativeJobIdentity: { rootPid: 42, jobToken: "controlled-job", ownerJobAssignedBeforeResume: true, jobHandleNonInheritable: true, effectiveLimitFlags: 0x2000, jobBeforeResume: { processIds: [42] } },
+          nativeJobReceipt: native, nativeCapability: { sourceSha256: sha256(sources.get("scripts/lib/windows-owned-process.cs")!) } };
+        for (const [extension, bytes] of [["stdout.log", stdout], ["stderr.log", ""], ["native-result.json", JSON.stringify(native)]] as const)
+          files.set(path.join(memoryRoot, ".tmp-qa", "admission-qualification-controlled", "public-" + name + "." + extension), Buffer.from(bytes));
+        if (options.childFailure) {
+          ports.children.add(new EventEmitter() as ChildProcess);
+          throw Object.assign(Error("Controlled owned-child failure"), { childResult: value });
+        }
+        return value;
+      }, () => ({ status: options.validatorFailure ? "BLOCKED" : "PASS", relocations: [], providers: [] }), () => ({ status: "PASS", coverage: [] }),
+      async (_child: unknown, _env: unknown, reason: string) => { stops.push(reason); if (options.cleanupFailure) throw Error("Controlled owned-child cleanup failure"); }, fs.list,
+      (context: { runDirectory: string }, name: string, value: unknown) => fs.write(path.join(context.runDirectory, name), JSON.stringify(value)),
+      (request: InputRequest) => request.selection === "admin-adoption" ? { name: "admin-adoption", script: "scripts/qa-admin-adoption-journeys.mjs", args: [], limitMs: 900_000 } : undefined,
+      (_scripts: unknown, _impact: unknown, _manifest: unknown, request: InputRequest) => { coverageRequests.push(request.selection ?? "default"); return []; },
+      () => { coldDiscoveries++; return structuredClone(discovered); }) as {
+        qualifyLocalVerificationAdmission: typeof import("./lib/isolated-public-verification.mts").qualifyLocalVerificationAdmission;
+        assertQualified(value: Qualification, binding: Binding): void;
+        readInputs(context: { cleanEnvironment(): NodeJS.ProcessEnv }, impact: InputImpact, manifest: Array<{ file: string; sha256: string }>, additional: readonly string[], request: InputRequest, previous?: Inputs): Inputs;
+        privateInvocation(value: Qualification): ControlledInvocation;
+        privateInvocations: WeakMap<Qualification, ControlledInvocation>;
+      };
+    const manifest = () => selected.map(file => ({ file, sha256: sha256(files.get(path.join(memoryRoot, file))!) }));
+    const readQualified = (value: Qualification, additional: string[] = [], request: Partial<InputRequest> = {}, previous?: Inputs) =>
+      api.readInputs({ cleanEnvironment: () => ({ NODE_ENV: "test" }) }, { ...binding(), changes: [] }, manifest(), additional,
+        { additionalSourceFiles: additional, admissionQualification: value, ...request }, previous);
+    return { api, binding, files, links, nativePath, runtime, launches, floorLaunches, stops, observedPackages, gitCalls, discovered, changedFiles, selected, manifest, readQualified,
+      coverageRequests, coldDiscoveries: () => coldDiscoveries, head: (value: string) => { head = value; }, inspections: () => inspections };
+  };
+  const qualify = (api: Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationAdmission">, signal = new AbortController().signal) =>
+    api.qualifyLocalVerificationAdmission({ baselineHead: "a".repeat(40) }, signal);
+  const control = async (name: string, run: () => Promise<void>) => { try { await run(); } catch (error) { console.error("FAIL " + name); throw error; } cases.push(name); };
+  await control("actual Admission executor seals only its unique completed source-bound profiles and live authority", async () => {
+    const fixture = executorFixture(), value = await qualify(fixture.api); assert.equal(value.status, "PASS"); fixture.api.assertQualified(value, fixture.binding());
+    assert.deepEqual(fixture.floorLaunches, ["ordered-1-eslint", "ordered-2-typescript"]);
+    assert.equal(fixture.launches.length, 3); assert.equal(new Set(fixture.launches.map(row => row.args.join(" "))).size, 3);
+    assert.ok(fixture.launches.every(row => Number.isSafeInteger(row.limitMs) && row.limitMs > 0 && row.limitMs <= 2_147_483_647));
+    assert.ok(fixture.observedPackages.every(names => ["typescript", "react", "react-dom", "jiti"].every(name => names.includes(name))));
+    assert.equal(value.behavioralPass, false); assert.equal(value.releaseEvidence, false); assert.equal(value.failures.length, 0);
+    assert.equal(Object.hasOwn(value, "operationalBudget"), false); assert.ok(fixture.launches.every(row => row.limitMs === 300_000));
+    assert.throws(() => fixture.api.assertQualified(JSON.parse(JSON.stringify(value)) as Qualification, fixture.binding()), /live qualified execution/u);
+  });
+  await control("actual Admission binds the standing operational scope to fresh floor profiles and immutable live receipt", async () => {
+    const fixture = executorFixture({ governance: "qualified" }), operationalBudget = "pr229-20261103-double-operational" as const;
+    const value = await fixture.api.qualifyLocalVerificationAdmission({ baselineHead: "a".repeat(40), operationalBudget }, new AbortController().signal);
+    assert.equal(value.status, "PASS"); assert.equal(value.operationalBudget, operationalBudget); fixture.api.assertQualified(value, fixture.binding());
+    assert.ok(!fixture.gitCalls.some(args => args.includes("9edaf02f4cd476315d71b306d5f786f3d8d1efd0")), "Standing budgets must not require a historical PR ancestor.");
+    assert.deepEqual(fixture.api.privateInvocation(value).sourceFloor.checks.map(row => row.limitMs), [3_600_000, 3_600_000, 360_000]);
+    assert.deepEqual(fixture.launches.map(row => row.limitMs), [600_000, 600_000, 600_000]);
+    delete value.operationalBudget; assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /altered after qualification/u);
+    value.operationalBudget = "unapproved" as typeof operationalBudget; assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /altered after qualification/u);
+    // Re-insertion changes the exact serialized receipt order; restoring the value
+    // alone must not revive an invocation whose sealed bytes were altered.
+    value.operationalBudget = operationalBudget;
+    assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /altered after qualification/u);
+    assert.throws(() => fixture.api.assertQualified(JSON.parse(JSON.stringify(value)) as Qualification, fixture.binding()), /live qualified execution/u);
+    const ordinary = executorFixture(), normal = await qualify(ordinary.api); normal.operationalBudget = operationalBudget;
+    assert.throws(() => ordinary.api.assertQualified(normal, ordinary.binding()), /altered after qualification/u);
+  });
+  await control("actual Admission rejects a foreign operational scope before source discovery and child allocation", async () => {
+    const foreign = executorFixture();
+    await assert.rejects(foreign.api.qualifyLocalVerificationAdmission({ operationalBudget: "unapproved" as Qualification["operationalBudget"] }, new AbortController().signal), /Unknown operational budget/u);
+    assert.equal(foreign.inspections(), 0); assert.deepEqual(foreign.launches, []); assert.deepEqual(foreign.floorLaunches, []);
+  });
+  await control("actual standing budget qualification does not depend on the former PR ancestry condition", async () => {
+    const ancestry = executorFixture({ budgetAncestorFailure: true });
+    const value = await ancestry.api.qualifyLocalVerificationAdmission({ operationalBudget: "pr229-20261103-double-operational" }, new AbortController().signal);
+    assert.equal(value.status, "PASS"); ancestry.api.assertQualified(value, ancestry.binding());
+    assert.ok(ancestry.inspections() > 0); assert.equal(ancestry.launches.length, 3);
+    assert.ok(!ancestry.gitCalls.some(args => args.includes("9edaf02f4cd476315d71b306d5f786f3d8d1efd0")));
+  });
+  await control("actual Admission TypeScript failure prevents every heavy profile and preserves the source-floor exit", async () => {
+    const fixture = executorFixture({ floorTypeScriptFailure: true }), value = await qualify(fixture.api);
+    assert.equal(value.status, "BLOCKED"); assert.deepEqual(value.executions, []); assert.deepEqual(fixture.launches, []);
+    assert.deepEqual(fixture.floorLaunches, ["ordered-1-eslint", "ordered-2-typescript"]);
+    assert.ok(value.failures.some(failure => failure.includes("Ordered typescript check failed")));
+    const saved = JSON.parse(fixture.files.get(path.join(memoryRoot, ".tmp-qa", "admission-qualification-controlled", "ordered-source-floor-failure.json"))!.toString()) as { childResult: { code: number; rawExit: { code: number; signal: null } } };
+    assert.equal(saved.childResult.code, 2); assert.deepEqual(saved.childResult.rawExit, { code: 2, signal: null });
+    assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /live qualified execution/u);
+  });
+  await control("actual Admission records qualified Governance before executing its selected leaf and profiles", async () => {
+    const fixture = executorFixture({ governance: "qualified" }), value = await qualify(fixture.api);
+    assert.equal(value.status, "PASS"); fixture.api.assertQualified(value, fixture.binding());
+    assert.deepEqual(fixture.floorLaunches, ["ordered-1-eslint", "ordered-2-typescript", "ordered-3-governance"]); assert.equal(fixture.launches.length, 3);
+    const evidence = JSON.parse(fixture.files.get(path.join(value.runDirectory, "governance-qualification.json"))!.toString()) as Binding & { status: string; selections: Array<{ qualified: boolean }> };
+    assert.equal(evidence.status, "PASS"); assert.equal(evidence.selections[0]!.qualified, true);
+    assert.equal(evidence.finalHead, value.finalHead); assert.equal(evidence.sourceSha256, value.sourceSha256);
+  });
+  for (const governance of ["unqualified", "missing", "failed", "missing-marker"] as const) {
+    await control("actual Admission refuses " + governance + " Governance without starting profiles or granting live authority", async () => {
+      const fixture = executorFixture({ governance }), value = await qualify(fixture.api);
+      assert.equal(value.status, "BLOCKED"); assert.deepEqual(value.executions, []); assert.deepEqual(fixture.launches, []);
+      assert.equal(fixture.floorLaunches.includes("ordered-3-governance"), governance === "failed" || governance === "missing-marker");
+      assert.ok(value.failures.length > 0); assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /live qualified execution/u);
+      const evidence = JSON.parse(fixture.files.get(path.join(value.runDirectory, "governance-qualification.json"))!.toString()) as { status: string };
+      assert.equal(evidence.status, governance === "unqualified" || governance === "missing" ? "BLOCKED" : "PASS");
+    });
+  }
+  const selectorApi = new Function("assert", compile(declaration("localVerificationCommandSteps") + "\n" + declaration("qualifyLocalVerificationTargets"))
+    + ";return {qualifyLocalVerificationTargets};")(assert) as Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationTargets">;
+  const repositoryScripts = JSON.parse(readSource("package.json")).scripts as Record<string, string>;
+  const selectionAnalysis: NonNullable<Inputs["changeImpact"]> = { proofBoundary: "source_discovery_only", sourceSha256: "a".repeat(64), deltaSha256: "b".repeat(64),
+    ownerBindings: [], obligations: [], protections: [], changes: [{ file: "scripts/fixtures/controlled-runtime-context.mts", owners: [], capabilities: [], consumers: [], contracts: [],
+      candidateChecks: ["verify:executable-governance", "verify:verification-infrastructure"], unresolved: [], semanticChange: true, presentationOnly: false }] };
+  const retiredAlpineEffects = {
+    "scripts/verify-executable-governance.mts": "f5f8d2bdd3b5bc3fc9970c8635e481ce2d3577783adec7d474fd46e73e899dee",
+    "scripts/verify-verification-infrastructure.mts": "96c02fd6676dfc6140a75f618fb240613091cf63bf27d8ff0c6c1a52ceaaba33",
+  };
+  for (const [name, effects] of [["unknown", Object.fromEntries(Object.keys(retiredAlpineEffects).map(entry => [entry, "f".repeat(64)]))],
+    ["retired Alpine", retiredAlpineEffects]] as const) {
+    await control("actual rejected " + name + " selector stops Admission before Governance or profiles and preserves the failure", async () => {
+      const targets = selectorApi.qualifyLocalVerificationTargets(repositoryScripts, selectionAnalysis,
+        sha256(readSource("scripts/qa-admin-form-guarded-navigation.mts").replaceAll("\r\n", "\n")), effects);
+      assert.deepEqual(targets.targets, []); assert.equal(targets.selections.filter(row => row.selected && !row.qualified).length, 2);
+      const fixture = executorFixture({ qualifiedTargets: targets }), value = await qualify(fixture.api);
+      assert.equal(value.status, "BLOCKED"); assert.deepEqual(value.executions, []); assert.deepEqual(fixture.launches, []);
+      assert.deepEqual(fixture.floorLaunches, ["ordered-1-eslint", "ordered-2-typescript"]);
+      assert.ok(value.failures.length > 0); assert.equal(fixture.api.privateInvocation(value), undefined);
+      assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /live qualified execution/u);
+      const evidence = JSON.parse(fixture.files.get(path.join(value.runDirectory, "governance-qualification.json"))!.toString()) as { status: string; blocking: string[] };
+      assert.equal(evidence.status, "BLOCKED"); assert.deepEqual(evidence.blocking, targets.blocking);
+      const failure = JSON.parse(fixture.files.get(path.join(value.runDirectory, "ordered-source-floor-failure.json"))!.toString()) as {
+        status: string; completed: Array<{ stage: string; code: number }>; childResult: unknown; dependentVerificationStarted: boolean };
+      assert.equal(failure.status, "BLOCKED"); assert.equal(failure.dependentVerificationStarted, false); assert.equal(failure.childResult, null);
+      assert.deepEqual(failure.completed.map(row => [row.stage, row.code]), [["eslint", 0], ["typescript", 0]]);
+      assert.ok(value.artifacts.some(row => row.path.endsWith("/ordered-source-floor-failure.json")));
+    });
+  }
+  await control("actual Admission authority rejects mutated receipts stale bindings runtime dependencies and altered native artifacts", async () => {
+    const fixture = executorFixture(), value = await qualify(fixture.api); assert.equal(value.status, "PASS");
+    const invocation = fixture.api.privateInvocation(value), sourceCode = invocation.sourceFloor.checks[0].result.code;
+    invocation.sourceFloor.checks[0].result.code = 99;
+    assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /Private ordered source floor was altered/u);
+    invocation.sourceFloor.checks[0].result.code = sourceCode;
+    for (const key of ["nonce", "sourceSha256", "baselineHead", "finalHead"] as const) {
+      const prior = value[key]; value[key] = "altered"; assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /altered after qualification/u); value[key] = prior;
+    }
+    for (const key of ["baselineHead", "finalHead", "sourceSha256"] as const) assert.throws(() => fixture.api.assertQualified(value, { ...fixture.binding(), [key]: "0".repeat(key === "sourceSha256" ? 64 : 40) }), /stale source or baseline/u);
+    fixture.runtime.dependencySha256 = "e".repeat(64); assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /runtime or dependency bytes changed/u); fixture.runtime.dependencySha256 = "d".repeat(64);
+    fixture.runtime.node = "other-node"; assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /runtime or dependency bytes changed/u); fixture.runtime.node = "controlled-node";
+    fixture.head("c".repeat(40)); assert.throws(() => fixture.api.assertQualified(value, { ...fixture.binding(), finalHead: "b".repeat(40) })); fixture.head("b".repeat(40));
+    const raw = fixture.files.get(fixture.nativePath)!; fixture.files.set(fixture.nativePath, Buffer.from("altered native cleanup"));
+    assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /missing or corrupt/u); fixture.files.set(fixture.nativePath, raw);
+    fixture.files.delete(fixture.nativePath); assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /Missing controlled file/u); fixture.files.set(fixture.nativePath, raw);
+    fixture.links.add(fixture.nativePath); assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /cannot traverse links/u);
+  });
+  await control("actual reader reuses only privately cloned preallocation facts while deriving current request coverage and native selection", async () => {
+    const fixture = executorFixture(), value = await qualify(fixture.api); assert.equal(value.status, "PASS");
+    fixture.discovered.deltaSha256 = "e".repeat(64);
+    const first = fixture.readQualified(value);
+    assert.equal(first.changeImpact!.deltaSha256, sha256("[]"), "Mutation of the inspector's returned object cannot alter the private clone.");
+    (first.changeImpact as { deltaSha256: string }).deltaSha256 = "f".repeat(64);
+    const second = fixture.readQualified(value, [], { selection: "admin-adoption" });
+    assert.equal(second.changeImpact!.deltaSha256, sha256("[]"), "Mutation of a returned reader fact cannot alter the private clone.");
+    assert.equal(first.verificationNativeGate, undefined); assert.equal(second.verificationNativeGate?.name, "admin-adoption");
+    assert.deepEqual(fixture.coverageRequests, ["default", "admin-adoption"]); assert.equal(fixture.coldDiscoveries(), 0);
+    assert.throws(() => fixture.readQualified(value, [], { selection: "admin-adoption" }, first), /selected native tail/u);
+    assert.throws(() => fixture.readQualified(JSON.parse(JSON.stringify(value)) as Qualification), /live qualified execution/u);
+    assert.equal(fixture.coldDiscoveries(), 0);
+  });
+  await control("actual reader rejects missing corrupt and mismatched private discovery without falling back to cold analysis", async () => {
+    for (const failure of ["missing", "corrupt", "baselineHead", "finalHead", "sourceSha256"] as const) {
+      const fixture = executorFixture(), value = await qualify(fixture.api), invocation = fixture.api.privateInvocation(value);
+      assert.ok(invocation.sourceDiscovery);
+      if (failure === "missing") delete invocation.sourceDiscovery;
+      else if (failure === "corrupt") invocation.sourceDiscovery.changeImpact.deltaSha256 = "f".repeat(64);
+      else {
+        invocation.sourceDiscovery[failure] = "f".repeat(failure === "sourceSha256" ? 64 : 40);
+        invocation.sourceDiscoverySha256 = sha256(JSON.stringify(invocation.sourceDiscovery));
+      }
+      assert.throws(() => fixture.readQualified(value), /private preallocation source discovery/iu);
+      assert.equal(fixture.coldDiscoveries(), 0); assert.equal(fixture.coverageRequests.length, 0);
+    }
+  });
+  await control("actual reader rejects explicit tracked-file and exact Git delta changes under an otherwise identical manifest", async () => {
+    const fixture = executorFixture(), value = await qualify(fixture.api), manifestBefore = fixture.manifest();
+    assert.throws(() => fixture.readQualified(value, [fixture.selected[0]!]), /explicit additional files/u);
+    assert.deepEqual(fixture.manifest(), manifestBefore);
+    fixture.changedFiles.push(fixture.selected[0]!);
+    assert.throws(() => fixture.readQualified(value), /exact Git and explicit-file delta/u);
+    assert.equal(fixture.coldDiscoveries(), 0); assert.equal(fixture.coverageRequests.length, 0);
+  });
+  await control("actual Admission snapshots explicit input identity before asynchronous profile execution", async () => {
+    const additional: string[] = [];
+    const fixture = executorFixture({ mutateAdditional: () => { additional.push("scripts/verify-admin-form-system.mts"); } });
+    const value = await fixture.api.qualifyLocalVerificationAdmission({ baselineHead: "a".repeat(40), additionalSourceFiles: additional }, new AbortController().signal);
+    assert.equal(value.status, "PASS"); assert.equal(additional.length, 1);
+    assert.deepEqual(fixture.api.privateInvocation(value).sourceDiscovery?.additionalSourceFiles, []);
+    assert.equal(fixture.readQualified(value).changeImpact?.proofBoundary, "source_discovery_only");
+    assert.throws(() => fixture.readQualified(value, additional), /explicit additional files/u);
+    assert.equal(fixture.coldDiscoveries(), 0);
+  });
+  await control("actual live Final Quality admission rejects absent preallocation qualification without adding a bounded-source gate", async () => {
+    let ownershipReads = 0;
+    const stop = Error("Controlled ownership boundary; no resource allocation");
+    const qualificationFixture = executorFixture(), qualified = await qualify(qualificationFixture.api);
+    const run = new Function("assert", "digest", "localVerificationAdmissionInvocations", "ownedProcessCleanupQualification", "assertLocalVerificationAdmissionQualification", compile(declaration("localVerificationOperationalDeadlineMs") + "\n" + declaration("runOwnedPublicVerification")) + ";return runOwnedPublicVerification;")(
+      assert, sha256, qualificationFixture.api.privateInvocations, () => ({ fullEProcessCleanupQualified: true }), qualificationFixture.api.assertQualified) as typeof import("./lib/isolated-public-verification.mts").runOwnedPublicVerification;
+    const context: Parameters<typeof run>[0] = { runDirectory: root, apiPort: 57100,
+      anonKey: "controlled-anon", serviceKey: "controlled-service",
+      cleanEnvironment: () => ({ NODE_ENV: "test" }), sanitize: value => value,
+      record: () => { throw stop; }, assertOwned: async () => { ownershipReads++; throw stop; } };
+    const invoke = (request: Partial<InputRequest>) => run(context, { additionalSourceFiles: [], localVerification: {} as InputImpact, ...request }, new AbortController().signal, async () => undefined);
+    await assert.rejects(invoke({ finalQualityGate: true }), /fresh live source qualification/u); assert.equal(ownershipReads, 0);
+    await assert.rejects(invoke({}), /fresh live source qualification/u); assert.equal(ownershipReads, 0);
+    await assert.rejects(invoke({ admissionQualification: JSON.parse(JSON.stringify(qualified)) as Qualification }), /live source qualification/u); assert.equal(ownershipReads, 0);
+    const privateFloor = qualificationFixture.api.privateInvocation(qualified).sourceFloor, priorCode = privateFloor.checks[0].result.code;
+    privateFloor.checks[0].result.code = 99;
+    await assert.rejects(invoke({ admissionQualification: qualified }), /Private ordered source floor was altered/u); assert.equal(ownershipReads, 0);
+    privateFloor.checks[0].result.code = priorCode;
+    await assert.rejects(invoke({ admissionQualification: qualified }), error => error === stop); assert.equal(ownershipReads, 1);
+  });
+  await control("restored operational scope preserves all five original predicates and rejects each excluded request before ownership", async () => {
+    const executor = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "runOwnedPublicVerification");
+    assert.ok(executor?.body);
+    const scopeBlocks = executor.body.statements.filter((node): node is ts.IfStatement => ts.isIfStatement(node)
+      && node.expression.getText(tree) === "operationalBudget !== undefined");
+    assert.equal(scopeBlocks.length, 1, "The explicit budget must retain its one original request-scope boundary.");
+    const scopeBlock = scopeBlocks[0]; assert.ok(ts.isBlock(scopeBlock.thenStatement)); assert.equal(scopeBlock.elseStatement, undefined);
+    const originalPredicates = [
+      'assert.equal(request.selection, "admin-adoption", "Temporary PR #229 budget requires the complete Public/Admin release path.");',
+      "assert.equal(request.adoptionScope, undefined);", "assert.equal(request.adoptionCohort, undefined);",
+      "assert.equal(request.adoptionJourneySelection, undefined);", "assert.equal(request.adminMeasurement, undefined);",
+    ];
+    assert.deepEqual(scopeBlock.thenStatement.statements.map(node => node.getText(tree)), originalPredicates,
+      "Restoration must retain the original five operators, operands, ordering and selection diagnostic.");
+    const ownershipBoundary = executor.body.statements.findIndex(node => ts.isExpressionStatement(node)
+      && node.getText(tree) === "await context.assertOwned();");
+    assert.ok(executor.body.statements.indexOf(scopeBlock) < ownershipBoundary);
+    const boundary = executor.body.statements.findIndex(node => ts.isVariableStatement(node)
+      && node.declarationList.declarations.some(row => row.name.getText(tree) === "originalContext"));
+    assert.ok(boundary > 0);
+    const prefix = executor.body.statements.slice(0, boundary).map(node => node.getText(tree)).join("\n");
+    const measurement: NonNullable<InputRequest["adminMeasurement"]> = { phase: "before", frozenSourceManifest: "controlled-source.json", controlDirectory: "controlled-directory" };
+    const ordinaryValidRequests: Partial<InputRequest>[] = [{}, { selection: "build-contracts" }, { selection: "hero-compatibility" },
+      { selection: "media-upload-limit" }, { selection: "admin-interactions" }, { selection: "admin-interactions", adminMeasurement: measurement },
+      { selection: "admin-adoption" }, { selection: "admin-adoption", finalQualityGate: true },
+      { selection: "admin-adoption", adoptionScope: "core-closure" },
+      { selection: "admin-adoption", adoptionScope: "core-closure", adoptionCohort: "domain-forms" },
+      { selection: "admin-adoption", adoptionScope: "core-closure", adoptionCohort: "domain-forms", adoptionJourneySelection: "text-topic-forms" }];
+    const invalidRequests: Partial<InputRequest>[] = [
+      { selection: "unknown" as InputRequest["selection"] },
+      { selection: "build-contracts", adoptionScope: "core-closure" },
+      { selection: "admin-adoption", adoptionCohort: "domain-forms" },
+      { selection: "admin-adoption", adoptionScope: "core-closure", adoptionCohort: "unknown" as InputRequest["adoptionCohort"] },
+      { selection: "admin-adoption", adoptionJourneySelection: "unknown" as InputRequest["adoptionJourneySelection"] },
+      { selection: "build-contracts", finalQualityGate: true },
+      { selection: "build-contracts", adminMeasurement: {} as InputRequest["adminMeasurement"] },
+      { selection: "hero-compatibility", finalQualityGate: true },
+    ];
+    const scopeBoundaryRequests: Partial<InputRequest>[] = [
+      { selection: "build-contracts" },
+      { selection: "admin-adoption", adoptionScope: "core-closure" },
+      { selection: "admin-adoption", adoptionCohort: "domain-forms" },
+      { selection: "admin-adoption", adoptionJourneySelection: "text-topic-forms" },
+      { selection: "admin-adoption", adminMeasurement: measurement },
+    ];
+    const ordinary = executorFixture(), ordinaryQualification = await qualify(ordinary.api);
+    for (const operationalBudget of [undefined, "pr229-20261103-double-operational"] as const) {
+      const fixture = executorFixture(), qualification = await fixture.api.qualifyLocalVerificationAdmission({ operationalBudget }, new AbortController().signal);
+      fixture.api.assertQualified(qualification, fixture.binding());
+      let ownershipReads = 0;
+      let stopAtOwnership: Error | undefined;
+      const context = { assertOwned: async () => { ownershipReads++; if (stopAtOwnership) throw stopAtOwnership; } };
+      // This projects the actual request prefix with controlled authority/readiness ports.
+      // It proves request guards only, not live Admission, measurement execution or release eligibility.
+      const projectGuard = (candidate = prefix) => new Function("assert", "digest", "localVerificationAdmissionInvocations", "ownedProcessCleanupQualification", "context", "prepared", "adminCredentials", "gitHead",
+        compile(declaration("localVerificationOperationalDeadlineMs") + "\n" + adminAdoptionControlSource(tree)
+          + "\nreturn async function(request) { " + candidate + ";return {adoption,retainedQuality}; }")
+      )(assert, sha256, fixture.api.privateInvocations, () => ({ fullEProcessCleanupQualified: true }), context,
+        { get: () => ({}) }, { get: () => ({}) }, async () => qualification.finalHead) as (request: Partial<InputRequest>) => Promise<{ adoption: boolean; retainedQuality: boolean }>;
+      const guard = projectGuard();
+      const invoke = (request: Partial<InputRequest>) => guard({ additionalSourceFiles: [], admissionQualification: qualification, ...request });
+      const validRequests: Partial<InputRequest>[] = operationalBudget === undefined ? ordinaryValidRequests
+        : [{ selection: "admin-adoption" }, { selection: "admin-adoption", finalQualityGate: true }];
+      for (const request of validRequests) assert.deepEqual(await invoke(request), { adoption: request.selection === "admin-adoption", retainedQuality: false });
+      for (const request of invalidRequests) {
+        const before = ownershipReads; await assert.rejects(invoke(request), assert.AssertionError);
+        assert.equal(ownershipReads, before + (operationalBudget === undefined ? 1 : 0));
+      }
+      if (operationalBudget !== undefined) {
+        const excluded = [{}, ...ordinaryValidRequests.filter(request => request.selection !== "admin-adoption"
+          || request.adoptionScope !== undefined || request.adoptionCohort !== undefined || request.adoptionJourneySelection !== undefined), ...scopeBoundaryRequests];
+        for (const request of excluded) {
+          const before = ownershipReads; await assert.rejects(invoke(request), assert.AssertionError);
+          assert.equal(ownershipReads, before, "Excluded operational requests must stop before ownership or fixture access.");
+        }
+        stopAtOwnership = Error("controlled-restored-scope-boundary");
+        const scopeText = scopeBlock.getText(tree);
+        assert.equal(prefix.split(scopeText).length, 2, "The restored scope block must have one exact projection site.");
+        for (const [index, predicate] of originalPredicates.entries()) {
+          assert.equal(scopeText.split(predicate).length, 2, "Each original predicate must have one exact site in its scope block.");
+          const mutant = projectGuard(prefix.replace(scopeText, scopeText.replace(predicate, ""))), before = ownershipReads;
+          await assert.rejects(mutant({ additionalSourceFiles: [], admissionQualification: qualification, ...scopeBoundaryRequests[index] }),
+            error => error === stopAtOwnership);
+          assert.equal(ownershipReads, before + 1, "Removing any one original predicate must expose its independently rejected request.");
+        }
+        stopAtOwnership = undefined;
+      }
+      const beforeMissingAuthority = ownershipReads;
+      const authorizedRequest: Partial<InputRequest> = { selection: "admin-adoption" };
+      await assert.rejects(invoke({ ...authorizedRequest, admissionQualification: undefined }), /fresh live source qualification/u);
+      await assert.rejects(invoke({ ...authorizedRequest, admissionQualification: {} as Qualification }), /live source qualification/u);
+      await assert.rejects(invoke({ ...authorizedRequest, admissionQualification: JSON.parse(JSON.stringify(qualification)) as Qualification }), /live source qualification/u);
+      await assert.rejects(invoke({ ...authorizedRequest, admissionQualification: ordinaryQualification }), /live source qualification/u);
+      const originalSource = qualification.sourceSha256;
+      qualification.sourceSha256 = "f".repeat(64);
+      await assert.rejects(invoke(authorizedRequest), /altered after qualification/u);
+      qualification.sourceSha256 = originalSource;
+      const privateFloor = fixture.api.privateInvocation(qualification).sourceFloor, originalExit = privateFloor.checks[0].result.code;
+      privateFloor.checks[0].result.code = 99;
+      await assert.rejects(invoke(authorizedRequest), /Private ordered source floor was altered/u);
+      privateFloor.checks[0].result.code = originalExit;
+      assert.equal(ownershipReads, beforeMissingAuthority, "A budget cannot borrow another invocation's source or baseline-budget authority.");
+      fixture.api.assertQualified(qualification, fixture.binding());
+    }
+  });
+  await control("actual Admission executor retains missing corrupt stale nonzero and undrained-native failures without sealing", async () => {
+    for (const options of [{ raw: "wrong-nonce" }, { raw: "missing-schema" }, { raw: "corrupt" }, { nonzero: true }, { nativeFailure: true }, { validatorFailure: true },
+      { childFailure: true }, { childFailure: true, cleanupFailure: true }] as const) {
+      const fixture = executorFixture(options), value = await qualify(fixture.api); assert.equal(value.status, "BLOCKED"); assert.ok(value.failures.length > 0);
+      assert.throws(() => fixture.api.assertQualified(value, fixture.binding()), /live qualified execution/u);
+      if ("validatorFailure" in options) assert.equal(fixture.launches.length, 3); else assert.equal(fixture.launches.length, 1);
+      if ("nonzero" in options) assert.equal((value.executions[0]!.result as { rawExit: { code: number } }).rawExit.code, 7);
+      if ("childFailure" in options) { assert.deepEqual(fixture.stops, ["owner_shutdown"]); assert.equal((value.executions[0]!.result as { rawExit: { code: number } }).rawExit.code, 7); }
+      if ("cleanupFailure" in options) assert.ok(value.failures.some(failure => failure.includes("cleanup failure")) && value.failures.some(failure => failure.includes("undrained")));
+    }
+    const fixture = executorFixture(), controller = new AbortController(), original = Error("Pre-aborted Admission"); controller.abort(original);
+    await assert.rejects(qualify(fixture.api, controller.signal), error => error === original); assert.equal(fixture.inspections(), 0); assert.equal(fixture.launches.length, 0);
+  });
+  // Prepare a fresh actual-executor control fixture after every adversary. Keep its
+  // private authority in this process; it is not a current runtime Admission receipt.
+  const requestFixture = executorFixture(), requestQualification = await qualify(requestFixture.api);
+  assert.equal(requestQualification.status, "PASS"); requestFixture.api.assertQualified(requestQualification, requestFixture.binding());
+  return { status: "PASS", actualOsProcessesExecuted: false, actualFilesWritten: false, sourceOwnerSha256: sha256(source),
+    requestGuardAdmission: { qualification: requestQualification, privateInvocations: requestFixture.api.privateInvocations } };
+}
 
 /** Actual deadline/child declarations with controlled ports; no native process or filesystem allocation. */
 async function verifyAdoptionDeadlineControls() {
@@ -8956,11 +10346,595 @@ async function verifyAdoptionDeadlineControls() {
   return { status: "PASS", deadlineMs: requireActualBudget(budgetApi), proofs, actualNativeProcessExecuted: false, sourceOwnerSha256: sha256(source) };
 }
 
-
+async function verifyQualifiedSelectionControls() {
+  check("actual canonical CLI factory reaches native ports and rejects either omitted binding before allocation", () => {
+    const verifier = ts.createSourceFile("verify-isolated-supabase.mts", readSource("scripts/verify-isolated-supabase.mts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const cli = verifier.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "changeImpactOnly");
+    assert.ok(cli?.body); const body = cli.body.statements.find(ts.isTryStatement); assert.ok(body);
+    const statement = body.tryBlock.statements.find((node): node is ts.VariableStatement => ts.isVariableStatement(node) && node.declarationList.declarations.some(row => row.name.getText(verifier) === "api"));
+    const declaration = statement?.declarationList.declarations.find(row => row.name.getText(verifier) === "api"); assert.ok(declaration?.initializer);
+    const expression = ts.isAsExpression(declaration.initializer) ? declaration.initializer.expression : declaration.initializer;
+    assert.ok(ts.isCallExpression(expression) && ts.isNewExpression(expression.expression));
+    const constructor = expression.expression; assert.ok(constructor.arguments);
+    const code = "function inspectLocalVerificationChangeImpact(){return windowsOwnedProcessCapability();} function executeLocalVerificationTargets(input){return spawnWindowsOwnedProcess(input);} function qualifyLocalVerificationAdmission(){return windowsOwnedProcessCapability();}";
+    let forbiddenCalls = 0, capabilityCalls = 0, nativeLaunchCalls = 0;
+    const forbidden = () => { forbiddenCalls++; throw Error("Canonical factory probe reached an allocation or external operation."); };
+    const capability = Object.freeze({ status: "PASS", probe: "actual_factory_capability_binding" }), native = Object.freeze({ probe: "actual_factory_launch_binding_no_process" });
+    const input = Object.freeze({ args: [], controlledNoAllocationProbe: true });
+    const bindings = { assert, root, code, ts, path, createHash, fileURLToPath, sha256: forbidden, execFileSync: forbidden, selectSourceInventory: forbidden, sourceIncluded: forbidden,
+      existsSync: forbidden, lstatSync: forbidden, readlinkSync: forbidden, realpathSync: forbidden, readFileSync: forbidden, collectExecutableSourceGraph: forbidden,
+      spawn: forbidden, mkdtempSync: forbidden, mkdirSync: forbidden, writeFileSync: forbidden, rmSync: forbidden, readdirSync: forbidden,
+      createRequire: forbidden, isBuiltin: forbidden,
+      windowsOwnedProcessCapability: () => { capabilityCalls++; return capability; },
+      spawnWindowsOwnedProcess: (value: unknown) => { nativeLaunchCalls++; assert.equal(value, input); return native; } };
+    const project = (actual: ts.Expression) => {
+      const source = "const api=" + ts.createPrinter().printNode(ts.EmitHint.Expression, actual, verifier) + ";return api;";
+      return new Function(...Object.keys(bindings), ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(bindings)) as {
+        inspectLocalVerificationChangeImpact(): unknown; executeLocalVerificationTargets(value: unknown): unknown;
+      };
+    };
+    const api = project(expression); assert.equal(api.inspectLocalVerificationChangeImpact(), capability); assert.equal(api.executeLocalVerificationTargets(input), native);
+    for (const missing of ["windowsOwnedProcessCapability", "spawnWindowsOwnedProcess"]) {
+      const mutated = ts.factory.updateCallExpression(expression, ts.factory.updateNewExpression(constructor, constructor.expression, constructor.typeArguments,
+        constructor.arguments.filter(argument => !ts.isStringLiteral(argument) || argument.text !== missing)), expression.typeArguments,
+      expression.arguments.filter(argument => argument.getText(verifier) !== missing));
+      const incomplete = project(mutated), invoke = missing === "windowsOwnedProcessCapability"
+        ? () => incomplete.inspectLocalVerificationChangeImpact() : () => incomplete.executeLocalVerificationTargets(input);
+      assert.throws(invoke, (error: unknown) => error instanceof ReferenceError && error.message === missing + " is not defined");
+    }
+    assert.equal(capabilityCalls, 1); assert.equal(nativeLaunchCalls, 1); assert.equal(forbiddenCalls, 0);
+  });
+  const file = ts.createSourceFile("owner.mts", readSource("scripts/lib/isolated-public-verification.mts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const declarations = ["qualifyLocalVerificationTargets", "localVerificationCommandSteps", "localVerificationSourceGuardEffects"].map(name => {
+    const node = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === name);
+    assert.ok(node); return node.getText(file).replace(/^export /u, "");
+  });
+  const loadSelectionApi = (read: typeof readFileSync = readFileSync) => new Function("assert", "collectExecutableSourceGraph", "ROOT", "digest", "ts", "process", "readFileSync", "existsSync", "join", "nodeModule", "readdirSync", "lstatSync", "dirname", "resolve", "sep",
+    ts.transpileModule(declarations.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    + ";return {qualifyLocalVerificationTargets,localVerificationSourceGuardEffects};")(
+    assert, collectExecutableSourceGraph, root, sha256, ts, process, read, existsSync, path.join, { createRequire, isBuiltin }, readdirSync, lstatSync, path.dirname, path.resolve, path.sep) as {
+      qualifyLocalVerificationTargets: typeof import("./lib/isolated-public-verification.mts").qualifyLocalVerificationTargets;
+      localVerificationSourceGuardEffects: typeof import("./lib/isolated-public-verification.mts").localVerificationSourceGuardEffects;
+    };
+  const { qualifyLocalVerificationTargets: qualify, localVerificationSourceGuardEffects: effects } = loadSelectionApi();
+  type Analysis = import("./lib/isolated-public-verification.mts").LocalVerificationSourceImpact;
+  const scripts = JSON.parse(readSource("package.json")).scripts as Record<string, string>;
+  const entry = "scripts/qa-admin-form-guarded-navigation.mts", step = "node --experimental-strip-types " + entry + " --save-cache-only";
+  const fixtureHash = sha256(readFileSync(path.join(root, entry), "utf8").replaceAll("\r\n", "\n"));
+  const owner = "src/components/admin/ui/AdminFormRuntime.tsx", manifest = "src/lib/admin/interaction-system/adoption-manifest.ts";
+  const analysis = (): Analysis => ({ proofBoundary: "source_discovery_only", sourceSha256: "a".repeat(64), deltaSha256: "b".repeat(64),
+    ownerBindings: [{ owner: "AdminFormRuntime", capability: "form_runtime", files: [owner], manifest }], obligations: [], protections: [],
+    changes: [{ file: owner, owners: ["AdminFormRuntime"], capabilities: ["form_runtime"], consumers: ["src/lib/admin/form-system/adoption-manifest.ts#controlled-consumer"],
+      contracts: [manifest], candidateChecks: ["verify:admin-query-save-failure-contracts"], unresolved: [], semanticChange: true, presentationOnly: false }] });
+  check("qualified shared Form change selects one actual registered leaf with owner/contract/consumer reasons", () => {
+    const result = qualify(scripts, analysis(), fixtureHash); assert.equal(result.targets.length, 1); assert.equal(result.targets[0]!.step, step);
+    assert.deepEqual(result.targets[0]!.owners, ["AdminFormRuntime"]); assert.deepEqual(result.targets[0]!.capabilities, ["form_runtime"]);
+    assert.equal(result.targets[0]!.consumers.length, 1); assert.equal(result.targets[0]!.nativePersistenceVerified, false);
+    assert.equal(result.targets[0]!.businessConsumerAdoptionVerified, false); assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+  });
+  check("qualified fixture maintenance selects its actual behavior family rather than claiming business consumer adoption", () => {
+    const value = analysis(); value.changes = [{ ...value.changes[0]!, file: entry, capabilities: [], consumers: [] }];
+    assert.equal(qualify(scripts, value, fixtureHash).targets.length, 1);
+  });
+  check("simple presentation and unchanged inputs never execute the Form family", () => {
+    const value = analysis(); value.changes = [{ ...value.changes[0]!, presentationOnly: true }]; assert.equal(qualify(scripts, value, fixtureHash).targets.length, 0);
+    value.changes = [{ ...value.changes[0]!, presentationOnly: false, semanticChange: false }]; assert.equal(qualify(scripts, value, fixtureHash).targets.length, 0);
+  });
+  check("an unrelated functional change does not inherit a Form leaf from a broad wrapper", () => {
+    const value = analysis(); value.changes = [{ ...value.changes[0]!, file: "src/lib/unrelated.ts", owners: ["other"], capabilities: [], contracts: [], consumers: [] }];
+    assert.equal(qualify(scripts, value, fixtureHash).targets.length, 0);
+  });
+  check("Form contract changes keep eligible behavior alongside all existing contract and adoption gates", () => {
+    const value = analysis(); value.changes = [{ ...value.changes[0]!, file: "src/lib/admin/form-system/adoption-manifest.ts", capabilities: [] }];
+    assert.equal(qualify(scripts, value, fixtureHash).targets.length, 1); assert.equal(qualify(scripts, value, fixtureHash).unqualifiedRemainUnderExistingGates, true);
+  });
+  check("unknown fixture bytes cannot silently renew their own effect qualification", () => {
+    const result = qualify(scripts, analysis(), "f".repeat(64)); assert.equal(result.targets.length, 0); assert.ok(result.blockers.includes("qualified_fixture_bytes_changed_review_effect_contract"));
+    const previous = qualify(scripts, analysis(), "26d296745885d0d590e03bf1e0db37d6484871d8c26ba9545ed38eba8f133142");
+    assert.equal(previous.targets.some(target => target.family === "admin-form-save-cache"), false);
+    assert.ok(previous.blockers.includes("qualified_fixture_bytes_changed_review_effect_contract"));
+  });
+  check("missing current owner evidence blocks qualification rather than copying a registry", () => {
+    const value = analysis(); value.ownerBindings = []; const result = qualify(scripts, value, fixtureHash);
+    assert.equal(result.targets.length, 0); assert.ok(result.blockers.includes("missing_current_manifest_form_runtime_owner"));
+  });
+  check("unsupported shell or redirected canonical entry cannot authorize execution", () => {
+    const unsafe = { ...scripts, "verify:admin-query-save-failure-contracts": step + " && echo unsafe" };
+    assert.equal(qualify(unsafe, analysis(), fixtureHash).targets.length, 0);
+    assert.equal(qualify({ ...scripts, "verify:admin-query-save-failure-contracts": step.replace("--save-cache-only", "--unknown-mode") }, analysis(), fixtureHash).targets.length, 0);
+  });
+  check("overlapping wrappers and repeated leaf occurrences execute the same family only once", () => {
+    const value = analysis(); value.changes = [{ ...value.changes[0]!, candidateChecks: ["qa:qualified-control", "verify:admin-query-save-failure-contracts"] }];
+    assert.equal(qualify({ ...scripts, "qa:qualified-control": step + " && " + step }, value, fixtureHash).targets.length, 1);
+  });
+  const sourceGuardHashes = { "scripts/verify-executable-governance.mts": "4f639944e2afbade8263def19e0d8f768df3666b1c9e40610b16a354a1426e65" };
+  const qualityAnalysis = () => {
+    const value = analysis(); value.changes = [{ ...value.changes[0]!, file: "scripts/fixtures/phase06-vector.mts", owners: ["existing-fixture"],
+      capabilities: [], consumers: [], contracts: [], candidateChecks: ["verify:executable-governance", "verify:verification-infrastructure"] }];
+    return value;
+  };
+  const verifyActualSourceGuardQualification = (ownerApi: Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationTargets">) => {
+  const nativePortEffects = { ...sourceGuardHashes,
+    "scripts/verify-verification-infrastructure.mts": "63ac310b394fe0d9fea1c79295e72b350eb9a31f9911a635ebab00cd27c9a8e4" };
+  const nativePortAnalysis = (file: string, semanticChange = true): Analysis => {
+    const value = qualityAnalysis(); value.changes = [{ ...value.changes[0]!, file, semanticChange }]; return value;
+  };
+  for (const file of ["scripts/lib/windows-owned-process.mts", "scripts/lib/windows-owned-process.cs"]) {
+    check("actual native execution port " + file + " selects Form and both quality guards once", () => {
+      const result = ownerApi.qualifyLocalVerificationTargets(scripts, nativePortAnalysis(file), fixtureHash, nativePortEffects);
+      assert.deepEqual(result.blocking, []); assert.equal(result.targets.length, 3); assert.equal(result.selections.filter(row => row.selected).length, 3);
+      assert.equal(result.targets.filter(target => target.kind === "browser_behavior").length, 1);
+      const form = result.targets.find(target => target.entry === entry); assert.ok(form); assert.equal(form.step, step);
+      assert.ok(form.canonicalChecks.length > 0); assert.deepEqual(form.reasons.map(reason => reason.file), [file]);
+      assert.equal(form.nativePersistenceVerified, false); assert.equal(form.businessConsumerAdoptionVerified, false);
+      assert.equal(new Set(result.targets.map(target => target.step)).size, 3); assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+    });
+  }
+  check("native filename lookalikes unrelated documentation and nonsemantic deltas cannot borrow Form execution", () => {
+    for (const file of ["docs/windows-owned-process.cs.md", "scripts/fixtures/windows-owned-process.cs", "src/lib/windows-owned-process.mts"]) {
+      const result = ownerApi.qualifyLocalVerificationTargets(scripts, nativePortAnalysis(file), fixtureHash, nativePortEffects);
+      assert.equal(result.targets.some(target => target.entry === entry), false);
+      assert.equal(result.selections.find(row => row.family === "admin-form-save-cache")?.selected, false);
+      assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+    }
+    const unchanged = ownerApi.qualifyLocalVerificationTargets(scripts, nativePortAnalysis("scripts/lib/windows-owned-process.mts", false), fixtureHash, nativePortEffects);
+    assert.deepEqual(unchanged.targets, []); assert.equal(unchanged.applicable, false);
+  });
+  check("native execution deltas retain stale-fingerprint rejection and overlapping-leaf deduplication", () => {
+    const value = nativePortAnalysis("scripts/lib/windows-owned-process.cs");
+    const staleFixture = ownerApi.qualifyLocalVerificationTargets(scripts, value, "f".repeat(64), nativePortEffects);
+    assert.equal(staleFixture.targets.some(target => target.entry === entry), false);
+    assert.ok(staleFixture.selections.some(row => row.family === "admin-form-save-cache" && row.selected && !row.qualified));
+    assert.ok(staleFixture.blocking.includes("qualified_fixture_bytes_changed_review_effect_contract"));
+    const staleEffect = ownerApi.qualifyLocalVerificationTargets(scripts, value, fixtureHash,
+      { ...nativePortEffects, "scripts/verify-executable-governance.mts": "f".repeat(64) });
+    assert.ok(staleEffect.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:scripts/verify-executable-governance.mts"));
+    assert.equal(staleEffect.targets.some(target => target.entry === "scripts/verify-executable-governance.mts"), false);
+    const overlap = ownerApi.qualifyLocalVerificationTargets({ ...scripts, "qa:native-owned-form-overlap": step + " && " + step }, value, fixtureHash, nativePortEffects);
+    assert.equal(overlap.targets.length, 3); assert.equal(new Set(overlap.targets.map(target => target.step)).size, 3);
+  });
+  check("QA quality qualification preserves two required selections while executing only the reviewed complete closure", () => {
+    const value = qualityAnalysis(), result = ownerApi.qualifyLocalVerificationTargets(scripts, value, fixtureHash, sourceGuardHashes);
+    assert.equal(result.selections.filter(row => row.selected).length, 2); assert.equal(result.targets.length, 1);
+    assert.ok(result.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:scripts/verify-verification-infrastructure.mts"));
+    assert.equal(new Set(result.targets.map(target => target.step)).size, 1);
+    for (const target of result.targets) {
+      assert.equal(target.kind, "source_guard"); assert.equal(target.proofLevel, "source_guard_execution");
+      assert.ok(target.step === "node --experimental-strip-types " + target.entry);
+      assert.ok(!target.effects.includes("browser") && !target.effects.includes("database"));
+      assert.equal(target.nativePersistenceVerified, false); assert.equal(target.businessConsumerAdoptionVerified, false);
+    }
+    assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+    const repeated = ownerApi.qualifyLocalVerificationTargets({ ...scripts, "verify:phase06-source-alias": scripts["verify:executable-governance"] }, value, fixtureHash, sourceGuardHashes);
+    assert.equal(repeated.selections.filter(row => row.selected).length, 2, "Both required quality guards remain selected.");
+    assert.equal(repeated.targets.length, 1, "Wrapper overlap must not execute any source leaf again.");
+  });
+  check("stale source guard effect bytes and changed helper dependencies block automatic source execution", () => {
+    const stale = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash,
+      { ...sourceGuardHashes, "scripts/verify-executable-governance.mts": "f".repeat(64) });
+    assert.ok(stale.blocking.some(reason => reason.startsWith("qualified_source_guard_bytes_changed_review_effect_contract:")));
+    const dependency = qualityAnalysis(); dependency.changes = [...dependency.changes,
+      { ...dependency.changes[0]!, file: "scripts/lib/verification-module-loader.mjs" }];
+    const changed = ownerApi.qualifyLocalVerificationTargets(scripts, dependency, fixtureHash, { ...sourceGuardHashes, "scripts/verify-executable-governance.mts": "e".repeat(64) });
+    assert.equal(changed.targets.length, 0); assert.ok(changed.blocking.some(reason => reason.startsWith("qualified_source_guard_bytes_changed_review_effect_contract:")));
+    const redirected = ownerApi.qualifyLocalVerificationTargets({ ...scripts, "verify:executable-governance": "node scripts/unqualified-quality.mjs" }, qualityAnalysis(), fixtureHash, sourceGuardHashes);
+    assert.ok(redirected.blocking.includes("missing_exact_registered_source_guard:scripts/verify-executable-governance.mts"));
+  });
+  check("both reviewed direct quality leaves qualify once while invented hashes and markers leave Infrastructure blocked", () => {
+    const actual = nativePortEffects;
+    const selected = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, actual);
+    assert.equal(selected.targets.length, 2); assert.deepEqual(selected.blocking, []);
+    assert.equal(new Set(selected.targets.map(target => target.step)).size, 2);
+    assert.ok(selected.targets.every(target => target.kind === "source_guard" && target.proofLevel === "source_guard_execution"
+      && target.nativePersistenceVerified === false && target.businessConsumerAdoptionVerified === false));
+    const previousEffect = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash,
+      { ...actual, "scripts/verify-verification-infrastructure.mts": "6658ae1b1aac5a1e092e9dfeed514d66f87ec42880d89df0d10ebd1d21357230" });
+    assert.equal(previousEffect.targets.some(target => target.entry === "scripts/verify-verification-infrastructure.mts"), false);
+    assert.ok(previousEffect.selections.some(row => row.family === "scripts/verify-verification-infrastructure.mts" && row.selected && !row.qualified));
+    assert.ok(previousEffect.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:scripts/verify-verification-infrastructure.mts"));
+    for (const invented of ["b5f55231c35b155658dbae826595e980c74230b0d51b364710bf1a579c9af1c2", "UNQUALIFIED_DYNAMIC_EXECUTION_CLOSURE", "PASS verification infrastructure:", "a".repeat(64)]) {
+      const rejected = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash,
+        { ...actual, "scripts/verify-verification-infrastructure.mts": invented });
+      assert.equal(rejected.targets.some(target => target.entry === "scripts/verify-verification-infrastructure.mts"), false);
+      assert.ok(rejected.selections.some(row => row.family === "scripts/verify-verification-infrastructure.mts" && row.selected && !row.qualified));
+      assert.ok(rejected.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:scripts/verify-verification-infrastructure.mts"));
+    }
+  });
+  const linuxSourceGuardHashes = {
+    "scripts/verify-executable-governance.mts": "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc",
+    "scripts/verify-verification-infrastructure.mts": "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0",
+  };
+  const retiredAlpineSourceGuardHashes = {
+    "scripts/verify-executable-governance.mts": "f5f8d2bdd3b5bc3fc9970c8635e481ce2d3577783adec7d474fd46e73e899dee",
+    "scripts/verify-verification-infrastructure.mts": "96c02fd6676dfc6140a75f618fb240613091cf63bf27d8ff0c6c1a52ceaaba33",
+  };
+  const retiredWindowsSourceGuardHashes = {
+    "scripts/verify-executable-governance.mts": "65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe",
+    "scripts/verify-verification-infrastructure.mts": "df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490",
+  };
+  for (const [name, retired] of [["Alpine", retiredAlpineSourceGuardHashes], ["Windows", retiredWindowsSourceGuardHashes]] as const) check("the retired " + name + " context cannot authorize either current primary source guard", () => {
+    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, retired);
+    assert.deepEqual(result.targets, []); assert.equal(result.selections.filter(row => row.selected).length, 2);
+    for (const entry of Object.keys(retired)) {
+      assert.equal(result.selections.find(row => row.family === entry)?.qualified, false);
+      assert.ok(result.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:" + entry));
+    }
+    assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+  });
+  check("two unknown current source guard contexts retain both mandatory blocked selections", () => {
+    const supplied = Object.fromEntries(Object.keys(linuxSourceGuardHashes).map(entry => [entry, "f".repeat(64)]));
+    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, supplied);
+    assert.deepEqual(result.targets, []); assert.equal(result.selections.filter(row => row.selected && !row.qualified).length, 2);
+    for (const entry of Object.keys(supplied)) assert.ok(result.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:" + entry));
+    assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+  });
+  check("the reviewed Linux context selects both actual source leaves with their matching supplied fingerprints", () => {
+    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, linuxSourceGuardHashes);
+    assert.deepEqual(result.blocking, []); assert.equal(result.targets.length, 2);
+    assert.equal(result.selections.filter(row => row.selected && row.qualified).length, 2);
+    assert.equal(new Set(result.targets.map(target => target.step)).size, 2);
+    for (const [entry, fingerprint] of Object.entries(linuxSourceGuardHashes)) {
+      const target = result.targets.find(row => row.entry === entry); assert.ok(target);
+      assert.equal(target.fixtureSha256, fingerprint); assert.equal(target.step, "node --experimental-strip-types " + entry);
+      assert.equal(target.kind, "source_guard"); assert.equal(target.proofLevel, "source_guard_execution");
+      assert.equal(target.nativePersistenceVerified, false); assert.equal(target.businessConsumerAdoptionVerified, false);
+    }
+    assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+  });
+  for (const [name, mixed] of [
+    ["Windows Governance with Linux Infrastructure", { ...nativePortEffects, "scripts/verify-verification-infrastructure.mts": linuxSourceGuardHashes["scripts/verify-verification-infrastructure.mts"] }],
+    ["Linux Governance with Windows Infrastructure", { ...linuxSourceGuardHashes, "scripts/verify-verification-infrastructure.mts": nativePortEffects["scripts/verify-verification-infrastructure.mts"] }],
+  ] as const) check("recognized mixed source guard contexts cannot authorize execution: " + name, () => {
+    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, mixed);
+    assert.deepEqual(result.targets, []); assert.equal(result.selections.filter(row => row.selected).length, 2);
+    for (const entry of Object.keys(linuxSourceGuardHashes)) {
+      const selection = result.selections.find(row => row.family === entry); assert.ok(selection);
+      assert.equal(selection.selected, true); assert.equal(selection.qualified, false); assert.equal(selection.reason, "effect_contract_blocked");
+      assert.ok(result.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:" + entry));
+    }
+    assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+  });
+  for (const [context, reviewed] of [["Windows", nativePortEffects], ["Linux", linuxSourceGuardHashes]] as const) {
+    for (const unknownEntry of Object.keys(linuxSourceGuardHashes)) check(context + " retains only its known source leaf when the other fingerprint is unknown: " + unknownEntry, () => {
+      const supplied = { ...reviewed, [unknownEntry]: "f".repeat(64) };
+      const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, supplied);
+      assert.equal(result.targets.length, 1); assert.equal(result.selections.filter(row => row.selected).length, 2);
+      assert.equal(result.targets.some(row => row.entry === unknownEntry), false);
+      assert.equal(result.selections.find(row => row.family === unknownEntry)?.qualified, false);
+      assert.ok(result.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:" + unknownEntry));
+      const known = result.targets[0]!; assert.equal(known.fixtureSha256, supplied[known.entry as keyof typeof supplied]);
+      assert.equal(result.selections.find(row => row.family === known.entry)?.qualified, true);
+      assert.equal(result.unqualifiedRemainUnderExistingGates, true);
+    });
+  }
+  };
+  verifyActualSourceGuardQualification({ qualifyLocalVerificationTargets: qualify });
+  const preloadGraphEntry = "scripts/fixtures/qualified-preload-owner.mts", preloadGraphFile = "scripts/fixtures/qualified-preload.cjs";
+  const preloadGraphSource = `import { spawn } from "node:child_process"; import { join } from "node:path";
+export function launch(ports: {sourceDirectory: string}, args: string[], env: Record<string,string>, enabled: boolean) {
+  const { sourceDirectory } = ports;
+  const crashProbe = (() => { if (!enabled) return undefined; const probe = join(sourceDirectory, "${preloadGraphFile}");
+    return { environment: { NODE_OPTIONS: '--require="' + probe.replaceAll("\\\\", "/") + '"' } }; })();
+  const invocationEnvironment = crashProbe ? { ...env, ...crashProbe.environment } : env;
+  const markerKey = "VENESIA_QA_OWNED_CHILD", marker = "fixture";
+  return spawn(process.execPath, args, { cwd: sourceDirectory, env: { ...invocationEnvironment, [markerKey]: marker } });
+}`;
+  const preloadGraph = (source: string, file = preloadGraphFile, include = true) => collectExecutableSourceGraph({ root,
+    entrySourceFiles: [preloadGraphEntry], symbolAware: false,
+    sourceOverrides: new Map<string, string>([[preloadGraphEntry, source], ...(include ? [[file, 'globalThis.__unexecutedPreloadFixture = true;\n'] as [string, string]] : [])]) });
+  check("consumed immutable Node environment preload contributes the actual source edge without executing it", () => {
+    assert.equal(preloadGraph(preloadGraphSource).has(preloadGraphFile), true);
+    assert.equal((globalThis as Record<string, unknown>).__unexecutedPreloadFixture, undefined);
+  });
+  check("a renamed consumed preload is recognized by its producer and consumer relationship", () => {
+    const renamed = "scripts/fixtures/renamed-qualified-preload.cjs", graph = preloadGraph(preloadGraphSource.replace(preloadGraphFile, renamed), renamed);
+    assert.equal(graph.has(renamed), true); assert.equal(graph.has(preloadGraphFile), false);
+  });
+  for (const [name, before, after] of [
+    ["unused environment producer", "...invocationEnvironment, [markerKey]: marker", "...env, [markerKey]: marker"],
+    ["cut producer environment", "...env, ...crashProbe.environment", "...env, ...env"],
+    ["later NODE_OPTIONS override", "[markerKey]: marker", '[markerKey]: marker, NODE_OPTIONS: "--require=unrelated"'],
+    ["foreign same-name spawn", 'from "node:child_process"', 'from "node:util"'],
+    ["shadowed spawn", "enabled: boolean)", "enabled: boolean, spawn: (...args: unknown[]) => unknown)"],
+    ["foreign same-name join", 'from "node:path"', 'from "node:util"'],
+    ["shadowed join", "enabled: boolean)", "enabled: boolean, join: (...parts: string[]) => string)"],
+    ["shadowed process", "enabled: boolean)", "enabled: boolean, process: {execPath: string})"],
+    ["different cwd root", "cwd: sourceDirectory", "cwd: args"],
+    ["unbound constant source root", "const { sourceDirectory } = ports", 'const sourceDirectory = "/outside"'],
+    ["shadowed path root", "const probe = join", 'const sourceDirectory = "unrelated"; const probe = join'],
+    ["mutable producer", "const crashProbe", "let crashProbe"],
+    ["mutable environment alias", "const invocationEnvironment", "let invocationEnvironment"],
+    ["producer mutation", "const invocationEnvironment", 'crashProbe.environment.NODE_OPTIONS = "unrelated"; const invocationEnvironment'],
+    ["producer opaque escape", "const invocationEnvironment", "mutateUnknown(crashProbe); const invocationEnvironment"],
+    ["absolute preload path", preloadGraphFile, "/scripts/fixtures/qualified-preload.cjs"],
+    ["parent traversal preload path", preloadGraphFile, "scripts/../qualified-preload.cjs"],
+    ["dynamic preload suffix", '"' + preloadGraphFile + '"', "args[0]"],
+    ["unsupported Node option", "--require=", "--import="],
+    ["multiple Node options", "--require=", "--trace-warnings --require="],
+    ["dead spawn after return", "return spawn(", "return undefined; spawn("],
+    ["false short-circuit spawn", "return spawn(", "return false && spawn("],
+  ] as const) check("Node preload reachability rejects " + name, () => {
+    assert.equal(preloadGraphSource.split(before).length, 2); const changed = preloadGraphSource.replace(before, after);
+    assert.equal(preloadGraph(changed).has(preloadGraphFile), false);
+  });
+  check("a missing preload source snapshot cannot grant an executable edge", () => {
+    assert.equal(preloadGraph(preloadGraphSource, preloadGraphFile, false).has(preloadGraphFile), false);
+  });
+  const preloadOwnerFile = "scripts/lib/isolated-public-verification.mts", preloadNativeFile = "scripts/lib/windows-owned-process.mts",
+    actualPreloadFile = "scripts/lib/owned-process-crash-probe.cjs";
+  const preloadOwnerTree = ts.createSourceFile(preloadOwnerFile, readSource(preloadOwnerFile), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const preloadOwner = preloadOwnerTree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "runOwnedVerificationChild"); assert.ok(preloadOwner);
+  const fallbackSpawns: ts.CallExpression[] = [];
+  const findFallback = (node: ts.Node) => { if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "spawn") fallbackSpawns.push(node); ts.forEachChild(node, findFallback); };
+  findFallback(preloadOwner); assert.equal(fallbackSpawns.length, 1);
+  const fallback = fallbackSpawns[0]!, start = preloadOwner.getStart(preloadOwnerTree), ownerText = preloadOwner.getText(preloadOwnerTree);
+  const preloadImports = preloadOwnerTree.statements.filter((node): node is ts.ImportDeclaration => ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)
+    && ["node:child_process", "node:path", "./windows-owned-process.mts"].includes(node.moduleSpecifier.text)).map(node => node.getText(preloadOwnerTree)).join("\n");
+  const nativeOnlyOwner = preloadImports + "\n" + ownerText.slice(0, fallback.getStart(preloadOwnerTree) - start) + "undefined" + ownerText.slice(fallback.end - start);
+  const actualNativeSource = readSource(preloadNativeFile);
+  const nativePreloadGraph = (owner = nativeOnlyOwner, native = actualNativeSource, extra: Array<[string, string]> = []) => collectExecutableSourceGraph({ root,
+    entrySourceFiles: [preloadOwnerFile], symbolAware: false, sourceOverrides: new Map([[preloadOwnerFile, owner], [preloadNativeFile, native],
+      [actualPreloadFile, readSource(actualPreloadFile)], ...extra]) });
+  check("actual imported Windows owner forwards the preload when direct Node fallback is absent", () => {
+    assert.equal(nativePreloadGraph().has(actualPreloadFile), true);
+  });
+  for (const [name, before, after] of [
+    ["cut native environment", "env: { ...invocationEnvironment, [markerKey]: marker }", "env: { ...env, [markerKey]: marker }"],
+    ["cut native cwd", "cwd: sourceDirectory", "cwd: args[0]"],
+    ["unrelated native export", "{ spawnWindowsOwnedProcess,", "{ unrelatedNativeExport as spawnWindowsOwnedProcess,"],
+    ["mutated native environment", "const windows = process.platform", 'invocationEnvironment.NODE_OPTIONS = "unrelated"; const windows = process.platform'],
+    ["dead native call", "const windows = process.platform", "return; const windows = process.platform"],
+  ] as const) check("actual native preload edge rejects " + name, () => {
+    assert.equal(nativeOnlyOwner.split(before).length, 2); assert.equal(nativePreloadGraph(nativeOnlyOwner.replace(before, after)).has(actualPreloadFile), false);
+  });
+  check("same named export from a foreign native module cannot borrow the actual forwarding owner", () => {
+    const foreign = "scripts/lib/foreign-native-owner.mts", changed = nativeOnlyOwner.replace('"./windows-owned-process.mts"', '"./foreign-native-owner.mts"');
+    assert.notEqual(changed, nativeOnlyOwner);
+    assert.equal(nativePreloadGraph(changed, actualNativeSource, [[foreign, "export function spawnWindowsOwnedProcess(options: unknown) { return options; }"]]).has(actualPreloadFile), false);
+  });
+  for (const [name, before, after] of [["cwd", "cwd: options.cwd", 'cwd: "unrelated"'],
+    ["environment", "{ cwd: options.cwd, env: options.env,", "{ cwd: options.cwd, env: {},"]] as const)
+    check("native forwarding contract rejects changed " + name, () => {
+      assert.equal(actualNativeSource.split(before).length, 2);
+      assert.equal(nativePreloadGraph(nativeOnlyOwner, actualNativeSource.replace(before, after)).has(actualPreloadFile), false);
+    });
+  check("complete native closure includes unused eager imports re-exports and transitive owners while preserving default graph behavior", () => {
+    const entry = "scripts/phase06-effect-entry.mts", hidden = "scripts/fixtures/phase06-effect-unused.mts", side = "scripts/fixtures/phase06-effect-side.mts",
+      nested = "scripts/fixtures/phase06-effect-nested.mts", forwarded = "scripts/fixtures/phase06-effect-export.mts";
+    const lock = JSON.stringify({ packages: { "node_modules/typescript": { version: "fixture", integrity: "fixture-integrity" } } });
+    const sources = new Map<string, string>([[entry, 'import { unusedBinding } from "./fixtures/phase06-effect-unused.mts"; import "./fixtures/phase06-effect-side.mts"; export { value } from "./fixtures/phase06-effect-export.mts";'],
+      [hidden, "export const unusedBinding = 1;"], [side, 'import { unusedNested } from "./phase06-effect-nested.mts";'],
+      [nested, "export const unusedNested = 1;"], [forwarded, "export const value = 1;"], ["package.json", "{}"], ["package-lock.json", lock], ["tsconfig.json", "{}"]]);
+    const runtime = { node: "fixture-node", v8: "fixture-v8", modules: "fixture-modules", platform: "fixture-platform", arch: "fixture-arch",
+      executableSha256: "a".repeat(64), installedLockSha256: sha256(lock), execArgv: ["--experimental-strip-types"] };
+    const original = effects(entry, sources, runtime, lock); assert.deepEqual(original.unresolved, []); assert.ok(original.fingerprint);
+    for (const [name, changedRuntime] of [["Node version", { ...runtime, node: "fixture-node-changed" }],
+      ["executable bytes", { ...runtime, executableSha256: "b".repeat(64) }]] as const) {
+      check("source guard effect identity cannot reuse qualification after changed " + name, () => {
+        const changed = effects(entry, sources, changedRuntime, lock);
+        assert.deepEqual(changed.unresolved, []); assert.notEqual(changed.fingerprint, original.fingerprint);
+        assert.deepEqual(changed.closure, original.closure); assert.deepEqual(changed.inputs, original.inputs);
+      });
+    }
+    check("source guard effect identity binds raw installed lock bytes even when parsed JSON is identical", () => {
+      const changedLock = JSON.stringify(JSON.parse(lock), null, 2) + "\n";
+      assert.deepEqual(JSON.parse(changedLock), JSON.parse(lock)); assert.notEqual(sha256(changedLock), runtime.installedLockSha256);
+      const changed = effects(entry, sources, { ...runtime, installedLockSha256: sha256(changedLock) }, changedLock);
+      assert.deepEqual(changed.unresolved, []); assert.notEqual(changed.fingerprint, original.fingerprint);
+      assert.deepEqual(changed.closure, original.closure); assert.deepEqual(changed.inputs, original.inputs);
+      const stale = effects(entry, sources, runtime, changedLock);
+      assert.equal(stale.fingerprint, null); assert.ok(stale.unresolved.includes("installed_dependencies_do_not_match_current_lock"));
+    });
+    assert.deepEqual(original.closure.map(row => row.file).sort(), [entry, hidden, side, nested, forwarded].sort());
+    const ordinary = collectExecutableSourceGraph({ root, entrySourceFiles: [entry], sourceOverrides: sources, symbolAware: false });
+    assert.equal(ordinary.has(hidden), false); assert.equal(ordinary.has(nested), false);
+    assert.throws(() => collectExecutableSourceGraph({ root, entrySourceFiles: [entry], sourceOverrides: sources, nativeEagerImports: true }), /complete module graph/u);
+    const tampered = new Map(sources); tampered.set(hidden, "globalThis.__unexecutedClosureMutation = true; export const unusedBinding = 1;");
+    const changed = effects(entry, tampered, runtime, lock); assert.notEqual(changed.fingerprint, original.fingerprint);
+    assert.equal((globalThis as Record<string, unknown>).__unexecutedClosureMutation, undefined, "Effect discovery must never execute a helper, even when it already exists in the baseline.");
+    assert.notEqual(effects(entry, sources, { ...runtime, execArgv: ["--experimental-strip-types", "--jitless"] }, lock).fingerprint, original.fingerprint);
+    const unlocked = new Map(sources); unlocked.set("package-lock.json", JSON.stringify({ packages: { "node_modules/typescript": { version: "changed" } } }));
+    assert.ok(effects(entry, unlocked, runtime, lock).unresolved.includes("installed_dependencies_do_not_match_current_lock"));
+    for (const source of ['import "./missing-phase06-effect.mts";', 'export { value } from "./missing-phase06-effect.mts";', 'const value = import("./missing-phase06-effect.mts");',
+      'const module = import(dynamicModule);', 'const value = new Function("return 1")();', 'import { createRequire as requireModule } from "node:module"; requireModule(import.meta.url)(dynamicModule);']) {
+      const unresolved = new Map(sources); unresolved.set(entry, source);
+      const result = effects(entry, unresolved, runtime, lock); assert.equal(result.fingerprint, null); assert.ok(result.unresolved.length > 0);
+    }
+  });
+  check("dependency or tooling changes require effect review before automatic execution", () => {
+    const value = analysis(); value.changes = [...value.changes, { ...value.changes[0]!, file: "package-lock.json" }];
+    const result = qualify(scripts, value, fixtureHash); assert.equal(result.targets.length, 0); assert.ok(result.blockers.includes("dependency_or_command_contract_changed"));
+  });
+  check("reviewed Infrastructure footprint binds actual generated fragments Jiti recipes and installed dependency bytes", () => {
+    const paths = selectSourceInventory(execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "-z"], { cwd: root, timeout: 10_000 })
+      .toString("utf8").split("\0").filter(Boolean));
+    const sources = new Map(paths.map(file => [file, readFileSync(path.join(root, file))]));
+    const lock = readFileSync(path.join(root, "node_modules/.package-lock.json"), "utf8");
+    const runtime = { node: process.version, v8: process.versions.v8, modules: process.versions.modules, platform: process.platform, arch: process.arch,
+      executableSha256: sha256(readFileSync(process.execPath)), installedLockSha256: sha256(lock), execArgv: ["--experimental-strip-types"] };
+    const entry = "scripts/verify-verification-infrastructure.mts", original = effects(entry, sources, runtime, lock);
+    assert.deepEqual(original.unresolved, []); assert.match(original.fingerprint!, /^[a-f0-9]{64}$/u);
+    const governanceEntry = "scripts/verify-executable-governance.mts", governance = effects(governanceEntry, sources, runtime, lock);
+    assert.deepEqual(governance.unresolved, []); assert.match(governance.fingerprint!, /^[a-f0-9]{64}$/u);
+    const actualSourceGuardHashes: Record<string, string> = { [governanceEntry]: governance.fingerprint!, [entry]: original.fingerprint! };
+    const actualSelection = qualify(scripts, qualityAnalysis(), fixtureHash, actualSourceGuardHashes);
+    assert.deepEqual(actualSelection.blocking, []); assert.equal(actualSelection.targets.length, 2);
+    assert.equal(actualSelection.selections.filter(row => row.selected && row.qualified).length, 2);
+    for (const target of actualSelection.targets) {
+      assert.equal(target.fixtureSha256, actualSourceGuardHashes[target.entry]);
+      assert.equal(target.kind, "source_guard"); assert.equal(target.step, "node --experimental-strip-types " + target.entry);
+    }
+    assert.equal(original.generated?.producers.length, 4); assert.equal(original.generated?.dynamicSourceEntries.length, 17);
+    assert.equal(original.generated?.fragments.filter(row => row.selector === "actual_assertion_statement").length, 4);
+    assert.ok(original.generated?.fragments.some(row => row.selector === "actual_controlled_fixture_loop"));
+    assert.ok(original.generated?.runtimePackages.some(row => row.root === "node_modules/js-yaml" && row.files > 0));
+    assert.equal(original.generated?.fragments.find(row => row.selector === "read_only_adopter_source" && row.file === "scripts/verify-isolated-application-cli-pulse.mjs")?.sha256,
+      "0f6c7d258f8acb1c43e6e3c84c6b826ba6d224b20d20467cd9d401967d315b94", "The reviewed observer diagnostic port must remain bound to its actual Infrastructure input.");
+    for (const [file, mutate] of [
+      ["scripts/lib/verification-module-loader.mjs", (source: string) => source.replace('createRequire(file)(dependency.target)', 'createRequire(file)("unreviewed-package")')],
+      ["scripts/fixtures/verification-text-contract.mjs", (source: string) => source.replace("const guard = new Function(", "const guard = Reflect.construct(Function, [")],
+      ["scripts/fixtures/admin-core-query-presentation-plan.mjs", (source: string) => source.replace("'../../src/lib/admin/'+modulePath+'.ts'", "dynamicContractPath")],
+      ["scripts/verify-verification-infrastructure.mts", (source: string) => source.replace('export const answer = 42;', 'globalThis.unreviewedScratchEffect=true;export const answer = 42;')],
+      ["scripts/verify-admin-core-query-fixture-contract.mjs", (source: string) => source.replace("fixtureSource=normalizeVerificationText(fixtureSource);", "process.exitCode=7;fixtureSource=normalizeVerificationText(fixtureSource);")],
+      ["scripts/fixtures/admin-core-query-presentation-fixtures.mts", (source: string) => source.replace("for(const spec of plan){", "for(const spec of plan){globalThis.unreviewedFixtureEffect=true;")],
+      ["scripts/fixtures/verification-text-adopters.json", (source: string) => source.replace("[", '["../../private-input",')],
+      ["src/lib/admin/projects/entity-list-contract.ts", (source: string) => source + '\nimport "./unreviewed-dynamic-helper";'],
+    ] as const) {
+      const changed = new Map(sources), before = changed.get(file)!.toString(), after = mutate(before);
+      assert.notEqual(after, before, file + " must mutate its actual executed input"); changed.set(file, Buffer.from(after));
+      const rejected = effects(entry, changed, runtime, lock); assert.notEqual(rejected.fingerprint, original.fingerprint, file);
+    }
+    const altered = ((file: Parameters<typeof readFileSync>[0], options?: Parameters<typeof readFileSync>[1]) => {
+      const content = readFileSync(file, options);
+      if (typeof file !== "string" || path.resolve(file) !== path.join(root, "node_modules/js-yaml/index.js")) return content;
+      return typeof content === "string" ? content + "\n/* controlled unexecuted package byte mutation */" : Buffer.concat([content, Buffer.from("\n/* controlled unexecuted package byte mutation */")]);
+    }) as typeof readFileSync;
+    const dependencyChanged = loadSelectionApi(altered).localVerificationSourceGuardEffects(entry, sources, runtime, lock);
+    assert.notEqual(dependencyChanged.fingerprint, original.fingerprint, "Installed package metadata alone cannot hide changed executable package bytes.");
+    assert.notEqual(effects(entry, sources, { ...runtime, execArgv: [...runtime.execArgv, "--jitless"] }, lock).fingerprint, original.fingerprint);
+    const missing = new Map(sources); missing.delete("scripts/fixtures/admin-core-query-presentation-fixtures.mts");
+    assert.equal(effects(entry, missing, runtime, lock).fingerprint, null, "A missing generated input never inherits producer availability.");
+  });
+  check("qualified execution source keeps immutable snapshot/selector checks and actual terminal behavior requirements", () => {
+    const node = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "executeLocalVerificationTargets"); assert.ok(node);
+    const source = node.getText(file);
+    for (const required of ["Targeted execution has a stale source snapshot.", "Targeted selector is stale or incomplete.", "inspectLocalVerificationChangeImpact({ baselineHead: options.baselineHead, automatic: true })", "never supplied impact analysis", "runOwnedVerificationChild", "scenariosCompleted", "businessConsumerAdoptionVerified", "cleanupFailurePreserved"])
+      assert.ok(source.includes(required), required);
+    assert.ok(readSource(entry).includes("installSaveCacheNetworkFence"));
+  });
+  check("actual qualified owner API accepts the current fixture and rejects changed effect bytes", () => {
+    const assertActualQualification = (ownerApi: Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationTargets">) => {
+      const eligible = ownerApi.qualifyLocalVerificationTargets(scripts, analysis(), fixtureHash);
+      assert.equal(eligible.targets.length, 1); assert.equal(eligible.targets[0]!.step, step);
+      const changedFixtureHash = sha256("unapproved controlled fixture bytes"); assert.notEqual(changedFixtureHash, fixtureHash);
+      const blocked = ownerApi.qualifyLocalVerificationTargets(scripts, analysis(), changedFixtureHash);
+      assert.deepEqual(blocked.targets, []); assert.ok(blocked.blockers.includes("qualified_fixture_bytes_changed_review_effect_contract"));
+    };
+    assertActualQualification({ qualifyLocalVerificationTargets: qualify });
+  });
+  const executorNode = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "executeLocalVerificationTargets");
+  assert.ok(executorNode);
+  const inspectorRequests: Array<{ baselineHead: string; automatic: boolean }> = [], reachedExecutionPorts: string[] = [];
+  const baselineHead = "a".repeat(40), qualifiedTargets = qualify(scripts, analysis(), fixtureHash);
+  type AdmissionSnapshot = { status: string; exitCode: number; qualifiedTargets?: typeof qualifiedTargets; changeImpact?: Analysis };
+  let snapshot: AdmissionSnapshot = { status: "DRIFT", exitCode: 2 };
+  const inspector = (options: { baselineHead: string; automatic: boolean }) => { inspectorRequests.push(options); return snapshot; };
+  const executionPorts = ["execFileSync", "selectSourceInventory", "safeSourcePath", "existsSync", "lstatSync", "realpathSync", "readFileSync", "digest",
+    "qualifyLocalVerificationTargets", "resolve", "mkdirSync", "mkdtempSync", "join", "runOwnedVerificationChild", "stopChild", "readdirSync", "rmSync",
+    "ownedPath", "receipt", "localVerificationFamilyReceipt", "localVerificationFailureClassification"];
+  const execute = new Function("assert", "ts", "inspectLocalVerificationChangeImpact", "process", ...executionPorts,
+    ts.transpileModule(orderedSourceFloorControlSource(file) + "\n" + executorNode.getText(file).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+      + ";return executeLocalVerificationTargets;")(assert, ts, inspector, { env: {}, platform: "offline-admission" }, ...executionPorts.map(name => () => {
+        reachedExecutionPorts.push(name); throw Error("Executor admission reached forbidden execution port: " + name);
+      })) as typeof import("./lib/isolated-public-verification.mts").executeLocalVerificationTargets;
+  const admissionCase = "actual qualified executor rejects caller selectors and blocks incomplete source admission before execution";
+  try {
+    const assertActualExecutorAdmission = async (ownerApi: Pick<typeof import("./lib/isolated-public-verification.mts"), "executeLocalVerificationTargets">) => {
+      const signal = new AbortController().signal;
+      const callerSelector = { baselineHead, qualifiedTargets }, callerImpact = { baselineHead, changeImpact: analysis() };
+      await assert.rejects(ownerApi.executeLocalVerificationTargets(callerSelector, signal), /only an immutable baseline, never supplied impact analysis/u);
+      await assert.rejects(ownerApi.executeLocalVerificationTargets(callerImpact, signal), /only an immutable baseline, never supplied impact analysis/u);
+      assert.deepEqual(inspectorRequests, []); assert.deepEqual(reachedExecutionPorts, []);
+      for (const input of [
+        { status: "DRIFT", exitCode: 2 },
+        { status: "PASS_AUTOMATIC_SOURCE_PROTECTION", exitCode: 0, changeImpact: analysis() },
+        { status: "PASS_AUTOMATIC_SOURCE_PROTECTION", exitCode: 0, qualifiedTargets },
+        { status: "PASS_AUTOMATIC_SOURCE_PROTECTION", exitCode: 1, qualifiedTargets, changeImpact: analysis() },
+      ]) {
+        snapshot = input; const requestsBefore: number = inspectorRequests.length;
+        const result = await ownerApi.executeLocalVerificationTargets({ baselineHead }, signal);
+        assert.equal(result.status, "BLOCKED"); assert.equal(result.exitCode, 1); assert.equal(result.sourceReport, snapshot);
+        assert.equal(result.executedCommands, 0); assert.equal(result.commandAttempts, 0); assert.equal(result.browserExecuted, false);
+        assert.equal(result.attempt, 0); assert.equal(result.retry, 0); assert.equal(result.flakyStatus, "NOT_RUN"); assert.equal(result.fullGatesPreserved, true);
+        assert.deepEqual(result.results, []); assert.ok(Number.isFinite(result.durationMs) && result.durationMs >= 0);
+        assert.equal(inspectorRequests.length, requestsBefore + 1); assert.deepEqual(inspectorRequests.at(-1), { baselineHead, automatic: true });
+        assert.deepEqual(reachedExecutionPorts, []);
+      }
+    };
+    await assertActualExecutorAdmission({ executeLocalVerificationTargets: execute });
+  } catch (error) { console.error("FAIL " + admissionCase); throw error; }
+  cases.push(admissionCase);
+  const rawExitCase = "actual qualified executor preserves resolved SIGABRT raw exit identity and counts failed spawn only as attempted";
+  try {
+    const classifyNode = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "localVerificationFailureClassification"); assert.ok(classifyNode);
+    const classify = new Function(ts.transpileModule(classifyNode.getText(file).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+      + ";return localVerificationFailureClassification;")() as typeof import("./lib/isolated-public-verification.mts").localVerificationFailureClassification;
+    const sourceBytes = new Map([["package.json", Buffer.from(JSON.stringify({ scripts }))], ["bound-source.mts", Buffer.from("bound-source")],
+      [entry, Buffer.from("bound-fixture")]]);
+    const manifest = [...sourceBytes].map(([file, bytes]) => ({ file, sha256: sha256(bytes) }));
+    const sourceSha256 = sha256(JSON.stringify(manifest)), finalHead = "b".repeat(40);
+    const currentAnalysis = { ...analysis(), sourceSha256 }, selected = qualify(scripts, currentAnalysis, fixtureHash);
+    assert.equal(selected.targets.length, 1);
+    const closureEffects = ["scripts/verify-executable-governance.mts", "scripts/verify-verification-infrastructure.mts"].map(entry => ({ entry, fingerprint: null }));
+    const sourceReport = { status: "PASS_AUTOMATIC_SOURCE_PROTECTION", exitCode: 0, finalHead, sourceSha256, changeImpact: currentAnalysis, actualDelta: [],
+      qualifiedTargets: selected, sourceGuardEffects: closureEffects, timings: {} };
+    const identity = { pid: 23456, ppid: 12345, spawnedAtUtc: "2026-01-01T00:00:00.000Z" };
+    const fatal = "FATAL ERROR: Check failed: jit_page_->allocations_.erase(addr) == 1.\n";
+    const cleanup = { status: "PASS", liveProcesses: 0, processTreeVerified: true };
+    for (const kind of ["resolved-abort", "failed-spawn", "typescript-failure"] as const) {
+      const saved: Array<{ name: string; value: Record<string, unknown> }> = [], directories = new Set<string>();
+      let targetedChildren = 0;
+      const ports: Record<string, unknown> = {
+        ROOT: root,
+        execFileSync: (_command: string, args: string[]) => Buffer.from(args[0] === "rev-parse" ? finalHead : [...sourceBytes.keys()].join("\0") + "\0"),
+        selectSourceInventory: () => [...sourceBytes.keys()], safeSourcePath: (file: string) => file,
+        existsSync: (file: string) => sourceBytes.has(file) || directories.has(file),
+        lstatSync: () => ({ isFile: () => true, isDirectory: () => true, isSymbolicLink: () => false }), realpathSync: (file: string) => file,
+        readFileSync: (file: string, encoding?: string) => { const bytes = sourceBytes.get(file); assert.ok(bytes); return encoding ? bytes.toString() : bytes; },
+        digest: sha256, qualifyLocalVerificationTargets: () => selected,
+        localVerificationSourceGuardEffects: (entry: string) => closureEffects.find(effect => effect.entry === entry),
+        resolve: path.resolve, join: path.join, sep: path.sep,
+        mkdirSync: (file: string) => { directories.add(file); }, mkdtempSync: (prefix: string) => prefix + "controlled",
+        writeFileSync: () => assert.fail("Controlled executor must use its receipt owner"),
+        runOwnedVerificationChild: async (_ports: unknown, _args: unknown, _environment: unknown, name: string) => {
+          if (name.startsWith("ordered-")) {
+            assert.ok(name === "ordered-1-eslint" || name === "ordered-2-typescript");
+            const code = kind === "typescript-failure" && name === "ordered-2-typescript" ? 2 : 0;
+            return { code, rawExit: { code, signal: null }, cleanup: { status: "PASS", liveProcesses: 0, processTreeVerified: true } };
+          }
+          targetedChildren++;
+          if (kind === "resolved-abort") return { code: -1, rawExit: { code: null, signal: "SIGABRT" }, identity, stdout: "", stderr: fatal, durationMs: 2, cleanup };
+          const error = new Error("Owned child could not spawn");
+          Object.defineProperty(error, "childResult", { value: { code: null, signal: null, identity: { ...identity, pid: null }, reason: "process_failure",
+            durationMs: 1, stdout: "", stderr: "", cleanup } }); throw error;
+        },
+        verifyOwnedProcessReadiness: async () => ({ status: "PASS" }), stopChild: () => assert.fail("No controlled child is left registered"),
+        readdirSync: () => [], rmSync: (file: string) => { directories.delete(file); },
+        ownedPath: (context: { runDirectory: string }, name: string) => path.join(context.runDirectory, name),
+        receipt: (_context: unknown, name: string, value: Record<string, unknown>) => { saved.push({ name, value: JSON.parse(JSON.stringify(value)) }); },
+        localVerificationFamilyReceipt: () => assert.fail("A nonzero native exit cannot proceed to family receipt admission"),
+        localVerificationFailureClassification: classify,
+      };
+      const names = Object.keys(ports);
+      const executeActual = new Function("assert", "ts", "inspectLocalVerificationChangeImpact", "process", ...names,
+        ts.transpileModule(orderedSourceFloorControlSource(file) + "\n" + executorNode.getText(file).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+        + ";return executeLocalVerificationTargets;")(assert, ts, () => sourceReport, { env: {}, platform: "win32", execPath: "controlled-node", version: "controlled-version", versions: { v8: "controlled-v8" }, execArgv: [] }, ...names.map(name => ports[name])) as typeof execute;
+      const result = await executeActual({ baselineHead }, new AbortController().signal);
+      if (kind === "typescript-failure") {
+        assert.equal(result.status, "BLOCKED"); assert.equal(result.commandAttempts, 0); assert.equal(result.executedCommands, 0);
+        assert.equal(targetedChildren, 0); assert.deepEqual(result.results, []);
+        assert.ok("originalChildResult" in result && result.originalChildResult && typeof result.originalChildResult === "object" && "code" in result.originalChildResult);
+        assert.equal(result.originalChildResult.code, 2); continue;
+      }
+      assert.equal(result.status, "FAIL"); assert.equal(result.commandAttempts, 1); assert.equal(result.executedCommands, kind === "resolved-abort" ? 1 : 0);
+      const leaf = saved.find(row => row.name.endsWith("-result.json"))!.value;
+      assert.equal(leaf.exitCode, null); assert.equal(result.results[0]!.exitCode, null);
+      const outcome = leaf.childOutcome as { rawExit: { code: number | null; signal: string | null }; identity: typeof identity };
+      assert.equal(outcome.rawExit.code, null); assert.deepEqual(outcome.identity, kind === "resolved-abort" ? identity : { ...identity, pid: null });
+      if (kind === "resolved-abort") {
+        assert.equal(outcome.rawExit.signal, "SIGABRT");
+        assert.equal((leaf.cause as { category: string }).category, "Runtime Crash");
+        assert.equal((leaf.originalCause as { evidenceSha256: string }).evidenceSha256, sha256(fatal));
+      }
+      assert.equal(saved.filter(row => row.name === "targeted-result.json").length, 1);
+    }
+  } catch (error) { console.error("FAIL " + rawExitCase); throw error; }
+  cases.push(rawExitCase);
+}
 
 async function localRiskVerificationOnly() {
   verifyFinalQualityGatePlan(); const plan = verifyLocalRiskVerificationPlan(); await verifyLocalRiskExecutionControls(plan.prefix);
-  await verifyLocalRiskControlLeaseAdmission(); await verifyQualifiedFormHarnessControls(); await verifySharedChildControls(); await verifyAdoptionDeadlineControls(); verifyAdminMeasurementRestartPolicy();
+  await verifyLocalRiskControlLeaseAdmission(); await verifyQualifiedFormHarnessControls(); await verifySharedChildControls(); await verifyAdoptionDeadlineControls(); await verifyAdmissionQualificationControls(); await verifyQualifiedSelectionControls(); verifyQualifiedResultControls(); verifyAdminMeasurementRestartPolicy();
   console.log(JSON.stringify({ status: "PASS", scope: "local-risk-verification-only", checks: cases.length, cases,
     canonicalPlannerExecuted: true, diagnosticPerformance: qualifiedFormDiagnosticCost,
     browserExecuted: false, dockerExecuted: false, databaseCalls: 0, networkRequests: null, externalNetworkRequests: 0, ownedLoopbackTransportExecuted: true,
@@ -8968,22 +10942,205 @@ async function localRiskVerificationOnly() {
 }
 
 /** Existing verifier adapter; source mode reads only, explicit qualified mode delegates one canonical leaf. */
-
-
-async function changeImpactOnly() {
-  const args = process.argv.slice(2);
-  const baselines = args.filter(arg => arg.startsWith("--impact-baseline="));
-  assert.equal(baselines.length, 1, "Provide one immutable --impact-baseline.");
-  assert.ok(args.every(arg => arg === "--change-impact-only" || arg.startsWith("--impact-baseline=") || arg.startsWith("--additional-source=")));
-  const { inspectLocalVerificationChangeImpact } = await import("./lib/isolated-public-verification.mts");
-  const report = inspectLocalVerificationChangeImpact({
-    baselineHead: baselines[0]!.slice("--impact-baseline=".length),
-    additionalSourceFiles: args.filter(arg => arg.startsWith("--additional-source=")).map(arg => arg.slice("--additional-source=".length)),
+function verifyQualifiedResultControls() {
+  const file = ts.createSourceFile("owner.mts", readSource("scripts/lib/isolated-public-verification.mts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const node = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "localVerificationFailureClassification");
+  assert.ok(node);
+  const classify = new Function(ts.transpileModule(node.getText(file).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    + ";return localVerificationFailureClassification;")() as typeof import("./lib/isolated-public-verification.mts").localVerificationFailureClassification;
+  const receiptNode = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "localVerificationFamilyReceipt"); assert.ok(receiptNode);
+  const parse = new Function("assert", ts.transpileModule(receiptNode.getText(file).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+    + ";return localVerificationFamilyReceipt;")(assert) as typeof import("./lib/isolated-public-verification.mts").localVerificationFamilyReceipt;
+  check("terminal receipt parsing accepts one actual family and rejects missing or duplicate PASS/FAIL evidence", () => {
+    const pass = JSON.stringify({ family: "admin-form-save-cache", status: "PASS" });
+    const fail = JSON.stringify({ family: "admin-form-save-cache", status: "FAIL" });
+    assert.equal(parse("ordinary output\n" + pass, "admin-form-save-cache").status, "PASS");
+    assert.throws(() => parse("ordinary output", "admin-form-save-cache"), /exactly one/u);
+    assert.throws(() => parse(fail + "\n" + pass, "admin-form-save-cache"), /exactly one/u);
+    assert.throws(() => parse(pass + "\n" + pass, "admin-form-save-cache"), /exactly one/u);
+    assert.equal(parse(JSON.stringify({ family: "other", status: "FAIL" }) + "\n" + pass, "admin-form-save-cache").status, "PASS");
   });
-  console.log(JSON.stringify(report, null, 2));
+  check("classification supports the complete taxonomy without guessing a Product cause from labels", () => {
+    assert.ok(node.getText(file).includes('["Product", "QA / Test", "Fixture", "Harness", "Environment", "UNKNOWN"]'));
+    for (const label of ["Product data lost", "flaky test", "Fixture timeout", "Harness failure", "Environment ENOSPC"]) {
+      const result = classify({ stage: "execution", error: Error(label), exitCode: 1 });
+      assert.equal(result.category, "UNKNOWN"); assert.equal(result.osCode, null);
+    }
+  });
+  check("classification uses an actual operating-system error code and preserves its evidence", () => {
+    for (const code of ["ENOSPC", "EACCES", "EROFS", "ENOENT", "EPERM"]) {
+      const error = Object.assign(Error("Controlled evidence write"), { code });
+      const result = classify({ stage: "evidence", error }); assert.equal(result.category, "Environment"); assert.equal(result.osCode, code);
+    }
+    assert.equal(classify({ stage: "evidence", error: { code: "ENOSPC" } }).category, "UNKNOWN");
+    assert.equal(classify({ stage: "evidence", error: Object.assign(Error("unknown"), { code: "FAKE" }) }).category, "UNKNOWN");
+  });
+  check("only a zero-exit invalid terminal family receipt establishes a fixture protocol failure", () => {
+    assert.equal(classify({ stage: "terminal_receipt", exitCode: 0, error: Error("Required receipt invalid") }).category, "Fixture");
+    for (const exitCode of [null, 1, undefined]) assert.equal(classify({ stage: "terminal_receipt", exitCode }).category, "UNKNOWN");
+    assert.equal(classify({ stage: "execution", exitCode: 0 }).category, "UNKNOWN");
+  });
+  check("timeouts and cancellation retain UNKNOWN rather than declaring flakiness or hiding a failure", () => {
+    for (const childReason of ["timeout", "cancelled", "output_limit", "nonzero_exit"]) {
+      const result = classify({ stage: "execution", childReason }); assert.equal(result.category, "UNKNOWN"); assert.ok(result.technicalKind.endsWith(childReason));
+    }
+  });
+  check("native crash classification requires the actual fatal plus native abort and retained evidence hash", () => {
+    const stderr = "# Check failed: jit_page_->allocations_.erase(addr) == 1.\n";
+    const nativeEvidence = { stderr, stderrSha256: "a".repeat(64) };
+    const actual = classify({ stage: "execution", exitCode: 2147483651, nativeEvidence });
+    assert.equal(actual.category, "Runtime Crash"); assert.equal(actual.failureClass, "Node/V8 Runtime Crash");
+    assert.equal(actual.rootCause, "UNKNOWN"); assert.equal(actual.confidence, "native_fatal_and_exit");
+    for (const facts of [
+      { exitCode: 0, nativeEvidence }, { exitCode: 1, nativeEvidence },
+      { exitCode: 2147483651, nativeEvidence: { ...nativeEvidence, stderr: "Product V8 failure label" } },
+      { exitCode: 2147483651, nativeEvidence: { ...nativeEvidence, stderrSha256: "missing" } },
+    ]) assert.equal(classify({ stage: "execution", ...facts }).category, "UNKNOWN");
+  });
+  check("database transport and termination disposition remain separate from unproved causal attribution", () => {
+    const actual = classify({ stage: "execution", error: Object.assign(Error("redacted"), { code: "APPLICATION_CLIENT_DISCONNECTED" }) });
+    assert.equal(actual.failureClass, "Database Transport Failure"); assert.equal(actual.rootCause, "UNKNOWN");
+    assert.equal(classify({ stage: "execution", error: Error("APPLICATION_CLIENT_DISCONNECTED") }).category, "UNKNOWN");
+    assert.equal(classify({ stage: "execution", error: { code: "APPLICATION_CLIENT_DISCONNECTED" } }).category, "UNKNOWN");
+    for (const [childReason, disposition] of [["timeout", "Timeout"], ["cancelled", "Cancellation"]]) {
+      const result = classify({ stage: "execution", childReason });
+      assert.equal(result.category, "UNKNOWN"); assert.equal(result.failureClass, disposition); assert.equal(result.rootCause, "UNKNOWN");
+    }
+  });
+  check("qualified receipts retain run identity, first attempt, no retry, cleanup and sanitized log hashes", () => {
+    const execute = file.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === "executeLocalVerificationTargets"); assert.ok(execute);
+    const source = execute.getText(file);
+    for (const fragment of ["globalThis.crypto.randomUUID()", "runId: invocationId", "NOT_ASSESSED_SINGLE_ATTEMPT", "attempts:", "childOutcome:",
+      "stdoutSha256: digest(stdout)", "stderrSha256: digest(stderr)", "cleanupFailurePreserved", "originalAttempt:", "A qualified leaf cannot execute twice in one path."])
+      assert.ok(source.includes(fragment), "Missing retained execution invariant: " + fragment);
+    assert.equal(source.includes("retry: 1"), false);
+  });
 }
 
-
+async function changeImpactOnly() {
+  try {
+    const args = process.argv.slice(2);
+    if (args.includes("--run-direct")) {
+      assert.equal(args.length, 3);
+      assert.deepEqual(args.slice(0, 2), ["--change-impact-only", "--run-direct"]);
+      const baseline = /^--impact-baseline=([a-f0-9]{40})$/u.exec(args[2])?.[1];
+      assert.ok(baseline, "Supply --impact-baseline=<40sha> for direct execution.");
+      const { inspectVerificationEnvelope } = await import("./lib/isolated-public-verification.mts");
+      const { executionAuthorized: _previewOnly, checksExecuted: _previewCount, ...plan } = inspectVerificationEnvelope(baseline);
+      assert.ok(plan.cleanTrackedSource, "Direct verification requires an unchanged tracked checkout of the candidate SHA.");
+      const npm = process.env.npm_execpath;
+      assert.ok(npm && path.isAbsolute(npm), "Run direct verification through the existing npm script.");
+      const assertCandidate = () => {
+        const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true, timeout: 30_000 });
+        assert.equal(git("rev-parse", "HEAD").trim(), plan.head, "Candidate SHA changed during verification.");
+        assert.equal(git("status", "--porcelain=v1", "--untracked-files=no"), "", "Tracked candidate changed during verification.");
+      };
+      const checks: { command: string; durationMs: number }[] = [];
+      try {
+        for (const command of plan.commands) {
+          assertCandidate();
+          const started = performance.now();
+          await new Promise<void>((resolve, reject) => {
+            const child = spawn(process.execPath, [npm, "run", command], { cwd: root, windowsHide: true, stdio: ["ignore", 2, 2] });
+            child.once("error", reject);
+            child.once("close", (code, signal) => {
+              if (code === 0 && signal === null) resolve();
+              else reject(new Error(`${command} failed (${signal ?? code})`));
+            });
+          });
+          assertCandidate();
+          checks.push({ command, durationMs: performance.now() - started });
+        }
+      } catch (error) {
+        const diagnostic = error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Direct verification failed.";
+        console.log(JSON.stringify({ ...plan, checks, status: "FAIL", releaseEvidence: false, diagnostic }, null, 2));
+        process.exitCode = 1;
+        return;
+      }
+      console.log(JSON.stringify({ ...plan, checks, status: "PASS", releaseEvidence: false }, null, 2));
+      return;
+    }
+    if (args.includes("--plan-only")) {
+      assert.deepEqual(args, ["--change-impact-only", "--plan-only", args[2]]);
+      const baseline = /^--impact-baseline=([a-f0-9]{40})$/u.exec(args[2] ?? "")?.[1];
+      assert.ok(baseline, "Supply --impact-baseline=<40sha> for planning.");
+      const owner = await import("./lib/isolated-public-verification.mts");
+      console.log(JSON.stringify(owner.inspectVerificationEnvelope(baseline), null, 2));
+      return;
+    }
+    const ciMode = args.includes("--ci-change-impact");
+    const executeMode = args.includes("--execute-qualified-impact");
+    assert.equal(args.filter(argument => ["--change-impact-only", "--ci-change-impact", "--execute-qualified-impact"].includes(argument)).length, 1);
+    assert.ok(ciMode ? args.length === 1 : args.every(argument => argument === "--change-impact-only" || argument === "--execute-qualified-impact" || /^--(?:impact-baseline|impact-record|additional-source)=.+$/u.test(argument)),
+      "Change-impact inspection accepts only explicit baseline, review record and additional source arguments.");
+    const one = (prefix: string) => {
+      const values = args.filter(argument => argument.startsWith(prefix)); assert.ok(values.length <= 1, "Duplicate impact argument: " + prefix);
+      return values[0]?.slice(prefix.length);
+    };
+    const recordPath = one("--impact-record=");
+    assert.ok(!executeMode || !recordPath && !args.some(argument => argument.startsWith("--additional-source=")),
+      "Qualified execution uses tracked source and an explicit baseline, never an approval record or untracked entry.");
+    let impact: import("./lib/isolated-public-verification.mts").LocalVerificationImpact | undefined;
+    if (recordPath) {
+      const record = path.resolve(recordPath), evidenceRoot = path.resolve(root, ".tmp-qa") + path.sep;
+      assert.ok(record.toLowerCase().startsWith(evidenceRoot.toLowerCase()) && record.endsWith(".json") && !/\.private\.|(?:^|[\\/])\.env(?:[.\\/]|$)/iu.test(record),
+        "Impact review must be an explicit nonprivate JSON evidence file under this workspace's .tmp-qa directory.");
+      assert.ok(lstatSync(record).isFile() && realpathSync(record) === record, "Impact review cannot traverse a symlink or junction.");
+      try { impact = JSON.parse(readFileSync(record, "utf8")) as import("./lib/isolated-public-verification.mts").LocalVerificationImpact; }
+      catch { throw Error("Invalid reviewed impact JSON; record values are not echoed."); }
+      assert.ok(impact && typeof impact === "object" && !Array.isArray(impact), "Impact review JSON must contain an explicit reviewed record object.");
+    }
+    const baselineHead = one("--impact-baseline=") ?? impact?.baselineHead;
+    assert.ok(ciMode || baselineHead, "Supply --impact-baseline=<40sha> or an explicit --impact-record=<path>; no baseline is inferred.");
+    let ci: { eventName: string; event: unknown; githubSha: string } | undefined;
+    if (ciMode) {
+      const eventPath = process.env.GITHUB_EVENT_PATH, eventName = process.env.GITHUB_EVENT_NAME, githubSha = process.env.GITHUB_SHA;
+      assert.ok(eventPath && eventName && githubSha, "CI source selection requires immutable GITHUB_EVENT_PATH, GITHUB_EVENT_NAME and GITHUB_SHA.");
+      const eventFile = path.resolve(eventPath);
+      assert.ok(lstatSync(eventFile).isFile() && realpathSync(eventFile) === eventFile, "CI event must be a regular immutable event file.");
+      let event: unknown;
+      try { event = JSON.parse(readFileSync(eventFile, "utf8")); } catch { throw Error("Invalid immutable CI event JSON; values are not echoed."); }
+      ci = { eventName, event, githubSha };
+    }
+    const parsed = ts.createSourceFile("isolated-public-verification.mts", readSource("scripts/lib/isolated-public-verification.mts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const names = ["GATES", "localVerificationQualityPrefixDeadlineMs", "localVerificationOperationalDeadlineMs", "runLocalVerificationSourceFloor", "localVerificationAdmissionInvocations", "assertLocalVerificationAdmissionQualification", "qualifyLocalVerificationAdmission",
+      "localVerificationAssertionRelocationRequired", "validateLocalVerificationAssertionRelocations", "validateLocalVerificationInputObservations", "localVerificationInstalledRuntimePackages", "localVerificationAdmissionRuntimeIdentity",
+      "finalQualityScriptNames", "localVerificationSemanticSource", "localVerificationPresentationSource", "deriveLocalVerificationSourceImpact", "deriveLocalVerificationSourceCoherence", "resolveLocalVerificationCiBaseline", "localVerificationCiDiagnostic", "localVerificationSourceGuardEffects", "qualifyLocalVerificationTargets", "assertLocalVerificationProtectionMaintenance",
+      "localVerificationCommandSteps", "planLocalVerification", "registeredVerificationNodeEntries", "localVerificationCoverage", "readLocalVerificationInputs", "inspectLocalVerificationChangeImpact", "safeSourcePath",
+      "localVerificationFamilyReceipt", "localVerificationFailureClassification", "executeLocalVerificationTargets", "ownedPath", "receipt", "stopChild", "qualifyOwnedCrashAttribution", "runOwnedVerificationChild", "ownedProcessCleanupQualification", "verifyOwnedProcessReadiness"];
+    const declarations = names.map(name => {
+      const found = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name
+        || ts.isVariableStatement(node) && node.declarationList.declarations.some(declaration => declaration.name.getText(parsed) === name));
+      assert.ok(found, "Missing canonical source impact declaration: " + name); return found.getText(parsed).replace(/^export /u, "");
+    });
+    const code = ts.transpileModule(adminAdoptionControlSource(parsed) + "\n" + declarations.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const api = new Function("assert", "execFileSync", "ROOT", "digest", "selectSourceInventory", "sourceIncluded", "existsSync", "lstatSync", "readlinkSync", "realpathSync", "readFileSync", "resolve", "dirname", "isAbsolute", "ts", "collectExecutableSourceGraph",
+      "spawn", "mkdtempSync", "mkdirSync", "writeFileSync", "rmSync", "readdirSync", "join", "sep", "nodeModule", "windowsOwnedProcessCapability", "spawnWindowsOwnedProcess", "fileURLToPath", "createHash", code + ";return {inspectLocalVerificationChangeImpact,executeLocalVerificationTargets,qualifyLocalVerificationAdmission};")(
+      assert, execFileSync, root, sha256, selectSourceInventory, sourceIncluded, existsSync, lstatSync, readlinkSync, realpathSync, readFileSync, path.resolve, path.dirname, path.isAbsolute, ts, collectExecutableSourceGraph,
+      spawn, mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, path.join, path.sep, { createRequire, isBuiltin }, windowsOwnedProcessCapability, spawnWindowsOwnedProcess, fileURLToPath, createHash) as
+      Pick<typeof import("./lib/isolated-public-verification.mts"), "inspectLocalVerificationChangeImpact" | "executeLocalVerificationTargets" | "qualifyLocalVerificationAdmission">;
+    if (executeMode) {
+      const { sourceReport: report, ...targetedExecution } = await api.executeLocalVerificationTargets({ baselineHead: baselineHead! }, new AbortController().signal);
+      const combined = { ...report, sourceStatus: report.status, status: targetedExecution.status, targetedExecution,
+        qualifiedBehavioralPass: "qualifiedBehavioralPass" in targetedExecution && targetedExecution.qualifiedBehavioralPass === true, candidateCommandsExecuted: targetedExecution.executedCommands,
+        browserExecuted: targetedExecution.browserExecuted, sourceNetworkRequests: report.networkRequests, networkRequests: targetedExecution.commandAttempts ? null : 0,
+        exitCode: targetedExecution.exitCode, behavioralPass: false, releaseEvidence: false };
+      console.log(JSON.stringify(combined, null, 2)); process.exitCode = combined.exitCode; return;
+    }
+    const discovery = ciMode ? api.inspectLocalVerificationChangeImpact({ automatic: true, ci }) : undefined;
+    const qualificationNeeded = discovery && "changeImpact" in discovery && discovery.changeImpact?.qaQuality?.some(row => row.failures.length);
+    const admissionQualification = qualificationNeeded ? await api.qualifyLocalVerificationAdmission({ ci }, new AbortController().signal) : undefined;
+    const report = api.inspectLocalVerificationChangeImpact({ baselineHead, impact, automatic: ciMode, ci,
+      ...(admissionQualification?.status === "PASS" ? { admissionQualification } : {}),
+      additionalSourceFiles: args.filter(argument => argument.startsWith("--additional-source=")).map(argument => argument.slice("--additional-source=".length)) });
+    const combined = admissionQualification?.status === "BLOCKED" ? { ...report, status: "BLOCKED_ADMISSION_QUALIFICATION", exitCode: 1, admissionQualification } : report;
+    console.log(JSON.stringify(combined, null, 2)); process.exitCode = combined.exitCode;
+  } catch (error) {
+    console.log(JSON.stringify({ status: "BLOCKED_SOURCE_CONSISTENCY", releaseEvidence: false, checksExecuted: 0, browserExecuted: false,
+      databaseCalls: 0, networkRequests: 0, diagnostic: error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Invalid impact inspection input." }, null, 2));
+    process.exitCode = 1;
+  }
+}
 
 async function verifyMigrationToolPlatforms(lock: StackLock) {
   const cli = await import("./lib/isolated-supabase-cli.mts");
@@ -9065,7 +11222,6 @@ async function restoreAclOnly() {
 }
 
 async function main() {
-  verifyRegisteredNodeEntryControls();
   await verifyOrderedLocalVerificationControls();
   await verifyOwnedAdminFixtureDelivery();
   const closure = await verifyApplicationClosureCheckpointsOffline();
@@ -9078,6 +11234,10 @@ async function main() {
   await verifyQualifiedFormHarnessControls();
   await verifySharedChildControls();
   await verifyAdoptionDeadlineControls();
+  const admissionControls = await verifyAdmissionQualificationControls();
+  await verifyQualifiedSelectionControls();
+  verifyQualifiedResultControls();
+  await verifyRetainedFinalQualityAdmissionControls(admissionControls); await verifyRetainedFinalQualityWorkerControls();
   await verifyOwnedPublicImageConfig();
   verifyScanner();
   const provenance = verifyReleaseLock();
@@ -9260,11 +11420,713 @@ async function closureCheckpointsOnly() {
   console.log(JSON.stringify(await verifyApplicationClosureCheckpointsOffline(), null, 2));
 }
 
+function verifyRetainedFinalQualityReconciliationSourceControls(seed: {
+  impact: Parameters<typeof import("./lib/isolated-public-verification.mts").assertRetainedFinalQualitySource>[0];
+  retained: { invocationHeadSha: string; sourceSha256: string; manifest: Array<{ file: string; sha256: string }> };
+  candidate: { invocationHeadSha: string; sourceSha256: string; manifest: Array<{ file: string; sha256: string }> };
+  lifecycleAuthority: { owners: Record<string, string>; sourceSha256: string };
+}) {
+  type Source = typeof seed.retained;
+  type Impact = typeof seed.impact;
+  type Owner = NonNullable<Impact["ledgerReconciliation"]>["owners"][number];
+  type Rule = { beforeSha256: string; beforeStatementsSha256: string; afterSha256: string | null; afterStatementsSha256: string; role: string };
+  type Authority = { sourceHead: string; sourceSha256: string; previousImpactSha256: string; owners: Record<string, Rule>;
+    reportPaths: string[]; entryAdditions: string[]; absentListboxInsertion: string; proofFunctionSha256: string; correctionTypeSha256: string;
+    authorizationNavigation: { path: string; role: string; beforeElement: string; afterElement: string };
+    historicalQualificationGuards: Array<{ path: string; export: string; declarationSha256: string }> };
+  const publicPath = "scripts/lib/isolated-public-verification.mts";
+  const manifestPath = "src/lib/admin/interaction-system/adoption-manifest.ts";
+  const ownerSource = readSource(publicPath);
+  const parse = (file: string, source: string) => {
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    assert.equal((tree as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length, 0);
+    return tree;
+  };
+  const nodeName = (node: ts.Statement) => ts.isFunctionDeclaration(node) || ts.isTypeAliasDeclaration(node) ? node.name?.text
+    : ts.isVariableStatement(node) && node.declarationList.declarations.length === 1 && ts.isIdentifier(node.declarationList.declarations[0].name)
+      ? node.declarationList.declarations[0].name.text : undefined;
+  const named = (source: string, name: string) => {
+    const tree = parse(publicPath, source), nodes = tree.statements.filter(node => nodeName(node) === name);
+    assert.equal(nodes.length, 1); return { tree, node: nodes[0] };
+  };
+  const declarationText = (source: string, name: string) => { const { tree, node } = named(source, name); return node.getText(tree).replace(/\r\n/gu, "\n"); };
+  const statementsHash = (file: string, source: string) => { const tree = parse(file, source); return sha256(tree.statements.map(node => node.getText(tree).replace(/\r\n/gu, "\n")).join("\n")); };
+  const replaceConstant = (source: string, name: string, value: unknown) => {
+    const { tree, node } = named(source, name); assert.ok(ts.isVariableStatement(node));
+    const init = node.declarationList.declarations[0].initializer;
+    assert.ok(init && ts.isCallExpression(init) && init.expression.getText(tree) === "Object.freeze" && init.arguments.length === 1);
+    return source.slice(0, init.arguments[0].getStart(tree)) + JSON.stringify(value) + source.slice(init.arguments[0].getEnd());
+  };
+  const constantNode = named(ownerSource, "RETAINED_QUALITY_RECONCILIATION_BASELINE"); assert.ok(ts.isVariableStatement(constantNode.node));
+  const constantInit = constantNode.node.declarationList.declarations[0].initializer;
+  assert.ok(constantInit && ts.isCallExpression(constantInit) && constantInit.arguments.length === 1);
+  const declared = JSON.parse(constantInit.arguments[0].getText(constantNode.tree)) as Authority;
+  // Normalize only this controlled fixture's manifest and insertion; production raw authority stays exact.
+  declared.absentListboxInsertion = declared.absentListboxInsertion.replace(/\r\n/gu, "\n");
+  declared.authorizationNavigation.beforeElement = declared.authorizationNavigation.beforeElement.replace(/\r\n/gu, "\n");
+  declared.authorizationNavigation.afterElement = declared.authorizationNavigation.afterElement.replace(/\r\n/gu, "\n");
+  const paths = Object.keys(declared.owners).sort();
+  // Fixture data ports only. Neither historical source files nor QA artifacts are read.
+  const prior = structuredClone(seed), previousImpact = prior.impact, previous = prior.candidate, retained = prior.retained;
+  const oldAuthority = prior.lifecycleAuthority, oldCorrection = previousImpact.qualityLifecycleCorrection!;
+  const baseline = oldCorrection.baselineSource; baseline.manifest = structuredClone(baseline.manifest);
+  const oldPublic = oldCorrection.owners.find(row => row.path === publicPath)!; assert.ok(oldPublic);
+  oldPublic.beforeSha256 = sha256(oldPublic.beforeSource); oldAuthority.owners[publicPath] = oldPublic.beforeSha256;
+  for (const source of [retained, baseline]) source.manifest.find(row => row.file === publicPath)!.sha256 = oldPublic.beforeSha256;
+  // Historical authorization eligibility is a controlled source fixture. Current
+  // Product presentation is not the reviewed historical seam or retained proof.
+  const authorizationSource = "export function HistoricalAuthorizationFixture(item: { key: string; connectionId?: string }) {\n  return (" + declared.authorizationNavigation.afterElement + ");\n}\n";
+  const after = new Map(paths.map(file => [file, file === declared.authorizationNavigation.path ? authorizationSource
+    : file === manifestPath ? readSource(file).replace(/\r\n/gu, "\n") : readSource(file)]));
+  const before = new Map<string, string>();
+  for (const file of paths) {
+    const old = oldCorrection.owners.find(row => row.path === file);
+    const raw = after.get(file)!;
+    const text = old?.afterSource ?? (file === manifestPath ? raw.replace(declared.absentListboxInsertion, "") : file === declared.authorizationNavigation.path ? raw.replace(declared.authorizationNavigation.afterElement, declared.authorizationNavigation.beforeElement) : "export const fixtureBefore = " + JSON.stringify(file) + ";\n");
+    if (file === manifestPath) { assert.equal(raw.split(declared.absentListboxInsertion).length, 2); assert.notEqual(text, raw); }
+    if (file === declared.authorizationNavigation.path) { assert.equal(raw.split(declared.authorizationNavigation.afterElement).length, 2); assert.equal(text.split(declared.authorizationNavigation.beforeElement).length, 2); assert.notEqual(text, raw); }
+    before.set(file, text);
+    if (!old) for (const source of [retained, baseline, previous]) source.manifest.push({ file, sha256: sha256(text) });
+  }
+  for (const file of [...declared.reportPaths, "docs/reports/unrelated-fixture.md", "package.json", "next.config.ts", "sql/migrations/fixture.sql"]) {
+    assert.equal(previous.manifest.some(row => row.file === file), false);
+    for (const source of [retained, baseline, previous]) source.manifest.push({ file, sha256: sha256("unchanged fixture " + file) });
+  }
+  for (const source of [retained, baseline]) {
+    source.manifest.sort((a, b) => a.file.localeCompare(b.file)); source.sourceSha256 = sha256(JSON.stringify(source.manifest));
+  }
+  oldAuthority.sourceSha256 = baseline.sourceSha256;
+  oldPublic.afterSource = replaceConstant(oldPublic.afterSource, "RETAINED_QUALITY_LIFECYCLE_BASELINE", oldAuthority);
+  before.set(publicPath, oldPublic.afterSource);
+  for (const row of oldCorrection.owners) {
+    row.afterSha256 = sha256(row.afterSource); previous.manifest.find(item => item.file === row.path)!.sha256 = row.afterSha256;
+  }
+  previous.manifest.sort((a, b) => a.file.localeCompare(b.file)); previous.sourceSha256 = sha256(JSON.stringify(previous.manifest));
+  previousImpact.retained.sourceSha256 = retained.sourceSha256; previousImpact.candidate.sourceSha256 = previous.sourceSha256;
+  oldCorrection.baselineReportImpact.retained.sourceSha256 = retained.sourceSha256;
+  oldCorrection.baselineReportImpact.candidate.sourceSha256 = baseline.sourceSha256;
+  const originalMap = new Map(retained.manifest.map(row => [row.file, row.sha256]));
+  previousImpact.changes = previous.manifest.filter(row => row.sha256 !== originalMap.get(row.file)).map(row => ({ path: row.file,
+    beforeSha256: originalMap.get(row.file) ?? null, afterSha256: row.sha256,
+    role: row.file === ".env.example" ? "preexisting-tracked-public-environment-template" : "exact-quality-lifecycle-correction" })).sort((a, b) => a.path.localeCompare(b.path));
+  const added = ["RetainedQualityReconciliationCorrection", "RETAINED_QUALITY_RECONCILIATION_BASELINE", "assertRetainedFinalQualityReconciliationSource"];
+  const publicTree = parse(publicPath, ownerSource);
+  const publicBody = publicTree.statements.filter(node => !added.includes(nodeName(node) ?? "")).map(node => {
+    let text = node.getText(publicTree).replace(/\r\n/gu, "\n");
+    if (nodeName(node) === "assertRetainedFinalQualitySource") for (const addition of declared.entryAdditions) { assert.equal(text.split(addition).length, 2); text = text.replace(addition, ""); }
+    return text;
+  }).join("\n");
+  const authority: Authority = { ...structuredClone(declared), sourceHead: previous.invocationHeadSha, sourceSha256: previous.sourceSha256,
+    previousImpactSha256: sha256(JSON.stringify(previousImpact)), owners: {} };
+  for (const file of paths) authority.owners[file] = { beforeSha256: sha256(before.get(file)!), beforeStatementsSha256: statementsHash(file, before.get(file)!),
+    afterSha256: file === publicPath ? null : sha256(after.get(file)!), afterStatementsSha256: file === publicPath ? sha256(publicBody) : statementsHash(file, after.get(file)!), role: declared.owners[file].role };
+  // CI may check out CRLF or LF. Historical declarations here are controlled fixture
+  // identities; production continues using its reviewed literal byte authorities.
+  for (const expected of authority.historicalQualificationGuards) {
+    const { tree, node } = named(after.get(expected.path)!, expected.export); expected.declarationSha256 = sha256(node.getText(tree));
+  }
+  after.set(publicPath, replaceConstant(ownerSource, "RETAINED_QUALITY_RECONCILIATION_BASELINE", authority));
+  const owners: Owner[] = paths.map(file => ({ path: file, beforeSource: before.get(file)!, afterSource: after.get(file)!,
+    beforeSha256: sha256(before.get(file)!), afterSha256: sha256(after.get(file)!) }));
+  const candidate: Source = { ...structuredClone(previous), invocationHeadSha: "d".repeat(40) };
+  for (const row of owners) candidate.manifest.find(item => item.file === row.path)!.sha256 = row.afterSha256;
+  const impact: Impact = { status: "ROOT_REVIEWED_EXACT_LEDGER959_RECONCILIATION_SOURCE_IMPACT", retained: structuredClone(previousImpact.retained),
+    candidate: { ...structuredClone(previousImpact.candidate), sourceHead: candidate.invocationHeadSha }, changes: [], retainedBehaviorRelabelled: false,
+    retainedBehaviorReexecuted: false, automaticCoverage: [], globalClosed: false, ledgerReconciliation: { previousSource: previous,
+      previousImpactSource: JSON.stringify(previousImpact), owners, reviewStatus: "ROOT_REVIEWED_EXACT_LEDGER959_RECONCILIATION" } };
+  type Snapshot = { impact: Impact; candidate: Source };
+  const reseal = (value: Snapshot) => {
+    value.candidate.sourceSha256 = sha256(JSON.stringify(value.candidate.manifest)); value.impact.candidate.sourceSha256 = value.candidate.sourceSha256;
+    value.impact.candidate.sourceHead = value.candidate.invocationHeadSha;
+    const oldRoles = new Map(previousImpact.changes.map(row => [row.path, row.role]));
+    value.impact.changes = [...new Set([...originalMap.keys(), ...value.candidate.manifest.map(row => row.file)])].sort().flatMap(file => {
+      const next = value.candidate.manifest.find(row => row.file === file)?.sha256;
+      return originalMap.get(file) === next ? [] : [{ path: file, beforeSha256: originalMap.get(file) ?? null, afterSha256: next ?? "0".repeat(64),
+        role: authority.reportPaths.includes(file) ? "non-executable-closure-report" : authority.owners[file]?.role ?? oldRoles.get(file) ?? "reviewed-verification-ledger-reconciliation" }];
+    });
+  };
+  reseal({ impact, candidate });
+  const inventory = readSource("scripts/lib/verification-source-inventory.mts"), inventoryTree = parse("inventory.mts", inventory);
+  const inventoryNodes = inventoryTree.statements.filter(node => ["EXCLUDED_PART", "PRIVATE_FILE", "sourceIncluded"].includes(nodeName(node) ?? "")); assert.equal(inventoryNodes.length, 3);
+  const compile = (text: string) => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText.replace(/^export /gm, "");
+  const sourceIncluded = new Function(compile(inventoryNodes.map(node => node.getText(inventoryTree)).join("\n")) + ";return sourceIncluded;")() as (file: string) => boolean;
+  const guardCode = ["assertRetainedFinalQualitySource", "assertRetainedFinalQualityLifecycleSource", "assertRetainedFinalQualityReconciliationSource"].map(name => declarationText(ownerSource, name)).join("\n");
+  const guard = new Function("assert", "ts", "digest", "sourceIncluded", "RETAINED_QUALITY_LIFECYCLE_BASELINE", "RETAINED_QUALITY_RECONCILIATION_BASELINE",
+    compile(guardCode) + ";return assertRetainedFinalQualitySource;")(assert, ts, sha256, sourceIncluded, oldAuthority, authority) as
+    (impact: Impact, retained: Source, candidate: Source) => { originalSourceHead: string; currentSourceSha256: string };
+  const original = { impact, candidate };
+  const pass = (name: string, run: () => void) => check("reconciliation " + name, run);
+  const negative = (name: string, mutate: (value: Snapshot) => void) => pass(name, () => { const value = structuredClone(original); mutate(value); assert.throws(() => guard(value.impact, retained, value.candidate)); });
+  const changeOwner = (value: Snapshot, file: string, change: (source: string) => string) => {
+    const row = value.impact.ledgerReconciliation!.owners.find(row => row.path === file); assert.ok(row); const changed = change(row.afterSource); assert.notEqual(changed, row.afterSource);
+    row.afterSource = changed; row.afterSha256 = sha256(changed); value.candidate.manifest.find(row => row.file === file)!.sha256 = row.afterSha256; reseal(value);
+  };
+pass('controlled exact finite owner set positive',()=>{const result=guard(original.impact,retained,original.candidate);assert.equal(result.originalSourceHead,retained.invocationHeadSha);assert.equal(result.currentSourceSha256,original.candidate.sourceSha256);});
+pass('old lifecycle proof remains canonical with portable predecessor',()=>{assert.equal(guard(previousImpact,retained,previous).currentSourceSha256,previous.sourceSha256);});
+pass('old report-only path still exact and supported',()=>{const source={...retained},impact={status:'ROOT_REVIEWED_EXACT_REPORT_ONLY_SOURCE_IMPACT',retained:original.impact.retained,candidate:{...original.impact.retained},changes:[],retainedBehaviorRelabelled:false,retainedBehaviorReexecuted:false,automaticCoverage:[],globalClosed:false};assert.equal(guard(impact,retained,source).currentSourceSha256,retained.sourceSha256);});
+for(const [label,path] of [['Product','src/app/page.tsx'],['migration',original.candidate.manifest.find(r=>r.file.startsWith('sql/migrations/'))!.file],['package','package.json'],['config','next.config.ts'],['public-template','.env.example']])negative('resealed unreviewed '+label,v=>{const row=v.candidate.manifest.find(r=>r.file===path);assert.ok(row);row.sha256='f'.repeat(64);reseal(v);});
+negative('unknown scripts owner cannot enter inventory',v=>{v.candidate.manifest.push({file:'scripts/unreviewed.mjs',sha256:'a'.repeat(64)});reseal(v);});negative('private environment source rejected',v=>{v.candidate.manifest.push({file:'.env.local',sha256:'a'.repeat(64)});reseal(v);});negative('source deletion rejected',v=>{v.candidate.manifest.splice(2,1);reseal(v);});negative('duplicate manifest identity rejected',v=>{v.candidate.manifest.push(v.candidate.manifest[4]);reseal(v);});negative('missing correction owner rejected',v=>v.impact.ledgerReconciliation!.owners.pop());negative('duplicate correction owner rejected',v=>v.impact.ledgerReconciliation!.owners.push(v.impact.ledgerReconciliation!.owners[0]));negative('wrong before bytes rejected',v=>v.impact.ledgerReconciliation!.owners[0].beforeSource+='\n');negative('wrong before digest rejected',v=>v.impact.ledgerReconciliation!.owners[0].beforeSha256='e'.repeat(64));negative('wrong after bytes rejected',v=>v.impact.ledgerReconciliation!.owners[0].afterSource+='\n');negative('different frozen fixture criteria rejected',v=>changeOwner(v,'scripts/fixtures/admin-core-query-presentation-journeys.mjs',x=>x.replace('assert.equal','assert.notEqual')));negative('different maintained controls rejected',v=>changeOwner(v,'scripts/verify-isolated-supabase.mts',x=>x.replace('assert.equal','assert.notEqual')));
+for(const [label,from,to] of [['loader assertion','assert.equal(admission.status, "ROOT_REVIEWED_FINAL_BEHAVIOR_READY_FOR_QUALITY")','assert.notEqual(admission.status, "ROOT_REVIEWED_FINAL_BEHAVIOR_READY_FOR_QUALITY")'],['GATES owner','limitMs: 900_000','limitMs: 900_001'],['worker request limit','const RETAINED_QUALITY_WORKER_REQUEST_LIMIT_MS = 300_000','const RETAINED_QUALITY_WORKER_REQUEST_LIMIT_MS = 300_001'],['old lifecycle body','assert.equal(correction.reviewStatus, "ROOT_REVIEWED_EXACT_POST151_LIFECYCLE_CORRECTION")','assert.notEqual(correction.reviewStatus, "ROOT_REVIEWED_EXACT_POST151_LIFECYCLE_CORRECTION")'],['new proof body',"assert.equal(impact.globalClosed,false)","assert.notEqual(impact.globalClosed,false)"],['entry dispatch','return assertRetainedFinalQualityReconciliationSource(impact, retained, candidate);','return assertRetainedFinalQualityReconciliationSource(impact, candidate, retained);']])negative('resealed public '+label+' drift rejected',v=>changeOwner(v,publicPath,x=>{assert.ok(x.includes(from),label);return x.replace(from,to);}));
+negative('self authority hash substitution rejected',v=>changeOwner(v,publicPath,x=>x.replace(authority.previousImpactSha256,'a'.repeat(64))));
+negative('public unapproved extra statement rejected',v=>changeOwner(v,publicPath,x=>x+'\nconst unapprovedVerificationOwner = true;\n'));
+negative('additional applicability declaration rejected',v=>changeOwner(v,'src/lib/admin/interaction-system/adoption-manifest.ts',x=>x.replace('state: "not_applicable"','state: "adopted"')));
+negative('prior impact bytes changed rejected',v=>v.impact.ledgerReconciliation!.previousImpactSource+='\n');negative('recursive prior authority rejected',v=>{const prior=JSON.parse(v.impact.ledgerReconciliation!.previousImpactSource);prior.ledgerReconciliation={};v.impact.ledgerReconciliation!.previousImpactSource=JSON.stringify(prior);});negative('prior HEAD substitution rejected',v=>v.impact.ledgerReconciliation!.previousSource.invocationHeadSha='f'.repeat(40));negative('prior source inventory substitution rejected',v=>v.impact.ledgerReconciliation!.previousSource.manifest.pop());negative('current source SHA substitution rejected',v=>v.candidate.sourceSha256='0'.repeat(64));negative('current HEAD binding substitution rejected',v=>v.candidate.invocationHeadSha='e'.repeat(40));negative('omitted impact change rejected',v=>v.impact.changes.pop());negative('duplicate impact change rejected',v=>v.impact.changes.push(v.impact.changes[0]));negative('wrong exact delta role rejected',v=>v.impact.changes[0].role='Product');negative('automatic credit rejected',v=>v.impact.automaticCoverage=['busy']);negative('relabelled retained behavior rejected',v=>v.impact.retainedBehaviorRelabelled=true);negative('reexecuted retained behavior rejected',v=>v.impact.retainedBehaviorReexecuted=true);negative('global closure claim rejected',v=>v.impact.globalClosed=true);
+pass('same already-tracked report-only final checkpoint delta accepted for a new candidate gate',()=>{const v=structuredClone(original),report=v.candidate.manifest.find(r=>r.file==='docs/reports/ADMIN_CORE_HELD37_FINAL52_BOUNDED_CLOSURE_STOP_2026-10-04.json');assert.ok(report);report.sha256='9'.repeat(64);reseal(v);assert.equal(guard(v.impact,retained,v.candidate).currentSourceSha256,v.candidate.sourceSha256);});
+
+for(const run of[158,159,161])negative('historical partial'+run+' guard byte drift rejected',v=>changeOwner(v,'scripts/fixtures/admin-core-domain-form-journeys.mjs',source=>{const tree=ts.createSourceFile('owner.mjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),fn=tree.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='assertCoreControlPartial'+run+'Completion');assert.ok(fn);const old=fn.getText(tree),next=old.replace('assert.equal','assert.notEqual');assert.notEqual(next,old);return source.slice(0,fn.getStart(tree))+next+source.slice(fn.getEnd());}));
+negative('historical manifest role mismatch cannot be bypassed',v=>changeOwner(v,publicPath,source=>{const old='if (ref.path !== role.path || ref.sha256 !== role.historicalSha256)';assert.ok(source.includes(old));return source.replace(old,'if (ref.path !== role.path && ref.sha256 !== role.historicalSha256)');}));
+negative('pre-round public owner rejected',v=>changeOwner(v,publicPath,()=>before.get(publicPath)!));
+negative('approved CI original identity guard drift rejected',v=>changeOwner(v,'scripts/verify-admin-adoption-closure.mjs',source=>{const old="assert.equal(row.jobId,old.jobId)";assert.ok(source.includes(old));return source.replace(old,"assert.notEqual(row.jobId,old.jobId)");}));
+negative('another existing report path cannot enter this round',v=>{const row=v.candidate.manifest.find(value=>value.file.startsWith('docs/reports/')&&!value.file.includes('ADMIN_CORE_HELD37_FINAL52_BOUNDED_CLOSURE_STOP_2026-10-04'));assert.ok(row);row.sha256='1'.repeat(64);reseal(v);});
+pass('second fixed checkpoint Markdown remains an explicit allowed report input',()=>{const v=structuredClone(original),row=v.candidate.manifest.find(r=>r.file==='docs/reports/ADMIN_CORE_HELD37_FINAL52_BOUNDED_CLOSURE_STOP_2026-10-04.md');assert.ok(row);row.sha256='8'.repeat(64);reseal(v);assert.equal(guard(v.impact,retained,v.candidate).currentSourceSha256,v.candidate.sourceSha256);});
 
 
+  const reviewedProductPath = "src/app/admin/pages-blocks/pages/[id]/PageLayoutManager.tsx";
+  pass("actual reviewed PageLayoutManager TSX parses and remains exact", () => {
+    assert.ok(paths.includes(reviewedProductPath));
+    const source = after.get(reviewedProductPath)!;
+    const tree = parse(reviewedProductPath, source);
+    assert.equal(tree.languageVariant, ts.LanguageVariant.JSX);
+    assert.ok(source.includes("setRegions"));
+    assert.equal(guard(original.impact, retained, original.candidate).currentSourceSha256, original.candidate.sourceSha256);
+  });
+  negative("malformed reviewed Product TSX is rejected", value => changeOwner(value, reviewedProductPath, source => source + "\nconst malformedTsx = <div>;\n"));
+  negative("same-path unreviewed Product statement is rejected", value => changeOwner(value, reviewedProductPath, source => source + "\nconst unauthorizedProductDelta = true;\n"));
+  negative("reviewed Product role cannot become generic Verification", value => {
+    const row = value.impact.changes.find(row => row.path === reviewedProductPath); assert.ok(row);
+    row.role = "reviewed-verification-ledger-reconciliation";
+  });
 
+  const authorization = declared.authorizationNavigation;
+  pass("authorization Product change is exactly the reviewed two-tag inverse", () => {
+    assert.equal(authorization.path, "src/components/admin/integrations/IntegrationConnectionWizard.tsx");
+    assert.equal(authority.owners[authorization.path].role, "exact-integration-authorization-native-navigation-correction");
+    assert.equal(authorization.afterElement.replace(/^<a/u, "<Link").replace(/<\/a>$/u, "</Link>"), authorization.beforeElement);
+    assert.equal(after.get(authorization.path)!.replace(authorization.afterElement, authorization.beforeElement), before.get(authorization.path));
+    assert.equal(parse(authorization.path, after.get(authorization.path)!).languageVariant, ts.LanguageVariant.JSX);
+    assert.equal(guard(original.impact, retained, original.candidate).currentSourceSha256, original.candidate.sourceSha256);
+  });
+  negative("authorization automatic Link restoration rejected", value => changeOwner(value, authorization.path, source => source.replace(authorization.afterElement, authorization.beforeElement)));
+  negative("authorization prefetch-only workaround rejected", value => changeOwner(value, authorization.path, source => source.replace(authorization.afterElement, authorization.beforeElement.replace("<Link", "<Link prefetch={false}"))));
+  negative("authorization native href drift rejected", value => changeOwner(value, authorization.path, source => source.replace("/authorize", "/changed-endpoint")));
+  negative("authorization unrelated Product statement rejected", value => changeOwner(value, authorization.path, source => source + "\nconst unauthorizedWizardChange = true;\n"));
+  negative("authorization Product role cannot become generic Verification", value => { const row = value.impact.changes.find(row => row.path === authorization.path); assert.ok(row); row.role = "reviewed-verification-ledger-reconciliation"; });
+}
 
+async function verifyRetainedFinalQualityWorkerControls() {
+  const { Worker: NativeWorker } = await import("node:worker_threads");
+  const { pathToFileURL } = await import("node:url");
+  const ownerText = readSource("scripts/lib/isolated-public-verification.mts");
+  const ownerFile = ts.createSourceFile("isolated-public-verification.mts", ownerText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const names = ["RETAINED_QUALITY_WORKER_REQUEST_LIMIT_MS", "RETAINED_QUALITY_WORKER_SOURCE", "loadRetainedFinalQualityAdmissionAsync"];
+  const selected = ownerFile.statements.filter(statement => ts.isFunctionDeclaration(statement)
+    ? names.includes(statement.name?.text ?? "")
+    : ts.isVariableStatement(statement) && statement.declarationList.declarations.some(declaration => ts.isIdentifier(declaration.name) && names.includes(declaration.name.text)));
+  assert.equal(selected.length, 3);
+  const original = selected.map(statement => statement.getText(ownerFile)).join("\n");
+  assert.equal((original.match(/import\.meta\.url/g) ?? []).length, 1);
+  assert.match(original, /RETAINED_QUALITY_WORKER_REQUEST_LIMIT_MS = 300_000/);
+  // Only the fixed owner URL is substituted for a controlled worker module; the
+  // original bootstrap, sequencing, failure and cleanup implementation execute.
+  const javascript = ts.transpileModule(original.replace("import.meta.url", "ownerFixtureUrl"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 }
+  }).outputText.replace(/^export /gm, "");
+  type Admission = { receipt: { marker: string; threadId: number }; readonly workerStopped: boolean; verify(): Promise<void>; close(): Promise<void> };
+  type Expected = { invocationHeadSha: string; sourceSha256: string; manifest: { path: string; sha256: string } };
+  type Load = (sha: string, expected: Expected, signal: AbortSignal) => Promise<Admission>;
+  const directory = mkdtempSync(path.join(tmpdir(), "retained-quality-worker-controls-"));
+  const modulePath = path.join(directory, "controlled-owner.mjs");
+  const statePath = path.join(directory, "controlled-bytes.json");
+  const workers: Array<InstanceType<typeof NativeWorker> & { exitObserved: boolean; terminateCalls: number; terminated: boolean }> = [];
+  class TrackedWorker extends NativeWorker {
+    exitObserved = false; terminateCalls = 0; terminated = false;
+    constructor(...args: ConstructorParameters<typeof NativeWorker>) {
+      const options = args[1];
+      assert.equal(options?.eval, true); assert.equal(options?.stdout, true); assert.equal(options?.stderr, true);
+      assert.deepEqual(options?.env, {}); assert.deepEqual(options?.execArgv, ["--experimental-strip-types"]);
+      assert.deepEqual(Object.keys(options?.workerData ?? {}).sort(), ["admissionSha256", "expected", "ownerUrl"]);
+      super(...args); workers.push(this); this.once("exit", () => { this.exitObserved = true; });
+    }
+    override terminate() { this.terminateCalls++; return super.terminate().then(code => { this.terminated = true; return code; }); }
+  }
+  writeFileSync(modulePath, String.raw`import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { parentPort, threadId } from "node:worker_threads";
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export function loadRetainedFinalQualityAdmission(sha, expected) {
+  assert.equal(sha, "a".repeat(64)); assert.equal(expected.invocationHeadSha, "b".repeat(40));
+  assert.equal(expected.sourceSha256, "c".repeat(64));
+  const original = readFileSync(expected.manifest.path), config = JSON.parse(original);
+  assert.equal(createHash("sha256").update(original).digest("hex"), expected.manifest.sha256);
+  pause(config.loadDelay ?? 0);
+  if (config.mode === "load-throw") throw Error("controlled canonical load failure");
+  if (config.mode === "load-exit") process.exit(0);
+  if (config.mode === "bad-sequence") { parentPort.postMessage({sequence:99,kind:"loaded",receipt:{}}); pause(100); }
+  if (config.mode === "extra-key") { parentPort.postMessage({sequence:1,kind:"loaded",receipt:{},unexpected:true}); pause(100); }
+  if (config.mode === "output") { process.stdout.write("x".repeat(70_000)); pause(100); }
+  if (config.mode === "late-frame") setTimeout(() => parentPort.postMessage({sequence:99,kind:"verified"}), 30);
+  if (config.mode === "late-exit") setTimeout(() => process.exit(0), 30);
+  return { receipt: {marker:"controlled canonical receipt",threadId}, verify() {
+    pause(config.verifyDelay ?? 0);
+    if (config.mode === "verify-throw") throw Error("controlled canonical verify failure");
+    assert.equal(createHash("sha256").update(readFileSync(expected.manifest.path)).digest("hex"), expected.manifest.sha256, "controlled evidence bytes changed");
+  }};
+}
+`);
+  const build = (timeoutPort: typeof setTimeout = setTimeout): Load => new Function("assert", "Worker", "ownerFixtureUrl", "setTimeout", "clearTimeout",
+    javascript + "\nreturn loadRetainedFinalQualityAdmissionAsync;")(assert, TrackedWorker, pathToFileURL(modulePath).href, timeoutPort, clearTimeout) as Load;
+  const prepare = (mode = "normal", loadDelay = 0, verifyDelay = 0) => {
+    const bytes = JSON.stringify({ mode, loadDelay, verifyDelay }); writeFileSync(statePath, bytes);
+    return { invocationHeadSha: "b".repeat(40), sourceSha256: "c".repeat(64), manifest: { path: statePath, sha256: sha256(bytes) } };
+  };
+  const settled = () => {
+    for (const worker of workers) { assert.equal(worker.exitObserved, true); assert.equal(worker.terminated, true); assert.equal(worker.terminateCalls, 1); }
+  };
+  const control = async (name: string, run: () => Promise<void>) => {
+    try { await run(); settled(); cases.push(name); } catch (error) { console.error(`FAIL ${name}`); throw error; }
+  };
+  const load = build();
+  try {
+    await control("retained worker returns exact receipt and rechecks in one persistent worker", async () => {
+      const before = workers.length, admission = await load("a".repeat(64), prepare(), new AbortController().signal);
+      assert.equal(admission.receipt.marker, "controlled canonical receipt"); assert.ok(admission.receipt.threadId > 0);
+      assert.equal(admission.workerStopped, false); await admission.verify(); await admission.verify();
+      assert.equal(workers.length, before + 1); await admission.close(); await admission.close(); assert.equal(admission.workerStopped, true);
+      await assert.rejects(admission.verify(), /closed/);
+    });
+    await control("retained worker rejects changed bytes on a later full verify and awaits failure cleanup", async () => {
+      const admission = await load("a".repeat(64), prepare(), new AbortController().signal); await admission.verify();
+      writeFileSync(statePath, "changed exact evidence"); await assert.rejects(admission.verify(), /evidence bytes changed/);
+      await assert.rejects(admission.close(), /evidence bytes changed/); assert.equal(admission.workerStopped, true);
+    });
+    await control("retained worker rejects overlapping checks without admitting a second request", async () => {
+      const admission = await load("a".repeat(64), prepare("normal", 0, 100), new AbortController().signal);
+      const first = admission.verify(); await assert.rejects(admission.verify(), /Only one exact evidence check/); await first;
+      await admission.verify(); await admission.close(); assert.equal(admission.workerStopped, true);
+    });
+    for (const [mode, pattern] of [["load-throw", /canonical load failure/], ["load-exit", /exited before disposal/],
+      ["bad-sequence", /99/], ["extra-key", /unexpected/], ["output", /output exceeded/]] as const) {
+      await control(`retained worker fails closed and disposes on ${mode}`, async () => {
+        await assert.rejects(load("a".repeat(64), prepare(mode), new AbortController().signal), pattern);
+      });
+    }
+    await control("retained worker propagates canonical verify failure after awaited disposal", async () => {
+      const admission = await load("a".repeat(64), prepare("verify-throw"), new AbortController().signal);
+      await assert.rejects(admission.verify(), /canonical verify failure/); await assert.rejects(admission.close(), /canonical verify failure/);
+      assert.equal(admission.workerStopped, true);
+    });
+    await control("retained worker starts no thread when already aborted", async () => {
+      const before = workers.length, controller = new AbortController(); controller.abort(Error("controlled pre-abort"));
+      await assert.rejects(load("a".repeat(64), prepare(), controller.signal), /controlled pre-abort/); assert.equal(workers.length, before);
+    });
+    await control("retained worker abort during load awaits its terminated worker", async () => {
+      const controller = new AbortController(), pending = load("a".repeat(64), prepare("normal", 500), controller.signal);
+      const rejected = assert.rejects(pending, /controlled load abort/); controller.abort(Error("controlled load abort")); await rejected;
+    });
+    await control("retained worker abort during verify disposes and preserves abort failure", async () => {
+      const controller = new AbortController(), admission = await load("a".repeat(64), prepare("normal", 0, 500), controller.signal);
+      const rejected = assert.rejects(admission.verify(), /controlled verify abort/); controller.abort(Error("controlled verify abort"));
+      await rejected; await assert.rejects(admission.close(), /controlled verify abort/); assert.equal(admission.workerStopped, true);
+    });
+    await control("retained worker close during verify rejects unfinished proof and awaits disposal", async () => {
+      const admission = await load("a".repeat(64), prepare("normal", 0, 500), new AbortController().signal);
+      const rejected = assert.rejects(admission.verify(), /unfinished check/); await assert.rejects(admission.close(), /unfinished check/); await rejected;
+      assert.equal(admission.workerStopped, true);
+    });
+    for (const [mode, pattern] of [["late-frame", /Unexpected evidence worker response/], ["late-exit", /exited before disposal/]] as const) {
+      await control(`retained worker rejects ${mode} even during otherwise idle disposal`, async () => {
+        const admission = await load("a".repeat(64), prepare(mode), new AbortController().signal);
+        await new Promise(resolve => setTimeout(resolve, 100)); await assert.rejects(admission.close(), pattern); assert.equal(admission.workerStopped, true);
+      });
+    }
+    await control("retained worker request bound terminates an unfinished check", async () => {
+      // Only the timer duration port is shortened; production constant and failure path are unchanged.
+      const boundedTimer = ((callback: (...args: unknown[]) => void, milliseconds?: number, ...args: unknown[]) => {
+        assert.equal(milliseconds, 300_000); return setTimeout(callback, 50, ...args);
+      }) as typeof setTimeout;
+      await assert.rejects(build(boundedTimer)("a".repeat(64), prepare("normal", 500), new AbortController().signal), /exceeded its worker bound/);
+    });
+    await control("retained worker leaves parent heartbeat responsive through synchronous load and verify", async () => {
+      let phase = "load", loadTicks = 0, verifyTicks = 0;
+      const timer = setInterval(() => { if (phase === "load") loadTicks++; else verifyTicks++; }, 10);
+      let admission: Admission | undefined;
+      try {
+        admission = await load("a".repeat(64), prepare("normal", 160, 160), new AbortController().signal);
+        phase = "verify"; await admission.verify(); assert.ok(loadTicks >= 3); assert.ok(verifyTicks >= 3);
+      } finally { clearInterval(timer); if (admission) await admission.close(); }
+      assert.equal(admission.workerStopped, true);
+    });
+  } finally {
+    await Promise.allSettled(workers.filter(worker => !worker.exitObserved).map(worker => worker.terminate()));
+    assert.ok(workers.every(worker => worker.exitObserved));
+    assert.ok(directory.startsWith(path.resolve(tmpdir()) + path.sep));
+    rmSync(directory, { recursive: true, force: true });
+  }
 
+function verifyRetainedPublicControlEligibility(source: string) {
+  const parsed = ts.createSourceFile("isolated-supabase.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const handlers: ts.ArrowFunction[] = [];
+  const visitHandler = (node: ts.Node) => {
+    if (ts.isPropertyAssignment(node) && node.name.getText(parsed) === "runPublicVerification" && ts.isArrowFunction(node.initializer)) handlers.push(node.initializer);
+    ts.forEachChild(node, visitHandler);
+  };
+  visitHandler(parsed); assert.equal(handlers.length, 1);
+  const renewals: ts.CallExpression[] = [];
+  const visitRenewal = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(parsed) === "applicationLease.renewIfDue") renewals.push(node);
+    ts.forEachChild(node, visitRenewal);
+  };
+  visitRenewal(handlers[0]); assert.equal(renewals.length, 1); assert.equal(renewals[0].arguments.length, 1);
+  const argument = renewals[0].arguments[0].getText(parsed);
+  const evaluateEligibility = new Function("request", "publicContext", "isOwnedLocalVerificationActive", ts.transpileModule("return (" + argument + ");", {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText) as (request: Record<string, unknown>, context: object, active: (context: object) => boolean) => boolean;
+  const eligible = (request: Record<string, unknown>) => evaluateEligibility(request, {}, () => false);
+  const valid = { finalQualityGate: true, retainedAdminBehaviorAdmissionSha256: "a".repeat(64), additionalSourceFiles: [] };
+  assert.equal(eligible(valid), true); cases.push("retained Quality heartbeat renews only through the existing lease argument");
+  for (const selection of ["admin-interactions", "admin-adoption"]) {
+    assert.equal(eligible({ selection }), true); cases.push("unchanged legacy lease eligibility: " + selection);
+  }
+  const rejected: Array<[string, Record<string, unknown>]> = [
+    ["missing final Quality", { ...valid, finalQualityGate: undefined }],
+    ["false final Quality", { ...valid, finalQualityGate: false }],
+    ["truthy nonboolean final Quality", { ...valid, finalQualityGate: "true" }],
+    ["build subset", { ...valid, selection: "build-contracts" }],
+    ["foreign selector", { ...valid, selection: "foreign" }],
+    ["null selector", { ...valid, selection: null }],
+    ["absent admission", { ...valid, retainedAdminBehaviorAdmissionSha256: undefined }],
+    ["null admission", { ...valid, retainedAdminBehaviorAdmissionSha256: null }],
+    ["nonstring admission", { ...valid, retainedAdminBehaviorAdmissionSha256: 123 }],
+    ["short admission", { ...valid, retainedAdminBehaviorAdmissionSha256: "a".repeat(63) }],
+    ["long admission", { ...valid, retainedAdminBehaviorAdmissionSha256: "a".repeat(65) }],
+    ["uppercase admission", { ...valid, retainedAdminBehaviorAdmissionSha256: "A".repeat(64) }],
+    ["nonhex admission", { ...valid, retainedAdminBehaviorAdmissionSha256: "g".repeat(64) }],
+    ["cohort", { ...valid, adoptionCohort: "domain-forms" }],
+    ["scope", { ...valid, adoptionScope: "core-closure" }],
+    ["journey subset", { ...valid, adoptionJourneySelection: "domain-forms-update-followup" }],
+    ["measurement", { ...valid, adminMeasurement: {} }],
+    ["null measurement", { ...valid, adminMeasurement: null }],
+    ["additional source", { ...valid, additionalSourceFiles: ["scripts/foreign.mts"] }],
+    ["missing source list", { ...valid, additionalSourceFiles: undefined }],
+    ["array-like source list", { ...valid, additionalSourceFiles: { length: 0 } }],
+    ["string source list", { ...valid, additionalSourceFiles: "" }],
+    ["ordinary Public job", { additionalSourceFiles: [] }],
+  ];
+  for (const [name, request] of rejected) { assert.equal(eligible(request), false, name); cases.push("retained lease rejects " + name); }
+  const handler = handlers[0].getText(parsed);
+  assert.ok(handler.indexOf("applicationLease.renewIfDue") < handler.indexOf("await publicContext.assertOwned()"));
+  assert.ok(handler.indexOf("await publicContext.assertOwned()") < handler.indexOf('query("select 1 as owned_public_job_heartbeat")'));
+  assert.ok(handler.includes("}, 20_000)")); cases.push("existing serialized ownership and20second heartbeat order remains intact");
+  const markerResets: ts.IfStatement[] = [];
+  const collectMarkerResets = (node: ts.Node) => {
+    if (ts.isIfStatement(node) && node.thenStatement.getText(parsed) === "publicJob = undefined;") markerResets.push(node);
+    ts.forEachChild(node, collectMarkerResets);
+  };
+  collectMarkerResets(handlers[0]);
+  assert.equal(markerResets.length, 1, "Only the existing public-job completion boundary may clear its marker.");
+  const clearsMarker = new Function("request", "return (" + markerResets[0].expression.getText(parsed) + ");") as (request: Record<string, unknown>) => boolean;
+  for (const selection of ["admin-interactions", "admin-adoption", "media-upload-limit", "hero-compatibility"]) {
+    assert.equal(clearsMarker({ selection }), true, selection);
+  }
+  for (const request of [valid, { selection: "build-contracts" }, { additionalSourceFiles: [] }, { selection: "foreign" }]) {
+    assert.equal(clearsMarker(request), false, "One-shot Public/retained Quality must keep its completed job marker.");
+  }
+  cases.push("retained Quality does not clear the one-shot public job marker");
+}
+
+  verifyRetainedPublicControlEligibility(readSource("scripts/lib/isolated-supabase.mts"));
+
+  // The source guard executes with a controlled finite authority. All executable
+  // assertion bodies and transformation rules come from the maintained owner.
+  {
+    type Source = { invocationHeadSha: string; sourceSha256: string; manifest: Array<{ file: string; sha256: string }> };
+    type Impact = Parameters<typeof import("./lib/isolated-public-verification.mts").assertRetainedFinalQualitySource>[0];
+    type Owner = { path: string; beforeSource: string; afterSource: string; beforeSha256: string; afterSha256: string };
+    type Authority = { sourceHead: string; sourceSha256: string; owners: Record<string, string>; workerStatementsSha256: string;
+      proofFunctionSha256: string; lifecycleBeforeLfSha256: string; lifecycleAfterLfSha256: string; controlsAfterSha256: string; navigationAfterSha256: string; inventoryAfterSha256: string; infrastructureAfterSha256: string; cliPulseAfterSha256: string;
+      publicTemplate: { path: string; gitSha256: string; workingTreeSha256: string } };
+    const nodeName = (node: ts.Statement) => ts.isFunctionDeclaration(node) || ts.isTypeAliasDeclaration(node) ? node.name?.text
+      : ts.isVariableStatement(node) && node.declarationList.declarations.length === 1 && ts.isIdentifier(node.declarationList.declarations[0].name)
+        ? node.declarationList.declarations[0].name.text : undefined;
+    const declaration = (name: string) => { const value = ownerFile.statements.find(node => nodeName(node) === name); assert.ok(value); return value; };
+    const text = (name: string) => {
+      let value = declaration(name).getText(ownerFile).replace(/\r\n/gu, "\n");
+      if (name === "assertRetainedFinalQualitySource") {
+        const constant = declaration("RETAINED_QUALITY_RECONCILIATION_BASELINE"); assert.ok(ts.isVariableStatement(constant));
+        const init = constant.declarationList.declarations[0].initializer; assert.ok(init && ts.isCallExpression(init));
+        const additions = JSON.parse(init.arguments[0].getText(ownerFile)).entryAdditions as string[];
+        for (const addition of additions) { assert.equal(value.split(addition).length, 2); value = value.replace(addition, ""); }
+      }
+      return value;
+    };
+    const proofNode = declaration("assertRetainedFinalQualityLifecycleSource");
+    const transformations: Array<{ from: string; to: string }> = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "exactReplace"
+        && node.arguments.length >= 3 && ts.isStringLiteralLike(node.arguments[1]) && ts.isStringLiteralLike(node.arguments[2]))
+        transformations.push({ from: node.arguments[1].text, to: node.arguments[2].text });
+      ts.forEachChild(node, visit);
+    };
+    visit(proofNode); assert.equal(transformations.length, 19);
+    const undo = (source: string) => transformations.reduce((value, row) => value.split(row.to).join(row.from), source);
+    const p = "scripts/lib/isolated-public-verification.mts", l = "scripts/lib/isolated-supabase.mts", c = "scripts/verify-isolated-supabase.mts", n = "scripts/verify-admin-core-navigation-permission-join.mjs";
+    const i = "scripts/lib/verification-source-inventory.mts", f = "scripts/verify-verification-infrastructure.mts", q = "scripts/verify-isolated-application-cli-pulse.mjs";
+    const workerNames = ["RETAINED_QUALITY_WORKER_REQUEST_LIMIT_MS", "RETAINED_QUALITY_WORKER_SOURCE", "loadRetainedFinalQualityAdmissionAsync"];
+    // This controlled source fixture exercises the historical async correction,
+    // whose finite authority predates Native application ownership, cleanup and archive preservation.
+    const currentRunSource = text("runOwnedPublicVerification");
+    const run = declaration("runOwnedPublicVerification"); assert.ok(ts.isFunctionDeclaration(run) && run.body);
+    const runTries = run.body.statements.filter(ts.isTryStatement); assert.equal(runTries.length, 1);
+    const nativeFinally = runTries[0].finallyBlock; assert.ok(nativeFinally); assert.equal(nativeFinally.statements.length, 1);
+    const cleanupTry = nativeFinally.statements[0]; assert.ok(ts.isTryStatement(cleanupTry) && cleanupTry.catchClause && !cleanupTry.finallyBlock);
+    const cleanupStatements = cleanupTry.tryBlock.statements;
+    const nativeCleanup = cleanupStatements.filter(node => ts.isVariableStatement(node)
+      && node.declarationList.declarations.some(value => value.name.getText(ownerFile) === "[workerCleanup, childCleanup, applicationCleanup]"));
+    assert.equal(nativeCleanup.length, 1);
+    assert.equal(nativeCleanup[0].getText(ownerFile).replace(/\r\n/gu, "\n"), 'const [workerCleanup, childCleanup, applicationCleanup] = await Promise.all([\n      Promise.allSettled(retainedAdmission ? [retainedAdmission.close()] : []),\n      Promise.allSettled([...children].filter(child => !nativeApplications.has(child)).map(child => stopChild(child, context.cleanEnvironment()))),\n      Promise.allSettled([...nativeApplications.values()].map(stopNativeApplication)),\n    ]);');
+    const applicationCleanup = cleanupStatements.filter(node => ts.isForOfStatement(node) && node.expression.getText(ownerFile) === "applicationCleanup");
+    assert.equal(applicationCleanup.length, 1);
+    assert.equal(applicationCleanup[0].getText(ownerFile), 'for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;');
+    const cleanupRule = transformations.filter(row => row.from === "    const childCleanup = await Promise.allSettled([...children].map(child => stopChild(child, context.cleanEnvironment())));");
+    assert.equal(cleanupRule.length, 1);
+    const archivePreservationStatements = [
+      'let preservationFailed = false, preservationFailure: unknown;',
+      'try { await preserveClosedNativeArchives(); } catch (error) { preservationFailed = true; preservationFailure = error; }',
+      'if (preservationFailed) throw preservationFailure;',
+    ].map(source => {
+      const matches = cleanupStatements.filter(node => node.getText(ownerFile).replace(/\r\n/gu, "\n") === source);
+      assert.equal(matches.length, 1); return matches[0];
+    });
+    const historicalFinally = "{\n    " + cleanupStatements.filter(node => node !== applicationCleanup[0] && !archivePreservationStatements.includes(node)).map(node => node === nativeCleanup[0]
+      ? cleanupRule[0].to.trimStart() : node.getText(ownerFile).replace(/\r\n/gu, "\n")).join("\n    ") + "\n  }";
+    const nativeFinallySource = nativeFinally.getText(ownerFile).replace(/\r\n/gu, "\n");
+    assert.equal(currentRunSource.split(nativeFinallySource).length, 2);
+    const historicalRunSource = currentRunSource.replace(nativeFinallySource, historicalFinally);
+    assert.equal(historicalRunSource.split(cleanupRule[0].to).length, 2);
+    const terminalRule = transformations.filter(row => row.from === "otherResourcesTouched: false });\n  }\n  const result = { status:");
+    assert.equal(terminalRule.length, 1); assert.equal(historicalRunSource.split(terminalRule[0].to).length, 2);
+    const priorPublic = [undo(text("isolatedPublicImageConfigSource")), undo(text("assertRetainedFinalQualitySource")), text("loadRetainedFinalQualityAdmission"), undo(historicalRunSource), text("GATES")].join("\n\n");
+    const oldMetadata = "memoryOnlyArtifacts: true, trackedArtifactsWritten: false, browserExecuted: false, databaseCalls: 0, networkRequests: 0";
+    const newMetadata = "memoryOnlyArtifacts: false, tempFixtureCleanupVerified: true, realWorkers: true, trackedArtifactsWritten: false, browserExecuted: false, databaseCalls: 0, networkRequests: 0";
+    const priorControls = 'function retainedAssertion() { assert.equal("preserved", "preserved"); }\n'
+      + 'async function main() { await verifyRetainedFinalQualityAdmissionControls(); }\n'
+      + 'async function retainedFinalQualityOnly() { await verifyRetainedFinalQualityAdmissionControls(); console.log({' + oldMetadata + '}); }';
+    const nextControls = priorControls.replaceAll("await verifyRetainedFinalQualityAdmissionControls();", "await verifyRetainedFinalQualityAdmissionControls(); await verifyRetainedFinalQualityWorkerControls();")
+      .replace(oldMetadata, newMetadata) + '\nasync function verifyRetainedFinalQualityWorkerControls() { return; }';
+    const priorLifecycle = 'export function healthyLease() { return "existing contract"; }\n';
+    const nextLifecycle = 'export function healthyLease() { return "reviewed exact retained eligibility"; }\n';
+    // This finite fixture exercises the earlier exact CRLF correction. Reconstruct
+    // its reviewed comparison shape without changing the current CLI proof owner.
+    const currentCliPulse = readSource(q).replace(/\r\n/gu, "\n");
+    const normalizationImport = 'import { normalizeVerificationText } from "./lib/verification-text.mjs";\n';
+    assert.equal(currentCliPulse.split(normalizationImport).length, 2);
+    assert.equal(currentCliPulse.split("normalizeVerificationText(source)").length, 2);
+    const nextCliPulse = currentCliPulse.replace(normalizationImport, "")
+      .replace("normalizeVerificationText(source)", "source.replace(/\\r\\n/gu,'\\n')");
+    const priorCliPulse = undo(nextCliPulse);
+    assert.notEqual(nextCliPulse, priorCliPulse);
+    const currentNavigation = readSource(n);
+    // Recover only the controlled old lifecycle seed; the current round still reads actual navigation bytes.
+    const navigationReconciliationTransforms: Array<{ before: string; after: string }> = [
+      {
+        "before": "import {CORE_DOWNLOAD_MEDIA_HREF} from './fixtures/admin-core-download-media-adoption.mjs';",
+        "after": "import {CORE_DOWNLOAD_MEDIA_HREF} from './fixtures/admin-core-download-media-adoption.mjs';\nimport {coreDescendantCheckpointPhases} from './fixtures/admin-core-descendant-presentation-plan.mjs';"
+      },
+      {
+        "before": "const partition=new Function('assert','assertOwnedLocalHandle','states',partitionJs+';return partitionCoreDescendantNativeCheckpoints;')(assert,own,descendantStates);",
+        "after": "const partition=new Function('assert','assertOwnedLocalHandle','states','coreDescendantCheckpointPhases',partitionJs+';return partitionCoreDescendantNativeCheckpoints;')(assert,own,descendantStates,coreDescendantCheckpointPhases);"
+      },
+      {
+        "before": " const state={cleaned:true,plan:[{preferenceId:null}],proofs};descendantStates.set(f.handle,state);",
+        "after": " const plan=[{preferenceId:null}],state={cleaned:true,plan,readPlan:plan,mode:'presentation',proofs};descendantStates.set(f.handle,state);"
+      }
+    ];
+    let nextNavigation = currentNavigation.replace(/\r\n/gu, "\n");
+    assert.equal(nextNavigation.split(normalizationImport).length, 2);
+    assert.equal(nextNavigation.split("normalizeVerificationText(sourceBytes.toString('utf8'))").length, 2);
+    nextNavigation = nextNavigation.replace(normalizationImport, "")
+      .replace("normalizeVerificationText(sourceBytes.toString('utf8'))", "sourceBytes.toString('utf8').replace(/\\r\\n/gu,'\\n')");
+    for (const change of [...navigationReconciliationTransforms].reverse()) {
+      assert.equal(nextNavigation.split(change.after).length, 2);
+      nextNavigation = nextNavigation.replace(change.after, change.before);
+    }
+    assert.equal(sha256(nextNavigation), "765824e551d06e0879fc6dc1d2830bcde30bed1b77854749b89bf8567816f64c");
+    const priorNavigation = undo(nextNavigation);
+    assert.notEqual(nextNavigation, priorNavigation);
+    // Reconstruct the historical public-template fixture without newer checkout policy rules.
+    let nextInventory = readSource(i);
+    const inventoryEol = nextInventory.includes("\r\n") ? "\r\n" : "\n";
+    for (const addition of ['  if (file === ".gitattributes") return true;',
+      '    assert.notEqual(file, ".gitattributes", "The root Git attributes file must be Git tracked.");']) {
+      const line = addition + inventoryEol;
+      assert.equal(nextInventory.split(line).length, 2);
+      nextInventory = nextInventory.replace(line, "");
+    }
+    const priorInventory = undo(nextInventory.replace(/\r\n/gu, "\n"));
+    const nextInfrastructure = readSource(f), priorInfrastructure = undo(nextInfrastructure.replace(/\r\n/gu, "\n"));
+    assert.notEqual(nextInventory.replace(/\r\n/gu, "\n"), priorInventory);
+    assert.notEqual(nextInfrastructure.replace(/\r\n/gu, "\n"), priorInfrastructure);
+    const templatePath = ".env.example", gitSource = "# Public template fixture\nPUBLIC_EXAMPLE=example\n", workingTreeSource = gitSource.replace(/\n/gu, "\r\n");
+    const baselineManifest = [{ file: p, sha256: sha256(priorPublic) }, { file: l, sha256: sha256(priorLifecycle) },
+      { file: c, sha256: sha256(priorControls) }, { file: n, sha256: sha256(priorNavigation) },
+      { file: i, sha256: sha256(priorInventory) }, { file: f, sha256: sha256(priorInfrastructure) }, { file: q, sha256: sha256(priorCliPulse) }, { file: "src/app/page.tsx", sha256: "e".repeat(64) }].sort((a, b) => a.file.localeCompare(b.file));
+    const authority: Authority = { sourceHead: "b".repeat(40), sourceSha256: sha256(JSON.stringify(baselineManifest)),
+      owners: { [p]: sha256(priorPublic), [l]: sha256(priorLifecycle), [c]: sha256(priorControls), [n]: sha256(priorNavigation), [i]: sha256(priorInventory), [f]: sha256(priorInfrastructure), [q]: sha256(priorCliPulse) },
+      workerStatementsSha256: sha256(workerNames.map(text).join("\n")), proofFunctionSha256: sha256(text("assertRetainedFinalQualityLifecycleSource")),
+      lifecycleBeforeLfSha256: sha256(priorLifecycle), lifecycleAfterLfSha256: sha256(nextLifecycle), controlsAfterSha256: sha256(nextControls), navigationAfterSha256: sha256(nextNavigation),
+      inventoryAfterSha256: sha256(nextInventory), infrastructureAfterSha256: sha256(nextInfrastructure), cliPulseAfterSha256: sha256(nextCliPulse),
+      publicTemplate: { path: templatePath, gitSha256: sha256(gitSource), workingTreeSha256: sha256(workingTreeSource) } };
+    const nextPublic = ['import { Worker } from "node:worker_threads";', 'import ts from "typescript";', ...workerNames.map(text),
+      text("RetainedQualityLifecycleCorrection"), text("assertRetainedFinalQualityLifecycleSource"),
+      "const RETAINED_QUALITY_LIFECYCLE_BASELINE = Object.freeze(" + JSON.stringify(authority) + ");",
+      text("isolatedPublicImageConfigSource"), text("assertRetainedFinalQualitySource"), text("loadRetainedFinalQualityAdmission"), historicalRunSource, text("GATES")].join("\n\n");
+    const owners: Owner[] = [[p, priorPublic, nextPublic], [l, priorLifecycle, nextLifecycle], [c, priorControls, nextControls], [n, priorNavigation, nextNavigation], [i, priorInventory, nextInventory], [f, priorInfrastructure, nextInfrastructure], [q, priorCliPulse, nextCliPulse]]
+      .map(([file, beforeSource, afterSource]) => ({ path: file, beforeSource, afterSource, beforeSha256: sha256(beforeSource), afterSha256: sha256(afterSource) }));
+    const retained: Source = { invocationHeadSha: "a".repeat(40), sourceSha256: authority.sourceSha256, manifest: baselineManifest };
+    const baseline: Source = { ...retained, invocationHeadSha: authority.sourceHead };
+    const candidate: Source = { invocationHeadSha: "c".repeat(40), sourceSha256: "", manifest: [...structuredClone(baselineManifest), { file: templatePath, sha256: sha256(workingTreeSource) }].sort((a, b) => a.file.localeCompare(b.file)) };
+    const ref = (name: string) => ({ path: ".tmp-qa/core-final-closure/" + name, sha256: "f".repeat(64) });
+    const binding = (source: Source, name: string) => ({ sourceHead: source.invocationHeadSha, sourceSha256: source.sourceSha256, sourceManifest: ref(name) });
+    const impact: Impact = { status: "ROOT_REVIEWED_EXACT_QUALITY_LIFECYCLE_SOURCE_IMPACT", retained: binding(retained, "retained.json"),
+      candidate: binding(candidate, "candidate.json"), changes: [], retainedBehaviorRelabelled: false, retainedBehaviorReexecuted: false, automaticCoverage: [], globalClosed: false,
+      qualityLifecycleCorrection: { baselineSource: baseline, baselineReportImpact: { status: "ROOT_REVIEWED_EXACT_REPORT_ONLY_SOURCE_IMPACT",
+        retained: binding(retained, "retained.json"), candidate: binding(baseline, "baseline.json"), changes: [],
+        retainedBehaviorRelabelled: false, retainedBehaviorReexecuted: false, automaticCoverage: [], globalClosed: false },
+        reviewStatus: "ROOT_REVIEWED_EXACT_POST151_LIFECYCLE_CORRECTION", owners,
+        trackedPublicEnvironmentTemplate: { path: templatePath, retainedGit: { head: retained.invocationHeadSha, sha256: sha256(gitSource) },
+          baselineGit: { head: baseline.invocationHeadSha, sha256: sha256(gitSource) }, candidateGit: { head: candidate.invocationHeadSha, sha256: sha256(gitSource) },
+          gitSource, workingTreeSource, workingTreeSha256: sha256(workingTreeSource) } } };
+    const reseal = (value: { impact: Impact; candidate: Source }) => {
+      const entries = value.impact.qualityLifecycleCorrection!.owners;
+      for (const row of entries) { row.afterSha256 = sha256(row.afterSource); const item = value.candidate.manifest.find(item => item.file === row.path); if (item) item.sha256 = row.afterSha256; }
+      value.candidate.sourceSha256 = sha256(JSON.stringify(value.candidate.manifest)); value.impact.candidate.sourceSha256 = value.candidate.sourceSha256;
+      const prior = new Map(retained.manifest.map(row => [row.file, row.sha256]));
+      value.impact.changes = [...new Set([...prior.keys(), ...value.candidate.manifest.map(row => row.file)])].sort().flatMap(file => {
+        const next = value.candidate.manifest.find(row => row.file === file)?.sha256;
+        return prior.get(file) === next ? [] : [{ path: file, beforeSha256: prior.get(file) ?? null, afterSha256: next ?? "0".repeat(64),
+          role: Object.hasOwn(authority.owners, file) ? "exact-quality-lifecycle-correction" : file === templatePath ? "preexisting-tracked-public-environment-template" : "non-executable-closure-report" }];
+      });
+    };
+    reseal({ impact, candidate });
+    const guardCode = [text("assertRetainedFinalQualitySource"), text("assertRetainedFinalQualityLifecycleSource")].join("\n");
+    const guardJs = ts.transpileModule(guardCode, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText.replace(/^export /gm, "");
+    const inventoryText = readSource("scripts/lib/verification-source-inventory.mts");
+    const inventoryFile = ts.createSourceFile("verification-source-inventory.mts", inventoryText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const inventoryNames = ["EXCLUDED_PART", "PRIVATE_FILE", "sourceIncluded"];
+    const inventoryNodes = inventoryFile.statements.filter(node => inventoryNames.includes(nodeName(node) ?? ""));
+    assert.equal(inventoryNodes.length, 3);
+    const inventoryCode = ts.transpileModule(inventoryNodes.map(node => node.getText(inventoryFile)).join("\n"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 }
+    }).outputText.replace(/^export /gm, "");
+    const canonicalSourceIncluded = new Function(inventoryCode + ";return sourceIncluded;")() as (file: string) => boolean;
+    const guard = new Function("assert", "digest", "sourceIncluded", "ts", "RETAINED_QUALITY_LIFECYCLE_BASELINE", guardJs + ";return assertRetainedFinalQualitySource;")
+      (assert, sha256, canonicalSourceIncluded, ts, authority) as (impact: Impact, retained: Source, candidate: Source) => unknown;
+    check("retained lifecycle source admits only the exact reviewed async correction", () => guard(impact, retained, candidate));
+    const rejectSource = (name: string, mutate: (value: { impact: Impact; candidate: Source }) => void) => check(name, () => {
+      const value = structuredClone({ impact, candidate }); mutate(value); reseal(value); assert.throws(() => guard(value.impact, retained, value.candidate));
+    });
+    const edit = (value: { impact: Impact; candidate: Source }, file: string, from: string, to: string) => {
+      const row = value.impact.qualityLifecycleCorrection!.owners.find(row => row.path === file)!; assert.ok(row.afterSource.includes(from)); row.afterSource = row.afterSource.replace(from, to);
+    };
+    const editGenerator = (value: { impact: Impact; candidate: Source }, from: string, to: string) => {
+      const originalGenerator = text("isolatedPublicImageConfigSource"); assert.ok(originalGenerator.includes(from));
+      edit(value, p, originalGenerator, originalGenerator.replace(from, to));
+    };
+    rejectSource("retained lifecycle source rejects after-only Native cleanup adoption despite resealed fixture manifests", value => edit(value, p, historicalRunSource, currentRunSource));
+    rejectSource("retained source rejects missing exact CLI pulse owner evidence", value => { value.impact.qualityLifecycleCorrection!.owners = value.impact.qualityLifecycleCorrection!.owners.filter(row => row.path !== q); });
+    rejectSource("retained source rejects reverting the CLI CRLF correction", value => edit(value, q, "assert.ok(source.replace(/\\r\\n/gu,'\\n').includes('cliJobAbort?.abort();\\n        if (handle) activeHandles.delete(handle)'));", "assert.ok(source.includes('cliJobAbort?.abort();\\n        if (handle) activeHandles.delete(handle)'));"));
+    rejectSource("retained source rejects broader CLI newline normalization", value => edit(value, q, "source.replace(/\\r\\n/gu,'\\n').includes", "source.replace(/\\r\\n?/gu,'\\n').includes"));
+    rejectSource("retained source rejects normalizing the raw CLI source read", value => edit(value, q, "readFileSync('scripts/lib/isolated-supabase.mts','utf8')", "readFileSync('scripts/lib/isolated-supabase.mts','utf8').replace(/\\r\\n/gu,'\\n')"));
+    rejectSource("retained source rejects dropping the CLI cleanup-order assertion", value => edit(value, q, "assert.ok(drain<cleaning&&drain<database);", "void drain;"));
+    rejectSource("retained source rejects dropping a CLI cleanup negative control", value => edit(value, q, "assert.throws(()=>assertCleanupDrain(mutant));", "void mutant;"));
+    rejectSource("retained source rejects altering the controlled CLI timeout", value => edit(value, q, "CLI_TIMEOUT_MS:180_000", "CLI_TIMEOUT_MS:900_000"));
+    rejectSource("retained source rejects an extra unreviewed CLI statement", value => { value.impact.qualityLifecycleCorrection!.owners.find(row => row.path === q)!.afterSource += "\nexport const unrelated = true;"; });
+    rejectSource("retained source rejects missing tracked template provenance", value => { delete (value.impact.qualityLifecycleCorrection! as Partial<NonNullable<Impact["qualityLifecycleCorrection"]>>).trackedPublicEnvironmentTemplate; });
+    rejectSource("retained source rejects a missing template inventory row", value => { value.candidate.manifest = value.candidate.manifest.filter(row => row.file !== templatePath); });
+    rejectSource("retained source rejects a duplicate template inventory row", value => { value.candidate.manifest.push({ file: templatePath, sha256: sha256(workingTreeSource) }); });
+    rejectSource("retained source rejects template provenance path substitution", value => { value.impact.qualityLifecycleCorrection!.trackedPublicEnvironmentTemplate.path = ".env.local"; });
+    for (const key of ["retainedGit", "baselineGit", "candidateGit"] as const) {
+      rejectSource("retained source rejects template " + key + " head substitution", value => { value.impact.qualityLifecycleCorrection!.trackedPublicEnvironmentTemplate[key].head = "d".repeat(40); });
+      rejectSource("retained source rejects template " + key + " blob substitution", value => { value.impact.qualityLifecycleCorrection!.trackedPublicEnvironmentTemplate[key].sha256 = "d".repeat(64); });
+    }
+    rejectSource("retained source rejects changed template Git text", value => { value.impact.qualityLifecycleCorrection!.trackedPublicEnvironmentTemplate.gitSource += "# changed\n"; });
+    rejectSource("retained source rejects changed template bytes even with resealed raw hash", value => { const template = value.impact.qualityLifecycleCorrection!.trackedPublicEnvironmentTemplate; template.workingTreeSource += "# changed\r\n"; template.workingTreeSha256 = sha256(template.workingTreeSource); value.candidate.manifest.find(row => row.file === templatePath)!.sha256 = template.workingTreeSha256; });
+    rejectSource("retained source rejects an additional private environment source", value => { value.candidate.manifest.push({ file: ".env.local", sha256: "d".repeat(64) }); });
+    rejectSource("retained source rejects an additional ordinary source", value => { value.candidate.manifest.push({ file: "scripts/unreviewed.ts", sha256: "d".repeat(64) }); });
+    rejectSource("retained source rejects widened template path eligibility", value => edit(value, i, 'file === ".env.example"', 'file.startsWith(".env")'));
+    rejectSource("retained source rejects removed tracked-only template assertion", value => edit(value, i, 'assert.notEqual(file, ".env.example", "The public environment template must be Git tracked.");', 'void file;'));
+    rejectSource("retained source rejects removing private path exclusion", value => edit(value, i, 'PRIVATE_FILE.test(part)', 'false'));
+    rejectSource("retained source rejects removing maintained template negative controls", value => edit(value, f, 'assert.throws(() => selectSourceInventory(required, [".env.example"]), /must be Git tracked/u);', 'void required;'));
+    rejectSource("retained source rejects an unmanifested template copy exception", value => edit(value, p, 'name === ".env.example" && manifest.some(row => row.file === name)', 'name === ".env.example"'));
+    rejectSource("retained source rejects false environment-copy metadata", value => edit(value, p, 'privateEnvironmentFilesCopied: false, publicEnvironmentTemplateCopied: manifest.some(row => row.file === ".env.example")', 'environmentFilesCopied: false'));
+    rejectSource("retained source rejects the prior banned generated binding", value => editGenerator(value, "const transpiledConfig = await", "const module = await"));
+    rejectSource("retained source rejects a different generated binding rename", value => editGenerator(value, "const transpiledConfig = await", "const arbitraryConfig = await"));
+    rejectSource("retained source rejects a partial generated reference rename", value => editGenerator(value, "transpiledConfig.default ?? transpiledConfig", "module.default ?? module"));
+    rejectSource("retained source rejects changed generated normalization", value => editGenerator(value, "transpiledConfig.default ?? transpiledConfig", "transpiledConfig.default || transpiledConfig"));
+    rejectSource("retained source rejects a widened generated image boundary", value => editGenerator(value, "/storage/v1/object/public/cms-images/**", "/**"));
+    rejectSource("retained source rejects a removed generated source digest assertion", value => editGenerator(value, "assert.equal(createHash", "void(createHash"));
+    rejectSource("retained source rejects normalizing the Navigation evidence byte hash", value => edit(value, n, ".update(sourceBytes)", ".update(source)"));
+    rejectSource("retained source rejects dropping the Navigation mutation assertion", value => edit(value, n, "assert.notEqual(bad,source);", "void bad;"));
+    rejectSource("retained source rejects dropping the Navigation behavioral rejection", value => edit(value, n, "assert.throws(()=>proveWiring(partitionFixture(true),bad));", "void bad;"));
+    rejectSource("retained source rejects unreviewed Navigation newline conversion", value => edit(value, n, ".replace(/\\r\\n/gu,'\\n')", ".replace(/\\r/gu,'')"));
+    rejectSource("retained source rejects additional Navigation statements", value => edit(value, n, "const checks=[];", "const checks=[]; const unreviewed = true;"));
+    rejectSource("retained source rejects missing exact Navigation owner evidence", value => { value.impact.qualityLifecycleCorrection!.owners = value.impact.qualityLifecycleCorrection!.owners.filter(row => row.path !== n); });
+    rejectSource("retained source rejects a seventh unreviewed Verification owner", value => { value.impact.qualityLifecycleCorrection!.owners.push({ ...structuredClone(value.impact.qualityLifecycleCorrection!.owners.find(row => row.path === n)!), path: "scripts/verify-admin-core-form-permission-replay.mjs" }); });
+    rejectSource("retained lifecycle source rejects changed canonical loader despite resealed manifests", value => edit(value, p, '"Retained Quality admission changed during execution."', '"weakened verifier"'));
+    rejectSource("retained lifecycle source rejects changed gate contract", value => edit(value, p, 'name: "normal-build"', 'name: "changed-build"'));
+    rejectSource("retained lifecycle source rejects removed awaited full verification", value => edit(value, p, "await retainedAdmission?.verify();", "void retainedAdmission?.verify();"));
+    rejectSource("retained lifecycle source rejects changed worker body", value => edit(value, p, "admission.verify();", "void admission;"));
+    rejectSource("retained lifecycle source rejects changed correction checker", value => edit(value, p, '"ROOT_REVIEWED_EXACT_POST151_LIFECYCLE_CORRECTION"', '"weakened review"'));
+    rejectSource("retained lifecycle source rejects changed lease implementation", value => edit(value, l, "reviewed exact retained eligibility", "arbitrary reconnect"));
+    rejectSource("retained lifecycle source rejects removed legacy controls", value => edit(value, c, 'assert.equal("preserved", "preserved");', "return;"));
+    rejectSource("retained lifecycle source rejects added Product delta", value => { value.candidate.manifest.find(row => row.file === "src/app/page.tsx")!.sha256 = "d".repeat(64); });
+    rejectSource("retained lifecycle source rejects deleted source", value => { value.candidate.manifest = value.candidate.manifest.filter(row => row.file !== "src/app/page.tsx"); });
+    rejectSource("retained lifecycle source rejects missing owner proof", value => { value.impact.qualityLifecycleCorrection!.owners.pop(); });
+    rejectSource("retained lifecycle source rejects duplicate owner proof", value => { value.impact.qualityLifecycleCorrection!.owners.push(structuredClone(value.impact.qualityLifecycleCorrection!.owners[0])); });
+    rejectSource("retained lifecycle source rejects foreign owner proof", value => { value.impact.qualityLifecycleCorrection!.owners[0].path = "scripts/lib/isolated-supabase-transport.mjs"; });
+    rejectSource("retained lifecycle source rejects substituted before bytes", value => { value.impact.qualityLifecycleCorrection!.owners[0].beforeSource += "\n"; });
+    rejectSource("retained lifecycle source rejects recursive predecessor status", value => { value.impact.qualityLifecycleCorrection!.baselineReportImpact.status = "ROOT_REVIEWED_EXACT_QUALITY_LIFECYCLE_SOURCE_IMPACT"; });
+    rejectSource("retained lifecycle source rejects nested predecessor correction", value => { Object.assign(value.impact.qualityLifecycleCorrection!.baselineReportImpact, { qualityLifecycleCorrection: {} }); });
+    rejectSource("retained lifecycle source rejects relabeling behavior", value => { value.impact.retainedBehaviorRelabelled = true; });
+    rejectSource("retained lifecycle source rejects unreviewed declaration", value => { value.impact.qualityLifecycleCorrection!.owners[0].afterSource += "\nexport const arbitraryRelaxation = true;"; });
+    verifyRetainedFinalQualityReconciliationSourceControls({ impact, retained, candidate, lifecycleAuthority: authority });
+  }
+
+  // Lint the complete generated config with the same effective repository rules
+  // and pathname as a real owned source snapshot; no rule overrides or ignores.
+  {
+    const { ESLint } = await import("eslint");
+    const builder = ownerFile.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "isolatedPublicImageConfigSource");
+    assert.ok(builder);
+    const code = ts.transpileModule(builder.getText(ownerFile).replace(/^export /u, ""), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 }
+    }).outputText;
+    const build = new Function("assert", code + ";return isolatedPublicImageConfigSource;")(assert) as (port: number, sha: string) => string;
+    const generated = build(57604, sha256(readFileSync(path.join(root, "next.config.ts"))));
+    const eslint = new ESLint({ cwd: root }), filePath = path.join(root, "next.config.mjs");
+    const config = await eslint.calculateConfigForFile(filePath);
+    assert.ok(config); assert.equal(config.rules["@next/next/no-assign-module-variable"][0], 2);
+    cases.push("full generated config uses the effective enabled Next banned-module ESLint rule");
+    const result = await eslint.lintText(generated, { filePath, warnIgnored: true });
+    assert.equal(result.length, 1); assert.equal(result[0].errorCount, 0); assert.equal(result[0].warningCount, 0); assert.deepEqual(result[0].messages, []);
+    cases.push("full generated owned Next config passes actual repository ESLint with zero warnings");
+    assert.equal(generated.split("const transpiledConfig = await").length - 1, 1);
+    assert.equal(generated.split("transpiledConfig.default ?? transpiledConfig").length - 1, 1);
+    const original = generated.replace("const transpiledConfig = await", "const module = await")
+      .replace("transpiledConfig.default ?? transpiledConfig", "module.default ?? module");
+    const rejected = await eslint.lintText(original, { filePath, warnIgnored: true });
+    assert.equal(rejected.length, 1); assert.equal(rejected[0].errorCount, 1); assert.equal(rejected[0].warningCount, 0);
+    assert.deepEqual(rejected[0].messages.map(row => row.ruleId), ["@next/next/no-assign-module-variable"]);
+    cases.push("the original full generated config reproduces exactly the banned-module lint failure");
+  }
+}
+
+async function retainedFinalQualityOnly() {
+  verifyFinalQualityGatePlan(); const admissionControls = await verifyAdmissionQualificationControls();
+  await verifyRetainedFinalQualityAdmissionControls(admissionControls); await verifyRetainedFinalQualityWorkerControls();
+  console.log(JSON.stringify({ status: "PASS", checks: cases.length, cases, memoryOnlyArtifacts: false, tempFixtureCleanupVerified: true, realWorkers: true, trackedArtifactsWritten: false, browserExecuted: false, databaseCalls: 0, networkRequests: 0 }, null, 2));
+}
 
 async function verifySearchApplyClearBrowser() {
   const flags = process.argv.slice(2);
@@ -9396,26 +12258,14 @@ async function verifySearchApplyClearBrowser() {
   writeFileSync(path.resolve(runDirectory, "evidence.json"), rawEvidence, { flag: "wx", mode: 0o600 });
   console.log(JSON.stringify(report));
 }
-const verification = process.argv.includes("--change-impact-only") ? changeImpactOnly : process.argv.includes("--local-risk-verification-only") ? localRiskVerificationOnly : process.argv.includes("--public-image-config-only") ? async () => console.log(JSON.stringify(await verifyOwnedPublicImageConfig(true), null, 2)) : process.argv.includes("--cli-control-pulse-only") ? async () => console.log(JSON.stringify(await verifyIsolatedApplicationCliPulse(), null, 2)) : process.argv.includes("--closure-checkpoints-only") ? closureCheckpointsOnly : process.argv.includes("--restore-acl-only") ? restoreAclOnly : process.argv.includes("--admin-control-lease-only") ? adminControlLeaseOnly : process.argv.includes("--cli-diagnostics-only") ? cliDiagnosticsOnly : process.argv.includes("--network-boundary-only") ? networkBoundaryOnly : process.argv.includes("--current-infrastructure-only") ? currentInfrastructureOnly : process.argv.includes("--image-identity-only") ? imageIdentityOnly : main;
-const selectedVerification = process.argv.includes("--retained-attachment-only") ? retainedAttachmentOnly
-  : process.argv.includes("--retained-cleanup-only") ? retainedCleanupOnly
-  : process.argv.includes("--retained-provisioning-only") ? retainedProvisioningOnly
-  : process.argv.includes("--admin-output-integration-only") ? adminOutputIntegrationOnly
-  : process.argv.includes("--search-apply-clear-only") ? verifySearchApplyClearBrowser
+const verification = process.argv.includes("--retained-attachment-only") ? retainedAttachmentOnly : process.argv.includes("--retained-cleanup-only") ? retainedCleanupOnly : process.argv.includes("--retained-provisioning-only") ? retainedProvisioningOnly : process.argv.includes("--admin-output-integration-only") ? adminOutputIntegrationOnly : process.argv.includes("--ci-change-impact") || process.argv.includes("--change-impact-only") ? changeImpactOnly : process.argv.includes("--local-risk-verification-only") ? localRiskVerificationOnly : process.argv.includes("--retained-final-quality-only") ? retainedFinalQualityOnly : process.argv.includes("--public-image-config-only") ? async () => console.log(JSON.stringify(await verifyOwnedPublicImageConfig(true), null, 2)) : process.argv.includes("--cli-control-pulse-only") ? async () => console.log(JSON.stringify(await verifyIsolatedApplicationCliPulse(), null, 2)) : process.argv.includes("--closure-checkpoints-only") ? closureCheckpointsOnly : process.argv.includes("--restore-acl-only") ? restoreAclOnly : process.argv.includes("--admin-control-lease-only") ? adminControlLeaseOnly : process.argv.includes("--cli-diagnostics-only") ? cliDiagnosticsOnly : process.argv.includes("--network-boundary-only") ? networkBoundaryOnly : process.argv.includes("--current-infrastructure-only") ? currentInfrastructureOnly : process.argv.includes("--image-identity-only") ? imageIdentityOnly : main;
+const selectedVerification = process.argv.includes("--search-apply-clear-only") ? verifySearchApplyClearBrowser
+  : process.argv.includes("--admission-qualification-only") ? admissionQualificationOnly
   : process.argv.includes("--owned-child-controls-only") ? ownedChildControlsOnly : verification;
-const retiredVerificationMode = process.argv.slice(2).find(arg => ["--ci-change-impact", "--execute-qualified-impact", "--admission-qualification-only", "--retained-final-quality-only"].includes(arg));
-const runSelectedVerification = retiredVerificationMode
-  ? async () => { throw new Error("Retired admission mode. Use the direct CI or Full Local Gate."); }
-  : selectedVerification;
-runSelectedVerification().catch((error: unknown) => {
-  if (selectedVerification === retainedProvisioningOnly || selectedVerification === retainedCleanupOnly || selectedVerification === retainedAttachmentOnly) {
-    console.error(JSON.stringify({ status: "FAIL", scope: selectedVerification === retainedAttachmentOnly ? "retained-attachment-only" : selectedVerification === retainedCleanupOnly ? "retained-cleanup-only" : "retained-provisioning-only", completedControls: cases.length,
-      lastCompletedControl: cases.at(-1) ?? null, message: error instanceof Error ? error.message.slice(0, 512) : "Unknown offline failure",
-      location: error instanceof Error ? error.stack?.split("\n").find(line => line.includes("verify-isolated-supabase.mts:"))?.trim() : undefined,
-      dockerExecuted: false, databaseCalls: 0, networkRequests: 0, globalClosed: false }));
-  } else if (process.argv.includes("--current-infrastructure-only") || selectedVerification === main && !process.argv.includes("--execute-qualified-impact")) {
+(selectedVerification !== verifySearchApplyClearBrowser && process.argv.includes("--execute-qualified-impact") ? changeImpactOnly : selectedVerification)().catch((error: unknown) => {
+  if (process.argv.includes("--local-risk-verification-only") || process.argv.includes("--current-infrastructure-only") || selectedVerification === main && !process.argv.includes("--execute-qualified-impact")) {
     const currentInfrastructure = process.argv.includes("--current-infrastructure-only");
-    const scope = currentInfrastructure ? "current-infrastructure-only" : "source/offline";
+    const scope = currentInfrastructure ? "current-infrastructure-only" : process.argv.includes("--local-risk-verification-only") ? "local-risk-verification-only" : "source/offline";
     if (!currentInfrastructure) console.error("FAIL isolated Supabase source/offline contract verification; raw error details suppressed.");
     // Keep the original rejection and the first failing location. Never print
     // arbitrary messages, stack text, actual/expected strings or connection data.
