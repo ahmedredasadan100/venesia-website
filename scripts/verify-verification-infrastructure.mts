@@ -6,11 +6,10 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 import { currentArchitectureBoundaryFiles, evaluateArchitectureBoundaries } from "./lib/architecture-boundary-guard.mts";
 import { assertFreshMeasurementControl, createAdminMeasurementRestoreTransition, readCompletedRestoreReceipt } from "./fixtures/admin-measurement-restore-transition.mjs";
 import { classifyVerificationImport, loadVerificationOwner } from "./lib/verification-module-loader.mjs";
-import { selectSourceInventory, sourceIncluded } from "./lib/verification-source-inventory.mts";
+import { planVerificationEnvelope, selectSourceInventory, sourceIncluded } from "./lib/verification-source-inventory.mts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const required = ["package.json", "package-lock.json", "tsconfig.json"];
@@ -327,25 +326,17 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
 
 {
   const file = "scripts/lib/isolated-public-verification.mts";
-  const source = ts.createSourceFile(file, readFileSync(join(root, file), "utf8"), ts.ScriptTarget.Latest, true);
-  const owner = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "planVerificationEnvelope");
-  assert.ok(owner, "The existing source owner provides the execution envelope");
-  const code = ts.transpileModule(owner.getText(source).replace(/^export /u, ""), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const plan = new Function("assert", code + "\nreturn planVerificationEnvelope;")(assert) as
-    typeof import("./lib/isolated-public-verification.mts").planVerificationEnvelope;
   const { scripts } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
   const readme = { status: "M", file: "README.md" };
-  const bounded = plan([readme], scripts);
+  const bounded = planVerificationEnvelope([readme], scripts);
   assert.equal(bounded.profile, "bounded_documentation");
   assert.deepEqual(bounded.commands, ["lint", "typecheck", "verify:executable-governance"]);
   for (const delta of [
     [], [{ status: "T", file: "README.md" }], [{ status: "D", file: "README.md" }],
     [{ status: "M", file: "readme.md" }], [{ status: "M", file: "docs/unreviewed.md" }],
     [readme, { status: "M", file }], [{ status: "M", file: "src/app/page.tsx" }],
-  ]) assert.deepEqual(plan(delta, scripts).commands, ["ci:check"], "Unknown impact must select the canonical complete gate");
-  assert.throws(() => plan([readme], { ...scripts, "ci:check": "" }), /Missing canonical verification command/u);
+  ]) assert.deepEqual(planVerificationEnvelope(delta, scripts).commands, ["ci:check"], "Unknown impact must select the canonical complete gate");
+  assert.throws(() => planVerificationEnvelope([readme], { ...scripts, "ci:check": "" }), /Missing canonical verification command/u);
   const productCases = [
     ["src/components/admin/page-blocks/FeaturedModuleEditClient.tsx", "verify:featured-module"],
     ["src/components/admin/page-blocks/FeedModuleEditClient.tsx", "verify:feed-module-contract-integrity"],
@@ -353,21 +344,21 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
   ];
   for (const [file, ownerCheck] of productCases) {
     const delta = [{ status: "M", file }];
-    assert.deepEqual(plan(delta, scripts).commands, ["ci:check"]);
-    const candidate = plan(delta, scripts, new Set([file]));
+    assert.deepEqual(planVerificationEnvelope(delta, scripts).commands, ["ci:check"]);
+    const candidate = planVerificationEnvelope(delta, scripts, new Set([file]));
     assert.equal(candidate.profile, "bounded_product_candidate");
     assert.deepEqual(candidate.commands, [
       ...bounded.commands, ownerCheck, "verify:page-block-editor-presentation", "verify:specialized-editor-presentation",
       "build", "verify:product-surface-identity-build", "verify:platform-contracts", "test:e2e:public",
     ]);
-    assert.throws(() => plan(delta, { ...scripts, [ownerCheck]: "" }, new Set([file])), /Missing canonical verification command/u);
+    assert.throws(() => planVerificationEnvelope(delta, { ...scripts, [ownerCheck]: "" }, new Set([file])), /Missing canonical verification command/u);
   }
   for (const file of [
     "src/components/admin/ui/AdminCard.tsx", "src/components/admin/ui/AdminForm.tsx",
     "src/components/page-composition/PageSlotLayout.tsx", "src/lib/SharedRuntime.tsx",
     "src/lib/auth/permissions.ts", "sql/schema.sql", ".github/workflows/quality-gate.yml",
   ]) {
-    assert.deepEqual(plan([{ status: "M", file }], scripts, new Set([file])).commands, ["ci:check"]);
+    assert.deepEqual(planVerificationEnvelope([{ status: "M", file }], scripts, new Set([file])).commands, ["ci:check"]);
   }
   console.log("PASS Git verification envelope: documentation, product, and conservative fallback controls.");
 }

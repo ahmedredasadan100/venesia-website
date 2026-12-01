@@ -16,7 +16,7 @@ import sharp from "sharp";
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadEntitySeoPersistenceOwner } from "../backfill-entity-seo-scores.mts";
-import { selectSourceInventory, sourceIncluded } from "./verification-source-inventory.mts";
+import { planVerificationEnvelope, selectSourceInventory, sourceIncluded } from "./verification-source-inventory.mts";
 import { collectExecutableSourceGraph } from "./typescript-executable-graph.mts";
 import { spawnWindowsOwnedProcess, windowsOwnedProcessCapability, type WindowsJobIdentity, type WindowsJobReceipt, type WindowsStopReason } from "./windows-owned-process.mts";
 import type { TopicSeoSource } from "../../src/lib/admin/seo/entity-seo-persistence.ts";
@@ -1473,7 +1473,18 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
     const cached = pathCache.get(node); if (cached) return new Set(cached);
     const paths = new Set<string>();
     const visit = (part: ts.Node) => {
-      if (ts.isStringLiteralLike(part) && /^(?:src|scripts|tests)\/[a-zA-Z0-9_./()[\]@+-]+\.(?:[cm]?[jt]sx?|css|sql)$/u.test(part.text)) paths.add(part.text);
+      if (ts.isStringLiteralLike(part) && /^(?:src|scripts|tests)\/[a-zA-Z0-9_./()[\]@+-]+\.(?:[cm]?[jt]sx?|css|sql|txt|json)$/u.test(part.text)) paths.add(part.text);
+      if (ts.isNewExpression(part) && ts.isIdentifier(part.expression) && part.expression.text === "URL" && part.arguments?.length === 2) {
+        const [relative, base] = part.arguments;
+        if (ts.isStringLiteral(relative) && /^\.\.?\/[a-zA-Z0-9_./-]+$/u.test(relative.text)
+          && base.getText(node.getSourceFile()) === "import.meta.url") {
+          const absolute = resolve(ROOT, dirname(node.getSourceFile().fileName), relative.text);
+          if (absolute.startsWith(ROOT + sep)) {
+            const file = absolute.slice(ROOT.length + 1).replaceAll("\\", "/");
+            if (current.has(file) || before.has(file)) paths.add(file);
+          }
+        }
+      }
       ts.forEachChild(part, visit);
     };
     visit(node); pathCache.set(node, paths); return new Set(paths);
@@ -2539,7 +2550,7 @@ export function localVerificationSourceGuardEffects(entry: string, sources: Read
       // callee, temporary input, extraction predicate and controlled port wiring.
       // A renamed/added call or path is not renewed by merely recomputing a hash.
       const producers = new Map([
-        ["scripts/verify-verification-infrastructure.mts", "46f62c6228eb2306df1af056704a4c3c41dcd98b4a92ef54bf82531bbfb2a9a3"],
+        ["scripts/verify-verification-infrastructure.mts", "ea7191047f3b00fcc5190098387e68a17a105be2026312248a32042270c88a26"],
         ["scripts/lib/verification-module-loader.mjs", "23b537191a2f7eafc6b15ac9631faa1f701bfa0b7858c8870eff19254532d9e4"],
         ["scripts/fixtures/verification-text-contract.mjs", "0aaac12bccc4e0d8e2730d50f97be6725b8c532cf41f745f5f04b58bc7de1092"],
         ["scripts/fixtures/admin-core-query-presentation-plan.mjs", "0edabba8604f429fe2ce8ddf8738fc545c395ee559f851c086305e7153552001"],
@@ -3249,40 +3260,6 @@ export async function qualifyLocalVerificationAdmission(options: { baselineHead?
       sourceDiscovery, sourceDiscoverySha256: digest(JSON.stringify(sourceDiscovery)) });
   }
   return value;
-}
-
-/** Select candidate checks from the existing command owners. This is not release evidence. */
-export function planVerificationEnvelope(changes: readonly { status: string; file: string }[], scripts: Readonly<Record<string, string>>,
-  presentationOnly: ReadonlySet<string> = new Set()) {
-  const safety = ["lint", "typecheck", "verify:executable-governance"];
-  const requireCommands = (commands: readonly string[]) => {
-    for (const check of commands) assert.ok(Object.hasOwn(scripts, check) && scripts[check]?.trim(), "Missing canonical verification command: " + check);
-  };
-  requireCommands([...safety, "ci:check"]);
-  const consumers = "verify:page-block-editor-presentation";
-  const surfaces = new Map([
-    ["src/components/admin/ui/AdminCard.tsx", { owner: "AdminCard", capabilities: ["shared presentation"], checks: ["verify:admin-form-system", consumers, "verify:admin-core-closure"], broad: true }],
-    ["src/components/admin/ui/AdminForm.tsx", { owner: "AdminForm", capabilities: ["form presentation", "native field composition"], checks: ["verify:admin-form-system", consumers, "verify:consumer-capability-adoption"], broad: true }],
-    ["src/components/admin/page-blocks/FeaturedModuleEditClient.tsx", { owner: "Featured module", capabilities: ["editor presentation", "shared field adoption"], checks: ["verify:featured-module", consumers, "verify:specialized-editor-presentation"] }],
-    ["src/components/admin/page-blocks/FeedModuleEditClient.tsx", { owner: "Feed module", capabilities: ["editor presentation", "shared field adoption"], checks: ["verify:feed-module-contract-integrity", consumers, "verify:specialized-editor-presentation"] }],
-    ["src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx", { owner: "Hero editor", capabilities: ["editor presentation", "shared field adoption"], checks: ["verify:internal-hero-config", consumers, "verify:specialized-editor-presentation"] }],
-    ["src/components/page-composition/PageSlotLayout.tsx", { owner: "Page Composition", capabilities: ["slot presentation", "public composition"], checks: ["verify:page-composition-platform-contract", "verify:page-composition-position-adoption", "verify:route-slot-policy", consumers], broad: true }],
-  ]);
-  const bindings = changes.map(({ file, status }) => {
-    const surface = surfaces.get(file);
-    const risk = /^sql\//u.test(file) ? "database" : /\/(?:auth|permissions?)\//u.test(file) ? "authorization"
-      : /^(?:scripts|tests|\.github)\//u.test(file) ? "verification" : /Runtime\.[cm]?[jt]sx?$/u.test(file) ? "shared_runtime" : undefined;
-    return { file, status, risk, surface, presentationOnly: presentationOnly.has(file) };
-  });
-  const documentationOnly = changes.length > 0 && changes.every(change => change.status === "M" && change.file === "README.md");
-  if (documentationOnly) return { profile: "bounded_documentation", commands: safety, bindings, reason: "reviewed README-only source envelope" };
-  if (bindings.length && bindings.every(row => row.status === "M" && row.presentationOnly && row.surface && !row.surface.broad)) {
-    const publicTail = ["build", "verify:product-surface-identity-build", "verify:platform-contracts", "test:e2e:public"];
-    const commands = [...new Set([...safety, ...bindings.flatMap(row => row.surface!.checks), ...publicTail])];
-    requireCommands(commands);
-    return { profile: "bounded_product_candidate", commands, bindings, reason: "literal spacing/radius change with candidate owner and consumer checks" };
-  }
-  return { profile: "full", commands: ["ci:check"], bindings, reason: "material, shared or unbounded impact requires the full canonical gate" };
 }
 
 /** Measure the Git envelope without claiming behavioral execution or qualifying dirty source. */
