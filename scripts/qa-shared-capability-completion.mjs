@@ -217,7 +217,12 @@ try {
       const from=page.getByRole('textbox',{name:'تاريخ النشاط من',exact:true});
       const to=page.getByRole('textbox',{name:'تاريخ النشاط إلى',exact:true});
       const apply=page.getByRole('button',{name:'تطبيق الفلاتر',exact:true});
-      await trigger.click();
+      const openFilters=async()=>{
+        await trigger.click();
+        // The modal assigns its initial focus on an animation frame after opening.
+        await page.waitForFunction(()=>Boolean(document.activeElement?.closest('[role="dialog"]')));
+      };
+      await openFilters();
       await from.fill('08/11/2026');
       await from.fill('31/11/2026');
       await to.fill('09/11/2026');
@@ -231,15 +236,14 @@ try {
       const chip=page.locator('[data-admin-collection-context-row]');
       assert.match(await chip.textContent(),/08\/11\/2026/u);
       assert.doesNotMatch(await chip.textContent(),/2026-11-08/u);
-      await trigger.click(); assert.equal(await from.inputValue(),'08/11/2026');
-      await from.selectText();
-      await from.press('Backspace');
+      await openFilters(); assert.equal(await from.inputValue(),'08/11/2026');
+      await from.fill('');
       assert.equal(await from.inputValue(),'');
       assert.equal(await apply.isEnabled(),true);
       await apply.click();
       assert.equal(new URL(page.url()).searchParams.has('dateFrom'),false);
       assert.equal(await chip.count(),0);
-      await trigger.click(); await from.fill('31/11/2026');
+      await openFilters(); await from.fill('31/11/2026');
       await page.getByRole('button',{name:'مسح الكل',exact:true}).click();
       assert.equal(await from.inputValue(),'');
       assert.equal(await from.evaluate(el=>el.validity.valid),true);
