@@ -231,7 +231,11 @@ try {
       assert.match(await chip.textContent(),/08\/11\/2026/u);
       assert.doesNotMatch(await chip.textContent(),/2026-11-08/u);
       await trigger.click(); assert.equal(await from.inputValue(),'08/11/2026');
-      await from.press('ControlOrMeta+A'); await from.press('Backspace'); await apply.click();
+      await from.selectText();
+      await from.press('Backspace');
+      assert.equal(await from.inputValue(),'');
+      assert.equal(await apply.isEnabled(),true);
+      await apply.click();
       assert.equal(new URL(page.url()).searchParams.has('dateFrom'),false);
       assert.equal(await chip.count(),0);
       await trigger.click(); await from.fill('31/11/2026');
