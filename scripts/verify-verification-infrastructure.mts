@@ -242,13 +242,24 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
   assert.equal((artifact.if as string).replace(/\s+/gu, ""), "${{always()&&steps.qa-change-impact.outcome!='skipped'&&steps.qa-change-impact.outcome!=''}}", "Publish after success/failure/cancellation only when the source step started");
   assert.ok(!Object.hasOwn(artifact, "continue-on-error") || artifact["continue-on-error"] === false);
   assert.ok(record(artifact.with));
-  assert.equal(artifact.with.path, "${{ runner.temp }}/qa-change-impact.json\n.tmp-qa/admission-qualification-*/**\n.tmp-qa/owned-process-controls-*/**\n", "Upload only the exact source report and owned qualification evidence; exclude the source workspace, private files and unrelated proof");
-  assert.equal(artifact.with["include-hidden-files"], true, "Preserve the explicitly selected owned evidence beneath .tmp-qa");
+  assert.equal(artifact.with.path, "${{ runner.temp }}/qa-change-impact.json", "Upload only the candidate identity receipt");
+  assert.ok(!Object.hasOwn(artifact.with, "include-hidden-files") || artifact.with["include-hidden-files"] === false);
   assert.equal(artifact.with["if-no-files-found"], "error");
   assert.ok(!Object.hasOwn(artifact.with, "overwrite") || artifact.with.overwrite === false);
   const browser = exactly(step => step.run === "npx playwright install --with-deps chromium", "Preserve the existing browser installation");
   const gate = exactly(step => step.run === "npm run ci:check", "Preserve the complete canonical required gate once");
   assert.ok(active(browser) && active(gate));
+  const requiredStep = (script: string, command: string) => {
+    assert.equal(scripts[script]?.split(" && ").filter(step => step === command).length, 1,
+      `${script} must execute ${command} exactly once`);
+  };
+  requiredStep("ci:check", "npm run verify:admin-runtime");
+  requiredStep("verify:admin-runtime", "npm run verify:admin-query-save-failure-contracts");
+  requiredStep("verify:admin-runtime", "npm run verify:executable-governance");
+  requiredStep("verify:admin-query-save-failure-contracts", "node --experimental-strip-types scripts/qa-admin-form-guarded-navigation.mts --save-cache-only");
+  requiredStep("verify:executable-governance", "node --experimental-strip-types scripts/verify-executable-governance.mts");
+  requiredStep("verify:executable-governance", "npm run verify:verification-infrastructure");
+  assert.equal(scripts["verify:verification-infrastructure"], "node --experimental-strip-types scripts/verify-verification-infrastructure.mts && npm run verify:local-development-supabase && npm run verify:isolated-supabase");
   assert.equal(steps.indexOf(impact), steps.indexOf(install) + 1, "Inspect source before expensive browser setup");
   assert.equal(steps.indexOf(artifact), steps.indexOf(impact) + 1, "Keep failed source evidence before later steps");
   assert.ok(steps.indexOf(browser) > steps.indexOf(artifact) && steps.indexOf(gate) > steps.indexOf(browser), "Source consistency does not replace Browser or the full required gate");
@@ -301,7 +312,7 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
     ["missing-report skip", value => { (artifact(value).with as Record<string, unknown>)["if-no-files-found"] = "ignore"; }],
     ["broad evidence upload", value => { (artifact(value).with as Record<string, unknown>).path = "."; }],
     ["private or unrelated evidence upload", value => { (artifact(value).with as Record<string, unknown>).path = String((artifact(value).with as Record<string, unknown>).path) + ".tmp-qa/**\n.env.local\n"; }],
-    ["hidden qualification evidence omitted", value => { (artifact(value).with as Record<string, unknown>)["include-hidden-files"] = false; }],
+    ["hidden evidence upload", value => { (artifact(value).with as Record<string, unknown>)["include-hidden-files"] = true; }],
     ["overwritten attempt", value => { (artifact(value).with as Record<string, unknown>).overwrite = true; }],
     ["late source inspection", value => { const selected = impact(value); primary(value).steps = primary(value).steps.filter(step => step !== selected); primary(value).steps.push(selected); }],
     ["missing full gate", value => { primary(value).steps = primary(value).steps.filter(step => step.run !== "npm run ci:check"); }],
@@ -320,6 +331,9 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
     assert.throws(() => assertQualityChangeImpactWorkflow(yaml.dump(changed, { lineWidth: -1 }), scripts), label);
   }
   assert.throws(() => assertQualityChangeImpactWorkflow(source, { ...scripts, "verify:isolated-supabase": "node scripts/parallel-qa.mjs" }), "Canonical source driver cannot be redirected");
+  for (const name of ["verify:admin-query-save-failure-contracts", "verify:executable-governance", "verify:verification-infrastructure"]) {
+    assert.throws(() => assertQualityChangeImpactWorkflow(source, { ...scripts, [name]: "node scripts/parallel-qa.mjs" }), `Full gate must preserve ${name}`);
+  }
   assert.throws(() => assertQualityChangeImpactWorkflow("jobs: [", scripts), "Malformed workflow must fail closed");
   console.log(`PASS existing QA change-impact workflow: 2 positive forms and ${negatives.length + 2} rejection controls; no workflow or integration runtime is executed.`);
 }

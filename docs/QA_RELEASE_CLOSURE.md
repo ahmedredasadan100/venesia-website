@@ -560,49 +560,23 @@ and drift remains exit 2. This manual mode has `checksExecuted=0` and
 before Ready. It cannot authorize a gate, mutate a contract or
 substitute for execution. No mandatory local pre-push hook is installed.
 
-The existing `quality-gate` job also invokes the same owner with
-`npm run --silent verify:isolated-supabase -- --ci-change-impact` immediately
-after `npm ci`, before Browser installation. This automatic mode checks actual
-snapshot/delta bindings, current contract projection and applicable changed
-assertion/vector correspondence. It reads immutable event Git objects from
-`GITHUB_EVENT_PATH`: PR base/head and the actual head or merge checkout, or push
-before/after. The checkout must equal `GITHUB_SHA`, history must exist locally,
-and the baseline must be an ancestor. Optional `merge_commit_sha` is advisory
-metadata: a supplied non-null value must still be a nonzero lowercase 40-hex
-SHA, but its existence or equality cannot select or authorize the checkout.
-The retained diagnostic CI event proved that this field can differ from the
-actual checkout while that checkout, base/head objects and both ancestry checks
-are valid. Every merge checkout therefore requires exactly two ordered local
-Git parents equal to the immutable event base and head, regardless of whether
-advisory metadata is present, absent, null, locally available or outdated. An
-exact event-head checkout retains the same HEAD/GITHUB_SHA identity and baseline
-ancestry requirements. This independent identity proof does not infer a
-baseline/ref. Missing/zero/foreign/non-ancestor authoritative objects, malformed
-advisory values, unsupported events and changed tracked checkout bytes fail
-closed; there is no
-fetch, guessed baseline, shell interpolation of event values, or borrowed local
-approval record. Use the existing full-history checkout without persisted Git
-credentials. The source step blanks all three existing Supabase environment
-values before Node starts and executes no selected Product candidate command,
-Browser or database fixture lifecycle. When changed predicates or typed inputs
-need execution correspondence, the existing admission owner first runs the
-three registered affected-control profiles (Form, Page Block and isolated
-verification controls) with one fresh invocation nonce. Their source, installed
-dependency and runtime closure, original assertion/loader observations, raw
-exits and owned-process cleanup must qualify before source consistency can
-pass. A live invocation seal is required; saved JSON cannot grant admission.
-Unknown projection, stale inputs, lost predicates and incomplete evidence block
-the source step. The top-level report remains source consistency, not Product
-Behavioral PASS or release evidence. Preserve its sanitized JSON together with
-the referenced admission and affected-control artifacts after success or
-failure; missing evidence fails. This does not change canonical commands or
-authorize a parallel verification workflow.
+The existing `quality-gate` job runs `--ci-change-impact` to bind the committed
+checkout to the immutable GitHub event before installing Chromium. The receipt
+records the PR head, actual test checkout, Git tree and baseline. A merge checkout
+must have exactly the ordered base and PR head parents. The checkout must equal
+`GITHUB_SHA` and descend from the base. Missing, stale, or inconsistent identities
+and a dirty tracked checkout fail closed. The receipt records zero executed
+checks, excludes secrets and is retained even when the step fails.
 
-CI admission failure also retains a bounded `ciBinding` diagnostic from the
-original in-memory event: canonical SHA bindings, the original commit lookup
-exit/identity, local object types, parents and ancestry query outcomes. It
-excludes event text, arbitrary values, environment contents and Git stderr.
-These probes preserve the failed exit and never fetch or authorize execution.
+The required job then runs the complete canonical `npm run ci:check`. The
+Form save-cache browser check, executable governance and verification
+infrastructure run through that command chain. Specialized jobs retain their
+existing independent gates. Wide or unresolved impact requires this full route.
+Historical fingerprints and assertion relocation neither authorize this run
+nor block it. A failed required check prevents release qualification.
+
+The retained targeted inspection and qualification commands below are diagnostic
+or limited to their explicitly documented proof workflows.
 
 Automatic `PASS_AUTOMATIC_SOURCE_PROTECTION` means syntactic source protection
 correspondence only. `ownerReviewSatisfied=false`, `behavioralPass=false` and

@@ -10766,14 +10766,6 @@ export function launch(ports: {sourceDirectory: string}, args: string[], env: Re
     assert.deepEqual(original.unresolved, []); assert.match(original.fingerprint!, /^[a-f0-9]{64}$/u);
     const governanceEntry = "scripts/verify-executable-governance.mts", governance = effects(governanceEntry, sources, runtime, lock);
     assert.deepEqual(governance.unresolved, []); assert.match(governance.fingerprint!, /^[a-f0-9]{64}$/u);
-    const actualSourceGuardHashes: Record<string, string> = { [governanceEntry]: governance.fingerprint!, [entry]: original.fingerprint! };
-    const actualSelection = qualify(scripts, qualityAnalysis(), fixtureHash, actualSourceGuardHashes);
-    assert.deepEqual(actualSelection.blocking, []); assert.equal(actualSelection.targets.length, 2);
-    assert.equal(actualSelection.selections.filter(row => row.selected && row.qualified).length, 2);
-    for (const target of actualSelection.targets) {
-      assert.equal(target.fixtureSha256, actualSourceGuardHashes[target.entry]);
-      assert.equal(target.kind, "source_guard"); assert.equal(target.step, "node --experimental-strip-types " + target.entry);
-    }
     assert.equal(original.generated?.producers.length, 4); assert.equal(original.generated?.dynamicSourceEntries.length, 17);
     assert.equal(original.generated?.fragments.filter(row => row.selector === "actual_assertion_statement").length, 4);
     assert.ok(original.generated?.fragments.some(row => row.selector === "actual_controlled_fixture_loop"));
@@ -11102,7 +11094,6 @@ async function changeImpactOnly() {
     }
     const baselineHead = one("--impact-baseline=") ?? impact?.baselineHead;
     assert.ok(ciMode || baselineHead, "Supply --impact-baseline=<40sha> or an explicit --impact-record=<path>; no baseline is inferred.");
-    let ci: { eventName: string; event: unknown; githubSha: string } | undefined;
     if (ciMode) {
       const eventPath = process.env.GITHUB_EVENT_PATH, eventName = process.env.GITHUB_EVENT_NAME, githubSha = process.env.GITHUB_SHA;
       assert.ok(eventPath && eventName && githubSha, "CI source selection requires immutable GITHUB_EVENT_PATH, GITHUB_EVENT_NAME and GITHUB_SHA.");
@@ -11110,7 +11101,20 @@ async function changeImpactOnly() {
       assert.ok(lstatSync(eventFile).isFile() && realpathSync(eventFile) === eventFile, "CI event must be a regular immutable event file.");
       let event: unknown;
       try { event = JSON.parse(readFileSync(eventFile, "utf8")); } catch { throw Error("Invalid immutable CI event JSON; values are not echoed."); }
-      ci = { eventName, event, githubSha };
+      const { resolveLocalVerificationCiBaseline } = await import("./lib/isolated-public-verification.mts");
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true,
+        timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+      const checkoutHead = git("rev-parse", "HEAD");
+      const binding = resolveLocalVerificationCiBaseline({ eventName, event, githubSha, checkoutHead }, {
+        exists(sha) { try { return git("rev-parse", "--verify", sha + "^{commit}") === sha; } catch { return false; } },
+        isAncestor(ancestor, descendant) { try { git("merge-base", "--is-ancestor", ancestor, descendant); return true; } catch { return false; } },
+        parents(sha) { return git("show", "--no-patch", "--format=%P", sha).split(/\s+/u).filter(Boolean); },
+      });
+      assert.equal(git("status", "--porcelain=v1", "--untracked-files=no"), "", "CI qualification requires the committed tracked checkout.");
+      const prHead = eventName === "pull_request" ? (event as { pull_request: { head: { sha: string } } }).pull_request.head.sha : null;
+      console.log(JSON.stringify({ ...binding, prHead, tree: git("rev-parse", "HEAD^{tree}"),
+        status: "FULL_GATE_REQUIRED", command: "ci:check", checksExecuted: 0, releaseEvidence: false }, null, 2));
+      return;
     }
     const parsed = ts.createSourceFile("isolated-public-verification.mts", readSource("scripts/lib/isolated-public-verification.mts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const names = ["GATES", "localVerificationQualityPrefixDeadlineMs", "localVerificationOperationalDeadlineMs", "runLocalVerificationSourceFloor", "localVerificationAdmissionInvocations", "assertLocalVerificationAdmissionQualification", "qualifyLocalVerificationAdmission",
@@ -11137,14 +11141,9 @@ async function changeImpactOnly() {
         exitCode: targetedExecution.exitCode, behavioralPass: false, releaseEvidence: false };
       console.log(JSON.stringify(combined, null, 2)); process.exitCode = combined.exitCode; return;
     }
-    const discovery = ciMode ? api.inspectLocalVerificationChangeImpact({ automatic: true, ci }) : undefined;
-    const qualificationNeeded = discovery && "changeImpact" in discovery && discovery.changeImpact?.qaQuality?.some(row => row.failures.length);
-    const admissionQualification = qualificationNeeded ? await api.qualifyLocalVerificationAdmission({ ci }, new AbortController().signal) : undefined;
-    const report = api.inspectLocalVerificationChangeImpact({ baselineHead, impact, automatic: ciMode, ci,
-      ...(admissionQualification?.status === "PASS" ? { admissionQualification } : {}),
+    const report = api.inspectLocalVerificationChangeImpact({ baselineHead, impact,
       additionalSourceFiles: args.filter(argument => argument.startsWith("--additional-source=")).map(argument => argument.slice("--additional-source=".length)) });
-    const combined = admissionQualification?.status === "BLOCKED" ? { ...report, status: "BLOCKED_ADMISSION_QUALIFICATION", exitCode: 1, admissionQualification } : report;
-    console.log(JSON.stringify(combined, null, 2)); process.exitCode = combined.exitCode;
+    console.log(JSON.stringify(report, null, 2)); process.exitCode = report.exitCode;
   } catch (error) {
     console.log(JSON.stringify({ status: "BLOCKED_SOURCE_CONSISTENCY", releaseEvidence: false, checksExecuted: 0, browserExecuted: false,
       databaseCalls: 0, networkRequests: 0, diagnostic: error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Invalid impact inspection input." }, null, 2));

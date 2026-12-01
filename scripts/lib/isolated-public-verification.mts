@@ -2550,7 +2550,7 @@ export function localVerificationSourceGuardEffects(entry: string, sources: Read
       // callee, temporary input, extraction predicate and controlled port wiring.
       // A renamed/added call or path is not renewed by merely recomputing a hash.
       const producers = new Map([
-        ["scripts/verify-verification-infrastructure.mts", "ea7191047f3b00fcc5190098387e68a17a105be2026312248a32042270c88a26"],
+        ["scripts/verify-verification-infrastructure.mts", "520162d84ad985d2a622d7b74c24b8d16190f889b63cbc26b0257d537aef46ff"],
         ["scripts/lib/verification-module-loader.mjs", "23b537191a2f7eafc6b15ac9631faa1f701bfa0b7858c8870eff19254532d9e4"],
         ["scripts/fixtures/verification-text-contract.mjs", "0aaac12bccc4e0d8e2730d50f97be6725b8c532cf41f745f5f04b58bc7de1092"],
         ["scripts/fixtures/admin-core-query-presentation-plan.mjs", "0edabba8604f429fe2ce8ddf8738fc545c395ee559f851c086305e7153552001"],
