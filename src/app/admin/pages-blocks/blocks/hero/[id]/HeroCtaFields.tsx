@@ -10,6 +10,7 @@ import { AdminModuleTabIcon } from "../../../../../../components/admin/ui/AdminM
 import type { AdminLinkValue } from "../../../../../../lib/admin/links/types";
 import type { HeroTextAlignment } from "../../../../../../lib/hero/hero-content-controls";
 import { fieldClassName } from "../../../../../../lib/page-blocks/admin-utils";
+import { MODULE_EDITOR_TERMINOLOGY } from "../../../../../../lib/page-blocks/module-editor-presentation-contract";
 import HeroVisibilityAlignRow from "./HeroVisibilityAlignRow";
 
 type HeroCtaFieldsProps = {
@@ -43,7 +44,7 @@ export default function HeroCtaFields({
       maxLength={100}
       aria-label="نص زر فتح تفاصيل المشروع"
       placeholder="نص زر فتح التفاصيل"
-      className={fieldClassName("h-11 min-w-0")}
+      className={fieldClassName("min-w-0")}
     />
   );
   if (linkSource === "project-domain") {
@@ -59,9 +60,9 @@ export default function HeroCtaFields({
         showDefault={showDefault}
         icon={<AdminModuleTabIcon name="section" />}
       >
-        <AdminFormField label="نص زر فتح التفاصيل" presentation="panel">
-            {projectActionLabelField}
-          </AdminFormField>
+        <AdminFormField layout="inline" inlineControlWidth="fill" label={null} presentation="panel">
+          {projectActionLabelField}
+        </AdminFormField>
       </HeroVisibilityAlignRow>
     );
   }
@@ -81,23 +82,25 @@ export default function HeroCtaFields({
       <AdminFormGrid columns={2}>
         <div data-hero-cta-row="primary">
           <ModuleEditorSection title="الزر الأساسي" className="h-full">
-            <AdminFormGrid columns={1}>
-              <AdminFormField label="نص الزر الأساسي">
+            <AdminFormGrid columns={1} presentation="aligned-fields" fieldContainers>
+              <AdminFormField layout="inline" inlineControlWidth="fill" label={null}>
                 <input
                   name="primary_cta_label"
                   defaultValue={primaryLabel}
                   maxLength={100}
-                  aria-label="نص الزر الأساسي"
-                  placeholder="نص الزر الأساسي"
-                  className={fieldClassName("h-11 min-w-0")}
+                  aria-label={MODULE_EDITOR_TERMINOLOGY.primaryButtonText.labelAr}
+                  placeholder={MODULE_EDITOR_TERMINOLOGY.primaryButtonText.labelAr}
+                  className={fieldClassName("min-w-0")}
                 />
               </AdminFormField>
               <AdminLinkField
                 prefix="primary_cta"
-                label="رابط الزر الأساسي"
+                label={MODULE_EDITOR_TERMINOLOGY.primaryButtonLink.labelAr}
                 defaultValue={primaryLink}
                 showAnchor
                 presentation="inline"
+                controlSize="compact"
+                anchorLayout="inline"
                 actionPresentation="bare"
                 chooseLinkLabel="اختيار الرابط"
                 clearLinkLabel="مسح"
@@ -107,23 +110,25 @@ export default function HeroCtaFields({
         </div>
         <div data-hero-cta-row="secondary">
           <ModuleEditorSection title="الزر الثانوي" className="h-full">
-            <AdminFormGrid columns={1}>
-              <AdminFormField label="نص الزر الثانوي">
+            <AdminFormGrid columns={1} presentation="aligned-fields" fieldContainers>
+              <AdminFormField layout="inline" inlineControlWidth="fill" label={null}>
                 <input
                   name="secondary_cta_label"
                   defaultValue={secondaryLabel}
                   maxLength={100}
-                  aria-label="نص الزر الثانوي"
-                  placeholder="نص الزر الثانوي"
-                  className={fieldClassName("h-11 min-w-0")}
+                  aria-label={MODULE_EDITOR_TERMINOLOGY.secondaryButtonText.labelAr}
+                  placeholder={MODULE_EDITOR_TERMINOLOGY.secondaryButtonText.labelAr}
+                  className={fieldClassName("min-w-0")}
                 />
               </AdminFormField>
               <AdminLinkField
                 prefix="secondary_cta"
-                label="رابط الزر الثانوي"
+                label={MODULE_EDITOR_TERMINOLOGY.secondaryButtonLink.labelAr}
                 defaultValue={secondaryLink}
                 showAnchor
                 presentation="inline"
+                controlSize="compact"
+                anchorLayout="inline"
                 actionPresentation="bare"
                 chooseLinkLabel="اختيار الرابط"
                 clearLinkLabel="مسح"

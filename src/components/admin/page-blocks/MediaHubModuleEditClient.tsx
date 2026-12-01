@@ -1,13 +1,13 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 
 import { useState } from "react";
 
 import { ADMIN_FORM_STACK_CLASS_NAME, AdminFormListboxSelect } from "../ui";
 import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import {
-  ModuleEditorFeedback,
   ModuleEditorField,
   ModuleEditorFieldGrid,
   ModuleEditorHeader,
@@ -25,7 +25,7 @@ import {
 import CollectionModuleEditor, {
   CollectionModuleDisplayFormattingFields,
 } from "./editors/CollectionModuleEditor";
-import { getSlotModuleSlugMetadata } from "../../../lib/page-composition/module-registry-metadata";
+import { CONTENT_ITEM_FORMATTING_LABEL_AR } from "../../../lib/page-composition/module-registry-metadata";
 import type { Json } from "../../../lib/database.types";
 import { MEDIA_HUB_SECTION_LABELS } from "../../../lib/media-hub-modules/admin-present";
 import {
@@ -53,6 +53,7 @@ type MediaHubModuleEditClientProps = {
     slug: string;
     description: string | null;
     status: string;
+    updated_at?: string;
     section_key: string;
     config: Json;
   };
@@ -82,18 +83,17 @@ function readInitialSectionKey(value: string): MediaHubSectionKey {
 function ListingPresentationFields({
   config,
   mediaType,
-  section = "all",
 }: {
   config: MediaListingPresentationConfig;
   mediaType: MediaHubMediaType;
-  section?: "all" | "configuration";
 }) {
   return (
     <>
       <input type="hidden" name="placement" value="listing" />
 
       <CollectionModuleEditor
-        section={section}
+        section="configuration"
+        columnsWithoutItemsPerRow={4}
         selection={{
           name: "content_type",
           label: "نوع المحتوى",
@@ -142,9 +142,6 @@ export default function MediaHubModuleEditClient({
   const initialSectionKey = readInitialSectionKey(block.section_key);
   const parsedInitial = parseMediaHubModuleConfig(block.config ?? {}, initialSectionKey);
   const isListing = parsedInitial.placement === "listing" && Boolean(parsedInitial.listing && parsedInitial.type);
-  const splitListingTabs = isListing && Boolean(
-    getSlotModuleSlugMetadata(block.slug)?.editorSections?.presentation,
-  );
 
   const [sectionKey, setSectionKey] = useState<MediaHubSectionKey>(initialSectionKey);
   const isActiveHub = !isListing && sectionKey !== "featured";
@@ -189,8 +186,7 @@ export default function MediaHubModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-media-hub:${block.id}`} redirectAction={updateAction} noValidate={false}>
           <input type="hidden" name="id" value={block.id} />
           <input type="hidden" name="description" value={block.description ?? ""} />
           <input type="hidden" name="data_source" value="topics" />
@@ -224,13 +220,15 @@ export default function MediaHubModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
             >
               {isListing ? null : (
                 <AdminFormListboxSelect
+                  layout="inline"
                   name="section_key"
+                  controlSize="compact"
                   label="نوع السكشن"
-                  sizing={isActiveHub ? "full" : undefined}
+                  sizing="full"
                   value={sectionKey}
                   onChange={(value) => handleSectionChange(readInitialSectionKey(value))}
                   options={SECTION_KEYS.map((key) => ({
@@ -243,20 +241,20 @@ export default function MediaHubModuleEditClient({
 
             <ModuleEditorTabs
               moduleKind="media-hub"
-              moduleSlug={splitListingTabs ? block.slug : undefined}
+              moduleSlug={isListing ? block.slug : undefined}
               activePanelContext={
-                <ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/media-hub" saved={saved} />
+                <BlockEditorSaveFeedback backHref="/admin/pages-blocks/blocks/media-hub" entityKey={`block-template-media-hub:${block.id}`} savedRevision={block.updated_at} saved={saved} />
               }
               tabs={[
                 {
                   id: "content",
+                  metadataId: isListing ? "listing-settings" : undefined,
                   sectionHeaderPresentation: isListing || isActiveHub ? "control" : undefined,
                   content: (
                     isListing && parsedInitial.listing && parsedInitial.type ? (
                       <ListingPresentationFields
                         config={parsedInitial.listing}
                         mediaType={parsedInitial.type}
-                        section={splitListingTabs ? "configuration" : "all"}
                       />
                     ) : (
                       <HubTextSection className={isActiveHub ? "space-y-4" : undefined}>
@@ -295,7 +293,7 @@ export default function MediaHubModuleEditClient({
                                 aria-label="وصف السكشن"
                                 value={description}
                                 onChange={(event) => setDescription(event.target.value)}
-                                className={fieldClassName("h-11 min-w-0")}
+                                className={fieldClassName("min-w-0")}
                               />
                             </ModuleEditorVisibilityAlignRow>
                           </ModuleEditorField>
@@ -316,12 +314,15 @@ export default function MediaHubModuleEditClient({
                     )
                   ),
                 },
-                ...(splitListingTabs && parsedInitial.listing
+                ...(isListing && parsedInitial.listing
                   ? [{
                       id: "presentation",
+                      metadataId: "formatting",
+                      contentSurface: "neutral" as const,
                       content: (
                         <CollectionModuleDisplayFormattingFields
                           display={parsedInitial.listing.display}
+                          heading={CONTENT_ITEM_FORMATTING_LABEL_AR}
                         />
                       ),
                     }]
@@ -367,8 +368,7 @@ export default function MediaHubModuleEditClient({
 
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+      </AdminFormRuntime>
     </div>
   );
 }

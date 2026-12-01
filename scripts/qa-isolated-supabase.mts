@@ -7,7 +7,7 @@ import { dirname, resolve, sep } from "node:path";
 import { runApplicationHandoff } from "./lib/isolated-public-application.mts";
 import { assertDatabaseSecurityCatalog, captureDatabaseSecurityCatalog, loadDatabaseSecurityContract } from "./lib/database-rls-security-contract.mts";
 import { IsolatedSupabaseError, runIsolatedSupabase, type IsolatedSupabaseOptions, type OwnedLocalHandle } from "./lib/isolated-supabase.mts";
-import { localVerificationOperationalDeadlineMs, ownedProcessCleanupQualification } from "./lib/isolated-public-verification.mts";
+import { localVerificationOperationalDeadlineMs, ownedProcessCleanupQualification, qualifyLocalVerificationAdmission } from "./lib/isolated-public-verification.mts";
 
 const root = resolve(import.meta.dirname, "..");
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -83,7 +83,7 @@ async function applicationStructure(handle: OwnedLocalHandle) {
   return result.rows[0].structure;
 }
 
-function proofInputs(argv: string[]) {
+function proofInputs(argv: string[], committedOnly = false) {
   const parsed = options(argv);
   assert.ok(parsed.handoff && !parsed.cleanupOnly && !parsed.failureInjection);
   const output = resolve(parsed.artifactDir);
@@ -101,6 +101,10 @@ function proofInputs(argv: string[]) {
     { cwd: root, env: gitEnvironment as NodeJS.ProcessEnv, windowsHide: true, stdio: "ignore", timeout: 15_000 });
   const sources = migrationSources(), sourceHash = hash(sources);
   const additional = process.env.VENISIA_PUBLIC_ADDITIONAL_SOURCE_MANIFEST;
+  if (committedOnly) {
+    assert.equal(additional, undefined, "Committed verification cannot take additional source inputs.");
+    return { parsed, output, sources, sourceHash, files: [] as string[] };
+  }
   assert.ok(additional, "An explicit reviewed new-source manifest is required.");
   const manifestPath = resolve(additional);
   assert.ok(manifestPath.startsWith(resolve(root, ".tmp-qa") + sep));
@@ -112,7 +116,7 @@ function proofInputs(argv: string[]) {
 }
 
 function createProofRecorder(output: string, sourceHash: string, files: readonly string[]) {
-  mkdirSync(output, { recursive: true });
+  assert.notEqual(mkdirSync(output, { recursive: true }), undefined, "Proof output must be newly created.");
   assert.equal(realpathSync(output), output);
   const save = (name: string, value: unknown) => writeFileSync(resolve(output, name), JSON.stringify(value, null, 2) + "\n", { flag: "wx" });
   save("source-identity.json", { corpusSha256: sourceHash, additionalSourceFiles: files });
@@ -220,7 +224,53 @@ async function finalPublicProof(argv: string[]) {
   return { status: "complete", artifactDir: output };
 }
 
-/** Rebuild affected source once without repeating accepted behavioral/platform proofs. */
+/** Execute the complete product verification on one frozen source snapshot. */
+async function fullLocalGate(argv: string[]) {
+  const baselines = argv.filter(arg => arg.startsWith("--baseline-head="));
+  const baselineHead = baselines[0]?.slice("--baseline-head=".length);
+  if (baselines.length !== 1 || !baselineHead || !/^[0-9a-f]{40}$/u.test(baselineHead))
+    throw new IsolatedSupabaseError("FULL_GATE_BASELINE_REQUIRED", "cli");
+  const { parsed, output, sourceHash, files } = proofInputs(argv.filter(arg => !arg.startsWith("--baseline-head=")), true);
+  assert.deepEqual(files, [], "Full Local Gate uses the committed source inventory.");
+  assert.equal(parsed.retainedProof, undefined, "Full Local Gate uses fresh verification.");
+  const gitOptions = { cwd: root, encoding: "utf8" as const, timeout: 30_000 };
+  const head = execFileSync("git", ["rev-parse", "HEAD"], gitOptions).trim();
+  const assertCandidate = () => {
+    if (execFileSync("git", ["rev-parse", "HEAD"], gitOptions).trim() !== head)
+      throw new IsolatedSupabaseError("FULL_GATE_HEAD_CHANGED", "cli");
+    try { execFileSync("git", ["diff", "--quiet", "HEAD", "--"], { ...gitOptions, stdio: "ignore" }); }
+    catch { throw new IsolatedSupabaseError("FULL_GATE_REQUIRES_CLEAN_TRACKED_SOURCE", "cli"); }
+  };
+  assertCandidate();
+  if (!ownedProcessCleanupQualification().fullEProcessCleanupQualified)
+    throw new IsolatedSupabaseError("FINAL_QUALITY_PROCESS_CLEANUP_UNQUALIFIED", "preflight");
+  try {
+    assert.notEqual(baselineHead, head);
+    execFileSync("git", ["merge-base", "--is-ancestor", baselineHead, head], { ...gitOptions, stdio: "ignore" });
+  } catch { throw new IsolatedSupabaseError("FULL_GATE_BASELINE_NOT_ANCESTOR", "preflight"); }
+  const admission = await qualifyLocalVerificationAdmission({ baselineHead }, new AbortController().signal);
+  if (admission.status !== "PASS" || admission.finalHead !== head)
+    throw new IsolatedSupabaseError("FULL_GATE_SOURCE_ADMISSION_BLOCKED", "preflight");
+  assertCandidate();
+  const save = createProofRecorder(output, sourceHash, files);
+  const runDirectory = resolve(output, "run");
+  await runIsolatedSupabase({ ...parsed, artifactDir: runDirectory, async handoff(handle) {
+    assertCandidate();
+    await runApplicationHandoff(handle);
+    await handle.preparePublicVerification();
+    await handle.prepareAdminInteractions();
+    const result = await handle.runPublicVerification({ additionalSourceFiles: [], selection: "admin-adoption", finalQualityGate: true, admissionQualification: admission });
+    assertCandidate();
+    save("full-local-gates.json", result);
+  } });
+  const cleanup = JSON.parse(readFileSync(resolve(runDirectory, "cleanup.json"), "utf8"));
+  assert.equal(cleanup.status, "complete");
+  assert.equal(cleanup.remainingOwnedResources, 0);
+  assert.equal(cleanup.originalResourcesUnchanged, true);
+  assert.equal(cleanup.privateEnvRemoved, true);
+  return { status: "PASS", output, globalClosed: false };
+}
+
 async function buildContractsProof(argv: string[]) {
   const { parsed, output, sourceHash, files } = proofInputs(argv);
   assert.equal(parsed.retainedProof, undefined, "The affected-build selection does not resume the failed four-gate proof.");
@@ -479,7 +529,7 @@ function options(argv: string[]): QaOptions {
   const flags = new Set<string>();
   for (let index = 0; index < argv.length; index++) {
     const key = argv[index];
-    if (key === "--platform-only" || key === "--cleanup-only") {
+    if (key === "--platform-only" || key === "--cleanup-only" || key === "--provision-retained") {
       if (flags.has(key)) throw new IsolatedSupabaseError("DUPLICATE_ARGUMENT", "cli");
       flags.add(key); continue;
     }
@@ -491,6 +541,8 @@ function options(argv: string[]): QaOptions {
   if (!output) throw new IsolatedSupabaseError("OUTPUT_REQUIRED", "cli");
   const injection = values.get("--inject-failure");
   if (injection && injection !== "before-handoff") throw new IsolatedSupabaseError("INVALID_FAILURE_INJECTION", "cli");
+  if (flags.has("--provision-retained") && (flags.size !== 1 || values.has("--retained-proof") || injection))
+    throw new IsolatedSupabaseError("RETAINED_PROVISIONING_SCOPE_CONFLICT", "cli");
   return {
     lockPath: resolve(values.get("--lock") ?? "scripts/fixtures/isolated-supabase/stack.lock.json"),
     artifactDir: resolve(output),
@@ -503,16 +555,22 @@ function options(argv: string[]): QaOptions {
     apiPort: values.has("--api-port") ? Number(values.get("--api-port")) : undefined,
     failureInjection: injection as "before-handoff" | undefined,
     cleanupOnly: flags.has("--cleanup-only"),
-    handoff: flags.has("--platform-only") || flags.has("--cleanup-only") ? undefined : runApplicationHandoff,
+    provisionRetained: flags.has("--provision-retained") ? true : undefined,
+    handoff: flags.has("--provision-retained") ? undefined
+      : flags.has("--platform-only") || flags.has("--cleanup-only") ? undefined : runApplicationHandoff,
   };
 }
 
 try {
   const args = process.argv.slice(2);
-  const proofModes = args.filter(arg => arg === "--final-public-proof" || arg === "--build-contracts-proof" || arg === "--media-upload-limit-proof" || arg === "--hero-compatibility-proof" || arg === "--connection-lifecycle-only");
+  const proofModes = args.filter(arg => arg === "--full-local-gate" || arg === "--final-public-proof" || arg === "--build-contracts-proof" || arg === "--media-upload-limit-proof" || arg === "--hero-compatibility-proof" || arg === "--connection-lifecycle-only");
   assert.ok(proofModes.length <= 1, "Choose one fixed proof mode exactly once.");
+  assert.ok(!args.includes("--provision-retained") || proofModes.length === 0,
+    "Phase B cannot combine application, qualification or proof modes.");
   assert.ok(!args.includes("--retained-proof") || args.includes("--final-public-proof"));
-  const result = args.includes("--connection-lifecycle-only")
+  const result = args.includes("--full-local-gate")
+    ? await fullLocalGate(args.filter(arg => arg !== "--full-local-gate"))
+    : args.includes("--connection-lifecycle-only")
     ? await connectionLifecycleProof(args.filter(arg => arg !== "--connection-lifecycle-only"))
     : args.includes("--final-public-proof")
     ? await finalPublicProof(args.filter(arg => arg !== "--final-public-proof"))

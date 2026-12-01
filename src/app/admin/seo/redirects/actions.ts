@@ -5,10 +5,13 @@ import { revalidatePath } from "next/cache";
 import { buildCmsAuditAction } from "../../../../lib/admin/audit/cms-audit-actions";
 import { recordCmsAdminAudit } from "../../../../lib/admin/audit-log";
 import { requireAdminSession } from "../../../../lib/admin/auth/require-admin-session";
-import type {
-  AdminFormActionState,
-  AdminFormMode,
+import {
+  withAdminFormCacheWarning,
+  type AdminFormActionState,
+  type AdminFormMode,
 } from "../../../../lib/admin/form-runtime";
+import { adminActionSuccess, withAdminActionCacheWarning } from "../../../../lib/admin/admin-action-result";
+import { runBoundedPublicCacheRevalidation } from "../../../../lib/cache/revalidate-public-cache-tags";
 import { saveAdminColumnPreferences } from "../../../../lib/admin/preferences/admin-column-preferences";
 import {
   getRedirectsDefaultColumnKeys,
@@ -41,7 +44,7 @@ export type RedirectStatusMutationResult =
   | RedirectMutationFailure
   | {
       ok: true;
-      feedbackStatus: "success";
+      feedbackStatus: "success" | "warning";
       message: string;
       status: RedirectStatus;
       updatedAt: string;
@@ -51,7 +54,7 @@ export type RedirectDeleteMutationResult =
   | RedirectMutationFailure
   | {
       ok: true;
-      feedbackStatus: "success";
+      feedbackStatus: "success" | "warning";
       message: string;
     };
 
@@ -234,8 +237,9 @@ export async function createRedirectAction(
       user,
     );
 
-    revalidateRedirectsAdmin();
-    return buildRedirectFormSuccess(mode, revision, "created", redirectRecord);
+    const cacheRevalidation = await runBoundedPublicCacheRevalidation(revalidateRedirectsAdmin);
+    const result = buildRedirectFormSuccess(mode, revision, "created", redirectRecord);
+    return cacheRevalidation.ok ? result : withAdminFormCacheWarning(result);
   } catch (error) {
     return buildRedirectDatabaseFailure(
       mode,
@@ -347,8 +351,9 @@ export async function updateRedirectAction(
       );
     }
 
-    revalidateRedirectsAdmin();
-    return buildRedirectFormSuccess(mode, revision, "updated", redirectRecord);
+    const cacheRevalidation = await runBoundedPublicCacheRevalidation(revalidateRedirectsAdmin);
+    const result = buildRedirectFormSuccess(mode, revision, "updated", redirectRecord);
+    return cacheRevalidation.ok ? result : withAdminFormCacheWarning(result);
   } catch (error) {
     return buildRedirectDatabaseFailure(
       mode,
@@ -433,17 +438,18 @@ export async function toggleRedirectStatusAction(
     user,
   );
 
-  revalidateRedirectsAdmin();
-  return {
-    ok: true,
-    feedbackStatus: "success",
-    message:
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(revalidateRedirectsAdmin);
+  return withAdminActionCacheWarning({
+    ...adminActionSuccess("تم حفظ حالة التحويل",
       nextStatus === "active"
         ? "تم تفعيل التحويل بنجاح."
         : "تم إيقاف التحويل بنجاح.",
+      { entityId: id, completion: "committed" }),
+    ok: true as const,
+    feedbackStatus: "success" as const,
     status: nextStatus,
     updatedAt: data.updated_at,
-  };
+  }, cacheRevalidation.ok);
 }
 
 export async function deleteRedirectAction(
@@ -497,12 +503,12 @@ export async function deleteRedirectAction(
     user,
   );
 
-  revalidateRedirectsAdmin();
-  return {
-    ok: true,
-    feedbackStatus: "success",
-    message: "تم حذف التحويل بنجاح.",
-  };
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(revalidateRedirectsAdmin);
+  return withAdminActionCacheWarning({
+    ...adminActionSuccess("تم حذف التحويل", "تم حذف التحويل بنجاح.", { entityId: id, completion: "committed", code: "deleted" }),
+    ok: true as const,
+    feedbackStatus: "success" as const,
+  }, cacheRevalidation.ok);
 }
 
 export async function saveRedirectsTablePreferences(visibleColumns: string[]) {

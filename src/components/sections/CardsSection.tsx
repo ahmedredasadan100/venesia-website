@@ -55,7 +55,13 @@ export default function CardsSection({ block }: BlockRendererProps) {
 
             if (item.href) {
               return (
-                <Link key={`${item.title ?? "card"}-${index}-link`} href={item.href} className="block">
+                <Link
+                  key={`${item.title ?? "card"}-${index}-link`}
+                  href={item.href}
+                  target={item.target === "_blank" ? "_blank" : undefined}
+                  rel={item.target === "_blank" ? "noreferrer" : undefined}
+                  className="block"
+                >
                   {card}
                 </Link>
               );

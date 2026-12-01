@@ -1891,7 +1891,8 @@ function directWebpackEntries(parsed: ts.SourceFile, workspaceRoot: string): str
     if (escapes) continue;
     const replacesEntry = nodes(parsed, ts.isCallExpression).some(candidate => {
       const target = candidate.arguments[0];
-      if (!ts.isIdentifier(candidate.expression) || !["writeFile", "appendFile", "writeFileSync", "appendFileSync"].some(name => imported(candidate.expression, "node:fs/promises", name) || imported(candidate.expression, "node:fs", name)) ||
+      if (!ts.isIdentifier(candidate.expression) || !(imported(candidate.expression, "./lib/verification-evidence.mjs", "writeEvidenceFile") ||
+          ["writeFile", "appendFile", "writeFileSync", "appendFileSync"].some(name => imported(candidate.expression, "node:fs/promises", name) || imported(candidate.expression, "node:fs", name))) ||
           !target || !ts.isCallExpression(target) || !ts.isPropertyAccessExpression(target.expression) || !["join", "resolve"].includes(target.expression.name.text) ||
           !imported(target.expression.expression, "node:path", "default") || target.arguments.length !== 2 || constant(target.arguments[0]) !== root) return false;
       return literal(target.arguments[1]) === sourceFile;
@@ -1921,7 +1922,8 @@ function directWebpackEntries(parsed: ts.SourceFile, workspaceRoot: string): str
     if (text(writer?.initializer) !== "async(file,source)=>leanPixelScope?generatedSources.set(file,source):writeFile(file,source)") continue;
     const readReference = nodes(parsed, ts.isIdentifier).find(node => node.text === "readFile" && ts.isCallExpression(node.parent) && node.parent.expression === node);
     const writeReference = nodes(parsed, ts.isIdentifier).find(node => node.text === "writeFile" && ts.isCallExpression(node.parent) && node.parent.expression === node);
-    if (!imported(readReference, "node:fs/promises", "readFile") || !imported(writeReference, "node:fs/promises", "writeFile")) continue;
+    if (!imported(readReference, "node:fs/promises", "readFile") ||
+        !imported(writeReference, "./lib/verification-evidence.mjs", "writeEvidenceFile")) continue;
     const plugins = config.get("plugins");
     if (!plugins || !ts.isArrayLiteralExpression(plugins)) continue;
     let safePlugins = true, resourceCount = 0;

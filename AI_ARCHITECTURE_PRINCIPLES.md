@@ -3754,7 +3754,7 @@ npm run test:e2e:authenticated
 
 The Project Owner-approved workflow is:
 
-`Local Implementation -> Impact-Based Targeted QA -> Owner Visual Approval -> Local Commits -> Risk-Selected Batch Local Verification -> Push -> PR -> Required GitHub CI -> Ready -> Standard Merge -> Automatic Production`
+`Local Implementation -> Basic Checks and Owner Work Protection -> Local Commit -> Authorized Push and Draft PR -> Qualification and Required GitHub CI -> Authorized Ready -> Separately Approved Standard Merge -> Automatic Production`
 
 **Development Verification**, for each bounded change:
 
@@ -3762,7 +3762,7 @@ The Project Owner-approved workflow is:
 2. Implement at that owner, retaining applicability and Source Proof for new or materially extended Admin consumers.
 3. Select targeted TypeScript, lint, guards, behavior, save/reload, and failure-path proof according to impact; shared-owner changes include affected adopters.
 4. Select UI proof according to demonstrated impact on Desktop, Mobile, RTL, and relevant accessibility; retain valid evidence for unaffected behavior.
-5. Obtain Owner Visual Approval of appearance and function on Local, then make the authorized local commit after targeted checks pass.
+5. Make the authorized local commit after the basic checks pass and protected local work is accounted for. Obtain applicable Owner Visual Approval on Local as part of qualification before Ready.
 
 Local Product Review does not wait for remote CI. Vercel Preview is not required
 during development. A Full Quality Gate MUST NOT run automatically after each
@@ -3785,10 +3785,13 @@ architecture, adoption, behavior, or release proof.
 **Batch Release Verification**, when the group of changes is complete:
 
 1. Freeze the committed Final HEAD and combined scope.
-2. Select and complete local release verification on that state under the risk classification below. Proven bounded A/B changes do not automatically require Full Local Gate; C/D require it, and E follows the highest risk with Full Local Gate whenever impact cannot be bounded. Do not run included steps twice.
-3. Prove fixture/process cleanup and environment integrity while preserving retained evidence.
-4. Perform authorized Push and PR, then require the existing GitHub CI on the current PR head.
-5. Proceed to separately authorized Ready and Standard Merge; the existing integration deploys Production automatically, with scoped Production proof before claiming Production closure.
+2. After basic checks and a review of the outgoing commits for secrets, temporary files and protected work, an authorized Push to a non-production branch and Draft PR may start qualification. Admission, approved fingerprints and Full Local Gate are never prerequisites for this upload. Keep existing failures and pending checks visible on the Draft PR.
+3. Before Ready, complete risk-selected release verification on the current candidate, including Full Local Gate for C/D and unbounded E, environment integrity, cleanup, required GitHub CI and applicable Owner approvals. Reuse valid evidence for unaffected inputs.
+4. Require separate authorization for Ready and subsequent Standard Merge. Only the approved merge to Main triggers automatic Production deployment. Candidate qualification must use isolated or read-only resources consistent with the QA contract.
+
+The Project Owner is the final QA/Release approval authority. Technical review must bind the candidate and affected contracts to retained evidence, including failure and coverage dispositions. It may be performed by the Project Owner or a delegated technical reviewer. Release does not require an external person or account. Owner approval cannot substitute for mandatory execution, clear a failed guard, or authorize Ready or Merge implicitly.
+
+Impact-based verification uses one existing verification owner, the committed Git delta, and the canonical owner/contract/consumer bindings. A bounded plan requires positive coverage for affected owners and consumers, including runtime and non-import dependencies. Shared execution can be reused only when the owner, effective inputs, environment, and failure obligations match. Keep the fixed safety checks and use the complete canonical gate for material, mixed, unknown, or periodically sampled changes. A plan by itself cannot approve a release. Retire a previous proof mechanism only after the replacement demonstrates its protected coverage and rejection behavior.
 
 **Risk-Based Local Verification** (Project Owner-approved, 2026-10-22):
 
@@ -5087,7 +5090,7 @@ That contract is independent of Slugs, page names, Templates, Themes, CSS, and c
 
 **Status:** Accepted by the Project Owner on 2026-10-14.
 **Context:** Running a Full Quality Gate for every small Admin change delays iterative Local review without changing the architectural obligations.
-**Decision:** Section 25.4 separates targeted Development Verification, Owner Visual Approval, and local commits from risk-selected Batch Release Verification, authorized Push/PR, required GitHub CI, separate Ready/Merge approvals, and automatic Production deployment. Local review requires no Vercel Preview. Section 25.5 and the existing QA release contract govern evidence validity after a HEAD change.
+**Decision:** Section 25.4 allows authorized Local Commits after basic checks and protected-work review, then authorized Push and Draft PR before release qualification. Risk-selected Batch Release Verification, applicable Owner approvals and required GitHub CI must complete before Ready. Standard Merge requires separate Owner approval and triggers automatic Production deployment. Local review requires no Vercel Preview. Section 25.5 and the QA release contract govern evidence validity after a HEAD change.
 **Architecture impact:** Verification selection, delivery timing, and Local review workflow only. Existing Systems, Runtimes, Capabilities, manifests, guards, ownership, and contracts remain authoritative. No new QA system or parallel owner is introduced; there is no migration or consumer-code adoption change. No CI, branch-protection, Vercel-setting, Auth, Permission, or Database change is authorized by this decision.
 **Local efficiency refinement (Owner-approved, 2026-10-14):** Section 25.4 defaults to targeted code checks; Browser Automation is limited to explicit requests or the minimum proof of behavior that code checks cannot establish. Screenshots and visual reports require a request. It reuses the running Dev Server and valid QA evidence, leaves final visual review to the Owner, and limits local handoffs to changed files, verification results, local commit, and Git status without repeated localhost links. Required architectural and release proof is unchanged.
 **Risk-based local release refinement (Owner-approved, 2026-10-22):** The Owner approved replacing the automatic Full Local Gate for every bounded low-risk batch with A/B profiles in Section 25.4. C/D retain Full Local Gate and specialized proof; E applies the highest risk and fails closed to Full Local Gate when impact is unresolved or unbounded. The existing QA contract owns the impact/evidence record and check selection using current owners/manifests/graphs; no parallel engine or registry is authorized. Every affected Test/Guard/Fixture remains maintained and executed in the same task, with affected proof invalidated after changes. Full Required GitHub CI, Branch Protection, Post-Merge CI, assertions, security coverage, cleanup, and release/deployment authorizations are unchanged.

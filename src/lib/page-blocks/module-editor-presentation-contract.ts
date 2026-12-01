@@ -11,6 +11,22 @@ export const MODULE_EDITOR_TERMINOLOGY = {
     canonical: "section-title",
     labelAr: "عنوان القسم",
   },
+  primaryButtonText: {
+    canonical: "primary-button-text",
+    labelAr: "نص الزر الأساسي",
+  },
+  secondaryButtonText: {
+    canonical: "secondary-button-text",
+    labelAr: "نص الزر الثانوي",
+  },
+  primaryButtonLink: {
+    canonical: "primary-button-link",
+    labelAr: "رابط الزر الأساسي",
+  },
+  secondaryButtonLink: {
+    canonical: "secondary-button-link",
+    labelAr: "رابط الزر الثانوي",
+  },
   shortDescription: {
     canonical: "short-description",
     labelAr: "الوصف المختصر",
@@ -26,6 +42,18 @@ export const MODULE_EDITOR_TERMINOLOGY = {
   imageAlt: {
     canonical: "image-alt",
     labelAr: "النص البديل للصورة",
+  },
+  feedType: {
+    canonical: "feed-type",
+    labelAr: "نوع الخلاصة",
+  },
+  displayLayout: {
+    canonical: "display-layout",
+    labelAr: "طريقة العرض",
+  },
+  itemCount: {
+    canonical: "item-count",
+    labelAr: "عدد العناصر",
   },
   visible: {
     canonical: "visible",

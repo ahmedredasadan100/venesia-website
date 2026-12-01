@@ -1,4 +1,11 @@
 import { VENESIA_SCROLLBAR_VISUAL_CLASSES } from "../../components/venesia-scrollbar-styles";
+import type { CSSProperties } from "react";
+
+/** Administrative identity fields; unrelated form compositions retain their existing grid. */
+export const ADMIN_FORM_IDENTITY_COLUMN_WIDTHS = {
+  nameStatus: [360, 160],
+  nameSelectionStatus: [360, 180, 160],
+} as const;
 
 /** Shared Admin UI tokens — modals, forms, tables. Import from here for new screens.
  *
@@ -44,6 +51,12 @@ export const ADMIN_MODAL_SIZES = {
 /** Opt-in surface only; each composition retains its shared layout and control scale. */
 export const ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME =
   "rounded-2xl border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.02),0_12px_30px_rgba(0,0,0,0.12)]";
+
+export const ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES = {
+  self: "px-3 py-1.5",
+  children: "[&>*]:px-3 [&>*]:py-1.5",
+  mixed: "[&>[data-admin-form-field]:not([data-admin-form-listbox])]:py-1.5",
+} as const;
 
 /** Cinematic Gold v1.1 is the official Admin presentation; prior names remain compatible aliases.
  * Reference raster: rich black #000810, warm button gold near #D8B068.
@@ -106,6 +119,9 @@ export const ADMIN_DATA_GRID_SELECTION = {
   bulkClear: "border-slate-500/20 bg-slate-950/25 text-slate-400 hover:border-slate-400/35 hover:bg-slate-800/45 hover:text-slate-100 motion-reduce:transition-none",
 } as const;
 
+const ADMIN_MODULE_HEADER_TITLE_CLASS_NAME = "break-words text-[26px] font-bold leading-tight text-[#F6F7FA] sm:text-[32px]";
+const ADMIN_MODULE_HEADER_DOCK_CLASS_NAME = "relative isolate flex w-fit min-w-0 max-w-full flex-wrap items-center gap-2 overflow-x-auto overscroll-x-contain rounded-[20px] border border-[#D8B068]/15 bg-black/35 p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EDC878]/70 [&>*]:max-w-full [&>a]:min-w-0 [&>button]:min-w-0";
+
 export const ADMIN_CINEMATIC_GOLD_V1 = {
   palette: {
     black: "#000810", surface: "#050A10", gold: "#EDC878", goldButton: "#D8B068",
@@ -129,9 +145,17 @@ export const ADMIN_CINEMATIC_GOLD_V1 = {
     identity: "flex min-w-0 items-center gap-4 @min-[64rem]/admin-module:flex-1",
     icon: "grid size-14 shrink-0 place-items-center rounded-2xl border border-[#D8B068]/65 bg-[linear-gradient(140deg,rgba(216,176,104,0.22),rgba(216,176,104,0.03))] text-[#EDC878] shadow-[inset_0_1px_0_rgba(255,230,172,0.15),0_0_18px_rgba(216,176,104,0.08)] [&>svg]:size-8",
     eyebrow: "font-en text-[10px] font-semibold uppercase tracking-[0.22em] text-[#EDC878] sm:text-[11px]",
-    title: "mt-2 break-words text-[26px] font-bold leading-tight text-[#F6F7FA] sm:text-[32px]",
+    title: `mt-2 ${ADMIN_MODULE_HEADER_TITLE_CLASS_NAME}`,
     description: "mt-2 max-w-2xl text-xs leading-6 text-[#BEC4CE] sm:text-sm",
-    dock: `relative isolate flex w-fit min-w-0 max-w-full flex-wrap items-center gap-2 overflow-x-auto overscroll-x-contain rounded-[20px] border border-[#D8B068]/15 bg-black/35 p-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#EDC878]/70 [&>*]:max-w-full [&>a]:min-w-0 [&>button]:min-w-0 @min-[64rem]/admin-module:max-w-[58%] @min-[64rem]/admin-module:shrink-0 @min-[64rem]/admin-module:[&>a]:px-3 @min-[64rem]/admin-module:[&>a]:text-xs`,
+    dock: `${ADMIN_MODULE_HEADER_DOCK_CLASS_NAME} @min-[64rem]/admin-module:max-w-[58%] @min-[64rem]/admin-module:shrink-0 @min-[64rem]/admin-module:[&>a]:px-3 @min-[64rem]/admin-module:[&>a]:text-xs`,
+    // Registered module editors share one logical identity/action distribution.
+    // Other Header consumers retain the established layout and dock defaults.
+    editorLayout: "relative z-10 grid min-w-0 grid-cols-1 items-start gap-4 @min-[48rem]/admin-module:grid-cols-[minmax(0,1fr)_minmax(0,auto)]",
+    editorIdentity: "flex min-w-0 items-center gap-4",
+    editorText: "min-w-0 text-start",
+    editorTitle: ADMIN_MODULE_HEADER_TITLE_CLASS_NAME,
+    editorActions: "min-w-0 max-w-full justify-self-end",
+    editorDock: ADMIN_MODULE_HEADER_DOCK_CLASS_NAME,
     light: "pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_0%_30%,rgba(216,176,104,0.17),transparent_38%),radial-gradient(ellipse_at_100%_100%,rgba(216,176,104,0.10),transparent_30%)]",
     ribbon: "pointer-events-none absolute inset-0 -z-10 size-full text-[#EDC878]/50 opacity-70 [mask-image:linear-gradient(90deg,transparent,#000_18%,#000_82%,transparent)]",
     watermark: "pointer-events-none absolute inset-y-0 start-[36%] -z-10 hidden w-[34%] max-w-[330px] text-[#D8B068] opacity-65 sm:block [&>svg]:size-full",
@@ -257,9 +281,51 @@ export const ADMIN_LIST_PAGE = {
     "flex flex-col gap-4 rounded-[18px] border border-[#D8B87A]/14 bg-[#080B10]/92 px-4 py-4 shadow-[0_18px_70px_rgba(0,0,0,0.24),inset_0_1px_0_rgba(255,255,255,0.035)] md:flex-row md:items-center md:justify-between",
 } as const;
 
-export function adminFormFieldClassName(extra = "") {
+const ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME = "items-center gap-x-3 gap-y-2";
+
+export const ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME = "gap-x-[var(--admin-inline-field-gap)]";
+
+export const ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME =
+  "admin-inline-field:flex admin-inline-field:flex-row admin-inline-field:flex-wrap admin-inline-field:items-center admin-inline-field:gap-x-[var(--admin-inline-field-gap)] admin-inline-field:gap-y-2 admin-inline-field:space-y-0 admin-inline-field:text-start " +
+  "admin-inline-field:[&>[data-admin-form-field-label]]:min-w-0 admin-inline-field:[&>[data-admin-form-field-label]]:flex-[var(--admin-inline-label-flex,1_1_5rem)] admin-inline-field:[&>[data-admin-form-field-label]]:[overflow-wrap:anywhere] " +
+  "admin-inline-field:[&>[data-admin-form-field-control]]:flex-[var(--admin-inline-control-flex,1_1_7rem)] admin-inline-field:[&>[data-admin-form-field-support]]:basis-full";
+
+export const ADMIN_FORM_INLINE_COMPACT_FIELD_CLASS_NAME =
+  "admin-inline-field:[--admin-inline-control-flex:0_1_5rem] admin-inline-field:[&>[data-admin-form-field-control]]:max-w-full";
+
+/** Opt-in text controls fill the row after their natural-width label. */
+export const ADMIN_FORM_INLINE_FILL_CONTROL_CLASS_NAME =
+  "admin-inline-field:[--admin-inline-label-flex:0_1_auto] admin-inline-field:[--admin-inline-control-flex:1_1_7rem]";
+
+/** Preserve a control's preferred width; wrapping moves its caption before shrinking the control. */
+export function adminFormInlineControlWidthStyle(width?: number): CSSProperties | undefined {
+  return width === undefined ? undefined : { inlineSize: width, maxInlineSize: width, flexBasis: width };
+}
+
+export const ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME =
+  "admin-inline-field:[--admin-inline-label-flex:1_1_auto] admin-inline-field:[--admin-inline-control-flex:0_1_auto]";
+
+const ADMIN_FORM_LEGACY_INLINE_FIELD_LAYOUT_CLASS_NAME =
+  `grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] ${ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME}`;
+
+const ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME =
+  `grid grid-cols-[minmax(0,1fr)_minmax(0,5rem)] ${ADMIN_FORM_INLINE_FIELD_ALIGNMENT_CLASS_NAME}`;
+
+export const ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME =
+  "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
+
+export const ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES = {
+  default: "h-11",
+  compact: "h-9",
+} as const;
+
+export type AdminFormControlSize = keyof typeof ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES;
+
+export function adminFormFieldClassName(extra = "", controlSize: AdminFormControlSize = "default") {
+  const compact = controlSize === "compact";
+  const heightClassName = compact ? `${ADMIN_FORM_CONTROL_HEIGHT_CLASS_NAMES.compact} min-h-9` : "min-h-11";
   return [
-    "w-full min-w-0 min-h-11 rounded-2xl border border-white/10 bg-[#05070B] px-4 py-2.5 text-sm text-white outline-none transition placeholder:text-white/25 focus:border-[#D8B87A]/45",
+    `w-full min-w-0 ${heightClassName} rounded-2xl border border-white/10 bg-[#05070B] px-4 ${compact ? "py-1.5" : "py-2.5"} text-sm text-white outline-none transition placeholder:text-white/25 focus:border-[#D8B87A]/45`,
     extra,
   ]
     .filter(Boolean)
@@ -267,8 +333,17 @@ export function adminFormFieldClassName(extra = "") {
 }
 
 /** Opt-in 12px logical inset for marked title rows only; control and card padding stay unchanged. */
-export function adminFormLabelClassName({ textInset = false }: { textInset?: boolean } = {}) {
-  const label = `${ADMIN_FORM.labelStack} text-right text-xs font-medium text-white/48`;
+export function adminFormLabelClassName({
+  textInset = false,
+  layout = "stack",
+}: { textInset?: boolean; layout?: "stack" | "inline" | "inline-compact-control" } = {}) {
+  const fieldLayouts = {
+    stack: ADMIN_FORM.labelStack,
+    inline: `min-w-0 ${ADMIN_FORM_LEGACY_INLINE_FIELD_LAYOUT_CLASS_NAME}`,
+    "inline-compact-control": `min-w-0 ${ADMIN_FORM_INLINE_COMPACT_CONTROL_LAYOUT_CLASS_NAME}`,
+  };
+  const fieldLayout = fieldLayouts[layout];
+  const label = `${fieldLayout} text-right text-xs font-medium text-white/48`;
   return textInset
     ? `${label} [&>[data-admin-form-label-text]]:min-w-0 [&>[data-admin-form-label-text]]:ps-3`
     : label;
@@ -287,6 +362,6 @@ export const ADMIN_MEDIA_DIMENSION_DISCLOSURE = {
 } as const;
 
 /** Shared textarea adapter; scroll geometry remains owned by the field. */
-export function adminFormTextareaClassName(extra = "") {
-  return adminFormFieldClassName(`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`);
+export function adminFormTextareaClassName(extra = "", controlSize: AdminFormControlSize = "default") {
+  return adminFormFieldClassName(`${VENESIA_SCROLLBAR_VISUAL_CLASSES} ${extra}`, controlSize);
 }

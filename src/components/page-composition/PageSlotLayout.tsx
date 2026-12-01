@@ -64,6 +64,9 @@ export const SLOT_RENDERER_REGISTRY: Readonly<
       ? (
         <DynamicHeroSection
           hero={hero.hero}
+          domainSlides={hero.domainSlides}
+          autoplayMs={hero.autoplayMs}
+          emptyState={hero.emptyState}
           compositionFooter={compositionFooter}
         />
       )

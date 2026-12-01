@@ -48,6 +48,7 @@ type GridProps = BaseProps & {
 
 type GridLineProps = BaseProps & {
   columns: string;
+  /** Fill the scroll viewport while preserving the declared column minima. */
   horizontalScroll?: boolean;
 };
 
@@ -330,15 +331,15 @@ export const ADMIN_DATA_GRID_RULES = {
 } as const;
 
 const ADMIN_DATA_GRID_CELL_BASE_CLASSES =
-  "[&>*]:min-w-0 [&>*]:self-stretch [&>*]:px-1.5 [&>*]:py-4 [&>*]:content-center [&>*+*]:border-s";
+  "[&>*]:min-w-0 [&>*]:self-stretch [&>*]:px-1.5 [&>*]:content-center [&>*+*]:border-s";
 
 /** Shared header-cell geometry for CSS Grid rows and semantic table rows. */
 export const ADMIN_DATA_GRID_HEADER_ROW_CELL_CLASSES =
-  `${ADMIN_DATA_GRID_CELL_BASE_CLASSES} [&>*+*]:border-[#D8B87A]/18`;
+  `${ADMIN_DATA_GRID_CELL_BASE_CLASSES} [&>*]:py-3 [&>*+*]:border-[#D8B87A]/18`;
 
 /** Shared body-cell geometry for CSS Grid rows and semantic table rows. */
 export const ADMIN_DATA_GRID_BODY_ROW_CELL_CLASSES =
-  `${ADMIN_DATA_GRID_CELL_BASE_CLASSES} [&>*+*]:border-white/8`;
+  `${ADMIN_DATA_GRID_CELL_BASE_CLASSES} [&>*]:py-4 [&>*+*]:border-white/8`;
 
 /** Shared table header surface — Admin Data Grid + manual grid headers (Topics list, Categories tree). */
 export const ADMIN_DATA_GRID_HEADER_CLASSES =
@@ -680,7 +681,7 @@ export function AdminDataGridHeader({
   return (
     <div
       data-admin-grid-header=""
-      className={`grid gap-0 ${ADMIN_DATA_GRID_HEADER_ROW_CELL_CLASSES} [&>*]:py-3 ${horizontalScroll ? "w-max min-w-full" : "max-xl:hidden"} ${stickyActions ? "[&>*:last-child]:sticky [&>*:last-child]:end-0 [&>*:last-child]:z-40 [&>*:last-child]:bg-[#10151C]" : ""} ${ADMIN_DATA_GRID_HEADER_CLASSES} ${className}`}
+      className={`grid gap-0 ${ADMIN_DATA_GRID_HEADER_ROW_CELL_CLASSES} ${horizontalScroll ? "w-full min-w-min" : "max-xl:hidden"} ${stickyActions ? "[&>*:last-child]:sticky [&>*:last-child]:end-0 [&>*:last-child]:z-40 [&>*:last-child]:bg-[#10151C]" : ""} ${ADMIN_DATA_GRID_HEADER_CLASSES} ${className}`}
       style={{ gridTemplateColumns: columns, columnGap: 0 }}
     >
       {children}
@@ -699,7 +700,7 @@ export function AdminDataGridRow({
   return (
     <article
       data-admin-grid-row=""
-      className={`grid gap-0 ${ADMIN_DATA_GRID_BODY_ROW_CELL_CLASSES} ${ADMIN_CINEMATIC_GOLD_V1.dataGrid.legacyRow} ${horizontalScroll ? "w-max min-w-full" : ""} ${stickyActions ? "[&>*:last-child]:sticky [&>*:last-child]:end-0 [&>*:last-child]:z-30" : ""} ${divided ? ADMIN_DATA_GRID_RULES.rowDivider : ""} ${className}`}
+      className={`grid gap-0 ${ADMIN_DATA_GRID_BODY_ROW_CELL_CLASSES} ${ADMIN_CINEMATIC_GOLD_V1.dataGrid.legacyRow} ${horizontalScroll ? "w-full min-w-min" : ""} ${stickyActions ? "[&>*:last-child]:sticky [&>*:last-child]:end-0 [&>*:last-child]:z-30" : ""} ${divided ? ADMIN_DATA_GRID_RULES.rowDivider : ""} ${className}`}
       style={{ gridTemplateColumns: columns, columnGap: 0 }}
     >
       {children}

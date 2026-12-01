@@ -6,11 +6,16 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AdminEntityListFilters from "../../../../../components/admin/entity-list/AdminEntityListFilters";
 import {
+  AdminEntityListTableFrame,
+  AdminEntityListTableRegion,
+} from "../../../../../components/admin/entity-list/AdminEntityListSurface";
+import {
   AdminFeedbackRegion,
   useAdminFeedback,
 } from "../../../../../components/admin/AdminFeedbackProvider";
 import MediaSynchronizationWarningNotice from "../../../../../components/admin/media/MediaSynchronizationWarningNotice";
-import { ModuleEditorStatusSwitch } from "../../../../../components/admin/page-blocks/ModuleEditorPresentation";
+import { ModuleEditorSection, ModuleEditorStatusSwitch } from "../../../../../components/admin/page-blocks/ModuleEditorPresentation";
+import ProjectsHubHeroModuleEditor from "../../../../../components/admin/page-blocks/editors/ProjectsHubHeroModuleEditor";
 import {
   ADMIN_DATA_GRID_ACTION_COLUMNS,
   ADMIN_DATA_GRID_COLUMNS,
@@ -41,7 +46,6 @@ import {
   AdminPageContextHeader,
   AdminTablePagination,
   VenesiaModal,
-  adminFormFieldClassName,
   type AdminRowActionsCapability,
   useAdminGridSelection,
 } from "../../../../../components/admin/ui";
@@ -57,11 +61,17 @@ import {
   type AdminEntityFilterDef,
 } from "../../../../../lib/admin/entity-list";
 import { ADMIN_BULK_ACTION_LABELS } from "../../../../../lib/admin/entity-list/bulk-action-labels";
+import { resolveAdminEntityPreviewActions } from "../../../../../lib/admin/interaction-system/entity-preview-capability";
 import { useAdminBoundedClientInstantMutation } from "../../../../../lib/admin/entity-list/data-engine/instant-mutation";
 import {
   HERO_TEMPLATE_VARIANT_OPTIONS_AR,
-  isDomainBackedHeroTemplateVariant,
+  PROJECTS_HUB_HERO_ELEMENT_KEYS,
+  isSingletonHeroTemplateVariant,
 } from "../../../../../lib/hero/hero-content-controls";
+import { asProjectsHubHeroConfig } from "../../../../../lib/page-blocks/projects-hub-config";
+import HeroCtaFields from "./[id]/HeroCtaFields";
+import HeroElementOrderEditor from "./[id]/HeroElementOrderEditor";
+import { fieldClassName } from "../../../../../lib/page-blocks/admin-utils";
 import {
   getPageCompositionColumnPreferenceConfig,
   getPageCompositionDefaultColumnKeys,
@@ -116,17 +126,6 @@ function mutationFormData(fields: Record<string, string | number | boolean>) {
   return formData;
 }
 
-function resolveHeroPreviewPath(hero: HeroTemplateRow) {
-  const activeAssignment = hero.hero_assignments.find(
-    (assignment) => assignment.is_active && assignment.path,
-  );
-  if (activeAssignment?.path) return activeAssignment.path;
-  const anyAssignment = hero.hero_assignments.find(
-    (assignment) => assignment.path,
-  );
-  return anyAssignment?.path ?? null;
-}
-
 export default function HeroManagerClient({
   heroes,
   mediaSynchronizationWarning = false,
@@ -137,6 +136,8 @@ export default function HeroManagerClient({
   const feedbackChannel = "block-manager:hero";
   const { publishFeedback, clearFeedback } = useAdminFeedback();
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createVariant, setCreateVariant] = useState("internal-page");
+  const createProjectsHubConfig = asProjectsHubHeroConfig({});
   const createRuntimeRef = useRef<AdminFormRuntimeHandle>(null);
   const columnConfig =
     getPageCompositionColumnPreferenceConfig("heroTemplates");
@@ -368,11 +369,13 @@ export default function HeroManagerClient({
         visualPreset="blocks"
         eyebrow="إدارة الموديولات"
         title="إدارة الهيرو"
-        description="جدول موحّد لقوالب Hero: القوالب الصفحية تُربط بالصفحات، والـvariants الديناميكية تُدار من الشاشة نفسها."
         actions={
           <AdminActionButton
             type="button"
-            onClick={() => setShowCreateModal(true)}
+            onClick={() => {
+              setCreateVariant("internal-page");
+              setShowCreateModal(true);
+            }}
             disabled={Boolean(loadError)}
             variant="primary"
           >
@@ -409,6 +412,8 @@ export default function HeroManagerClient({
       />
 
       <div className="space-y-4">
+        <AdminEntityListTableRegion>
+          <AdminEntityListTableFrame toolbar={
         <AdminEntityListFilters
           basePath="/admin/pages-blocks/blocks/hero"
           search={{
@@ -474,6 +479,7 @@ export default function HeroManagerClient({
           }
           onQueryPatch={pagination.applyQueryPatch}
         />
+          }>
 
         <AdminDataGrid className="!rounded-t-none !border-t-0">
           <AdminDataGridHeader columns={gridColumns} horizontalScroll>
@@ -487,7 +493,7 @@ export default function HeroManagerClient({
                 label="تحديد كل الهيروهات"
               />
             </AdminDataGridCheckboxCell>
-            <AdminDataGridPrimaryCell>
+            <AdminDataGridPrimaryCell presentation="text-only">
               <AdminDataGridSortLabel
                 active={table.sort.key === "name"}
                 direction={table.sort.direction}
@@ -495,7 +501,7 @@ export default function HeroManagerClient({
                   pagination.resetPage();
                   table.toggleSort("name");
                 }}
-                className="justify-end"
+                className="justify-start"
               >
                 اسم الهيرو
               </AdminDataGridSortLabel>
@@ -532,9 +538,15 @@ export default function HeroManagerClient({
           </AdminDataGridHeader>
 
           {paginatedHeroes.map((hero) => {
-            const previewPath = resolveHeroPreviewPath(hero);
+            const preview = resolveAdminEntityPreviewActions({
+              entityType: "hero_template",
+              entityId: hero.id,
+              publicationStatus: hero.status,
+              routes: { publicView: hero.previewHref },
+              access: { "internal-preview": "hidden", "public-view": "allowed" },
+            }).find((action) => action.kind === "public-view" && !action.disabled);
             const hidden = { access: "hidden" as const };
-            const isRequiredVariantConfiguration = isDomainBackedHeroTemplateVariant(hero.variant);
+            const isRequiredVariantConfiguration = isSingletonHeroTemplateVariant(hero.variant);
             const interaction = instant.getRowInteraction(hero.id);
             const pendingAction = interaction.pendingAction;
             const visibilityPending = pendingAction === "visibility";
@@ -547,16 +559,16 @@ export default function HeroManagerClient({
                   access: "allowed",
                   href: `/admin/pages-blocks/blocks/hero/${hero.id}`,
                 },
-                preview: previewPath
+                preview: preview
                   ? {
                       access: "allowed",
-                      href: previewPath,
+                      href: preview.href,
                       target: "_blank",
                       rel: "noreferrer",
                     }
                   : {
                       access: "disabled",
-                      disabledReason: "لا توجد صفحة مربوطة للمعاينة.",
+                      disabledReason: "المعاينة العامة تتطلب ظهور الهيرو المنشور في صفحة منشورة مرتبطة به.",
                     },
                 information: {
                   access: "allowed",
@@ -707,6 +719,8 @@ export default function HeroManagerClient({
             <AdminDataGridEmpty>لا توجد هيروهات مطابقة.</AdminDataGridEmpty>
           ) : null}
         </AdminDataGrid>
+          </AdminEntityListTableFrame>
+        </AdminEntityListTableRegion>
 
         <AdminTablePagination
           basePath="/admin/pages-blocks/blocks/hero"
@@ -723,7 +737,6 @@ export default function HeroManagerClient({
         closeOnEscape
         open={showCreateModal}
         title="إضافة هيرو جديد"
-        description="اختر Hero variant ثم افتح إعداداته؛ الـvariants الديناميكية تعتمدها Routes تلقائيًا دون نسخ بيانات الـDomain."
         size="lg"
         onClose={requestCreateClose}
       >
@@ -740,13 +753,13 @@ export default function HeroManagerClient({
             <div className={ADMIN_FORM_STACK_CLASS_NAME}>
               <AdminFormError />
               <AdminFormSection presentation="panel" header={<AdminModuleSectionHeader id="hero-create-identity" sectionHeading="بيانات الهيرو" icon="overview" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />}>
-              <AdminFormGrid columns={2}>
-              <AdminFormField label="اسم الهيرو" required presentation="panel">
+              <AdminFormGrid columns={2} presentation="aligned-fields" fieldContainers>
+              <AdminFormField layout="inline" inlineControlWidth="fill" label="اسم الهيرو" required presentation="panel">
                 <input
                   name="name"
                   required
                   placeholder="Hero - من نحن"
-                  className={adminFormFieldClassName(
+                  className={fieldClassName(
                     fieldErrors.name?.length ? "border-red-400/40" : "",
                   )}
                   aria-invalid={Boolean(fieldErrors.name?.length)}
@@ -756,12 +769,12 @@ export default function HeroManagerClient({
                 />
                 <AdminFormError name="name" />
               </AdminFormField>
-              <AdminFormField label="المعرّف التقني" presentation="panel">
+              <AdminFormField layout="inline" inlineControlWidth="fill" label="المعرّف التقني" presentation="panel">
                 <input
                   name="slug"
                   placeholder="hero-about"
                   dir="ltr"
-                  className={adminFormFieldClassName(
+                  className={fieldClassName(
                     `text-left font-en ${fieldErrors.slug?.length ? "border-red-400/40" : ""}`,
                   )}
                   aria-invalid={Boolean(fieldErrors.slug?.length)}
@@ -771,27 +784,55 @@ export default function HeroManagerClient({
                 />
                 <AdminFormError name="slug" />
               </AdminFormField>
-              <AdminFormField label="وصف داخلي" presentation="panel" className="md:col-span-2">
+              <AdminFormField layout="inline" inlineControlWidth="fill" label="وصف داخلي" presentation="panel" className="md:col-span-2">
                 <input
                   name="template_description"
                   placeholder="وصف مختصر يظهر في جدول الإدارة"
-                  className={adminFormFieldClassName()}
+                  className={fieldClassName()}
                 />
               </AdminFormField>
               <AdminFormListboxSelect
+                layout="inline"
                 name="variant"
                 label="نمط العرض"
                 presentation="panel"
+                controlSize="compact"
                 defaultValue="internal-page"
+                onChange={setCreateVariant}
                 options={HERO_TEMPLATE_VARIANT_OPTIONS_AR}
               />
               <ModuleEditorStatusSwitch
                 status="unpublished"
+                controlSize="compact"
+                presentation="field"
                 className="md:col-span-2"
               />
               <input type="hidden" name="style_preset" value="cinematic-gold" />
               </AdminFormGrid>
               </AdminFormSection>
+              {createVariant === "projects-hub" ? (
+                <>
+                  <input type="hidden" name="hero_variant" value="projects-hub" />
+                  <ModuleEditorSection title="مصدر شرائح المشروعات">
+                    <ProjectsHubHeroModuleEditor config={createProjectsHubConfig} />
+                  </ModuleEditorSection>
+                  <ModuleEditorSection title="زر التفاصيل">
+                    <HeroCtaFields
+                      linkSource="project-domain"
+                      primaryLabel={createProjectsHubConfig.primaryCtaLabel}
+                      showDefault={createProjectsHubConfig.showCta}
+                      boldDefault={createProjectsHubConfig.ctaBold}
+                      alignmentDefault={createProjectsHubConfig.ctaAlignment}
+                    />
+                  </ModuleEditorSection>
+                  <ModuleEditorSection title="ترتيب محتوى الهيرو">
+                    <HeroElementOrderEditor
+                      defaultOrder={createProjectsHubConfig.heroElementOrder}
+                      allowedKeys={PROJECTS_HUB_HERO_ELEMENT_KEYS}
+                    />
+                  </ModuleEditorSection>
+                </>
+              ) : null}
               <AdminFormActions submitLabel="إنشاء وفتح" pendingLabel="جار الإنشاء..." closeLabel="إلغاء" description={null} icon={<AdminModuleTabIcon name="settings" />} />
             </div>
           )}

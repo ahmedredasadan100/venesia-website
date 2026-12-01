@@ -1,3 +1,30 @@
+const DATE_ONLY_VALUE = /^(\d{4})-(\d{2})-(\d{2})$/u;
+const DATE_ONLY_INPUT = /^(\d{2})\/(\d{2})\/(\d{4})$/u;
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function isCalendarDate(yearText: string, monthText: string, dayText: string) {
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthLength = month === 2 && leap ? 29 : DAYS_IN_MONTH[month - 1];
+  return year > 0 && day >= 1 && day <= monthLength;
+}
+
+export function isDateOnlyValue(value: string) {
+  const parts = DATE_ONLY_VALUE.exec(value);
+  return !!parts && isCalendarDate(parts[1], parts[2], parts[3]);
+}
+
+/** Convert the exact editor text to the existing date-only payload. */
+export function parseDateOnlyInput(value: string) {
+  if (value === "") return "";
+  const parts = DATE_ONLY_INPUT.exec(value);
+  if (!parts || !isCalendarDate(parts[3], parts[2], parts[1])) return null;
+  const [, day, month, year] = parts;
+  return `${year}-${month}-${day}`;
+}
+
 export function getTodayInputValue() {
   const date = new Date();
   const timezoneOffset = date.getTimezoneOffset() * 60 * 1000;
@@ -6,6 +33,7 @@ export function getTodayInputValue() {
 
 export function getDateInputValue(value?: string | null) {
   if (!value) return "";
+  if (DATE_ONLY_VALUE.test(value)) return isDateOnlyValue(value) ? value : "";
 
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -25,16 +53,25 @@ export function normalizePublishedAtStorage(dateValue: string) {
   return `${dateValue}T12:00:00.000Z`;
 }
 
-export function formatArabicContentDate(value?: string | null) {
+export function formatArabicContentDate(
+  value?: string | null,
+  options: { dateOnlyAsInstant?: boolean } = {},
+) {
   if (!value) return "";
+  if (!options.dateOnlyAsInstant && DATE_ONLY_VALUE.test(value)) {
+    return isDateOnlyValue(value) ? formatAdminDateOnly(value) : value;
+  }
 
   try {
-    const parsed = value.includes("T") ? new Date(value) : new Date(`${value}T12:00:00`);
+    const parsed = value.includes("T") || options.dateOnlyAsInstant
+      ? new Date(value)
+      : new Date(`${value}T12:00:00`);
     if (Number.isNaN(parsed.getTime())) return value;
 
-    return new Intl.DateTimeFormat("ar-EG", {
-      day: "numeric",
-      month: "long",
+    return new Intl.DateTimeFormat("en-GB", {
+      numberingSystem: "latn",
+      day: "2-digit",
+      month: "2-digit",
       year: "numeric",
     }).format(parsed);
   } catch {
@@ -63,7 +100,7 @@ export function resolveTopicPublishedAt(options: {
 
 export const ADMIN_TIME_ZONE = "Africa/Cairo";
 export const ADMIN_DATE_TIME_PATTERN = "DD/MM/YYYY, hh:mm AM/PM";
-export const ADMIN_DATE_ONLY_PATTERN = "DD MMM YYYY";
+export const ADMIN_DATE_ONLY_PATTERN = "DD/MM/YYYY";
 
 const ADMIN_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   numberingSystem: "latn",
@@ -131,16 +168,8 @@ export function serializeAdminDateTimeDisplay(value: string) {
 }
 
 export function formatAdminDateOnly(value?: string | null) {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "—";
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return "—";
-  }
-
-  return ADMIN_DATE_ONLY_FORMATTER.format(date);
+  const parts = value && DATE_ONLY_VALUE.exec(value);
+  if (!parts) return "—";
+  const [, year, month, day] = parts;
+  return isCalendarDate(year, month, day) ? `${day}/${month}/${year}` : "—";
 }

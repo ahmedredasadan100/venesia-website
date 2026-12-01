@@ -4,22 +4,24 @@ import { validateCoreJourneySelection } from "../fixtures/admin-core-domain-form
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants as fsConstants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
+import { constants as fsConstants, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
 import * as asyncFs from "node:fs/promises";
 import * as nodeModule from "node:module";
 import net from "node:net";
+import { release as osRelease, version as osVersion } from "node:os";
 import { Worker } from "node:worker_threads";
 import ts from "typescript";
 import { createClient } from "@supabase/supabase-js";
 import sharp from "sharp";
-import { dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadEntitySeoPersistenceOwner } from "../backfill-entity-seo-scores.mts";
-import { selectSourceInventory, sourceIncluded } from "./verification-source-inventory.mts";
+import { planVerificationEnvelope, selectSourceInventory, sourceIncluded } from "./verification-source-inventory.mts";
 import { collectExecutableSourceGraph } from "./typescript-executable-graph.mts";
 import { spawnWindowsOwnedProcess, windowsOwnedProcessCapability, type WindowsJobIdentity, type WindowsJobReceipt, type WindowsStopReason } from "./windows-owned-process.mts";
 import type { TopicSeoSource } from "../../src/lib/admin/seo/entity-seo-persistence.ts";
 import type { OwnedLocalHandle } from "./isolated-supabase.mts";
+import { allocateEvidenceRun, assertFreshEvidenceDirectory, writeEvidenceArtifact } from "./verification-evidence.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -183,14 +185,18 @@ async function runLocalVerificationSourceFloor(options: {
     .filter(file => /\.[cm]?[jt]sx?$/u.test(file) && options.sources.has(file)))].sort();
   const checks: Array<{ stage: string; step: string; limitMs: number; result: Awaited<ReturnType<typeof runOwnedVerificationChild>> }> = [];
   const prior = options.prior?.contextSha256 === contextSha256 && options.prior.sourceSha256 === sourceSha256 ? options.prior : undefined;
+  if (options.drainControlPulse) await checkpoint();
+  options.signal.throwIfAborted(); options.verifySource();
   for (const file of syntaxFiles) {
     if (options.drainControlPulse) await checkpoint();
-    options.signal.throwIfAborted(); options.verifySource();
+    options.signal.throwIfAborted();
     const parsed = ts.createSourceFile(file, options.sources.get(file)!.toString(), ts.ScriptTarget.Latest, false,
       /\.[cm]?tsx?$/u.test(file) ? (/\.tsx$/u.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS) : /\.jsx$/u.test(file) ? ts.ScriptKind.JSX : ts.ScriptKind.JS);
     const diagnostics = (parsed as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics;
     assert.equal(diagnostics.length, 0, "Ordered Syntax check failed: " + file + "; diagnostic=" + (diagnostics[0]?.code ?? "none"));
   }
+  if (options.drainControlPulse) await checkpoint();
+  options.signal.throwIfAborted(); options.verifySource();
   receipt(options.context, "ordered-source-syntax.json", { status: "PASS", sourceSha256, syntaxFiles,
     fallback: options.changedFiles.length ? "affected_source" : "complete_source_without_affected_qualification", behaviorExecuted: false });
   const children = new Set<ChildProcess>(), seen = new Set<string>();
@@ -401,14 +407,17 @@ export function validateLocalVerificationAssertionRelocations(input: {
   baselineSources: ReadonlyMap<string, string | Buffer>;
   currentSources: ReadonlyMap<string, string | Buffer>;
   observations: readonly unknown[];
+  nonce?: string;
+  directSectionOwner?: { nonce: string; verifierSha256: string; sources: Readonly<Record<string, string>>; evidence: string };
 }) {
   type Value = string | number | boolean | null | undefined | Value[] | { [key: string]: Value };
   type Environment = Map<string, Value>;
   type Predicate = { operator: string; actual: Value; expected: Value; case: Value };
   const failures: Array<{ file: string; scope: string; reason: string }> = [];
   const obligations: Array<{ file: string; scope: string; site: number; predicate: string; cases: number }> = [];
-  const relocations: Array<{ file: string; scope: string; before: number; after: number; matched: number; beforeFingerprint: string; afterFingerprint: string }> = [];
+  const relocations: Array<{ file: string; scope: string; mode: "migrated" | "retained"; before: number; after: number; matched: number; beforeFingerprint: string; afterFingerprint: string }> = [];
   const providerProofs = new Map<string, { file: string; sourceSha256: string; consumers: string[]; assertionSites: number }>();
+  const ownerEvidenceRequired = new Map<string, { file: string; baselineProjectionSha256: string; currentProjectionSha256: string; consumers: Array<{ file: string; scope: string }> }>();
   const demand: (condition: unknown, message: string) => asserts condition = (condition, message) => { if (!condition) throw new Error(message); };
   const record = (value: unknown): Record<string, unknown> => { demand(value !== null && typeof value === "object" && !Array.isArray(value), "Expected bounded observation object"); return value as Record<string, unknown>; };
   const stable = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) => {
@@ -440,6 +449,201 @@ export function validateLocalVerificationAssertionRelocations(input: {
     // regex literals. Literal values remain exact; only trivia is excluded.
     demand(node.getSourceFile() === tree, "Predicate node belongs to another source closure");
     return stable(project(node));
+  };
+  /** Preserve reachable bindings and all eager effects. Only inert, disconnected declarations may differ. */
+  const retainedSectionSources = (sources: ReadonlyMap<string, string | Buffer>, subjectFile: string, styleFile: string, compiledField: boolean) => {
+    // TypeScript compiles LF and CRLF to the same Section syntax. The receipt
+    // separately binds raw bytes, including the checkout's actual line endings.
+    const sourceOverrides = new Proxy(new Map([...sources].filter(([file]) => /\.[cm]?[jt]sx?$/u.test(file)).map(([file, bytes]) => [file, bytes.toString().replaceAll("\r\n", "\n")])), {
+      get(target, property) {
+        if (property === "get") return (file: string) => {
+          demand(target.has(file), "Missing exact retained Section dependency: " + file);
+          return target.get(file);
+        };
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: [subjectFile], sourceOverrides, symbolAware: false, nativeEagerImports: true });
+    const modules = new Map<string, {
+      tree: ts.SourceFile;
+      definitions: Map<string, ts.Statement>;
+      imports: Map<string, { file: string; name: string }>;
+      exports: Map<string, string>;
+      passive: Set<ts.Statement>;
+      retained: Set<ts.Statement>;
+      initializers: Map<ts.Statement, readonly string[]>;
+    }>();
+    for (const [file, tree] of graph) {
+      demand(sources.has(file), "Missing exact retained Section dependency: " + file);
+      const definitions = new Map<string, ts.Statement>(), imports = new Map<string, { file: string; name: string }>();
+      const exports = new Map<string, string>(), passive = new Set<ts.Statement>(), retained = new Set<ts.Statement>();
+      const bind = (name: string, statement: ts.Statement) => {
+        demand(!definitions.has(name) && !imports.has(name), "Ambiguous retained Section binding: " + file + "#" + name);
+        definitions.set(name, statement);
+        if (ts.canHaveModifiers(statement)) {
+          const modifiers = ts.getModifiers(statement);
+          if (modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword))
+            exports.set(modifiers.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword) ? "default" : name, name);
+        }
+      };
+      for (const statement of tree.statements) {
+        if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && !statement.importClause?.isTypeOnly) {
+          const specifier = statement.moduleSpecifier.text;
+          if (specifier.startsWith(".")) {
+            const base = resolve(ROOT, dirname(file), specifier).slice(ROOT.length + 1).replaceAll("\\", "/");
+            const candidates = [base, ...[".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", "/index.ts", "/index.tsx", "/index.mts", "/index.js"].map(extension => base + extension)]
+              .filter(candidate => graph.has(candidate));
+            demand(candidates.length === 1, "Unresolved or ambiguous retained Section dependency: " + file + " → " + specifier);
+            const register = (local: string, name: string) => {
+              demand(!imports.has(local) && !definitions.has(local), "Ambiguous retained Section import: " + local);
+              imports.set(local, { file: candidates[0], name });
+            };
+            if (statement.importClause?.name) register(statement.importClause.name.text, "default");
+            const bindings = statement.importClause?.namedBindings;
+            if (bindings && ts.isNamespaceImport(bindings)) register(bindings.name.text, "*");
+            if (bindings && ts.isNamedImports(bindings)) for (const element of bindings.elements) {
+              if (!element.isTypeOnly) register(element.name.text, (element.propertyName ?? element.name).text);
+            }
+          } else demand(!/^(?:@\/|@src\/|file:|https?:|\/|[A-Za-z]:)/u.test(specifier), "Unsupported retained Section module: " + specifier);
+        } else if ((ts.isFunctionDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement)) && statement.name) {
+          bind(statement.name.text, statement);
+          passive.add(statement);
+        } else if (ts.isVariableStatement(statement)) {
+          for (const declaration of statement.declarationList.declarations) if (ts.isIdentifier(declaration.name)) bind(declaration.name.text, statement);
+        }
+      }
+      modules.set(file, { tree, definitions, imports, exports, passive, retained, initializers: new Map() });
+    }
+    // An unused constant may still execute code while a module is imported.
+    // Only literals and reads of proven own data properties are inert.
+    type StaticData = string | ReadonlyMap<string, StaticData>;
+    const staticModules = new Map<string, Map<string, StaticData>>();
+    const evaluatingModules = new Set<string>();
+    const moduleData = (file: string) => {
+      const cached = staticModules.get(file);
+      if (cached) return cached;
+      if (evaluatingModules.has(file)) return new Map<string, StaticData>();
+      evaluatingModules.add(file);
+      const entry = modules.get(file)!;
+      const values = new Map<string, StaticData>();
+      let initializerCalls: string[] = [];
+      const boundValue = (value: StaticData | undefined): value is string => typeof value === "string" && value !== "opaque";
+      const evaluate = (node: ts.Expression): StaticData | undefined => {
+        if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) || ts.isBigIntLiteral(node)
+          || [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind)) return key(node, entry.tree);
+        if (ts.isRegularExpressionLiteral(node) || ts.isArrayLiteralExpression(node) && node.elements.every(element => evaluate(element))) return "opaque";
+        if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node)) return evaluate(node.expression);
+        if (ts.isTemplateExpression(node)) {
+          const values = node.templateSpans.map(span => evaluate(span.expression));
+          return values.every(value => boundValue(value) && !value.startsWith("join:")) ? stable([key(node, entry.tree), values]) : undefined;
+        }
+        if (ts.isIdentifier(node)) {
+          const imported = entry.imports.get(node.text);
+          if (!imported) return values.get(node.text);
+          const binding = modules.get(imported.file)!.exports.get(imported.name);
+          return binding ? moduleData(imported.file).get(binding) : undefined;
+        }
+        if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
+          const owner = evaluate(node.expression);
+          return owner && typeof owner !== "string" ? owner.get(node.name.text) : undefined;
+        }
+        // Keep the exact eager style-list calls and their order even when the
+        // containing object is unused. No assumption about the result is needed.
+        if (ts.isCallExpression(node) && !node.questionDotToken && ts.isPropertyAccessExpression(node.expression)
+          && !node.expression.questionDotToken && node.expression.name.text === "join"
+          && ts.isArrayLiteralExpression(node.expression.expression)
+          && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0])) {
+          const values = node.expression.expression.elements.map(element => evaluate(element));
+          if (values.every(boundValue)) {
+            const call = stable([key(node, entry.tree), values]);
+            initializerCalls.push(call);
+            return "join:" + call;
+          }
+        }
+        if (ts.isObjectLiteralExpression(node)) {
+          const properties = new Map<string, StaticData>();
+          for (const property of node.properties) {
+            if (!ts.isPropertyAssignment(property) || ts.isComputedPropertyName(property.name)) return;
+            const name = property.name.text, value = evaluate(property.initializer);
+            if (name === "__proto__" || properties.has(name) || value === undefined) return;
+            properties.set(name, value);
+          }
+          return properties;
+        }
+      };
+      for (const statement of entry.tree.statements) {
+        if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+        initializerCalls = [];
+        let allInert = true;
+        for (const declaration of statement.declarationList.declarations) {
+          const value = declaration.initializer && evaluate(declaration.initializer);
+          if (ts.isIdentifier(declaration.name) && value !== undefined) values.set(declaration.name.text, value);
+          else allInert = false;
+        }
+        if (allInert) {
+          entry.passive.add(statement);
+          if (initializerCalls.length) entry.initializers.set(statement, initializerCalls);
+        }
+      }
+      evaluatingModules.delete(file);
+      staticModules.set(file, values);
+      return values;
+    };
+    for (const file of modules.keys()) moduleData(file);
+    const retainExport = (file: string, name: string) => {
+      const entry = modules.get(file);
+      demand(entry && name !== "*", "Unsupported retained Section export: " + file + "#" + name);
+      const local = entry.exports.get(name), declaration = local && entry.definitions.get(local);
+      demand(declaration, "Missing retained Section export: " + file + "#" + name);
+      retain(file, declaration);
+    };
+    const retain = (file: string, statement: ts.Statement) => {
+      const entry = modules.get(file)!;
+      if (entry.retained.has(statement)) return;
+      entry.retained.add(statement);
+      if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) return;
+      const visit = (node: ts.Node) => {
+        if (ts.isIdentifier(node)) {
+          demand(!["eval", "Function", "require"].includes(node.text), "Dynamic retained Section dependency: " + file);
+          const declaration = entry.definitions.get(node.text), imported = entry.imports.get(node.text);
+          if (declaration) retain(file, declaration);
+          if (imported) retainExport(imported.file, imported.name);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(statement);
+    };
+    retainExport(subjectFile, "AdminFormSection");
+    retainExport(styleFile, "ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME");
+    if (compiledField) retainExport(styleFile, "adminFormLabelClassName");
+    const sectionStyleImport = (file: string, statement: ts.Statement) => {
+      if (file !== subjectFile || !ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) || statement.attributes) return;
+      const clause = statement.importClause;
+      if (!clause || clause.isTypeOnly || clause.name || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) return;
+      const named = clause.namedBindings.elements.filter(item => !item.isTypeOnly);
+      const imports = modules.get(file)!.imports, provider = modules.get(styleFile);
+      if (!named.length || !provider || !named.every(item => imports.get(item.name.text)?.file === styleFile)) return;
+      // The same module still executes eagerly. Resolve every imported value,
+      // while the retained Section closure follows only the names it uses.
+      for (const item of named) demand(provider.exports.has((item.propertyName ?? item.name).text), "Unresolved retained Section style import: " + item.name.text);
+      return stable(["section-style-import", statement.moduleSpecifier.text]);
+    };
+    for (const [file, entry] of modules) for (const statement of entry.tree.statements) {
+      if (!entry.passive.has(statement) && sectionStyleImport(file, statement) === undefined) retain(file, statement);
+    }
+    return new Map([...modules].map(([file, entry]) => {
+      // Jiti recognizes JSX pragmas even after the first statement. Keep
+      // compiler directives that can alter execution without changing its AST.
+      const directives = entry.tree.text.match(/@jsx(?:ImportSource|Runtime|Frag)?\s+[^\s*]+|@ts-(?:no)?check\b|\/\/\/[ \t]*<reference\b[^\r\n]*/gu) ?? [];
+      const statements = entry.tree.statements.flatMap(statement => {
+        const importEffect = sectionStyleImport(file, statement);
+        if (importEffect !== undefined) return [importEffect];
+        return entry.retained.has(statement)
+        ? [key(statement, entry.tree)] : entry.initializers.get(statement) ?? [];
+      });
+      return [file, { directives, statements }];
+    }));
   };
   const namedScope = (node: ts.Node) => { const names: string[] = []; for (let parent = node.parent; parent; parent = parent.parent) if (ts.isFunctionDeclaration(parent) && parent.name) names.unshift(parent.name.text); return names.join("/"); };
   const calls = (tree: ts.SourceFile) => {
@@ -487,7 +691,8 @@ export function validateLocalVerificationAssertionRelocations(input: {
     for (const scope of scopes) {
       const oldScopeCalls = oldCalls.filter(node => namedScope(node) === scope), nextScopeCalls = nextCalls.filter(node => namedScope(node) === scope);
       const previousCount = count(oldScopeCalls, oldTree), nextCount = count(nextScopeCalls, nextTree);
-      const receipt = receipts.find(value => value.consumer === file && value.scope === scope);
+      const scopeReceipts = receipts.filter(value => value.consumer === file && value.scope === scope);
+      const receipt = scopeReceipts[0];
       let observedDelegation = false;
       const inspectObserved = (node: ts.Node, tree: ts.SourceFile) => { if (ts.isCallExpression(node) && namedScope(node) === scope && observedImports.has(node.expression.getText(tree))) observedDelegation = true; ts.forEachChild(node, child => inspectObserved(child, tree)); }; inspectObserved(oldTree, oldTree); inspectObserved(nextTree, nextTree);
       if (nextCount.total >= previousCount.total && nextCount.comparisons >= previousCount.comparisons && !receipt && !observedDelegation) continue;
@@ -529,14 +734,14 @@ export function validateLocalVerificationAssertionRelocations(input: {
           const mutant = record(proof.mutant);
           demand(mutant.actualRejected === true && Array.isArray(mutant.removedGuardOutput) && mutant.removedGuardOutput.some(value => typeof value === "string" && value.includes("/../private/")), "Actual private-entry assertion removal must be detected");
           obligations.push({ file, scope, site: oldOwner.getStart(oldTree), predicate: "recursive-own-literal-command-and-private-entry-boundaries", cases: negative.length + positive.length });
-          relocations.push({ file, scope, before: previousCount.total, after: nextCount.total, matched: previousCount.total, beforeFingerprint, afterFingerprint });
+          relocations.push({ file, scope, mode: "migrated", before: previousCount.total, after: nextCount.total, matched: previousCount.total, beforeFingerprint, afterFingerprint });
           continue;
         }
-        demand(receipt && receipt.schema === 1 && typeof receipt.nonce === "string" && /^[a-f0-9-]{36}$/iu.test(receipt.nonce), "Missing current native Section assertion observations");
+        demand(scopeReceipts.length <= 1, "Duplicate current native Section assertion observations");
+        demand(receipt && receipt.schema === 1 && typeof receipt.nonce === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(receipt.nonce), "Missing current native Section assertion observations");
         const calleeFile = String(receipt.calleeFile), subjectFile = String(receipt.subjectFile);
         demand(/^(?:scripts|tests)\/.+\.[cm]?[jt]sx?$/u.test(calleeFile) && /^src\/.+\.tsx$/u.test(subjectFile), "Unsupported actual callee/subject source");
         const calleeSource = source(input.currentSources, calleeFile), subjectSource = source(input.currentSources, subjectFile);
-        demand(source(input.baselineSources, subjectFile) === subjectSource, "Changed subject owner cannot inherit a relocation-only proof");
         const binding = record(receipt.sourceBindings);
         demand(binding.consumerRawSha256 === hash(source(input.currentSources, file)) && binding.calleeRawSha256 === hash(calleeSource) && binding.subjectRawSha256 === hash(subjectSource), "Runtime source binding is stale");
         const readSubject = binding.subjectReadMode === "raw-utf8" ? subjectSource : binding.subjectReadMode === "normalizeVerificationText" ? subjectSource.replace(/\r\n/gu, "\n") : undefined;
@@ -560,6 +765,7 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const delegate = delegates[0];
         demand(ts.isExpressionStatement(delegate.parent) && delegate.parent.parent === nextOwner.body, "Delegation must run directly in the consumer continuation, not a branch/thunk/catch");
         const delegateIndex = nextOwner.body!.statements.indexOf(delegate.parent);
+        const checkedReadOnlyPrelude = new Set<ts.Statement>();
         demand(!nextOwner.body!.statements.slice(0, delegateIndex).some(statement => ts.isReturnStatement(statement) || ts.isThrowStatement(statement) || ts.isTryStatement(statement)), "Delegation is unreachable or protected by unsupported control");
         demand(delegate.arguments.length === 2 && ts.isObjectLiteralExpression(delegate.arguments[1]), "Actual helper ports must be explicit");
         const ports = delegate.arguments[1], port = (name: string) => ports.properties.find(property => (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) && property.name.getText(nextTree) === name);
@@ -582,6 +788,12 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const compileCall = loaderExpression.expression;
         demand(compileCall.arguments[0] && ts.isIdentifier(compileCall.arguments[0]) && compileCall.arguments[0].text === loaderParameter, "Loader ignores or replaces the actual mutant candidate");
         const compilerName = compileCall.expression.getText(nextTree);
+        const priorDelegates: ts.CallExpression[] = [];
+        const inspectPriorDelegate = (node: ts.Node) => {
+          if (ts.isCallExpression(node) && node.expression.getText(oldTree) === exportName) priorDelegates.push(node);
+          ts.forEachChild(node, inspectPriorDelegate);
+        }; inspectPriorDelegate(oldOwner);
+        const retainedDelegation = priorDelegates.length > 0;
         const oldSectionCalls: ts.CallExpression[] = [];
         const inspectOldSection = (node: ts.Node) => {
           if (ts.isVariableDeclaration(node) && node.initializer) {
@@ -591,7 +803,70 @@ export function validateLocalVerificationAssertionRelocations(input: {
             if (ts.isIdentifier(node.name) && node.name.text === "Section" && ts.isPropertyAccessExpression(initializer) && initializer.name.text === "AdminFormSection" && ts.isCallExpression(initializer.expression)) oldSectionCalls.push(initializer.expression);
           } ts.forEachChild(node, inspectOldSection);
         }; inspectOldSection(oldOwner);
-        demand(oldSectionCalls.length === 1 && key(oldSectionCalls[0], oldTree) === key(compileCall, nextTree), "Actual consumer compiler arguments/dependencies changed from the original owner");
+        if (retainedDelegation) {
+          demand(input.nonce === receipt.nonce, "Missing or stale Section observations for the current invocation");
+          demand(binding.canonicalSourcePath.replaceAll("\\", "/") === resolve(ROOT, subjectFile).replaceAll("\\", "/"), "Retained Section source read escaped the current worktree");
+          const prior = priorDelegates[0];
+          demand(priorDelegates.length === 1 && oldSectionCalls.length === 0 && ts.isExpressionStatement(prior.parent)
+            && prior.parent.parent === oldOwner.body && key(prior, oldTree) === key(delegate, nextTree), "Retained Section delegation changed from the original owner");
+          const priorImport = oldTree.statements.filter(ts.isImportDeclaration).filter(node => key(node, oldTree) === key(imported[0], nextTree));
+          demand(priorImport.length === 1, "Retained Section fixture import changed owner");
+          const priorLoader = allVariables(oldTree).filter(node => ts.isIdentifier(node.name) && node.name.text === loaderPort.name.text && beneath(node, oldOwner));
+          demand(priorLoader.length === 1 && key(priorLoader[0], oldTree) === key(loaderBinding[0], nextTree), "Retained Section compiler arguments/dependencies changed from the original owner");
+          const oldPrelude = oldOwner.body!.statements.slice(0, oldOwner.body!.statements.indexOf(prior.parent));
+          const nextPrelude = nextOwner.body!.statements.slice(0, delegateIndex);
+          const baselinePrelude = oldPrelude.map(node => key(node, oldTree));
+          const projectedPrelude: string[] = [];
+          const declaredBefore = new Set(allVariables(oldTree).filter(node => ts.isIdentifier(node.name)).map(node => node.name.getText(oldTree)));
+          const literalIncludes = (node: ts.Expression, binding: string): boolean => {
+            if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+              return literalIncludes(node.left, binding) && literalIncludes(node.right, binding);
+            return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+              && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === binding
+              && node.expression.name.text === "includes" && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0]);
+          };
+          // Additional literal source checks may fail early, but cannot modify the
+          // proven delegate or its inputs. The invocation receipt proves it was reached.
+          for (let index = 0; index < nextPrelude.length; index++) {
+            const statement = nextPrelude[index], statementKey = key(statement, nextTree);
+            if (statementKey === baselinePrelude[projectedPrelude.length]) { projectedPrelude.push(statementKey); continue; }
+            if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)
+              || statement.declarationList.declarations.length !== 1) { projectedPrelude.push(statementKey); continue; }
+            const declaration = statement.declarationList.declarations[0], readCall = declaration.initializer;
+            const following = nextPrelude[index + 1];
+            if (!ts.isIdentifier(declaration.name) || declaredBefore.has(declaration.name.text) || !readCall || !ts.isCallExpression(readCall)
+              || !ts.isIdentifier(readCall.expression) || readCall.expression.text !== "read" || readCall.arguments.length !== 1
+              || !ts.isStringLiteral(readCall.arguments[0]) || !/^src\/[a-zA-Z0-9_./-]+\.[cm]?[jt]sx?$/u.test(readCall.arguments[0].text)
+              || readCall.arguments[0].text.split("/").includes("..") || !input.currentSources.has(readCall.arguments[0].text)
+              || !following || !ts.isExpressionStatement(following) || !ts.isCallExpression(following.expression)
+              || following.expression.expression.getText(nextTree) !== "assert.ok" || following.expression.arguments.length !== 2
+              || !ts.isStringLiteral(following.expression.arguments[1]) || !literalIncludes(following.expression.arguments[0], declaration.name.text)) {
+              projectedPrelude.push(statementKey); continue;
+            }
+            declaredBefore.add(declaration.name.text);
+            checkedReadOnlyPrelude.add(statement); checkedReadOnlyPrelude.add(following);
+            index++;
+          }
+          demand(stable(baselinePrelude) === stable(projectedPrelude), "Retained Section delegate changed its source, inputs, or reachability");
+          const writers = (owner: ts.FunctionDeclaration, tree: ts.SourceFile, index: number) => owner.body!.statements.slice(index + 1).filter(statement => {
+            let found = false;
+            const visit = (node: ts.Node) => { if (ts.isIdentifier(node) && ["observationEnabled", "observations", "nonce", loaderPort.name.text].includes(node.text)) found = true; ts.forEachChild(node, visit); };
+            visit(statement); return found;
+          }).map(statement => key(statement, tree));
+          const priorWriters = writers(oldOwner, oldTree, oldOwner.body!.statements.indexOf(prior.parent));
+          demand(priorWriters.length === 1 && stable(priorWriters) === stable(writers(nextOwner, nextTree, delegateIndex)), "Retained Section receipt writer changed");
+          demand(source(input.baselineSources, calleeFile) === calleeSource, "Retained Section fixture changed its assertions or mutation inputs");
+          const runtimeManifest = (sources: typeof input.baselineSources) => {
+            const declared = record(JSON.parse(source(sources, "package.json")));
+            return stable(Object.fromEntries(Object.entries(declared).filter(([name]) => name !== "scripts")));
+          };
+          demand(runtimeManifest(input.baselineSources) === runtimeManifest(input.currentSources),
+            "Retained Section runtime dependency manifest changed: package.json");
+          demand(source(input.baselineSources, "package-lock.json") === source(input.currentSources, "package-lock.json"),
+            "Retained Section runtime dependency manifest changed: package-lock.json");
+        } else {
+          demand(oldSectionCalls.length === 1 && key(oldSectionCalls[0], oldTree) === key(compileCall, nextTree), "Actual consumer compiler arguments/dependencies changed from the original owner");
+        }
         const argumentSource = delegate.arguments[0];
         demand(ts.isIdentifier(argumentSource), "Actual consumer source must use its direct read binding");
         const readBinding = currentVariables.filter(node => ts.isIdentifier(node.name) && node.name.text === argumentSource.text && beneath(node, nextOwner));
@@ -622,7 +897,12 @@ export function validateLocalVerificationAssertionRelocations(input: {
           const visit = (node: ts.Node) => { if (ts.isFunctionDeclaration(node) && node.name?.text === compilerName || ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === compilerName && beneath(node, tree === oldTree ? oldOwner : nextOwner)) declarations.push(node); ts.forEachChild(node, visit); }; visit(tree);
           demand(declarations.length === 1, "Ambiguous compiler closure"); return declarations[0];
         };
-        demand(meaningful(findCompiler(oldTree), oldTree) === meaningful(findCompiler(nextTree), nextTree), "Canonical compiler closure changed; fresh different-loader qualification is required");
+        const priorCompiler = findCompiler(oldTree), actualCompiler = findCompiler(nextTree);
+        // A retained delegate still proves the original Section contract below.
+        // Check the current executable compiler, each emitted Section and every
+        // mutation outcome. The initial move of inline assertions remains strict.
+        if (!retainedDelegation) demand(meaningful(priorCompiler, oldTree) === meaningful(actualCompiler, nextTree),
+          "Canonical compiler closure changed during assertion relocation");
         const compiler = record(binding.compiler), callback = record(binding.loaderCallback);
         demand(compiler.binding === compilerName && typeof compiler.runtimeSource === "string" && compiler.runtimeSha256 === hash(compiler.runtimeSource)
           && typeof callback.runtimeSource === "string" && callback.runtimeSha256 === hash(callback.runtimeSource), "Actual runtime compiler/callback identity is missing");
@@ -641,17 +921,44 @@ export function validateLocalVerificationAssertionRelocations(input: {
           let initializer = statement.declarationList.declarations[0].initializer!; while (ts.isParenthesizedExpression(initializer)) initializer = initializer.expression;
           return key(initializer, output);
         };
-        demand(runtimeKey(compiler.runtimeSource) === emittedFunctionKey(findCompiler(nextTree), nextTree)
+        demand(runtimeKey(compiler.runtimeSource) === emittedFunctionKey(actualCompiler, nextTree)
           && runtimeKey(callback.runtimeSource) === emittedFunctionKey(loader, nextTree), "Runtime compiler/callback does not execute its current source declaration");
         demand(typeof callee.runtimeSource === "string" && callee.runtimeSha256 === hash(callee.runtimeSource)
           && runtimeKey(callee.runtimeSource) === emittedFunctionKey(calleeOwner, calleeTree), "Runtime helper is not the current actual source function");
         const subjectTree = parse(subjectFile, subjectSource);
+        if (!retainedDelegation) demand(source(input.baselineSources, subjectFile) === subjectSource, "Changed subject owner cannot inherit a relocation-only proof");
         const styleImports = subjectTree.statements.filter(ts.isImportDeclaration).filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings)
           && node.importClause.namedBindings.elements.some(element => (element.propertyName ?? element.name).text === "ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME"));
         demand(styleImports.length === 1 && ts.isStringLiteral(styleImports[0].moduleSpecifier), "Actual subject style authority is missing");
         const styleBase = resolve(ROOT, dirname(subjectFile), styleImports[0].moduleSpecifier.text).slice(ROOT.length + 1).replaceAll("\\", "/");
         const styleFile = [styleBase, styleBase + ".ts", styleBase + ".tsx"].find(candidate => input.currentSources.has(candidate)); demand(styleFile, "Missing canonical style owner source");
-        demand(source(input.baselineSources, styleFile) === source(input.currentSources, styleFile), "Changed style authority cannot inherit original inputs");
+        if (retainedDelegation) {
+          const baselineSection = retainedSectionSources(input.baselineSources, subjectFile, styleFile, compileCall.arguments.length === 2);
+          const currentSection = retainedSectionSources(input.currentSources, subjectFile, styleFile, compileCall.arguments.length === 2);
+          const changedDependencies = [...new Set([...baselineSection.keys(), ...currentSection.keys()])].sort()
+            .filter(dependency => stable(baselineSection.get(dependency)) !== stable(currentSection.get(dependency)));
+          for (const dependency of changedDependencies) {
+            const baselineProjectionSha256 = hash(stable(baselineSection.get(dependency)) ?? "null");
+            const currentProjectionSha256 = hash(stable(currentSection.get(dependency)) ?? "null");
+            const key = stable([dependency, baselineProjectionSha256, currentProjectionSha256]);
+            const required = ownerEvidenceRequired.get(key) ?? { file: dependency, baselineProjectionSha256, currentProjectionSha256, consumers: [] };
+            required.consumers.push({ file, scope });
+            ownerEvidenceRequired.set(key, required);
+          }
+          if (changedDependencies.length) {
+            const direct = input.directSectionOwner;
+            demand(direct, "Retained Section dependencies require owner equivalence evidence: " + changedDependencies.join(", "));
+            demand(direct.nonce === input.nonce && direct.nonce === receipt.nonce, "Direct Section owner proof is stale");
+            demand(direct.verifierSha256 === hash(source(input.currentSources, "scripts/verify-admin-form-system.mts")),
+              "Direct Section owner proof does not bind its actual verifier");
+            const expectedOwners = ["src/components/admin/ui/AdminCard.tsx", "src/components/admin/ui/AdminModuleTabs.tsx", "src/lib/admin/admin-ui-styles.ts"];
+            demand(Object.keys(direct.sources).length === expectedOwners.length && expectedOwners.every(owner =>
+              Object.hasOwn(direct.sources, owner) && direct.sources[owner] === hash(source(input.currentSources, owner))),
+              "Direct Section owner proof is incomplete or does not bind current dependencies");
+            demand(changedDependencies.every(owner => expectedOwners.includes(owner)), "Direct Section owner proof cannot cover an unrelated dependency");
+            demand(/^[0-9a-f]{64}$/u.test(direct.evidence), "Direct Section owner proof lacks an owned execution digest");
+          }
+        } else demand(source(input.baselineSources, styleFile) === source(input.currentSources, styleFile), "Changed style authority cannot inherit original inputs");
         const styleTree = parse(styleFile, source(input.currentSources, styleFile)), styleDeclaration = namedVariable(styleTree, "ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME");
         demand(styleDeclaration.initializer && ts.isStringLiteralLike(styleDeclaration.initializer), "Only the actual literal style authority is supported");
         const premiumValue = styleDeclaration.initializer.text, premiumPort = port("premiumSurfaceClassName");
@@ -675,11 +982,11 @@ export function validateLocalVerificationAssertionRelocations(input: {
           demand(ts.isStringLiteral(imported.moduleSpecifier), "Nonliteral component dependency");
           const base = resolve(ROOT, dirname(subjectFile), imported.moduleSpecifier.text).slice(ROOT.length + 1).replaceAll("\\", "/");
           const dependency = [base, base + ".tsx", base + ".ts"].find(candidate => input.currentSources.has(candidate)); demand(dependency, "Missing actual component dependency");
-          demand(source(input.baselineSources, dependency) === source(input.currentSources, dependency), "Changed component dependency cannot inherit relocation proof");
+          if (!retainedDelegation) demand(source(input.baselineSources, dependency) === source(input.currentSources, dependency), "Changed component dependency cannot inherit relocation proof");
         }
         const baselinePrelude = new Set(oldOwner.body!.statements.map(statement => key(statement, oldTree)));
         for (const statement of nextOwner.body!.statements.slice(0, delegateIndex)) {
-          if (baselinePrelude.has(key(statement, nextTree))) continue;
+          if (baselinePrelude.has(key(statement, nextTree)) || checkedReadOnlyPrelude.has(statement)) continue;
           if (ts.isVariableStatement(statement)) {
             for (const declaration of statement.declarationList.declarations) {
               demand(ts.isIdentifier(declaration.name) && ["observationEnabled", "nonce", "observations", loaderPort.name.text].includes(declaration.name.text), "Consumer added an effect before its actual helper");
@@ -806,6 +1113,7 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const locate = (event: Record<string, unknown>) => {
           const location = record(event.site), url = String(location.file);
           demand(url.startsWith("file:") && fileURLToPath(url).replaceAll("\\", "/").endsWith("/" + calleeFile), "Assertion came from a foreign helper");
+          if (retainedDelegation) demand(fileURLToPath(url).replaceAll("\\", "/") === resolve(ROOT, calleeFile).replaceAll("\\", "/"), "Retained Section assertion came from another worktree");
           demand(Number.isSafeInteger(location.line) && Number.isSafeInteger(location.column), "Invalid actual assertion source coordinates");
           const position = calleeTree.getPositionOfLineAndCharacter(Number(location.line) - 1, Number(location.column) - 1);
           const found = calls(calleeTree).filter(node => node.getStart(calleeTree) <= position && position < node.end);
@@ -983,9 +1291,13 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const original = buildProjector(oldTree, oldOwner), shared = buildProjector(calleeTree, calleeOwner);
         const passed = events.map(record).filter(event => event.outcome === "passed" && record(event.context).candidateKind === "original");
         const witnesses: Array<{ node: ts.CallExpression; context: Record<string, unknown>; predicates: Predicate[] }> = [];
+        const witnessedCases = new Map<ts.CallExpression, Set<Environment>>();
+        const sharedCases = new Map<ts.CallExpression, Environment[]>();
         const decoded = (value: unknown): unknown => { const facts = record(value); if (facts.type === "undefined") return undefined; if (facts.type === "null") return null; return facts.value; };
         for (const event of passed) {
-          const node = locate(event), context = record(event.context), cases = shared.contexts(node);
+          const node = locate(event), context = record(event.context);
+          const cases = sharedCases.get(node) ?? shared.contexts(node);
+          sharedCases.set(node, cases);
           demand(context.phase === "predicate" && context.mutation === null && context.candidateSha256 === originalDigest, "Actual positive event has a foreign candidate/control origin");
           const matching = cases.filter(environment => {
             const profile = objectTerm(environment.get("profile")); if (!profile) return false;
@@ -1002,6 +1314,12 @@ export function validateLocalVerificationAssertionRelocations(input: {
               && (!environment.has("text") || environment.get("text") === context.metadataText);
           });
           demand(matching.length === 1, "Actual event does not identify one exact source-derived finite input case");
+          if (retainedDelegation) {
+            const observed = witnessedCases.get(node) ?? new Set<Environment>();
+            demand(!observed.has(matching[0]), "Duplicate actual Section predicate input case");
+            observed.add(matching[0]);
+            witnessedCases.set(node, observed);
+          }
           const predicates = shared.predicates(node, matching[0]);
           const firstComponent = (value: Value): { [key: string]: Value } | undefined => {
             if (Array.isArray(value)) { for (const entry of value) { const found = firstComponent(entry); if (found) return found; } return undefined; }
@@ -1022,6 +1340,11 @@ export function validateLocalVerificationAssertionRelocations(input: {
           }
           witnesses.push({ node, context, predicates });
         }
+        if (retainedDelegation) for (const site of allSharedSites) {
+          if (controlSites.includes(site)) continue;
+          const expected = sharedCases.get(site) ?? shared.contexts(site);
+          demand(expected.length > 0 && witnessedCases.get(site)?.size === expected.length, "A retained Section predicate lost an actual original input case");
+        }
         const paritySites = witnesses.filter(witness => {
           const node = witness.node, first = node.arguments[0], second = node.arguments[1];
           return node.expression.getText(calleeTree) === "assert.equal" && first && ts.isCallExpression(first) && first.expression.getText(calleeTree) === "renderToStaticMarkup"
@@ -1032,6 +1355,35 @@ export function validateLocalVerificationAssertionRelocations(input: {
         const originalVectors = vectors.map(record).filter(vector => record(vector.context).candidateKind === "original");
         demand(originalVectors.length > 0 && originalVectors.every(vector => paritySites.some(witness => witness.context.vector === record(vector.context).vector
           && stable(witness.context.header) === stable(record(vector.context).header))), "Original React/direct invocation boundary lacks actual parity evidence");
+        const previousProvider = providerProofs.get(calleeFile);
+        const provider = { file: calleeFile, sourceSha256: hash(calleeSource), consumers: [...new Set([...(previousProvider?.consumers ?? []), file])].sort(), assertionSites: allSharedSites.length };
+        if (retainedDelegation) {
+          // These local checks never migrated to the Section fixture. Keep
+          // their operator coverage by lexical owner and leave any general
+          // assertion-quality failures to Source Protection.
+          const operatorCoverage = (nodes: readonly ts.CallExpression[], tree: ts.SourceFile, owner: ts.FunctionDeclaration) => {
+            const coverage = new Map<string, number>();
+            for (const node of nodes) {
+              const owners: string[] = [];
+              for (let parent = node.parent; parent && parent !== owner; parent = parent.parent) {
+                if (ts.isArrowFunction(parent) || ts.isFunctionExpression(parent)) {
+                  const declaration = parent.parent;
+                  if (ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name)) owners.unshift(declaration.name.text);
+                }
+              }
+              const operator = owners.join("/") + "#" + node.expression.getText(tree);
+              coverage.set(operator, (coverage.get(operator) ?? 0) + 1);
+            }
+            return coverage;
+          };
+          const before = operatorCoverage(oldScopeCalls, oldTree, oldOwner), after = operatorCoverage(nextScopeCalls, nextTree, nextOwner);
+          for (const [operator, total] of before) demand((after.get(operator) ?? 0) >= total, "Retained Section scope lost independent assertion coverage: " + operator);
+          const sharedFingerprint = hash(stable(allSharedSites.map(node => key(node, calleeTree))));
+          relocations.push({ file, scope, mode: "retained", before: allSharedSites.length, after: allSharedSites.length,
+            matched: allSharedSites.length, beforeFingerprint: sharedFingerprint, afterFingerprint: sharedFingerprint });
+          providerProofs.set(calleeFile, provider);
+          continue;
+        }
         const compatible = (old: Predicate, next: Predicate) => {
           const equalTruth = (predicate: Predicate) => predicate.operator === "truth" || predicate.operator === "assert.equal" && typeof predicate.expected === "boolean";
           if (stable(old.actual) === stable(next.actual) && stable(old.expected) === stable(next.expected) && (old.operator === next.operator || equalTruth(old) && equalTruth(next))) return true;
@@ -1082,13 +1434,13 @@ export function validateLocalVerificationAssertionRelocations(input: {
           obligations.push({ file, scope, site: old.getStart(oldTree), predicate: hash(stable(cases.map(environment => original.predicates(old, environment)))), cases: cases.length }); matched += 1;
         }
         demand(matched === oldScopeCalls.length, "A declining bucket contains an unmatched original assertion");
-        relocations.push({ file, scope, before: previousCount.total, after: nextCount.total, matched, beforeFingerprint, afterFingerprint });
-        const previousProvider = providerProofs.get(calleeFile);
-        providerProofs.set(calleeFile, { file: calleeFile, sourceSha256: hash(calleeSource), consumers: [...new Set([...(previousProvider?.consumers ?? []), file])].sort(), assertionSites: allSharedSites.length });
+        relocations.push({ file, scope, mode: "migrated", before: previousCount.total, after: nextCount.total, matched, beforeFingerprint, afterFingerprint });
+        providerProofs.set(calleeFile, provider);
       } catch (error) { failures.push({ file, scope, reason: error instanceof Error ? error.message : "Unsupported assertion relocation proof" }); }
     }
   }
-  return { status: failures.length ? "BLOCKED" as const : "PASS" as const, obligations, failures, relocations, providers: [...providerProofs.values()] };
+  return { status: failures.length ? "BLOCKED" as const : "PASS" as const, obligations, failures, relocations,
+    providers: [...providerProofs.values()], ownerEvidenceRequired: [...ownerEvidenceRequired.values()] };
 }
 
 /** Source-derived candidates, not a second registry and not proof that an assertion executed. */
@@ -1121,7 +1473,18 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
     const cached = pathCache.get(node); if (cached) return new Set(cached);
     const paths = new Set<string>();
     const visit = (part: ts.Node) => {
-      if (ts.isStringLiteralLike(part) && /^(?:src|scripts|tests)\/[a-zA-Z0-9_./()[\]@+-]+\.(?:[cm]?[jt]sx?|css|sql)$/u.test(part.text)) paths.add(part.text);
+      if (ts.isStringLiteralLike(part) && /^(?:src|scripts|tests)\/[a-zA-Z0-9_./()[\]@+-]+\.(?:[cm]?[jt]sx?|css|sql|txt|json)$/u.test(part.text)) paths.add(part.text);
+      if (ts.isNewExpression(part) && ts.isIdentifier(part.expression) && part.expression.text === "URL" && part.arguments?.length === 2) {
+        const [relative, base] = part.arguments;
+        if (ts.isStringLiteral(relative) && /^\.\.?\/[a-zA-Z0-9_./-]+$/u.test(relative.text)
+          && base.getText(node.getSourceFile()) === "import.meta.url") {
+          const absolute = resolve(ROOT, dirname(node.getSourceFile().fileName), relative.text);
+          if (absolute.startsWith(ROOT + sep)) {
+            const file = absolute.slice(ROOT.length + 1).replaceAll("\\", "/");
+            if (current.has(file) || before.has(file)) paths.add(file);
+          }
+        }
+      }
       ts.forEachChild(part, visit);
     };
     visit(node); pathCache.set(node, paths); return new Set(paths);
@@ -1295,13 +1658,17 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
         readFile: candidate => candidate === virtualFile ? source : undefined, getCanonicalFileName: candidate => candidate,
         useCaseSensitiveFileNames: () => true, getNewLine: () => "\n" };
       const program = ts.createProgram([virtualFile], { noEmit: true, noLib: true, noResolve: true, types: [], strict: true,
+        allowJs: /\.[cm]?jsx?$/u.test(file),
         target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }, host);
+      assert.ok(program.getSourceFile(virtualFile) === tree, "Cannot bind inferred return source to its TypeScript Program: " + file + "#" + symbol);
       context = { checker: program.getTypeChecker(), tree }; inferredOwners.set(file, context);
     }
     const declarations = context.tree.statements.filter(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === symbol
       && ts.getModifiers(statement)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword));
     if (declarations.length !== 1 || !ts.isFunctionDeclaration(declarations[0]) || declarations[0].type) return undefined;
-    const owner = declarations[0], signature = context.checker.getSignatureFromDeclaration(owner);
+    const owner = declarations[0];
+    assert.ok(owner.name && context.checker.getSymbolAtLocation(owner.name), "Cannot bind inferred return declaration: " + file + "#" + symbol);
+    const signature = context.checker.getSignatureFromDeclaration(owner);
     if (!signature) return undefined;
     const type = context.checker.getReturnTypeOfSignature(signature);
     if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never | ts.TypeFlags.TypeParameter)) return undefined;
@@ -1787,13 +2154,17 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
     protections.push({ ...protection, check: check.check, references: unique(entryReferences) });
   }
   const rows = changes.map(change => {
+    const checkoutAttributes = change.file === ".gitattributes";
     const matched = owners.filter(owner => owner.files.includes(change.file));
     const registered = consumers.filter(consumer => consumer.files.includes(change.file) || matched.some(owner => consumer.files.some(entry =>
       [...references(entry)].some(target => owner.files.includes(target)))));
     const qualityChecks = /^(?:scripts|tests)\//u.test(change.file)
       ? ["verify:executable-governance", "verify:verification-infrastructure"].filter(check => Object.hasOwn(scripts, check)) : [];
+    const checkoutChecks = checkoutAttributes
+      ? ["verify:verification-infrastructure", "verify:isolated-supabase", "verify:migrations"].filter(check => Object.hasOwn(scripts, check)) : [];
     const covering = checks.filter(check => check.references.has(change.file));
     const unresolved = unique([...(matched.length ? unresolvedAuthorities : []), ...(covering.length ? [] : ["no_positive_source_protection_relationship"]),
+      ...(checkoutAttributes ? ["checkout_attributes_require_non_import_review"] : []),
       ...registered.flatMap(consumer => consumer.files.flatMap(entry => graphProblems.has(entry) ? [graphProblems.get(entry)!] : []))]);
     const previous = text(before, change.file), next = text(current, change.file), code = /\.[cm]?[jt]sx?$/u.test(change.file);
     const semanticChange = previous === undefined || next === undefined || !code || semanticSource(change.file, previous) !== semanticSource(change.file, next);
@@ -1802,7 +2173,7 @@ export function deriveLocalVerificationSourceImpact(scripts: Readonly<Record<str
     return { file: change.file, owners: matched.length ? unique(matched.map(owner => owner.owner)) : [change.file], capabilities: unique(matched.flatMap(owner => owner.capability ? [owner.capability] : [])),
       consumers: unique(registered.map(consumer => consumer.manifest + "#" + consumer.id)),
       contracts: unique([...obligations.filter(row => row.file === change.file).map(row => row.contract), ...registered.map(consumer => consumer.manifest)]),
-      candidateChecks: unique([...covering.map(check => check.check), ...qualityChecks]), unresolved, semanticChange, presentationOnly };
+      candidateChecks: unique([...covering.map(check => check.check), ...qualityChecks, ...checkoutChecks]), unresolved, semanticChange, presentationOnly };
   });
   const assertionRelocationDemand = localVerificationAssertionRelocationRequired({ baselineSources: before, currentSources: current });
   const demanded = new Set([...assertionRelocationDemand.files, ...assertionRelocationDemand.providers]);
@@ -2101,7 +2472,7 @@ export function localVerificationInstalledRuntimePackages(packageNames: Iterable
 }
 
 /** Actual installed/runtime identity; mismatch or an unresolved bounded package closure rejects qualification. */
-export function localVerificationAdmissionRuntimeIdentity(packageNames: Iterable<string>) {
+export function localVerificationAdmissionRuntimeIdentity(packageNames: Iterable<string>, sectionModuleRequests: readonly string[] = []) {
   const installedSource = readFileSync(join(ROOT, "node_modules/.package-lock.json"), "utf8"), projectSource = readFileSync(join(ROOT, "package-lock.json"), "utf8");
   const installed = JSON.parse(installedSource).packages as Record<string, Record<string, unknown>>;
   const locked = JSON.parse(projectSource).packages as Record<string, Record<string, unknown>>;
@@ -2114,9 +2485,44 @@ export function localVerificationAdmissionRuntimeIdentity(packageNames: Iterable
     const manifest = JSON.parse(readFileSync(join(ROOT, entry.root, "package.json"), "utf8")) as { version?: string };
     assert.equal(manifest.version, installed[entry.root].version, "Actual runtime package version differs from the installed lock.");
   }
+  // The Section compiler eagerly imports the Header's module graph. Bind the
+  // native Next/link subtree it loads, within the existing package read budget.
+  const sectionModules = new Map<string, string>();
+  if (sectionModuleRequests.length) {
+    const native = nodeModule.createRequire(join(ROOT, "package.json")), modulesRoot = join(ROOT, "node_modules") + sep;
+    let bytes = 0;
+    const visit = (entry: NodeJS.Module) => {
+      const file = entry.filename;
+      assert.ok(file.startsWith(modulesRoot) && realpathSync(file) === file && lstatSync(file).isFile(), "Section runtime module escaped its installed source.");
+      const relative = file.slice(ROOT.length + 1).replaceAll("\\", "/");
+      if (sectionModules.has(relative)) return;
+      let packageRoot = dirname(file);
+      while (packageRoot.startsWith(modulesRoot) && !Object.hasOwn(installed, packageRoot.slice(ROOT.length + 1).replaceAll("\\", "/"))) packageRoot = dirname(packageRoot);
+      assert.ok(packageRoot.startsWith(modulesRoot), "Section runtime module lacks a locked installed package.");
+      const manifest = join(packageRoot, "package.json"), lockedPackage = installed[packageRoot.slice(ROOT.length + 1).replaceAll("\\", "/")];
+      assert.equal(realpathSync(manifest), manifest, "Section runtime package manifest escaped its installed source.");
+      const metadata = readFileSync(manifest);
+      assert.equal(JSON.parse(metadata.toString("utf8")).version, lockedPackage.version, "Section runtime package differs from its lock.");
+      const source = readFileSync(file);
+      bytes += source.length + metadata.length;
+      assert.ok(bytes <= 96 * 1024 * 1024 && sectionModules.size < 10_000, "Section runtime dependency closure exceeded its bounded read budget.");
+      sectionModules.set(relative, digest(JSON.stringify({ source: digest(source), manifest: digest(metadata) })));
+      for (const child of entry.children) visit(child);
+    };
+    for (const request of sectionModuleRequests) {
+      assert.equal(request, "next/link", "Section runtime subpath lacks a qualified native loader.");
+      const file = native.resolve(request);
+      assert.ok(file.startsWith(modulesRoot) && realpathSync(file) === file, "Section runtime subpath escaped its installed source.");
+      native(request);
+      const entry = native.cache[file];
+      assert.ok(entry?.loaded, "Section runtime subpath did not yield its actual native module.");
+      visit(entry);
+    }
+  }
   return { node: process.version, v8: process.versions.v8, modules: process.versions.modules, platform: process.platform, arch: process.arch,
     executable: process.execPath, executableSha256: digest(readFileSync(process.execPath)), execArgv: [...process.execArgv],
-    installedLockSha256: digest(installedSource), projectLockSha256: digest(projectSource), installedDependenciesMatchProjectLock: true as const, packages };
+    installedLockSha256: digest(installedSource), projectLockSha256: digest(projectSource), installedDependenciesMatchProjectLock: true as const, packages,
+    ...(sectionModules.size ? { sectionModules: [...sectionModules].sort(([left], [right]) => left.localeCompare(right)) } : {}) };
 }
 
 /** Recompute the native eager executable closure from bound bytes; generated/unresolved execution is never qualified. */
@@ -2144,9 +2550,9 @@ export function localVerificationSourceGuardEffects(entry: string, sources: Read
       // callee, temporary input, extraction predicate and controlled port wiring.
       // A renamed/added call or path is not renewed by merely recomputing a hash.
       const producers = new Map([
-        ["scripts/verify-verification-infrastructure.mts", "46f62c6228eb2306df1af056704a4c3c41dcd98b4a92ef54bf82531bbfb2a9a3"],
+        ["scripts/verify-verification-infrastructure.mts", "520162d84ad985d2a622d7b74c24b8d16190f889b63cbc26b0257d537aef46ff"],
         ["scripts/lib/verification-module-loader.mjs", "23b537191a2f7eafc6b15ac9631faa1f701bfa0b7858c8870eff19254532d9e4"],
-        ["scripts/fixtures/verification-text-contract.mjs", "392c0e259233b4c8e67b03375c4e5f5eb66c9754a9843cfcaa64deb8778366e7"],
+        ["scripts/fixtures/verification-text-contract.mjs", "0aaac12bccc4e0d8e2730d50f97be6725b8c532cf41f745f5f04b58bc7de1092"],
         ["scripts/fixtures/admin-core-query-presentation-plan.mjs", "0edabba8604f429fe2ce8ddf8738fc545c395ee559f851c086305e7153552001"],
       ]);
       const read = (file: string) => {
@@ -2332,10 +2738,14 @@ export function qualifyLocalVerificationTargets(scripts: Readonly<Record<string,
   // The complete native eager import closure, dependency lock and actual runtime must match reviewed effect bytes.
   // Exact Windows24 and GNU Linux22.23.4/fresh-install contexts share this order.
   // The historical Alpine/Windows-mounted dependency context is not inherited.
+  const reviewedEffectPairs: readonly (readonly [string, string])[] = [
+    ["4f639944e2afbade8263def19e0d8f768df3666b1c9e40610b16a354a1426e65", "63ac310b394fe0d9fea1c79295e72b350eb9a31f9911a635ebab00cd27c9a8e4"],
+    ["327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc", "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0"],
+  ] as const;
   const sourceGuards = [
-    { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", sha256: ["a5b6306bf504b2669a090dc0051899323cd94c2afdd186d7bcafda57edb6ea94", "e4abd9183e9b7109b40cd5f686e842f4b1a9510e4528b47729bcba6278c8cc8a"], marker: "Executable governance PASS" },
-    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", sha256: ["cf94c6af79418b32c7953a4e5f4e88a6463844d26b3f185ec270e627a3d15c46", "1dc7b9131ac32554129437c7709e60dbc1cb793b49e6eaf73782c71fd808eeec"], marker: "PASS verification infrastructure:" },
-  ];
+    { check: "verify:executable-governance", entry: "scripts/verify-executable-governance.mts", marker: "Executable governance PASS" },
+    { check: "verify:verification-infrastructure", entry: "scripts/verify-verification-infrastructure.mts", marker: "PASS verification infrastructure:" },
+  ].map((guard, ownerIndex) => ({ ...guard, sha256: reviewedEffectPairs.map(pair => pair[ownerIndex]!) }));
   const knownContexts = sourceGuards.map(guard => guard.sha256.indexOf(sourceGuardSha256[guard.entry])).filter(index => index >= 0);
   const mixedContexts = new Set(knownContexts).size > 1;
   const qualityBlockers: string[] = [];
@@ -2403,6 +2813,15 @@ export function assertLocalVerificationProtectionMaintenance(impact: LocalVerifi
     `Unexpected protection maintenance: file=${review.file}; contract=${review.contract}`);
 }
 
+/** A source plan never counts the shared Browser file as a completed Search scenario. */
+export function planSearchApplyClearCoverage(scripts: Readonly<Record<string, string>>) {
+  const command = "node --experimental-strip-types scripts/verify-isolated-supabase.mts --search-apply-clear-only";
+  const fixtureArgs = ["scripts/qa-home-story-presentation.mjs", "--search-apply-clear-only"];
+  const registeredChecks = Object.keys(scripts).filter(check =>
+    /^(?:verify|qa):/u.test(check) && localVerificationCommandSteps(scripts, check)?.filter(step => step === command).length === 1).sort();
+  return { command, fixtureArgs, registeredChecks, status: "NOT_RUN" as const };
+}
+
 /** Exact literal command/argv identity only; unsupported command shapes are never pruned. */
 export function localVerificationCommandSteps(scripts: Readonly<Record<string, string>>, check: string, active = new Set<string>()): string[] | undefined {
   // Validate every recursive wrapper before reading its command; a prototype
@@ -2460,7 +2879,7 @@ export function planLocalVerification(scripts: Readonly<Record<string, string>>,
     // Conservative floors only raise risk. They are not a complete semantic/dependency classifier.
     if (/(?:^|\/)(?:sql|migrations)(?:\/|$)|\.sql$/iu.test(row.file) ||
       /(?:^|[\/._-])(?:auth|authentication|authorization|rls|permissions?)(?:[\/._-]|$)/iu.test(row.file)) rank = Math.max(rank, 3);
-    if (/^\.github\//u.test(row.file) || /^(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|(?:next|eslint|postcss|tailwind)\.config\.[^/]+|vercel\.json)$/u.test(row.file) ||
+    if (row.file === ".gitattributes" || /^\.github\//u.test(row.file) || /^(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|(?:next|eslint|postcss|tailwind)\.config\.[^/]+|vercel\.json)$/u.test(row.file) ||
       /^scripts\/(?:lib\/(?:isolated-|verification-|typescript-executable-graph)|verify-(?:isolated-supabase|verification-infrastructure)\.)/u.test(row.file)) rank = 4;
     assert.ok([row.owner, row.reviewedBy, row.rationale].every(present), "Every change requires an explicit owner review.");
     for (const list of [row.contracts, row.consumers, row.checks]) {
@@ -2507,8 +2926,10 @@ export function planLocalVerification(scripts: Readonly<Record<string, string>>,
   });
   const additionalChecks = [...selected].filter(check => !redundantAdditionalChecks.includes(check));
   const prefix = mode === "bounded" ? additionalChecks : [...new Set([...fullPrefix, ...additionalChecks])];
+  const searchApplyClearAffected = impact.changes.some(({ file }) => /^(?:scripts\/(?:qa-home-story-presentation\.mjs|verify-public-content-search\.mts)$|src\/components\/(?:search-platform\/|public\/PublicContentSearchInput\.tsx$))/u.test(file));
   return { risk: risks[rank], mode, prefix, tail: GATES.map(gate => gate.name), unresolvedVerificationInputs,
     redundantAdditionalChecks,
+    ...(searchApplyClearAffected ? { searchApplyClear: planSearchApplyClearCoverage(scripts) } : {}),
     ...(actual.changeImpact ? { changeImpact: actual.changeImpact } : {}),
     fast: { profile: "fast" as const, prefix: [...selected], tail: [], releaseEvidence: false as const },
     ...(nativeGate ? { nativeGate } : {}) };
@@ -2600,7 +3021,7 @@ function readLocalVerificationInputs(context: Pick<PrivatePublicVerificationCont
       const proofs = relocations.filter(proof => proof.file === row.file);
       const providers = admissionQualification.assertions!.providers.filter(proof => proof.file === row.file);
       return proofs.length || providers.length ? { ...row, rawFailures: row.failures, failures: row.failures.filter(reason =>
-        !(proofs.length && ["qa_assertion_count_decreased_requires_explicit_protection_review", "qa_assertion_owner_or_operator_coverage_decreased_requires_explicit_protection_review"].includes(reason))
+        !(proofs.some(proof => proof.mode === "migrated") && ["qa_assertion_count_decreased_requires_explicit_protection_review", "qa_assertion_owner_or_operator_coverage_decreased_requires_explicit_protection_review"].includes(reason))
         && reason !== "qa_assertion_relocation_requires_qualified_execution"),
         qualifiedRelocation: { predicates: proofs, providers } } : row;
     }) };
@@ -2689,25 +3110,29 @@ export async function qualifyLocalVerificationAdmission(options: { baselineHead?
   for (const profile of profiles) assert.ok(Object.keys(scripts).some(check => {
     try { return registeredVerificationNodeEntries(scripts, check).includes(profile.entry); } catch { return false; }
   }), "Admission profile must use an existing registered executable owner.");
-  const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: profiles.map(profile => profile.entry),
+  const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: [...profiles.map(profile => profile.entry), "src/components/admin/ui/AdminForm.tsx"],
     sourceOverrides: new Map([...currentSources].filter(([file]) => /\.[cm]?[jt]sx?$/u.test(file)).map(([file, bytes]) => [file, bytes.toString()])),
     symbolAware: false, nativeEagerImports: true });
   const packageNames = new Set<string>(["typescript", "react", "react-dom"]);
+  const sectionModuleRequests = new Set<string>();
   for (const tree of graph.values()) {
     const visit = (node: ts.Node) => {
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      if ((ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly || ts.isExportDeclaration(node) && !node.isTypeOnly) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
         const specifier = node.moduleSpecifier.text;
         if (!specifier.startsWith(".") && !nodeModule.isBuiltin(specifier)) {
           assert.ok(!/^(?:@\/|@src\/|file:|https?:|\/|[A-Za-z]:)/u.test(specifier), "Admission has an unresolved native module alias.");
-          const parts = specifier.split("/"); packageNames.add(parts[0].startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
+          if (specifier === "next/link") sectionModuleRequests.add(specifier);
+          else {
+            const parts = specifier.split("/"); packageNames.add(parts[0].startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
+          }
         }
       }
       ts.forEachChild(node, visit);
     }; visit(tree);
   }
-  const runtime = localVerificationAdmissionRuntimeIdentity(packageNames);
+  const runtime = localVerificationAdmissionRuntimeIdentity(packageNames, [...sectionModuleRequests]);
   const snapshot = () => { const source = sourceSnapshot(); return { finalHead: source.finalHead, sourceSha256: source.sourceSha256,
-    runtime: localVerificationAdmissionRuntimeIdentity(packageNames) }; };
+    runtime: localVerificationAdmissionRuntimeIdentity(packageNames, [...sectionModuleRequests]) }; };
   const assertSnapshot = () => assert.deepEqual(snapshot(), { finalHead: before.finalHead, sourceSha256: before.sourceSha256, runtime },
     "Admission source, dependency or runtime closure changed during execution.");
   const evidenceRoot = resolve(ROOT, ".tmp-qa"); mkdirSync(evidenceRoot, { recursive: true });
@@ -2781,7 +3206,23 @@ export async function qualifyLocalVerificationAdmission(options: { baselineHead?
       assert.equal((raw as Record<string, unknown>).schema, 1); assert.equal((raw as Record<string, unknown>).nonce, nonce,
         "Missing or stale observations cannot prove this invocation.");
     }
-    assertions = validateLocalVerificationAssertionRelocations({ baselineSources, currentSources, observations: [...assertionsRaw, inputRaw] });
+    const assertionInput = { baselineSources, currentSources, observations: [...assertionsRaw, inputRaw], nonce };
+    assertions = validateLocalVerificationAssertionRelocations(assertionInput);
+    if (assertions.ownerEvidenceRequired?.length && assertions.failures.every(failure =>
+      failure.reason.startsWith("Retained Section dependencies require owner equivalence evidence:"))) {
+      const entry = "scripts/verify-admin-form-system.mts", args = ["--experimental-strip-types", entry, "--unified-presentation"];
+      assertSnapshot();
+      const result = await runOwnedVerificationChild({ sourceDirectory: ROOT, context, children, signal }, args, environment, "admission-section-owner", admissionDeadlineMs);
+      executions.push({ entry, args, result }); validateChild(result); assertSnapshot();
+      const lines = result.stdout.split(/\r?\n/u);
+      assert.equal(lines.filter(line => line === "PASS Unified Card/Header defaults retain native identity, children and embedded/standalone composition").length, 1);
+      assert.equal(lines.filter(line => /^Unified presentation verification passed \(\d+ affected owner checks; source\/SSR only\)\.$/u.test(line)).length, 1);
+      const owners = ["src/components/admin/ui/AdminCard.tsx", "src/components/admin/ui/AdminModuleTabs.tsx", "src/lib/admin/admin-ui-styles.ts"];
+      const directSectionOwner = { nonce, verifierSha256: digest(currentSources.get(entry)!),
+        sources: Object.fromEntries(owners.map(owner => [owner, digest(currentSources.get(owner)!)])), evidence: digest(result.stdout) };
+      assertions = validateLocalVerificationAssertionRelocations({ ...assertionInput, directSectionOwner });
+      receipt(context, "direct-section-owner-coverage.json", { ...directSectionOwner, status: assertions.status, covered: assertions.relocations });
+    }
     inputs = validateLocalVerificationInputObservations({ sources: currentSources, observations: inputRaw });
     assert.equal(assertions.status, "PASS", "Original predicates lack qualified source/execution correspondence.");
     assert.equal(inputs.status, "PASS", "Verification inputs lack qualified actual-consumer evidence.");
@@ -2819,6 +3260,34 @@ export async function qualifyLocalVerificationAdmission(options: { baselineHead?
       sourceDiscovery, sourceDiscoverySha256: digest(JSON.stringify(sourceDiscovery)) });
   }
   return value;
+}
+
+/** Measure the Git envelope without claiming behavioral execution or qualifying dirty source. */
+export function inspectVerificationEnvelope(baseline: string) {
+  const started = performance.now();
+  assert.match(baseline, /^[0-9a-f]{40}$/u, "An explicit immutable comparison baseline is required");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", timeout: 30_000,
+    maxBuffer: 32_000_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  const head = git("rev-parse", "HEAD").trim();
+  assert.notEqual(baseline, head, "The comparison requires a strict ancestor");
+  git("merge-base", "--is-ancestor", baseline, head);
+  const rows = git("diff", "--no-renames", "--name-status", "-z", baseline, "--").split("\0");
+  assert.equal(rows.pop(), ""); assert.equal(rows.length % 2, 0, "Malformed Git status records");
+  const changes: Array<{ status: string; file: string }> = [];
+  for (let index = 0; index < rows.length; index += 2) changes.push({ status: rows[index], file: rows[index + 1] });
+  const cleanTrackedSource = git("status", "--porcelain=v1", "--untracked-files=no").length === 0;
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const presentationOnly = new Set<string>();
+  if (cleanTrackedSource && changes.length && changes.every(row => row.status === "M" && /^src\/.+\.tsx$/u.test(row.file))) {
+    for (const { file } of changes) {
+      const previous = git("show", baseline + ":" + file), next = git("show", head + ":" + file);
+      if (localVerificationSemanticSource(file, previous) !== localVerificationSemanticSource(file, next)
+        && localVerificationPresentationSource(file, previous) === localVerificationPresentationSource(file, next)) presentationOnly.add(file);
+    }
+  }
+  const plan = planVerificationEnvelope(changes, scripts, presentationOnly);
+  return { baseline, head, cleanTrackedSource, changes, ...plan,
+    elapsedMs: performance.now() - started };
 }
 
 /** Read-only source consistency entry: no owned lifecycle, fixture, Browser, database or verification check starts. */
@@ -2928,6 +3397,259 @@ export function localVerificationFamilyReceipt(stdout: string, family: string) {
   }
   assert.equal(matching.length, 1, "The canonical leaf must emit exactly one matching terminal family receipt.");
   return matching[0]!;
+}
+
+/** Qualify only a fresh, completed Search leaf with actual checkout and bundle bytes. */
+export function validateSearchApplyClearExecution(input: {
+  args: readonly string[]; code: number; stdout: string; nonce: string;
+  sources: readonly { file: string; sha256: string }[];
+}) {
+  assert.deepEqual(input.args, planSearchApplyClearCoverage({}).fixtureArgs, "Search Apply/Clear requires the exact fixture command and arguments.");
+  assert.equal(input.code, 0, "Search Apply/Clear Browser leaf failed.");
+  const result = localVerificationFamilyReceipt(input.stdout, "search-apply-clear");
+  assert.equal(result.status, "PASS");
+  assert.equal(result.nonce, input.nonce, "Search Apply/Clear receipt belongs to a different invocation.");
+  assert.deepEqual(result.args, input.args.slice(1), "Search Apply/Clear receipt has different arguments.");
+  const stages = ["initialized", "same-root-apply", "same-root-clear-url-and-read", "same-root-clear",
+    "loopback-initial", "loopback-apply", "loopback-clear", "loopback-next"];
+  assert.deepEqual(result.cases, [1440, 390].map(width => ({ width, stages })),
+    "Search Apply/Clear must complete all checkpoints once at 1440 and 390.");
+  assert.equal(typeof result.browser, "string");
+  assert.ok(result.browser);
+  assert.deepEqual(result.sources, input.sources, "Search Apply/Clear receipt has different input bytes.");
+  const sourceRoot = realpathSync(ROOT);
+  const boundPath = (file: string) => {
+    assert.ok(file.split("/").every(part => part && part !== "." && part !== "..") && !/[\\:\0]/u.test(file));
+    const path = join(sourceRoot, file);
+    assert.equal(realpathSync(path), path, "Search Apply/Clear proof escaped its physical checkout.");
+    assert.ok(lstatSync(path).isFile());
+    return path;
+  };
+  for (const { file, sha256 } of input.sources) assert.equal(digest(readFileSync(boundPath(file))), sha256, "Search input drift: " + file);
+  const bundle = result.bundleManifest as { path?: string; sha256?: string } | undefined;
+  assert.ok(bundle && typeof bundle.path === "string" && /^\.tmp-qa\/search-browser-[a-z0-9]+\/bundle-source\.json$/iu.test(bundle.path));
+  const bytes = readFileSync(boundPath(bundle.path));
+  assert.equal(digest(bytes), bundle.sha256, "Search Browser bundle manifest fingerprint differs.");
+  const manifest = JSON.parse(bytes.toString("utf8")) as {
+    root: string; nonce?: string; sources: Array<{ file: string; actual: string; sha256: string }>;
+  };
+  assert.equal(manifest.root, sourceRoot);
+  assert.equal(manifest.nonce, input.nonce, "Search Browser bundle belongs to a different invocation.");
+  assert.ok(Array.isArray(manifest.sources) && new Set(manifest.sources.map(row => row.file)).size === manifest.sources.length);
+  for (const { file, actual, sha256 } of manifest.sources) {
+    const path = boundPath(file);
+    assert.equal(actual, path, "Search Browser bundle refers to a different source path.");
+    assert.equal(digest(readFileSync(path)), sha256, "Search Browser bundle source drift: " + file);
+  }
+  for (const owner of ["src/components/search-platform/SearchPlatformModule.tsx", "src/components/sidebar-feeds/SidebarFeedPanel.tsx",
+    "src/components/public/PublicContentSearchInput.tsx"]) {
+    assert.ok(manifest.sources.some(row => row.file === owner), "Search Browser bundle is missing " + owner);
+  }
+  assert.ok(!manifest.sources.some(row => row.file === "src/lib/content/public-content-read/owner.ts"));
+  return { family: "search-apply-clear", status: "PASS", cases: result.cases, browser: result.browser,
+    sourceFiles: manifest.sources.length, bundleManifest: bundle };
+}
+
+/** Search binds the same Git inventory and owned execution inputs as local verification. */
+export function captureSearchApplyClearContext(environment: NodeJS.ProcessEnv) {
+  const root = realpathSync(ROOT);
+  assert.equal(realpathSync(process.cwd()), root);
+  assert.deepEqual(process.execArgv, ["--experimental-strip-types"], "Search evidence requires the registered Node flags.");
+  assert.ok(!process.env.NODE_OPTIONS, "Search evidence cannot be qualified with parent NODE_OPTIONS.");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "safe.directory=" + root.replaceAll("\\", "/"), "-c", "core.fsmonitor=false",
+    "--no-optional-locks", ...args], { cwd: root, env: environment, timeout: 30_000, maxBuffer: 32_000_000, windowsHide: true });
+  const head = git("rev-parse", "--verify", "HEAD^{commit}").toString().trim();
+  const tree = git("rev-parse", "--verify", head + "^{tree}").toString().trim();
+  assert.match(head, /^[a-f0-9]{40}$/u); assert.match(tree, /^[a-f0-9]{40}$/u);
+  const paths = (bytes: Buffer) => bytes.toString("utf8").split("\0").filter(Boolean);
+  const tracked = paths(git("ls-files", "--cached", "-z"));
+  const additional = paths(git("ls-files", "--others", "--exclude-standard", "-z")).filter(sourceIncluded);
+  const files = selectSourceInventory(tracked, additional);
+  const manifest = files.map(file => {
+    const path = safeSourcePath(file);
+    if (!existsSync(path)) return { file, sha256: null };
+    assert.ok(lstatSync(path).isFile() && realpathSync(path) === path, "Search evidence source escaped its checkout.");
+    return { file, sha256: digest(readFileSync(path)) };
+  });
+  const diff = ["--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color"];
+  const source = { head, tree, manifest, sourceSha256: digest(JSON.stringify(manifest)),
+    testedDiffSha256: digest(git("diff", ...diff, head, "--")),
+    stagedDiffSha256: digest(git("diff", "--cached", ...diff, head, "--")),
+    changedFiles: [...new Set([...paths(git("diff", "--name-only", "--no-renames", "-z", head, "--")), ...additional])].sort() };
+  const runtime = localVerificationAdmissionRuntimeIdentity(["typescript", "jiti", "playwright", "postcss", "@tailwindcss/postcss", "react", "react-dom"]);
+  const require = nodeModule.createRequire(import.meta.url);
+  // The pinned Playwright registry selects headless-shell for the fixture's default headless launch.
+  const chromium = require("playwright-core/lib/coreBundle").registry.registry.findExecutable("chromium-headless-shell") as
+    { directory: string; executablePath(): string };
+  const browserExecutable = realpathSync(chromium.executablePath());
+  const fingerprintDirectory = (directory: string, limit: number) => {
+    assert.equal(realpathSync(directory), directory);
+    let size = 0;
+    const entries: Array<[string, string]> = [];
+    const walk = (current: string) => {
+      for (const name of readdirSync(current).sort()) {
+        const file = join(current, name), stat = lstatSync(file);
+        assert.ok(!stat.isSymbolicLink(), "Search runtime package contains a link.");
+        if (stat.isDirectory()) { walk(file); continue; }
+        assert.ok(stat.isFile() && (size += stat.size) <= limit && entries.length < 10_000, "Search runtime byte budget exceeded.");
+        entries.push([file.slice(directory.length + 1).replaceAll("\\", "/"), digest(readFileSync(file))]);
+      }
+    };
+    walk(directory);
+    return digest(JSON.stringify(entries));
+  };
+  assert.ok(browserExecutable.startsWith(realpathSync(chromium.directory) + sep));
+  const plan = planSearchApplyClearCoverage({});
+  const context = { root, source, command: plan.command, args: plan.fixtureArgs, deadlineMs: 180_000,
+    runtime: { ...runtime, os: [osRelease(), osVersion()], browserExecutable,
+      browserInstallationSha256: fingerprintDirectory(realpathSync(chromium.directory), 512 * 1024 * 1024),
+      webpackSha256: fingerprintDirectory(join(root, "node_modules/next/dist/compiled/webpack"), 16 * 1024 * 1024),
+      environmentSha256: digest(JSON.stringify(Object.entries(environment).filter(([key]) =>
+        key !== "VENESIA_SEARCH_APPLY_CLEAR_NONCE").sort(([left], [right]) => left.localeCompare(right)))) } };
+  assert.equal(git("rev-parse", "--verify", "HEAD^{commit}").toString().trim(), head, "Search HEAD changed during source capture.");
+  return context;
+}
+
+type SearchApplyClearContext = ReturnType<typeof captureSearchApplyClearContext>;
+type SearchApplyClearChild = Awaited<ReturnType<typeof runOwnedVerificationChild>>;
+type SearchEvidence = {
+  schema: 2; status: "PASS"; tested: SearchApplyClearContext; nonce: string; sources: { file: string; sha256: string }[];
+  exit: SearchApplyClearChild["rawExit"]; cleanup: SearchApplyClearChild["cleanup"]; identity: SearchApplyClearChild["identity"];
+  artifacts: { file: string; sha256: string }[]; releaseEvidence: false;
+};
+
+/** Section 3.4 separates exact source matches from retained documentation-only evidence. */
+export function searchApplyClearEvidenceEquivalence(tested: SearchApplyClearContext, current: SearchApplyClearContext, committedChanges: string[] | null) {
+  const { source: oldSource, ...oldContext } = tested;
+  const { source: newSource, ...newContext } = current;
+  assert.deepEqual(oldContext, newContext, "Search evidence command, inputs or execution environment differ.");
+  if (oldSource.head === newSource.head) {
+    assert.deepEqual(oldSource, newSource, "Search evidence source or tested Diff differs.");
+    return { kind: "retained_exact_context" as const, changedFiles: [] as string[] };
+  }
+  const isDoc = (file: string) => /^docs\/(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+\.md$/iu.test(file);
+  assert.ok(committedChanges?.length && committedChanges.every(isDoc), "Search evidence HEAD changed outside proven documentation-only scope.");
+  assert.ok(oldSource.changedFiles.every(isDoc) && newSource.changedFiles.every(isDoc)
+    && oldSource.stagedDiffSha256 === digest("") && newSource.stagedDiffSha256 === digest(""),
+  "Search evidence has additional executable or staged changes across HEAD.");
+  assert.deepEqual(oldSource.manifest.filter(({ file }) => !isDoc(file)), newSource.manifest.filter(({ file }) => !isDoc(file)),
+    "Search evidence relevant source inputs differ.");
+  const rawBefore = new Map(oldSource.manifest.map(row => [row.file, row.sha256]));
+  const rawAfter = new Map(newSource.manifest.map(row => [row.file, row.sha256]));
+  const changedFiles = [...new Set([...committedChanges, ...[...new Set([...rawBefore.keys(), ...rawAfter.keys()])]
+    .filter(file => rawBefore.get(file) !== rawAfter.get(file))])].sort();
+  return { kind: "retained_documentation_only" as const, changedFiles };
+}
+
+function searchEvidenceArtifact(runDirectory: string, file: string) {
+  const path = ownedPath({ runDirectory }, file);
+  assert.equal(realpathSync(path), path, "Search evidence artifact escaped its run directory.");
+  const stat = lstatSync(path);
+  assert.ok(stat.isFile() && stat.size <= 4_000_000, "Search evidence artifact is missing or out of bounds.");
+  return readFileSync(path);
+}
+
+export function validateSearchApplyClearEvidence(evidence: SearchEvidence, runDirectory: string, current: SearchApplyClearContext,
+  committedChanges: string[] | null = null) {
+  assert.ok(evidence.schema === 2 && evidence.status === "PASS" && evidence.releaseEvidence === false, "Search evidence schema or status is unqualified.");
+  assert.match(evidence.nonce, /^[a-f0-9-]{36}$/u);
+  assert.equal(evidence.tested.source.sourceSha256, digest(JSON.stringify(evidence.tested.source.manifest)), "Search evidence source manifest is invalid.");
+  const equivalence = searchApplyClearEvidenceEquivalence(evidence.tested, current, committedChanges);
+  const manifest = new Map(evidence.tested.source.manifest.map(row => [row.file, row.sha256]));
+  assert.deepEqual(evidence.sources, [current.args[0], "package.json", "package-lock.json", "src/app/globals.css"].map(file => ({
+    file, sha256: manifest.get(file),
+  })), "Search evidence inputs are missing or differ from the tested source.");
+  assert.deepEqual(evidence.exit, { code: 0, signal: null }, "Search evidence raw exit is not clean.");
+  assert.equal(evidence.cleanup.status, "PASS");
+  assert.equal(evidence.cleanup.platform, current.runtime.platform);
+  assert.equal(evidence.cleanup.processTreeVerified, true);
+  assert.equal(evidence.cleanup.forcedTermination, false);
+  assert.equal(evidence.cleanup.liveProcesses, 0);
+  assert.equal(evidence.cleanup.residualProcessesAfterExit, 0);
+  assert.ok(Number.isSafeInteger(evidence.identity.pid) && evidence.identity.pid! > 0);
+  const expected = ["public-search-apply-clear.stdout.log", "public-search-apply-clear.stderr.log",
+    ...(current.runtime.platform === "win32" ? ["public-search-apply-clear.native-identity.json", "public-search-apply-clear.native-result.json"] : [])];
+  assert.deepEqual(evidence.artifacts.map(row => row.file), expected, "Search evidence artifacts are missing, duplicated or out of order.");
+  const artifacts = evidence.artifacts.map(({ file, sha256 }) => {
+    const bytes = searchEvidenceArtifact(runDirectory, file);
+    assert.equal(digest(bytes), sha256, "Search evidence raw artifact changed: " + file);
+    return bytes.toString("utf8");
+  });
+  if (current.runtime.platform === "win32") {
+    const identity = JSON.parse(artifacts[2]) as WindowsJobIdentity, native = JSON.parse(artifacts[3]) as WindowsJobReceipt;
+    assert.equal(identity.rootPid, evidence.identity.pid);
+    assert.equal(identity.ownerJobAssignedBeforeResume, true);
+    assert.equal(identity.jobHandleNonInheritable, true);
+    assert.equal(identity.effectiveLimitFlags, 0x2000);
+    assert.equal(native.jobToken, identity.jobToken); assert.equal(native.rootPid, identity.rootPid);
+    assert.equal(native.status, "PASS"); assert.equal(native.reason, "completed"); assert.equal(native.rootExitCode, 0);
+    assert.equal(native.nativeFailure, null); assert.equal(native.cleanup.forcedTermination, false);
+    assert.equal(native.cleanup.rootHandleExited, true); assert.equal(native.cleanup.jobHandleClosed, true);
+    assert.equal(native.cleanup.processTreeVerified, true); assert.equal(native.cleanup.activeProcessesAfterCleanup, 0);
+  } else assert.equal(current.runtime.platform, "linux", "Search cleanup context is unqualified.");
+  const result = validateSearchApplyClearExecution({ args: current.args, code: evidence.exit.code!, stdout: artifacts[0], nonce: evidence.nonce, sources: evidence.sources });
+  const terminal = localVerificationFamilyReceipt(artifacts[0], "search-apply-clear");
+  assert.equal(terminal.browserExecutable, current.runtime.browserExecutable, "Search evidence ran a different Chromium executable.");
+  const styles = terminal.styles as { sha256: string; dependencies: { file: string; sha256: string }[] };
+  assert.ok(styles && /^[a-f0-9]{64}$/u.test(styles.sha256) && Array.isArray(styles.dependencies) && styles.dependencies.length,
+    "Search evidence is missing the actual CSS inputs and output.");
+  assert.deepEqual(styles.dependencies.map(row => row.file), [...new Set(styles.dependencies.map(row => row.file))].sort(),
+    "Search CSS dependencies are duplicated or out of order.");
+  for (const { file, sha256 } of styles.dependencies) {
+    assert.ok(!equivalence.changedFiles.includes(file), "Search documentation changed a scanned CSS input: " + file);
+    assert.ok(file.split("/").every(part => part && part !== "." && part !== "..") && !/[\\:\0]/u.test(file));
+    const path = join(current.root, file);
+    assert.equal(realpathSync(path), path, "Search CSS input escaped its checkout.");
+    assert.equal(digest(readFileSync(path)), sha256, "Search CSS input changed: " + file);
+  }
+  return { ...result, ...equivalence, styles };
+}
+
+export function recordSearchApplyClearEvidence(runDirectory: string, tested: SearchApplyClearContext, nonce: string, sources: SearchEvidence["sources"], child: SearchApplyClearChild) {
+  assert.equal(child.code, 0);
+  const files = ["public-search-apply-clear.stdout.log", "public-search-apply-clear.stderr.log",
+    ...(tested.runtime.platform === "win32" ? ["public-search-apply-clear.native-identity.json", "public-search-apply-clear.native-result.json"] : [])];
+  const evidence: SearchEvidence = { schema: 2, status: "PASS", tested, nonce, sources, exit: child.rawExit, cleanup: child.cleanup, identity: child.identity,
+    artifacts: files.map(file => ({ file, sha256: digest(searchEvidenceArtifact(runDirectory, file)) })), releaseEvidence: false };
+  assert.equal(evidence.artifacts[0].sha256, digest(child.stdout));
+  assert.equal(evidence.artifacts[1].sha256, digest(child.stderr));
+  return evidence;
+}
+
+export async function reuseSearchApplyClearEvidence(reference: string, environment: NodeJS.ProcessEnv) {
+  const match = /^(search-apply-clear-[a-zA-Z0-9]+):([a-f0-9]{64})$/u.exec(reference);
+  assert.ok(match, "Search evidence requires an owned run and its exact receipt SHA-256.");
+  const current = captureSearchApplyClearContext(environment);
+  const runDirectory = join(current.root, ".tmp-qa", match[1]);
+  const bytes = searchEvidenceArtifact(runDirectory, "evidence.json");
+  assert.equal(digest(bytes), match[2], "Search evidence receipt fingerprint differs.");
+  const evidence = JSON.parse(bytes.toString("utf8")) as SearchEvidence;
+  assert.ok(evidence.schema === 2 && /^[a-f0-9]{40}$/u.test(evidence.tested.source.head), "Search evidence schema or HEAD is unqualified.");
+  let changes: string[] | null = null;
+  if (evidence.tested.source.head !== current.source.head) {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "safe.directory=" + current.root.replaceAll("\\", "/"),
+      "-c", "core.fsmonitor=false", "--no-optional-locks", ...args], { cwd: current.root, env: environment, timeout: 30_000, windowsHide: true });
+    git("merge-base", "--is-ancestor", evidence.tested.source.head, current.source.head);
+    assert.equal(git("rev-parse", evidence.tested.source.head + "^{tree}").toString().trim(), evidence.tested.source.tree);
+    changes = git("diff", "--name-only", "--no-renames", "-z", evidence.tested.source.head, current.source.head, "--").toString().split("\0").filter(Boolean);
+  }
+  const accepted = validateSearchApplyClearEvidence(evidence, runDirectory, current, changes);
+  if (accepted.kind === "retained_documentation_only") {
+    // Tailwind can scan newly added Markdown as well as files in the old dependency list.
+    const require = nodeModule.createRequire(import.meta.url);
+    const input = join(current.root, "src/app/globals.css");
+    const compiled = await require("postcss")([require("@tailwindcss/postcss")({ base: current.root, optimize: false })])
+      .process(readFileSync(input, "utf8"), { from: input }) as { css: string; messages: { type: string; file: string }[] };
+    assert.equal(digest(compiled.css), accepted.styles.sha256, "Search documentation changed generated CSS.");
+    const dependencies = [...new Set(compiled.messages.filter(message => message.type === "dependency")
+      .map(message => relative(current.root, message.file).replaceAll(sep, "/")))].sort();
+    assert.deepEqual(dependencies, accepted.styles.dependencies.map(row => row.file), "Search documentation changed the CSS input set.");
+  }
+  assert.deepEqual(captureSearchApplyClearContext(environment), current, "Search evidence context changed during reuse.");
+  const identity = ({ head, tree, sourceSha256, testedDiffSha256, stagedDiffSha256 }: SearchApplyClearContext["source"]) =>
+    ({ head, tree, sourceSha256, testedDiffSha256, stagedDiffSha256 });
+  return { ...accepted, reference, tested: identity(evidence.tested.source), current: identity(current.source),
+    owner: "Search Apply/Clear", rerunRequired: false, executed: false, releaseEvidence: false };
 }
 
 /** Classify only owner-observed causal facts. Assertion text and a retry can never establish a Product cause. */
@@ -3271,14 +3993,15 @@ export function validateLocalVerificationInputObservations(input: {
       if (ownerName === "nativeBuild") return key(condition) === key(expression("build"));
       if (ownerName !== "options") return false;
       if (nodes(condition).some(node => node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword)) return false;
-      return ["!output", 'key === "--platform-only" || key === "--cleanup-only"', "flags.has(key)", 'injection && injection !== "before-handoff"'].some(value => key(condition) === key(expression(value)))
+      return ["!output", 'key === "--platform-only" || key === "--cleanup-only" || key === "--provision-retained"',
+        'flags.has("--provision-retained") && (flags.size !== 1 || values.has("--retained-proof") || injection)', "flags.has(key)", 'injection && injection !== "before-handoff"'].some(value => key(condition) === key(expression(value)))
         || has(condition, "values.has(key)") && has(condition, 'argv[index + 1].startsWith("--")');
     };
     for (let part: ts.Node = candidate; part !== at; part = part.parent) {
       const parent: ts.Node | undefined = part.parent; if (!parent) return false;
       if (ts.isIfStatement(parent) && !knownIf(parent.expression)) return false;
       if (ts.isConditionalExpression(parent)) {
-        if (ownerName !== "$dispatch" || !["--connection-lifecycle-only", "--final-public-proof", "--build-contracts-proof", "--media-upload-limit-proof", "--hero-compatibility-proof"]
+        if (ownerName !== "$dispatch" || !["--full-local-gate", "--connection-lifecycle-only", "--final-public-proof", "--build-contracts-proof", "--media-upload-limit-proof", "--hero-compatibility-proof"]
           .some(flag => key(parent.condition) === key(expression("args.includes(" + JSON.stringify(flag) + ")")))) return false;
       }
       if (ts.isIterationStatement(parent, false)) {
@@ -3411,7 +4134,7 @@ export function validateLocalVerificationInputObservations(input: {
     for (let i = 0; i < jsonFiles.length; i++) { const row = record(jsonFiles[i]); assert.equal(row.file, "release-lock-inputs/lock-" + (i + 1) + ".json"); assert.equal(archived.get(String(row.file)), row.sha256); }
     stage = "cli_actual_parser_dispatcher";
     const cliProof = proof("actual_cli_parser_dispatcher"); assert.equal(cliProof.status, "PASS"); assert.equal(cliProof.source, "scripts/qa-isolated-supabase.mts");
-    assert.equal(cliProof.sourceSha256, digest(source("scripts/qa-isolated-supabase.mts"))); assert.equal(strings(cliProof.names).length, 29);
+    assert.equal(cliProof.sourceSha256, digest(source("scripts/qa-isolated-supabase.mts"))); assert.equal(strings(cliProof.names).length, 39);
     assert.equal(cliProof.actualParserAndDispatcher, true); assert.equal(cliProof.actualResourceAllocations, 0);
     requireExpressions(cli, ["api.dispatchActualCli()", "assert.deepEqual(result.calls, [])", "assert.equal(result.exitCode, 1)",
       'assert.deepEqual(JSON.parse(result.stderr), { status: "needs_attention", stage: "cli", code })',
@@ -3420,8 +4143,9 @@ export function validateLocalVerificationInputObservations(input: {
       'new Function(...Object.keys(ports), body + ";return {options,dispatchActualCli};")(...Object.values(ports))']);
     const cliFile = "scripts/qa-isolated-supabase.mts", options = bound(cliFile, "options"), dispatch = bound(cliFile, "$dispatch");
     requireExpressions(options, ['new IsolatedSupabaseError("OUTPUT_REQUIRED", "cli")', 'new IsolatedSupabaseError("INVALID_ARGUMENT", "cli")',
-      "values.has(key)", 'argv[index + 1].startsWith("--")']);
-    requireExpressions(dispatch, ["proofModes.length <= 1", "options(args)", "runIsolatedSupabase(options(args))"]);
+      "values.has(key)", 'argv[index + 1].startsWith("--")',
+      'new IsolatedSupabaseError("RETAINED_PROVISIONING_SCOPE_CONFLICT", "cli")']);
+    requireExpressions(dispatch, ["proofModes.length <= 1", '!args.includes("--provision-retained") || proofModes.length === 0', "options(args)", "runIsolatedSupabase(options(args))"]);
     stage = "native_compiler_and_owned_execution";
     const nativeProof = proof("windows_imported_type_and_source_contracts"), publication = record(nativeProof.nativeBuildPublication), integrity = record(nativeProof.nativeIntegrity);
     assert.equal(nativeProof.status, "PASS"); assert.equal(publication.status, "PASS"); assert.equal(publication.checks, 10); assert.equal(strings(publication.cases).length, 10);
@@ -5203,6 +5927,107 @@ function receipt(context: Pick<PrivatePublicVerificationContext, "runDirectory" 
   assert.equal(context.sanitize(text), text, "Public receipt contains a generated credential.");
   writeFileSync(ownedPath(context, name), `${text}\n`, { flag: "wx", mode: 0o600 });
 }
+
+/** Driver artifacts are fresh; the existing native broker retains its canonical control root. */
+function prepareOwnedAdminAdoptionOutput(context: Pick<PrivatePublicVerificationContext, "runDirectory">, sourceDirectory: string) {
+  const controlDirectory = realpathSync(context.runDirectory);
+  assert.equal(controlDirectory, resolve(context.runDirectory));
+  assert.ok(controlDirectory.startsWith(join(ROOT, ".tmp-qa") + sep));
+  assert.equal(sourceDirectory, join(controlDirectory, "public-build-source"));
+  assert.equal(realpathSync(sourceDirectory), sourceDirectory);
+  const outputDirectory = assertFreshEvidenceDirectory(join(sourceDirectory, ".tmp-qa/admin-adoption-output"), { root: sourceDirectory });
+  const archiveDirectory = assertFreshEvidenceDirectory(join(controlDirectory, "admin-adoption-evidence"), { root: ROOT });
+  const canonicalNames = ["core-sitemap-action-response.json", "admin-adoption-browser.json"] as const;
+  for (const name of canonicalNames) {
+    try { lstatSync(join(controlDirectory, name)); assert.fail("Canonical Admin artifact already exists."); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  const identity = lstatSync(controlDirectory);
+  assert.ok(identity.isDirectory() && !identity.isSymbolicLink());
+  const archive = allocateEvidenceRun("owned-admin-adoption-output", { root: ROOT, requested: archiveDirectory });
+  return Object.freeze({ controlDirectory, sourceDirectory, outputDirectory, archive, canonicalNames,
+    controlIdentity: { dev: identity.dev, ino: identity.ino } });
+}
+type OwnedAdminAdoptionOutput = ReturnType<typeof prepareOwnedAdminAdoptionOutput>;
+
+function assertOwnedAdminAdoptionOutput(state: OwnedAdminAdoptionOutput) {
+  assert.equal(realpathSync(state.controlDirectory), state.controlDirectory);
+  const current = lstatSync(state.controlDirectory);
+  assert.ok(current.isDirectory() && !current.isSymbolicLink());
+  assert.equal(current.dev, state.controlIdentity.dev); assert.equal(current.ino, state.controlIdentity.ino);
+  assert.equal(state.sourceDirectory, join(state.controlDirectory, "public-build-source"));
+  assert.equal(state.outputDirectory, join(state.sourceDirectory, ".tmp-qa/admin-adoption-output"));
+  assert.equal(state.archive.directory, join(state.controlDirectory, "admin-adoption-evidence"));
+}
+
+function adminAdoptionEvidenceTree(directory: string) {
+  assert.equal(realpathSync(directory), directory);
+  const directories: string[] = [], files: Array<{ file: string; bytes: number; sha256: string }> = [];
+  const visit = (base: string) => {
+    const stat = lstatSync(base); assert.ok(stat.isDirectory() && !stat.isSymbolicLink());
+    for (const name of readdirSync(base).sort()) {
+      const file = join(base, name), entry = lstatSync(file);
+      assert.equal(entry.isSymbolicLink(), false, "Admin evidence cannot contain links.");
+      assert.equal(realpathSync(file), file);
+      const relativeName = relative(directory, file).replaceAll("\\", "/");
+      if (entry.isDirectory()) { directories.push(relativeName); visit(file); }
+      else { assert.ok(entry.isFile(), "Admin evidence must contain only regular files and directories.");
+        const bytes = readFileSync(file); assert.equal(bytes.length, entry.size);
+        files.push({ file: relativeName, bytes: bytes.length, sha256: digest(bytes) }); }
+    }
+  };
+  visit(directory); return { directories, files };
+}
+
+/** Called after the child settles, including failed/partial runs, before source deletion. */
+function preserveOwnedAdminAdoptionOutput(state: OwnedAdminAdoptionOutput, driverCode: number | undefined) {
+  assertOwnedAdminAdoptionOutput(state);
+  let present = false;
+  try { lstatSync(state.outputDirectory); present = true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  if (!present) {
+    writeEvidenceArtifact(state.archive, "preservation.json", JSON.stringify({ status: "NO_DRIVER_OUTPUT", driverCode: driverCode ?? null,
+      canonicalReceiptPublished: false, sourceDirectory: state.sourceDirectory }, null, 2) + "\n");
+    assert.notEqual(driverCode, 0, "Successful Admin driver omitted its evidence directory.");
+    return { terminal: false, files: [] as Array<{ file: string; bytes: number; sha256: string }> };
+  }
+  const before = adminAdoptionEvidenceTree(state.outputDirectory);
+  const destination = join(state.archive.directory, "driver"); mkdirSync(destination);
+  for (const directory of before.directories) mkdirSync(join(destination, directory), { recursive: true });
+  for (const row of before.files) {
+    const bytes = readFileSync(join(state.outputDirectory, row.file));
+    assert.equal(bytes.length, row.bytes); assert.equal(digest(bytes), row.sha256);
+    writeEvidenceArtifact(state.archive, "driver/" + row.file, bytes);
+  }
+  assert.deepEqual(adminAdoptionEvidenceTree(state.outputDirectory), before, "Driver evidence changed during preservation.");
+  assert.deepEqual(adminAdoptionEvidenceTree(destination), before, "Archived Admin evidence differs from original bytes.");
+  const terminal = before.files.some(row => row.file === "admin-adoption-browser.json");
+  writeEvidenceArtifact(state.archive, "preservation.json", JSON.stringify({ status: "PRESERVED", driverCode: driverCode ?? null,
+    terminal, canonicalReceiptPublished: false, originalDirectory: state.outputDirectory, preservedDirectory: destination,
+    ...before }, null, 2) + "\n");
+  assert.ok(driverCode !== 0 || terminal, "Successful Admin driver omitted its terminal receipt.");
+  return { terminal, files: before.files };
+}
+
+/** Complete archived bytes become canonical only after successful child and lifecycle cleanup. */
+function publishOwnedAdminAdoptionOutput(state: OwnedAdminAdoptionOutput,
+  preserved: ReturnType<typeof preserveOwnedAdminAdoptionOutput>, driverCode: number | undefined, cleanupComplete: boolean) {
+  assertOwnedAdminAdoptionOutput(state);
+  assert.equal(driverCode, 0); assert.equal(cleanupComplete, true); assert.equal(preserved.terminal, true);
+  assert.equal(existsSync(state.sourceDirectory), false, "Staged source cleanup must precede canonical receipt publication.");
+  const terminalFile = join(state.archive.directory, "driver/admin-adoption-browser.json");
+  const terminal = JSON.parse(readFileSync(terminalFile, "utf8")) as { status?: unknown; driverCompleted?: unknown; inventoryOnly?: unknown; sourceSha256?: unknown };
+  assert.equal(terminal.status, "pass"); assert.equal(terminal.driverCompleted, true); assert.equal(terminal.inventoryOnly, false);
+  const source = JSON.parse(readFileSync(join(state.controlDirectory, "public-source-manifest.json"), "utf8")) as { sourceSha256?: unknown };
+  assert.match(String(source.sourceSha256), /^[a-f0-9]{64}$/u); assert.equal(terminal.sourceSha256, source.sourceSha256);
+  for (const name of state.canonicalNames) {
+    const row = preserved.files.find(item => item.file === name); if (!row) continue;
+    const original = join(state.archive.directory, "driver", name), destination = join(state.controlDirectory, name);
+    assert.equal(realpathSync(original), original); assert.ok(lstatSync(original).isFile() && !lstatSync(original).isSymbolicLink());
+    const bytes = readFileSync(original); assert.equal(bytes.length, row.bytes); assert.equal(digest(bytes), row.sha256);
+    linkSync(original, destination); // Exclusive publication of already-complete bytes; never replace or partially write.
+  }
+}
 const identifier = (value: string) => {
   assert.match(value, /^[a-z_][a-z0-9_]*$/u); return `"${value}"`;
 };
@@ -6311,6 +7136,8 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
     }
   })();
   let publicFailed = false, publicFailure: unknown;
+  let adoptionOutput: OwnedAdminAdoptionOutput | undefined;
+  let adoptionDriverCode: number | undefined;
   const reports: Array<{ name: string; code: number; stdoutSha256: string; stderrSha256: string }> = [];
   const qualityReports: Array<{ script: string; code: number; stdoutSha256: string; stderrSha256: string }> = [];
   let buildIdSha256: string | null = null;
@@ -6759,6 +7586,10 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
       if (gate.name === "normal-build" || gate.name === "hero-compatibility-build") env = childEnvironment;
       if (!("qualityScript" in gate) && gate.name !== "normal-build" && gate.name !== "hero-compatibility-build") assert.equal(digest(readFileSync(join(sourceDirectory, ".next/BUILD_ID"))), buildIdSha256);
       if (gate.name === "public-e2e" || gate.name === "admin-interactions" || gate.name === "admin-adoption" || gate.name === "media-upload-limit" || gate.name === "hero-compatibility") {
+        if (gate.name === "admin-adoption") {
+          assert.equal(adoptionOutput, undefined, "Admin evidence output is one-shot for this context.");
+          adoptionOutput = prepareOwnedAdminAdoptionOutput(context, sourceDirectory);
+        }
         const measurementHarness = measurement ? ["scripts/qa-admin-production-interactions.mjs","scripts/fixtures/admin-atomic-readiness.mjs","scripts/fixtures/admin-core-auth-entry-journeys.mjs","scripts/fixtures/admin-measurement-restore-transition.mjs","scripts/fixtures/admin-interaction-server-trace.cjs"]
           .map(file=>({file,sha256:digest(readFileSync(safeSourcePath(file)))})) : null;
         if (measurement?.study === "heavy-editor-performance") {
@@ -6831,6 +7662,10 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
           QA_ADMIN_OUTPUT: context.runDirectory, QA_ADMIN_FIXTURES: ownedPath(originalContext, "admin-adoption-fixtures.json"),
           QA_ADMIN_SOURCE_SHA256: digest(JSON.stringify(manifest)),
           QA_ADMIN_STORAGE_PUBLIC_PREFIXES: JSON.stringify(["cms-images", "cms-documents"].map(bucket => `http://127.0.0.1:${context.apiPort}/storage/v1/object/public/${bucket}/`)) };
+        if (gate.name === "admin-adoption") {
+          assert.ok(adoptionOutput);
+          env = { ...env, QA_ADMIN_OUTPUT: adoptionOutput.outputDirectory, QA_ADMIN_CONTROL_OUTPUT: adoptionOutput.controlDirectory };
+        }
         if (heroCompatibility) env = { ...env, QA_HERO_FIXTURES: ownedPath(originalContext, "hero-compatibility-fixtures.json"), QA_HERO_CONTROL: ownedPath(originalContext, "hero-compatibility-control") };
         if (measurement && credentials) env = { ...env, QA_ADMIN_USERNAME: credentials.username, QA_ADMIN_PASSWORD: credentials.password,
           QA_ADMIN_PHASE: measurement.phase, QA_ADMIN_CONTROL: resolve(measurement.controlDirectory), QA_ADMIN_OUTPUT: context.runDirectory,
@@ -6848,6 +7683,7 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
           Object.defineProperty(first, "applicationDriverFailure", { value: error });
         throw first;
       });
+      if (gate.name === "admin-adoption") adoptionDriverCode = result.code;
       if ("qualityScript" in gate) {
         const report = { script: gate.qualityScript, code: result.code, stdoutSha256: digest(result.stdout), stderrSha256: digest(result.stderr) };
         qualityReports.push(report); receipt(context, `${gate.name}.json`, report);
@@ -6915,23 +7751,41 @@ export async function runOwnedPublicVerification(context: PrivatePublicVerificat
       Promise.allSettled([...children].filter(child => !nativeApplications.has(child)).map(child => stopChild(child, context.cleanEnvironment()))),
       Promise.allSettled([...nativeApplications.values()].map(stopNativeApplication)),
     ]);
-    assert.ok(childCleanup.every(result => result.status === "fulfilled"), "An owned Public process could not be stopped.");
-    for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;
-    if (appPort !== null) {
-      const releasedPort = appPort;
-      await new Promise<void>((done, reject) => { const probe = net.createServer(); probe.once("error", reject);
-        probe.listen(releasedPort, "127.0.0.1", () => probe.close(error => error ? reject(error) : done())); });
-    }
+    let lifecycleCleanupFailure: unknown;
+    try {
+      assert.ok(childCleanup.every(result => result.status === "fulfilled"), "An owned Public process could not be stopped.");
+      for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;
+      if (retainedAdmission) assert.equal(retainedAdmission.workerStopped, true, "Retained evidence worker must stop before cleanup completes.");
+      for (const settled of workerCleanup) if (settled.status === "rejected") throw settled.reason;
+      if (appPort !== null) {
+        const releasedPort = appPort;
+        await new Promise<void>((done, reject) => { const probe = net.createServer(); probe.once("error", reject);
+          probe.listen(releasedPort, "127.0.0.1", () => probe.close(error => error ? reject(error) : done())); });
+      }
+    } catch (error) { lifecycleCleanupFailure = error; }
     assert.equal(realpathSync(sourceDirectory), sourceDirectory);
     assert.ok(sourceDirectory.startsWith(realpathSync(context.runDirectory) + sep));
     let preservationFailed = false, preservationFailure: unknown;
-    try { await preserveClosedNativeArchives(); } catch (error) { preservationFailed = true; preservationFailure = error; }
-    rmSync(sourceDirectory, { recursive: true, force: false });
-    receipt(context, "public-process-cleanup.json", { ownedProcessesStopped: true, loopbackPortReleased: true, buildWorkspaceRemoved: !existsSync(sourceDirectory), otherResourcesTouched: false,
+    let adoptionPreserved: ReturnType<typeof preserveOwnedAdminAdoptionOutput> | undefined;
+    if (adoptionOutput) {
+      try { adoptionPreserved = preserveOwnedAdminAdoptionOutput(adoptionOutput, adoptionDriverCode); }
+      catch (error) { preservationFailed = true; preservationFailure = error; }
+    }
+    try { await preserveClosedNativeArchives(); } catch (error) {
+      preservationFailed = true;
+      if (preservationFailure === undefined) preservationFailure = error;
+      else if (preservationFailure instanceof Error && Object.isExtensible(preservationFailure))
+        Object.defineProperty(preservationFailure, "nativeArchivePreservationFailure", { value: error });
+    }
+    if (!preservationFailed && lifecycleCleanupFailure === undefined) rmSync(sourceDirectory, { recursive: true, force: false });
+    receipt(context, "public-process-cleanup.json", { ownedProcessesStopped: lifecycleCleanupFailure === undefined, loopbackPortReleased: lifecycleCleanupFailure === undefined, buildWorkspaceRemoved: !existsSync(sourceDirectory), otherResourcesTouched: false,
       ...(retainedAdmission ? { retainedEvidenceWorkerStopped: retainedAdmission.workerStopped } : {}) });
-    if (retainedAdmission) assert.equal(retainedAdmission.workerStopped, true, "Retained evidence worker must stop before cleanup completes.");
-    for (const settled of workerCleanup) if (settled.status === "rejected") throw settled.reason;
+    if (lifecycleCleanupFailure !== undefined) throw lifecycleCleanupFailure;
     if (preservationFailed) throw preservationFailure;
+    if (adoptionOutput && !publicFailed) {
+      assert.ok(adoptionPreserved);
+      publishOwnedAdminAdoptionOutput(adoptionOutput, adoptionPreserved, adoptionDriverCode, true);
+    }
     } catch (cleanupFailure) {
       if (!publicFailed) throw cleanupFailure;
       if (publicFailure instanceof Error && Object.isExtensible(publicFailure) && !Object.hasOwn(publicFailure, "publicCleanupFailure"))

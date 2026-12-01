@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { unstable_rethrow } from "next/navigation";
 
 import { resolveAdminLinkAjax } from "../../../lib/admin/links/actions";
@@ -8,7 +8,9 @@ import { adminLinkHiddenInputNames } from "../../../lib/admin/links/form-fields"
 import { emptyAdminLink, serializeAdminLink } from "../../../lib/admin/links/serialize";
 import type { AdminLinkDisplay, AdminLinkValue } from "../../../lib/admin/links/types";
 import { adminFormFieldClassName, adminFormLabelClassName } from "../VenesiaModal";
-import { adminFormHintClassName } from "../../../lib/admin/admin-ui-styles";
+import { adminFormHintClassName, type AdminFormControlSize } from "../../../lib/admin/admin-ui-styles";
+import { AdminFormField } from "./AdminForm";
+import { useOptionalAdminFormRuntime } from "./AdminFormRuntime";
 import AdminActionButton from "./AdminActionButton";
 import AdminLinkPicker from "./AdminLinkPicker";
 import { AdminDataGridActionIcon } from "./AdminDataGrid";
@@ -21,6 +23,10 @@ type AdminLinkFieldProps = {
   defaultValue?: AdminLinkValue;
   helperText?: string;
   showAnchor?: boolean;
+  /** The Anchor scalar adopts the shared input scale without sizing the Link composite. */
+  controlSize?: AdminFormControlSize;
+  /** Optional Anchor row composition; omitted consumers keep the stacked layout. */
+  anchorLayout?: Extract<ComponentProps<typeof AdminFormField>["layout"], "stack" | "inline">;
   chooseLinkLabel?: string;
   clearLinkLabel?: string;
   presentation?: "card" | "inline";
@@ -54,6 +60,8 @@ export default function AdminLinkField({
   defaultValue,
   helperText,
   showAnchor = false,
+  controlSize = "default",
+  anchorLayout = "stack",
   chooseLinkLabel = "اختيار الرابط",
   clearLinkLabel = "مسح الرابط",
   presentation = "card",
@@ -61,6 +69,7 @@ export default function AdminLinkField({
   onControlledChange,
   controlledValue,
 }: AdminLinkFieldProps) {
+  const formRuntime = useOptionalAdminFormRuntime();
   const initial = useMemo(() => defaultValue ?? emptyAdminLink(), [defaultValue]);
   const [internalValue, setInternalValue] = useState<AdminLinkValue>(initial);
   const value = controlledValue ?? internalValue;
@@ -97,6 +106,7 @@ export default function AdminLinkField({
   function setLink(next: AdminLinkValue) {
     if (!isControlled) setInternalValue(next);
     onControlledChange?.(next);
+    formRuntime?.notifyProjectionChange();
   }
 
   function updateAnchor(nextAnchor: string) {
@@ -187,16 +197,15 @@ export default function AdminLinkField({
         </div>
       </div>
       {canEditAnchor ? (
-        <label className={adminFormLabelClassName({ textInset: true })}>
-          <span data-admin-form-label-text>Anchor (اختياري)</span>
+        <AdminFormField label="Anchor (اختياري)" layout={anchorLayout} inlineControlWidth={anchorLayout === "inline" ? "fill" : undefined}>
           <input
             value={value.anchor ?? ""}
             onChange={(event) => updateAnchor(event.target.value)}
             placeholder="team"
             dir="ltr"
-            className={adminFormFieldClassName("text-left font-en")}
+            className={adminFormFieldClassName("text-left font-en", controlSize)}
           />
-        </label>
+        </AdminFormField>
       ) : null}
       {fieldState}
     </div>

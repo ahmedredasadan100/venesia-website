@@ -1,11 +1,10 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 
 import { ADMIN_FORM_STACK_CLASS_NAME, AdminFormField, AdminFormGrid, AdminFormListboxSelect, AdminFormSwitch } from "../ui";
-import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import {
-  ModuleEditorFeedback,
   ModuleEditorHeader,
   ModuleEditorIdentitySection,
   ModuleEditorPagesTab,
@@ -15,6 +14,7 @@ import {
 } from "./ModuleEditorPresentation";
 import BreadcrumbManualItemsField from "./editors/BreadcrumbManualItemsField";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import type { BreadcrumbBlockConfig } from "../../../lib/page-blocks/configs";
 import type { ModuleAssignmentContext } from "../../../lib/page-blocks/module-assignments-query";
 
@@ -25,6 +25,7 @@ type BreadcrumbModuleEditClientProps = {
     description: string | null;
     style_preset: string | null;
     status: string;
+    updated_at?: string;
   };
   config: BreadcrumbBlockConfig;
   assignmentContext: ModuleAssignmentContext;
@@ -50,8 +51,7 @@ export default function BreadcrumbModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-breadcrumb:${block.id}`} redirectAction={updateAction} noValidate={false}>
           <input type="hidden" name="id" value={block.id} />
           <input type="hidden" name="description" value={block.description ?? ""} />
           <input type="hidden" name="style_preset" value={block.style_preset ?? "premium-dark"} />
@@ -60,31 +60,35 @@ export default function BreadcrumbModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
             />
 
             <ModuleEditorTabs
               moduleKind="breadcrumb"
-              activePanelContext={<ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/breadcrumb" saved={saved} />}
+              activePanelContext={<BlockEditorSaveFeedback backHref="/admin/pages-blocks/blocks/breadcrumb" entityKey={`block-template-breadcrumb:${block.id}`} savedRevision={block.updated_at} saved={saved} />}
               tabs={[
                 {
                   id: "content",
                   content: (
                     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
                       <ModuleEditorSection surface="neutral">
-                      <AdminFormGrid columns={3} presentation="aligned-fields">
+                      <AdminFormGrid columns={3} presentation="aligned-fields" fieldContainers>
                           <AdminFormListboxSelect
+                            layout="inline"
                             name="source"
                             label="مصدر الرابط"
+                            labelClassName={adminFormLabelClassName()}
                             presentation="panel"
                             defaultValue={config.source ?? "navigation"}
                             options={[
                               { value: "navigation", label: "من قائمة التنقل (تلقائي)" },
                               { value: "manual", label: "يدوي" },
                             ]}
-                            sizing="full"
+                            sizing="content"
+                            inlineControlWidth="intrinsic"
+                            controlSize="compact"
                           />
-                          <AdminFormField presentation="panel" label="تسمية الرابط (اختياري)">
+                          <AdminFormField layout="inline" presentation="panel" label="تسمية الرابط (اختياري)">
                             <input
                               name="current_label_override"
                               defaultValue={config.currentLabelOverride ?? ""}
@@ -93,8 +97,10 @@ export default function BreadcrumbModuleEditClient({
                             />
                           </AdminFormField>
                             <AdminFormSwitch
+                              embeddedLayout="inline"
                               name="show_home"
-                              label={<span className={adminFormLabelClassName({ textInset: true })}><span data-admin-form-label-text>إظهار الرئيسية</span></span>}
+                              label="إظهار الرئيسية"
+                              labelTextInset
                               value="true"
                               defaultChecked={config.showHome !== false}
                               embedded
@@ -115,8 +121,7 @@ export default function BreadcrumbModuleEditClient({
 
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+      </AdminFormRuntime>
     </div>
   );
 }

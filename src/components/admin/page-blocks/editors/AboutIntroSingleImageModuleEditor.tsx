@@ -13,9 +13,9 @@ import { useState } from "react";
 
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import AdminMediaImageField from "../../media/AdminMediaImageField";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader, AdminFormGrid } from "../../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader, AdminFormField } from "../../ui";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import { ADMIN_FORM, adminChoiceButtonClassName, adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM, adminChoiceButtonClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import {
   resolvePageBlockTextFormat,
@@ -59,17 +59,17 @@ export default function AboutIntroSingleImageModuleEditor({
         <ModuleEditorFieldGrid>
           <ModuleEditorField nature="short-text" span={6}>
           <ModuleEditorVisibilityAlignRow icon={<AdminModuleTabIcon name="content" />} label="النص التمهيدي" showName="show_eyebrow" boldName="eyebrow_bold" alignmentName="eyebrow_alignment" showDefault={eyebrowFormat.visible} boldDefault={eyebrowFormat.bold} alignmentDefault={eyebrowFormat.alignment}>
-            <input name="eyebrow" aria-label="النص التمهيدي" defaultValue={config.eyebrow ?? ""} className={fieldClassName("h-11")} />
+            <input name="eyebrow" aria-label="النص التمهيدي" defaultValue={config.eyebrow ?? ""} className={fieldClassName()} />
           </ModuleEditorVisibilityAlignRow>
           </ModuleEditorField>
           <ModuleEditorField nature="short-text" span={6}>
           <ModuleEditorVisibilityAlignRow icon={<AdminModuleTabIcon name="content" />} label="العنوان" showName="show_title" boldName="title_bold" alignmentName="title_alignment" showDefault={titleFormat.visible} boldDefault={titleFormat.bold} alignmentDefault={titleFormat.alignment}>
-            <input name="title" aria-label="العنوان" defaultValue={config.title ?? ""} className={fieldClassName("h-11")} />
+            <input name="title" aria-label="العنوان" defaultValue={config.title ?? ""} className={fieldClassName()} />
           </ModuleEditorVisibilityAlignRow>
           </ModuleEditorField>
           <ModuleEditorField nature="short-text" span={12}>
           <ModuleEditorVisibilityAlignRow icon={<AdminModuleTabIcon name="content" />} label="العنوان الفرعي" showName="show_subtitle" boldName="subtitle_bold" alignmentName="subtitle_alignment" showDefault={subtitleFormat.visible} boldDefault={subtitleFormat.bold} alignmentDefault={subtitleFormat.alignment}>
-            <input name="subtitle" aria-label="العنوان الفرعي" defaultValue={config.subtitle ?? ""} className={fieldClassName("h-11")} />
+            <input name="subtitle" aria-label="العنوان الفرعي" defaultValue={config.subtitle ?? ""} className={fieldClassName()} />
           </ModuleEditorVisibilityAlignRow>
           </ModuleEditorField>
           <ModuleEditorField nature="long-content" span={12}>
@@ -92,26 +92,11 @@ export default function AboutIntroSingleImageModuleEditor({
       ) : null}
 
       {showImages ? (
-        <AdminFormGrid columns={2}>
+        <AdminCard presentation="premium" className="flex min-w-0 flex-col gap-3 p-3">
           <input type="hidden" name="image_position" value={imagePosition} />
-          <AdminCard presentation="premium" className="flex min-w-0 flex-col gap-3 p-3">
+          <header className="flex min-w-0 flex-wrap items-center gap-3">
           <AdminFormControlHeader title="الصورة" presentation="leading-icon" icon={<AdminModuleTabIcon name="media" />} />
-          <AdminMediaImageField
-            mediaSlot={contentModuleMediaSlot("about-intro-single-image")}
-            name="image_main"
-            label="الصورة"
-            variant="card"
-            showLabel={false}
-            defaultValue={mainSrc}
-            altName="image_main_alt"
-            defaultAlt={mainAlt}
-            altLabel="النص البديل للصورة (Alt Text)"
-            browseFolder="images/about"
-          />
-          </AdminCard>
-          <AdminCard presentation="premium" className="h-full space-y-3 p-3">
-            <AdminFormControlHeader title="موضع الصورة (سطح المكتب)" presentation="leading-icon" icon={<AdminModuleTabIcon name="settings" />} />
-            <div className={ADMIN_FORM.choiceGroup} role="radiogroup" aria-label="موضع الصورة">
+            <div className={ADMIN_FORM.choiceGroup} role="radiogroup" aria-label="موضع الصورة على سطح المكتب">
               {(
                 [
                   { value: "right" as const, label: "الصورة يمين" },
@@ -133,40 +118,49 @@ export default function AboutIntroSingleImageModuleEditor({
                 );
               })}
             </div>
-          </AdminCard>
-        </AdminFormGrid>
+          </header>
+          <AdminMediaImageField
+            mediaSlot={contentModuleMediaSlot("about-intro-single-image")}
+            name="image_main"
+            label="الصورة"
+            variant="card"
+            showLabel={false}
+            defaultValue={mainSrc}
+            altName="image_main_alt"
+            defaultAlt={mainAlt}
+            altLabel="النص البديل للصورة (Alt Text)"
+            browseFolder="images/about"
+          />
+        </AdminCard>
       ) : null}
 
       {showCards ? (
         <ModuleEditorRepeaterGrid>
           {beats.map((beat, index) => (
             <ModuleEditorRepeaterCard key={index} title={`بطاقة ${index + 1}`} icon={<AdminModuleTabIcon name="section" />}>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>الرقم / الشارة</span>
+              <AdminFormField layout="inline" label="الرقم / الشارة">
                 <input
                   name={`beat_${index}_num`}
                   defaultValue={beat.num ?? ""}
                   placeholder={String(index + 1).padStart(2, "0")}
-                  className={fieldClassName("h-11")}
+                  className={fieldClassName()}
                 />
-              </label>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>العنوان</span>
+              </AdminFormField>
+              <AdminFormField layout="inline" label="العنوان">
                 <input
                   name={`beat_${index}_title`}
                   defaultValue={beat.title ?? ""}
-                  className={fieldClassName("h-11")}
+                  className={fieldClassName()}
                 />
-              </label>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>الوصف</span>
+              </AdminFormField>
+              <AdminFormField label="الوصف">
                 <textarea
                   name={`beat_${index}_text`}
                   defaultValue={beat.text ?? ""}
                   rows={3}
-                  className={fieldClassName("resize-y leading-7")}
+                  className={fieldClassName("block resize-y leading-7", "default")}
                 />
-              </label>
+              </AdminFormField>
             </ModuleEditorRepeaterCard>
           ))}
         </ModuleEditorRepeaterGrid>

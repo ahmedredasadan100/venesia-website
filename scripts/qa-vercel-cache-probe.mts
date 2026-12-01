@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID, sign } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import { resolve } from "node:path";
 import { chromium, expect, type Page } from "playwright/test";
 import { prepareVercelCacheProbe } from "./lib/isolated-public-verification.mts";
@@ -12,7 +13,8 @@ if (args[0] === "prepare") {
   console.log(JSON.stringify(prepareVercelCacheProbe()));
 } else if (args[0] === "run") {
   const option = (name: string) => { const index = args.indexOf(name); assert.ok(index >= 0 && args[index + 1], "Missing " + name); return args[index + 1]; };
-  const deployment = new URL(option("--deployment")), head = option("--head"), output = resolve(option("--output"));
+  const deployment = new URL(option("--deployment")), head = option("--head");
+  const output = allocateEvidenceRun("vercel-cache-probe", { requested: option("--output") }).directory;
   assert.equal(deployment.protocol, "https:"); assert.ok(/^[a-z0-9-]+\.vercel\.app$/u.test(deployment.hostname));
   assert.equal(deployment.pathname, "/"); assert.equal(deployment.search, ""); assert.equal(deployment.username, ""); assert.equal(deployment.password, "");
   assert.match(head, /^[a-f0-9]{40}$/u);
@@ -27,12 +29,12 @@ if (args[0] === "prepare") {
   };
   const manifest = JSON.parse(readFileSync(new URL("./fixtures/vercel-cache-probe/manifest.json", import.meta.url), "utf8"));
   assert.ok(Date.now() < manifest.expiresAt);
-  mkdirSync(output, { recursive: true });
   const results: unknown[] = [], proof = { status: "running", sourceHead: head, deployment: deployment.origin,
     generationFenced: expectFenced, readTransport, adapter: "pending ambient verification", scenarios: results, productionWrites: false,
     network: { allowedForeignRequests: 0, blockedExpectedPreviewFeedbackRequests: 0, blockedUnexpectedForeignRequests: 0, deniedRequests: [] as Array<{ classification: string; origin: string | null; pathname: string | null; method: string; resourceType: string }> },
     scope: "Actual Preview ambient cache adapter; per-worker synthetic in-memory SQLite and two real Server Action HTTP contexts; independent HTTP cache-read (transport recorded separately). Not hosted Supabase, multi-region consistency, or Production mutation." };
-  const flush = () => writeFileSync(resolve(output, "vercel-cache-probe.json"), JSON.stringify(proof, null, 2) + "\n");
+  let evidenceSequence = 0;
+  const flush = (terminal = false) => writeEvidenceFile(resolve(output, terminal ? "vercel-cache-probe.json" : `vercel-cache-probe-progress-${++evidenceSequence}.json`), JSON.stringify(proof, null, 2) + "\n");
   flush();
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext();
@@ -203,7 +205,7 @@ if (args[0] === "prepare") {
         process.exitCode = 1;
       }
     }
-    flush();
+    flush(true);
   }
   console.log(JSON.stringify({ status: proof.status, sourceHead: head, receiptSha256: createHash("sha256").update(readFileSync(resolve(output, "vercel-cache-probe.json"))).digest("hex") }));
 } else {

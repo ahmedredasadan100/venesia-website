@@ -1,7 +1,8 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import { verifyAdminEntityTrashFeedback } from './fixtures/admin-entity-trash-feedback-controls.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import { readFileSync } from 'node:fs';
 import {chromium} from 'playwright';
 import {registerCorePageRoute} from './fixtures/admin-core-form-permission-context.mjs';
 const source=readFileSync('scripts/fixtures/admin-core-domain-terminal-journeys.mjs','utf8');
@@ -9,7 +10,7 @@ const command=source.slice(source.indexOf('  async function heldCommand('),sourc
 assert.ok(command.startsWith('  async function heldCommand('));
 const errors=[],checks=[];process.on('unhandledRejection',error=>errors.push(error.message));let writes=0;
 const server=createServer((req,res)=>{if(req.method==='POST'){writes++;res.end('ack');}else{res.setHeader('content-type','text/html');res.end('<button id="go">Delete</button><output id="state"></output><script>document.querySelector("button").onclick=async function(){this.disabled=true;try{await fetch(location.pathname,{method:"POST",headers:{"next-action":"actual-control"}});document.querySelector("output").textContent="ack";}catch{document.querySelector("output").textContent="rejected";}finally{this.disabled=false;}};</script>');}});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;let browser;
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;let browser,completedEvidence;
 try{
  browser=await chromium.launch({headless:true});const context=await browser.newContext();const page=await context.newPage();
  await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort('blockedbyclient'));
@@ -34,8 +35,10 @@ try{
  const peer=await context.newPage();await peer.goto(origin+'/admin/users-roles');const peerBefore=writes;
  await held(()=>page.locator('#go').click(),async()=>{assert.equal(await peer.evaluate(()=>fetch(location.pathname,{method:'POST',headers:{'next-action':'peer'}}).then(r=>r.status)),200);assert.equal(writes,peerBefore+1);},{rejectBeforeDelivery:true});assert.equal(writes,peerBefore+1);await peer.close();checks.push('same-path peer request is not aborted by page-specific rejected intent');
  await context.unrouteAll({behavior:'wait'});await context.close();assert.deepEqual(errors,[]);
- const result={status:'pass',checks,writes,unhandledErrors:errors,boundary:'Exact held transport helper with installed Chromium and owned loopback HTTP. Application delete/native/permission still require isolated cohort.'};mkdirSync('.tmp-qa/core-terminal-transport',{recursive:true});writeFileSync('.tmp-qa/core-terminal-transport/controls.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+ const result={status:'pass',checks,writes,unhandledErrors:errors,boundary:'Exact held transport helper with installed Chromium and owned loopback HTTP. Application delete/native/permission still require isolated cohort.'};completedEvidence=result;
 }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 
 const trashFeedback = await verifyAdminEntityTrashFeedback();
 console.log(JSON.stringify({ terminalTrashFeedback: trashFeedback }));
+
+const evidenceRun=allocateEvidenceRun('core-terminal-transport');writeEvidenceFile(evidenceRun.directory+'/controls.json',JSON.stringify(completedEvidence,null,2));console.log(JSON.stringify(completedEvidence));

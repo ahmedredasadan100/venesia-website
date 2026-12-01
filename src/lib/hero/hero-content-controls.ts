@@ -47,6 +47,7 @@ export const HERO_TEMPLATE_VARIANTS = [
   "home-cinematic",
   "internal-page",
   "project-detail",
+  "projects-hub",
 ] as const satisfies readonly HeroVariant[];
 export type HeroTemplateVariant = (typeof HERO_TEMPLATE_VARIANTS)[number];
 
@@ -56,6 +57,7 @@ export type HeroTemplateVariant = (typeof HERO_TEMPLATE_VARIANTS)[number];
  */
 export const HERO_DOMAIN_BACKED_TEMPLATE_VARIANTS = [
   "project-detail",
+  "projects-hub",
 ] as const satisfies readonly HeroTemplateVariant[];
 export type HeroDomainBackedTemplateVariant =
   (typeof HERO_DOMAIN_BACKED_TEMPLATE_VARIANTS)[number];
@@ -68,8 +70,26 @@ export function isDomainBackedHeroTemplateVariant(
   );
 }
 
+/** Domain source does not imply singleton or protected lifecycle. */
+export type HeroSingletonTemplateVariant = Extract<HeroTemplateVariant, "project-detail">;
+
+export function isSingletonHeroTemplateVariant(
+  value: unknown,
+): value is HeroSingletonTemplateVariant {
+  return value === "project-detail";
+}
+
 /** Semantic elements actually rendered by the Project Detail Hero variant. */
 export const PROJECT_DETAIL_HERO_ELEMENT_KEYS = [
+  "eyebrow",
+  "title",
+  "subtitle",
+  "description",
+  "cta",
+] as const satisfies readonly HeroElementKey[];
+
+/** Projects-derived slides have no separately authored highlighted text. */
+export const PROJECTS_HUB_HERO_ELEMENT_KEYS = [
   "eyebrow",
   "title",
   "subtitle",
@@ -125,7 +145,7 @@ export function normalizeProjectHeroActionOrder(
 export const HERO_VARIANT_LABELS_AR: Record<HeroVariant, string> = {
   "home-cinematic": "رئيسية سينمائية",
   "internal-page": "صفحة داخلية",
-  "projects-hub": "مركز المشروعات",
+  "projects-hub": "هيرو صفحة المشروعات",
   "project-detail": "تفاصيل المشروع",
 };
 
@@ -464,6 +484,15 @@ export function normalizeHeroTemplateProductConfig(
     ...next,
     imageComposition,
     ...resolveHeroContentControlsForVariant(raw, variant),
+    ...(variant === "projects-hub" ? {
+      showHighlight: false,
+      highlightBold: false,
+      highlightAlignment: "right" as const,
+      heroElementOrder: normalizeHeroElementOrder(
+        raw.heroElementOrder ?? raw.hero_element_order,
+        PROJECTS_HUB_HERO_ELEMENT_KEYS,
+      ),
+    } : {}),
   };
 }
 

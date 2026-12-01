@@ -1,10 +1,11 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import { normalizeVerificationText } from "./lib/verification-text.mjs";
 import assert from "node:assert/strict";
 /**
  * Static and pure-behavior guardrails for the shared Admin Collection
  * Toolbar/Search/Filter System. Live interaction remains Browser QA owned.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ import ts from "typescript";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const failures = [];
+const pendingEvidenceWrites = [];
 let assertionCount = 0;
 
 function read(path) {
@@ -468,8 +470,10 @@ function filterFixture(source = toolbar, adapterSource = topicsAdapter, sourceFo
   }, sourceFor("src/components/admin/VenesiaModal.tsx"), globals);
   const Search = props => React.createElement("input", { type: "search", value: props.value, placeholder: props.placeholder, disabled: props.disabled, onChange() {} });
   const DatePicker = props => React.createElement("input", props);
+  const contentDates = pure("src/lib/content-dates.ts");
   const owner = loadPureTypeScriptModule("src/components/admin/entity-list/AdminEntityListFilters.tsx", {
     "../../../lib/admin/admin-ui-styles": styles,
+    "../../../lib/content-dates": contentDates,
     react: hooks, "react-dom": { createPortal: node => node }, "next/navigation": { useSearchParams: () => new URLSearchParams(current.search), useRouter: () => Object.fromEntries(["push", "replace"].map(behavior => [behavior, (href, options) => { routeCalls.push({ behavior, href, options }); current = new URL(href, current); }])) },
     "../../../hooks/use-client-mounted": { useClientMounted: () => true }, "../../../lib/admin/entity-list": { ...url, ...normalizer },
     "../VenesiaModal": modalModule, "../ui/AdminSearchInput": { default: Search }, "../ui/AdminDatePicker": { default: DatePicker },
@@ -478,7 +482,7 @@ function filterFixture(source = toolbar, adapterSource = topicsAdapter, sourceFo
   }, source, globals).default;
   const dateTimeCell = loadPureTypeScriptModule("src/components/admin/ui/AdminDataGridDateTimeCell.tsx", {
     react: hooks, "react-dom": { createPortal: node => node },
-    "../../../lib/content-dates": pure("src/lib/content-dates.ts"),
+    "../../../lib/content-dates": contentDates,
     "./useAdminFloatingMenuPosition": { useAdminFloatingMenuPosition: () => null },
   }, sourceFor("src/components/admin/ui/AdminDataGridDateTimeCell.tsx"), globals);
   const gridIcons = loadPureTypeScriptModule("src/components/admin/ui/AdminDataGrid.tsx", { "../../../lib/admin/admin-ui-styles": styles, "next/link": { default: () => null }, "./AdminCheckbox": { default: () => null }, "./AdminDataGridQueryStatus": { default: () => null }, "./AdminDataGridDateTimeCell": dateTimeCell, "./admin-scrollbar-styles": { ADMIN_SCROLLBAR_VISUAL_CLASSES: scrollbar.VENESIA_SCROLLBAR_VISUAL_CLASSES } }, sourceFor("src/components/admin/ui/AdminDataGrid.tsx"));
@@ -548,6 +552,99 @@ function verifyCinematicToolbarContract(source = toolbar) {
 check("Cinematic Toolbar preserves default output, native filters and accepted Search URL semantics", verifyCinematicToolbarContract());
 const cinematicToolbarMutants = [toolbar.replace('resolveAdminCollectionPresentation(requestedPresentation)', 'requestedPresentation'), toolbar.replaceAll('presentation === "cinematic"', 'false')];
 check("Cinematic Toolbar negatives reject a legacy default alias and ignored official presentation", cinematicToolbarMutants.every(source => { assert.notEqual(source, toolbar); try { verifyCinematicToolbarContract(source); return false; } catch { return true; } }));
+
+const joinedCollectionConsumers = [
+  "src/app/admin/pages-blocks/blocks/hero/HeroManagerClient.tsx",
+  "src/components/admin/page-blocks/BlockModuleManagerClient.tsx",
+  "src/app/admin/pages-blocks/blocks/content/ContentBlocksTableClient.tsx",
+];
+function joinedCollectionStructure(path, source) {
+  const ast = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), nodes = [];
+  function visit(node) { if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) nodes.push(node); ts.forEachChild(node, visit); }
+  visit(ast);
+  const opening = node => ts.isJsxElement(node) ? node.openingElement : node;
+  const tagged = name => nodes.filter(node => opening(node).tagName.getText(ast) === name);
+  const one = name => { const matches = tagged(name); assert.equal(matches.length, 1, `${path} retains exactly one ${name}`); return matches[0]; };
+  const region = one("AdminEntityListTableRegion"), frame = one("AdminEntityListTableFrame"), filters = one("AdminEntityListFilters"), grid = one("AdminDataGrid"), pagination = one("AdminTablePagination");
+  for (const name of ["AdminEntityListTableRegion", "AdminEntityListTableFrame"]) {
+    const imports = ast.statements.filter(ts.isImportDeclaration).flatMap(node => {
+      if (!node.importClause?.namedBindings || !ts.isNamedImports(node.importClause.namedBindings)) return [];
+      return node.importClause.namedBindings.elements.filter(binding => binding.name.text === name && (binding.propertyName ?? binding.name).text === name).map(() => resolve(ROOT, dirname(path), node.moduleSpecifier.text));
+    });
+    assert.deepEqual(imports, [resolve(ROOT, "src/components/admin/entity-list/AdminEntityListSurface")], "Joined composition resolves directly to the existing surface owner");
+  }
+  assert.ok(ts.isJsxElement(region) && ts.isJsxElement(frame) && ts.isJsxElement(grid));
+  assert.ok(frame.parent === region, "The actual TableFrame must be a direct child of its canonical TableRegion");
+  assert.ok(grid.parent === frame, "No local wrapper can separate the actual Grid from its Frame");
+  assert.equal(opening(region).attributes.properties.length, 0, "Region spacing and frame geometry remain owned centrally");
+  const attributes = opening(frame).attributes.properties;
+  assert.equal(attributes.length, 1, "Frame receives only the existing Toolbar slot, without local spacing");
+  const slot = attributes[0];
+  assert.ok(ts.isJsxAttribute(slot) && slot.name.getText(ast) === "toolbar" && slot.initializer && ts.isJsxExpression(slot.initializer) && slot.initializer.expression === filters, "The original Filters node occupies the Frame's actual Toolbar slot");
+  const visibleChildren = element => element.children.filter(child => !(ts.isJsxText(child) && !child.text.trim()));
+  assert.deepEqual(visibleChildren(region).map(node => node === frame), [true], "The Frame is the region's only rendered child");
+  assert.deepEqual(visibleChildren(frame).map(node => node === grid), [true], "The original Grid is the Frame's only results child");
+  assert.ok(region.parent === pagination.parent && ts.isJsxElement(region.parent), "Pagination remains at its existing outer cadence");
+  const siblings = visibleChildren(region.parent), regionIndex = siblings.indexOf(region);
+  assert.ok(regionIndex >= 0 && siblings[regionIndex + 1] === pagination, "Pagination follows the joined region without moving into the Toolbar seam");
+  return { ast, region, frame, filters, grid, pagination, opening };
+}
+const joinedSurfaceOwner = loadPureTypeScriptModule("src/components/admin/entity-list/AdminEntityListSurface.tsx", {
+  react: React,
+  "../../../lib/admin/admin-ui-styles": filterFixture().styles,
+  "./AdminFloatingLayerContext": { AdminFloatingLayerProvider: ({ children }) => children },
+});
+function verifyJoinedCollectionConsumer(path, source = read(path)) {
+  const { ast, region, filters, grid } = joinedCollectionStructure(path, source);
+  let projection = region.getText(ast);
+  const start = region.getStart(ast);
+  for (const { node, replacement } of [{ node: filters, replacement: "retainedToolbar" }, { node: grid, replacement: "{retainedGrid}" }].sort((a, b) => b.node.getStart(ast) - a.node.getStart(ast))) {
+    projection = projection.slice(0, node.getStart(ast) - start) + replacement + projection.slice(node.end - start);
+  }
+  let states = 0;
+  for (const context of ["none", "filters", "bulk"]) {
+    const onChange = () => {}, onSort = () => {};
+    const retainedToolbar = React.createElement("section", { "data-retained-toolbar": "" }, React.createElement("input", { name: "retained_query", defaultValue: "بحث محفوظ", onChange }), context === "none" ? null : React.createElement("div", { "data-retained-context": context }, "سياق محفوظ"));
+    const retainedGrid = React.createElement("div", { "data-retained-results": "" }, React.createElement("button", { type: "button", onClick: onSort }, "ترتيب محفوظ"));
+    const projected = loadPureTypeScriptModule("joined-consumer-composition.tsx", {}, `export function render(){return (${projection});}`, { AdminEntityListTableRegion: joinedSurfaceOwner.AdminEntityListTableRegion, AdminEntityListTableFrame: joinedSurfaceOwner.AdminEntityListTableFrame, retainedToolbar, retainedGrid }).render();
+    assert.equal(projected.type, joinedSurfaceOwner.AdminEntityListTableRegion);
+    const frame = React.Children.toArray(projected.props.children)[0];
+    assert.equal(frame.type, joinedSurfaceOwner.AdminEntityListTableFrame);
+    assert.equal(frame.props.toolbar, retainedToolbar); assert.equal(frame.props.children, retainedGrid, "The actual composition forwards the original results slot unchanged");
+    const regionOutput = projected.type(projected.props), frameOutput = frame.type(frame.props);
+    for (const token of ["gap-0", "overflow-visible"]) assert.ok(regionOutput.props.className.split(/\s+/u).includes(token));
+    assert.ok(frameOutput.props.className.split(/\s+/u).includes("gap-0"), "Toolbar and results meet at the existing zero-gap Frame owner");
+    assert.deepEqual(frameOutput.props.children, [retainedToolbar, retainedGrid]);
+    assert.equal(retainedToolbar.props.children[0].props.onChange, onChange); assert.equal(retainedGrid.props.children.props.onClick, onSort);
+    const html = renderToStaticMarkup(projected);
+    assert.ok(html.indexOf('data-retained-toolbar=""') < html.indexOf('data-retained-results=""'));
+    assert.ok(html.includes('name="retained_query"') && html.includes('value="بحث محفوظ"') && html.includes('type="button"'));
+    states += 1;
+  }
+  const unjoinedChild = React.createElement("div", null, "نتائج مستقلة");
+  const unjoined = joinedSurfaceOwner.AdminEntityListTableFrame({ children: unjoinedChild });
+  assert.ok(unjoined.props.className.split(/\s+/u).includes("gap-7"), "The owner's absent-Toolbar default remains unchanged");
+  assert.equal(unjoined.props.children[1], unjoinedChild);
+  return states;
+}
+let joinedCompositionStates = 0, joinedCompositionNegatives = 0;
+for (const path of joinedCollectionConsumers) {
+  const source = read(path), { ast, region, frame, filters, grid, opening } = joinedCollectionStructure(path, source);
+  joinedCompositionStates += verifyJoinedCollectionConsumer(path, source);
+  const replace = (node, replacement) => source.slice(0, node.getStart(ast)) + replacement + source.slice(node.end);
+  const mutants = [
+    replace(opening(frame), `${filters.getText(ast)}\n<AdminEntityListTableFrame>`),
+    replace(grid, `<div>${grid.getText(ast)}</div>`),
+    replace(opening(frame), opening(frame).getText(ast).replace("<AdminEntityListTableFrame", '<AdminEntityListTableFrame className="gap-4"')),
+    replace(opening(region), '<AdminEntityListTableRegion className="gap-6">'),
+    source.replaceAll("/entity-list/AdminEntityListSurface", "/entity-list/ParallelSurface"),
+  ];
+  for (const mutant of mutants) { assert.notEqual(mutant, source); assert.throws(() => verifyJoinedCollectionConsumer(path, mutant), assert.AssertionError); joinedCompositionNegatives += 1; }
+}
+check("Hero, Content and shared BlockModule libraries execute the existing Region/Frame join with direct original slots, zero internal gap and unchanged outer pagination/default cadence", joinedCompositionStates === 9);
+check("Joined library negatives reject detached Toolbar slots, extra results wrappers, local gaps and parallel surface ownership", joinedCompositionNegatives === 15);
+console.log(`EVIDENCE ${JSON.stringify({ scope: "library-toolbar-results-composition", consumers: joinedCollectionConsumers, projectedCompositionStates: joinedCompositionStates, negatives: joinedCompositionNegatives, actualOwners: ["AdminEntityListTableRegion", "AdminEntityListTableFrame"], opaqueLeafSlots: ["original Filters subtree", "original DataGrid subtree"], browserVerified: false, callbackBoundary: "Composition preserves leaf identity; actual Search/Filter/Columns transactions remain covered by the existing owner fixtures" })}`);
+
 async function verifyColumnMenuCommitBoundary(source = read("src/components/admin/ui/AdminColumnVisibilityMenu.tsx")) {
   for (const presentation of ["default", "cinematic"]) {
     const fixture = filterFixture(), pending = [], attempts = [], commits = [];
@@ -965,7 +1062,11 @@ if (adoptionBaselineArgument) {
   check("Captured exact consumer ASTs preserve domain/query/callback contracts apart from the declared presentation property", adoptionProof.capturedContractParity.length === 4);
 }
 const adoptionOutputArgument = process.argv.find(argument => argument.startsWith("--adoption-output-file="));
-if (adoptionOutputArgument) writeFileSync(resolve(ROOT, adoptionOutputArgument.slice("--adoption-output-file=".length)), JSON.stringify({ status: failures.length ? "FAIL" : "PASS", ...adoptionProof, negatives: adoptionNegativeCases.map(item => item.id), eligibilityNegatives: eligibilityNegatives.length, sources: filterAdoptionCases.map(({ path }) => ({ path, sha256: createHash("sha256").update(readFileSync(resolve(ROOT, path))).digest("hex") })), limitations: ["Actual consumer toolbar/filter subtrees are extracted from their canonical JSX mount and executed with controlled hooks; opaque collection callbacks use canonical URL helpers and local memory history.", "Actual field/native callbacks run, including Media history/reset adapter. Network, DB, full consumer lifecycle, rendered viewport geometry, browser focus/Escape and Owner Visual Approval remain separate.", "Inactive-value retention proves the shared native draft/cancel boundary, not acceptance of unknown values by each domain's server query schema."] }, null, 2) + "\n");
+if (adoptionOutputArgument) {
+  const evidenceFile = resolve(ROOT, adoptionOutputArgument.slice("--adoption-output-file=".length));
+  allocateEvidenceRun("collection-toolbar-evidence", { root: ROOT, requested: dirname(evidenceFile) });
+  pendingEvidenceWrites.push(() => writeEvidenceFile(evidenceFile, JSON.stringify({ status: failures.length ? "FAIL" : "PASS", ...adoptionProof, negatives: adoptionNegativeCases.map(item => item.id), eligibilityNegatives: eligibilityNegatives.length, sources: filterAdoptionCases.map(({ path }) => ({ path, sha256: createHash("sha256").update(readFileSync(resolve(ROOT, path))).digest("hex") })), limitations: ["Actual consumer toolbar/filter subtrees are extracted from their canonical JSX mount and executed with controlled hooks; opaque collection callbacks use canonical URL helpers and local memory history.", "Actual field/native callbacks run, including Media history/reset adapter. Network, DB, full consumer lifecycle, rendered viewport geometry, browser focus/Escape and Owner Visual Approval remain separate.", "Inactive-value retention proves the shared native draft/cancel boundary, not acceptance of unknown values by each domain's server query schema."] }, null, 2) + "\n"));
+}
 
 const baselineArgument = process.argv.find(argument => argument.startsWith("--baseline-file="));
 if (baselineArgument) {
@@ -1023,7 +1124,11 @@ if (baselineArgument) {
   assert.equal(adapterStructure(topicsAdapter), adapterStructure(before(owners[1])), "Topics definitions, URL/search mapping and callbacks change only by the declared presentation opt-in");
   const receipt = { status: "PASS", capturedAt: new Date().toISOString(), baseline: baselinePath, owners: owners.map(path => ({ path, beforeSha256: baseline.entries.find(entry => entry.path === path).sha256.toLowerCase(), afterSha256: sha(readFileSync(resolve(ROOT, path))) })), exactDefaultSsrCases: current.length, nativeTopicFilterCount: FILTER_IDS.length, topicAdapterContractAstParity: true, boundedHistory: boundedQueryProof, negatives: { transactions: filterMutants.length, composition: compositionMutants.length }, limitations: ["Actual components and callbacks with controlled hooks, local URL transports, native Search/Date render ports and identity portals; effects do not prove browser geometry or modal focus behavior.", "Search suggestions are not fetched. Existing modal accessibility guard and actual root-owned Browser evidence remain separate."] };
   const outputArgument = process.argv.find(argument => argument.startsWith("--output-file="));
-  if (outputArgument) writeFileSync(resolve(ROOT, outputArgument.slice("--output-file=".length)), JSON.stringify(receipt, null, 2) + "\n");
+  if (outputArgument) {
+  const evidenceFile = resolve(ROOT, outputArgument.slice("--output-file=".length));
+  allocateEvidenceRun("collection-toolbar-evidence", { root: ROOT, requested: dirname(evidenceFile) });
+  pendingEvidenceWrites.push(() => writeEvidenceFile(evidenceFile, JSON.stringify(receipt, null, 2) + "\n"));
+}
   check("Exact baseline preserves18 actual default SSR cases and all Topics domain/query contracts", current.length === 18);
 }
 
@@ -1032,6 +1137,8 @@ if (failures.length) {
   failures.forEach((failure) => console.error(` - ${failure}`));
   process.exit(1);
 }
+
+for (const publishEvidence of pendingEvidenceWrites) publishEvidence();
 
 console.log(
   `verify-admin-collection-toolbar-system passed (${assertionCount} assertions).`,

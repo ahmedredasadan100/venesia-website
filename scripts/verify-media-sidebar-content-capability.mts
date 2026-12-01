@@ -230,7 +230,7 @@ function hasIndependentDisplayTab(input: string) {
 function hasSidebarControlsOnly(input: string) {
   const { tree, find, attribute, value } = displaySyntax(input);
   const calls = find(tree, ts.isJsxSelfClosingElement).filter((node) => node.tagName.getText(tree) === "ContentDisplaySettings");
-  return calls.length === 1 && !attribute(calls[0]!, "sectionHeading") && value(calls[0]!, "columns") === "3" && value(calls[0]!, "presentation") === "premium" && value(calls[0]!, "includeIntroCard") === "false";
+  return calls.length === 1 && !attribute(calls[0]!, "sectionHeading") && value(calls[0]!, "columns") === "3" && value(calls[0]!, "presentation") === "field" && value(calls[0]!, "includeIntroCard") === "false";
 }
 function hasSidebarCanonicalSections(input: string) {
   const { tree, find, attribute, value } = displaySyntax(input);
@@ -243,8 +243,16 @@ function hasSidebarCanonicalSections(input: string) {
   const selection = sections.find(node => value(node, "title") === "اختيار المحتوى");
   const display = sections.find(node => value(node, "title") === "إعدادات العرض");
   if (!canonical("ModuleEditorSection", "./ModuleEditorPresentation") ||
-      !["AdminCard", "AdminFormGrid", "AdminFormListboxSelect", "AdminFormField"].every(name => canonical(name, "../ui")) ||
+      !["AdminFormGrid", "AdminFormListboxSelect", "AdminFormField"].every(name => canonical(name, "../ui")) ||
+      !["adminFormFieldClassName", "adminFormLabelClassName", "ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME"].every(name => canonical(name, "../../../lib/admin/admin-ui-styles")) ||
       sections.length !== 2 || !selection || !display || selection.pos >= display.pos) return false;
+  const framedGrid = (section: ts.JsxOpeningLikeElement, columns: string) => elements.find(node =>
+    node.tagName.getText(tree) === "AdminFormGrid" && inside(node, section) && value(node, "columns") === columns &&
+    attribute(node, "fieldContainers") && (value(node, "fieldContainers") === undefined || value(node, "fieldContainers") === "true") &&
+    !attribute(node, "presentation"));
+  const selectionGrid = framedGrid(selection, "2"), displayGrid = framedGrid(display, "3");
+  if (!selectionGrid || !displayGrid || !ts.isJsxElement(selectionGrid.parent) || selectionGrid.parent.parent !== selection.parent ||
+      elements.some(node => node.tagName.getText(tree) === "AdminCard" && (inside(node, selectionGrid) || inside(node, displayGrid)))) return false;
   const controls = (section: ts.JsxOpeningLikeElement) => elements.filter(node => inside(node, section) && ["AdminFormListboxSelect", "input"].includes(node.tagName.getText(tree)));
   const selectionControls = controls(selection), displayControls = controls(display);
   if (selectionControls.map(node => value(node, "name")).join("|") !== "source_kind|category_slug|content_type|widget_key|limit" ||
@@ -258,20 +266,29 @@ function hasSidebarCanonicalSections(input: string) {
   ];
   for (const [name, label, state, setter] of rows) {
     const control = [...selectionControls, ...displayControls].find(node => value(node, "name") === name);
-    if (!control || value(control, "label") !== label || value(control, "value") !== state || value(control, "sizing") !== "full") return false;
+    const displayChoice = name === "presentation";
+    if (!control || value(control, "label") !== label || value(control, "value") !== state || value(control, "sizing") !== (displayChoice ? "full" : "content") ||
+      value(control, "inlineControlWidth") !== (displayChoice ? undefined : "intrinsic") ||
+      value(control, "controlSize") !== "compact" ||
+      value(control, "labelClassName") !== "adminFormLabelClassName()" ||
+      value(control, "layout") !== "inline" || attribute(control, "className")) return false;
     const change = attribute(control, "onChange")?.initializer;
     const expression = change && ts.isJsxExpression(change) ? change.expression : undefined;
     if (!expression || !(ts.isIdentifier(expression) && expression.text === setter || find(expression, ts.isCallExpression).some(call => call.expression.getText(tree) === setter))) return false;
-    if (!elements.some(card => card.tagName.getText(tree) === "AdminCard" && value(card, "presentation") === "premium" && inside(control, card))) return false;
+    if (!inside(control, name === "presentation" ? displayGrid : selectionGrid)) return false;
   }
   const limit = selectionControls.find(node => value(node, "name") === "limit");
   const limitField = elements.find(node => node.tagName.getText(tree) === "AdminFormField" && limit && inside(limit, node));
   const limitChange = limit && attribute(limit, "onChange")?.initializer;
-  return Boolean(limit && limitField && value(limitField, "label") === "عدد العناصر" && attribute(limitField, "required") &&
+  const classAttribute = limit && attribute(limit, "className")?.initializer;
+  const classCall = classAttribute && ts.isJsxExpression(classAttribute) ? classAttribute.expression : undefined;
+  const compactNumber = classCall && ts.isCallExpression(classCall) && classCall.expression.getText(tree) === "adminFormFieldClassName" &&
+    classCall.arguments.length === 2 && ts.isIdentifier(classCall.arguments[0]) && classCall.arguments[0].text === "ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME" &&
+    ts.isStringLiteral(classCall.arguments[1]) && classCall.arguments[1].text === "compact";
+  return Boolean(limit && limitField && value(limitField, "label") === "عدد العناصر" && value(limitField, "labelClassName") === "adminFormLabelClassName()" && value(limitField, "layout") === "inline-compact-control" && compactNumber && !attribute(limitField, "className") && attribute(limitField, "required") &&
     value(limit, "type") === "number" && value(limit, "min") === "1" && value(limit, "max") === "60" && value(limit, "value") === "limit" && attribute(limit, "required") &&
     limitChange && find(limitChange, ts.isCallExpression).some(call => call.expression.getText(tree) === "setLimit") &&
-    elements.some(node => node.tagName.getText(tree) === "AdminFormGrid" && inside(node, selection) && value(node, "columns") === "2") &&
-    elements.some(node => node.tagName.getText(tree) === "AdminFormGrid" && inside(node, display) && value(node, "columns") === "3") &&
+    inside(limitField, selectionGrid) &&
     elements.some(node => node.tagName.getText(tree) === "ContentDisplaySettings" && inside(node, display)));
 }
 const pagesComposition = sharedPresentation.slice(
@@ -300,17 +317,55 @@ const sidebarSyntax = displaySyntax(editor);
 const sidebarFields = sidebarSyntax.find(sidebarSyntax.tree, ts.isJsxSelfClosingElement);
 const sourceField = sidebarFields.find(node => sidebarSyntax.value(node, "name") === "source_kind");
 const widgetField = sidebarFields.find(node => sidebarSyntax.value(node, "name") === "widget_key");
-assert.ok(sourceField && widgetField && sourceField.pos < widgetField.pos);
+const displayField = sidebarFields.find(node => sidebarSyntax.value(node, "name") === "presentation");
+assert.ok(sourceField && widgetField && displayField && sourceField.pos < widgetField.pos);
 const reorderedSidebar = editor.slice(0, sourceField.getStart(sidebarSyntax.tree)) + widgetField.getText(sidebarSyntax.tree) +
   editor.slice(sourceField.end, widgetField.getStart(sidebarSyntax.tree)) + sourceField.getText(sidebarSyntax.tree) + editor.slice(widgetField.end);
-check("Sidebar composition negatives reject removed Sections/Fields, lost or renamed labels, detached callbacks and reordered native controls", [
+check("Sidebar composition negatives reject removed Sections/Fields or shared frames, nested aligned grids, duplicate cards, lost labels, detached callbacks and reordered native controls", [
   editor.replaceAll("ModuleEditorSection", "UnownedSection"),
   editor.replaceAll("AdminFormField", "UnownedField"),
+  editor.replace('columns={2} fieldContainers', 'columns={2}'),
+  editor.replace('columns={3} fieldContainers', 'columns={3}'),
+  editor.replace(/(<AdminFormGrid columns=\{2\} fieldContainers>[\s\S]*?<\/AdminFormGrid>)/u, '<ModuleEditorFieldGrid><ModuleEditorField nature="standard" span={12}>$1</ModuleEditorField></ModuleEditorFieldGrid>'),
+  editor.replace(displayField.getText(sidebarSyntax.tree), `<AdminCard>${displayField.getText(sidebarSyntax.tree)}</AdminCard>`),
+  editor.replace('layout="inline"', 'layout="stack"'),
+  editor.replace('name="source_kind"', 'name="source_kind" className="flex flex-col"'),
   editor.replace('label="مصدر المحتوى"', 'aria-label="مصدر المحتوى"'),
   editor.replace('label="شكل العرض"', 'label="عنوان غير صحيح"'),
   editor.replace("onChange={setCategorySlug}", "onChange={unownedChange}"),
   reorderedSidebar,
 ].every(input => { assert.notEqual(input, editor, "Negative must change actual Sidebar source"); return !hasSidebarCanonicalSections(input); }));
+const sourceChoices = sidebarFields.filter(node => ["source_kind", "category_slug", "content_type", "widget_key"].includes(sidebarSyntax.value(node, "name") ?? ""));
+assert.equal(sourceChoices.length, 4);
+for (const field of sourceChoices) {
+  const original = field.getText(sidebarSyntax.tree);
+  for (const replacement of [
+    original.replace('sizing="content"', 'sizing="full"'),
+    original.replace('inlineControlWidth="intrinsic"', ""),
+    original.replace('controlSize="compact"', 'controlSize="default"'),
+    original.replace('labelClassName={adminFormLabelClassName()}', ""),
+  ]) {
+    assert.notEqual(replacement, original);
+    const mutant = editor.replace(original, replacement);
+    assert.notEqual(mutant, editor);
+    assert.equal(hasSidebarCanonicalSections(mutant), false);
+  }
+}
+const displaySizingMutant = editor.replace(displayField.getText(sidebarSyntax.tree), displayField.getText(sidebarSyntax.tree).replace('sizing="full"', 'sizing="content"'));
+assert.notEqual(displaySizingMutant, editor);
+assert.equal(hasSidebarCanonicalSections(displaySizingMutant), false);
+for (const mutant of [
+  editor.replace(displayField.getText(sidebarSyntax.tree), displayField.getText(sidebarSyntax.tree).replace('controlSize="compact"', 'controlSize="default"')),
+  editor.replace(displayField.getText(sidebarSyntax.tree), displayField.getText(sidebarSyntax.tree).replace('labelClassName={adminFormLabelClassName()}', "")),
+  editor.replace('layout="inline-compact-control"', 'layout="inline"'),
+  editor.replace('label="عدد العناصر" labelClassName={adminFormLabelClassName()}', 'label="عدد العناصر"'),
+  editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName("", "compact")'),
+  editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME)'),
+]) {
+  assert.notEqual(mutant, editor);
+  assert.equal(hasSidebarCanonicalSections(mutant), false);
+}
+check("compact source and presentation choices, intrinsic rows, no-inset labels and editable no-spinner numbers retain their owners with twenty-three mutation negatives", true);
 check(
   "family display switches stay mounted through source changes but excluded from navigation FormData",
   (editor.match(/<ContentDisplaySettings\b/gu) ?? []).length === 1 &&
@@ -376,8 +431,9 @@ check(
   "inactive tabs remain mounted under the existing tabs and native save owners",
   sharedTabs.includes("hidden={tab.id !== activeId}") &&
     sharedTabs.includes("{tab.content}") &&
-    editor.includes("<form action={updateAction}>") &&
-    editor.includes("<AdminFormPendingFields>") &&
+    /<AdminFormRuntime\b[^>]*\bredirectAction=\{updateAction\}/u.test(editor) &&
+    gridOwner.includes("action={formAction}") &&
+    /<fieldset\s+disabled=\{pending\}\s+data-admin-form-fields=""/u.test(gridOwner) &&
     editor.includes("<ModuleEditorIdentitySection") &&
     editor.includes("<ModuleEditorSaveArea />") &&
     editor.includes('name="description"') &&

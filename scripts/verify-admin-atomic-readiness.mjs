@@ -1,12 +1,17 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { resolve, sep } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { chromium } from "playwright";
 import { browserAtomicReadiness } from "./fixtures/admin-atomic-readiness.mjs";
 
 const output = process.argv[2] ? resolve(process.argv[2]) : null;
-if (output) assert.ok(output.includes(`${sep}.tmp-qa${sep}`));
+if (output) {
+  assert.ok(output.includes(`${sep}.tmp-qa${sep}`));
+  allocateEvidenceRun("admin-atomic-readiness", { requested: dirname(output) });
+}
+let terminalEvidence;
 const browser = await chromium.launch({headless:true});
 try {
   const page = await browser.newPage({viewport:{width:1365,height:900}});
@@ -84,6 +89,8 @@ try {
   await Promise.all(handles.map(handle=>handle.dispose()));
   const sourceHashes=Object.fromEntries(["scripts/fixtures/admin-atomic-readiness.mjs","scripts/qa-admin-production-interactions.mjs","scripts/fixtures/admin-core-auth-entry-journeys.mjs","scripts/fixtures/admin-measurement-restore-transition.mjs","scripts/fixtures/admin-interaction-server-trace.cjs"].map(file=>[file,createHash("sha256").update(readFileSync(file)).digest("hex")]));
   const result={status:"pass",semanticAssertions:14,fixtureControls:465,saved,expired,overhead,legacyLookupMs,sourceHashes,latencyThreshold:false,productionAccess:false};
-  if(output)writeFileSync(output,JSON.stringify(result,null,2)+"\n",{flag:"wx"});
-  console.log(JSON.stringify(result));
+  terminalEvidence = result;
 } finally {await browser.close();}
+
+if (output) writeEvidenceFile(output, JSON.stringify(terminalEvidence, null, 2) + "\n");
+console.log(JSON.stringify(terminalEvidence));

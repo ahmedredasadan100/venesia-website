@@ -1,6 +1,7 @@
-import type { AboutCtaModuleConfig, CtaBlockConfig } from "../../lib/page-blocks/configs";
+import type { AboutCtaModuleConfig } from "../../lib/page-blocks/configs";
 import {
   asAboutCtaConfig,
+  asCtaConfig,
   resolvePageBlockTextFormattingMap,
   type PageBlockTextFormattingMap,
 } from "../../lib/page-blocks/configs";
@@ -79,7 +80,7 @@ export function mapAboutCtaBlock(block: ResolvedPageBlock): AboutCtaModuleConten
 
 /** Legacy CTA block templates (cta_block_templates) → same public shape. */
 export function mapLegacyProjectsCtaBlock(block: ResolvedPageBlock): AboutCtaModuleContent {
-  const config = block.template.config as CtaBlockConfig;
+  const config = asCtaConfig(block.template.config, block.template);
 
   return {
     ...(config.ctaBold === undefined ? {} : { ctaBold: config.ctaBold }),
@@ -90,10 +91,12 @@ export function mapLegacyProjectsCtaBlock(block: ResolvedPageBlock): AboutCtaMod
       { field: "eyebrow", defaults: { bold: true } },
       { field: "title", defaults: { bold: true } },
       { field: "description" },
+      { field: "cta" },
     ]),
     button: {
       label: config.primaryCta?.label ?? "",
       href: config.primaryCta?.href ?? "/projects",
+      target: config.primaryCta?.target,
     },
     note: "",
     image: normalizePublicImageSrc(config.backgroundImage),

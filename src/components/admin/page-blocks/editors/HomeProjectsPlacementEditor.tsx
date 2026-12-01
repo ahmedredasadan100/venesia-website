@@ -14,6 +14,7 @@ import { ADMIN_FORM_STACK_CLASS_NAME,
   AdminFormGrid,
   AdminCard,
   AdminFormControlHeader,
+  AdminFormField,
   AdminFormListboxSelect,
   AdminFormSwitch,
   AdminLinkField,
@@ -22,7 +23,12 @@ import { ADMIN_FORM_STACK_CLASS_NAME,
 import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
 import { linkDefaultFromContainer } from "../../../../lib/admin/links/link-defaults";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
-import { adminFormLabelClassName, adminFormHintClassName, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
+import {
+  ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,
+  ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME,
+  adminFormFieldClassName,
+  adminFormLabelClassName,
+} from "../../../../lib/admin/admin-ui-styles";
 import {
   resolvePageBlockTextFormat,
   type HomeProjectsModuleConfig,
@@ -45,13 +51,14 @@ function VisibilityToggle({
   defaultChecked: boolean;
 }) {
   return (
-    <AdminCard presentation="premium" className="h-full p-3">
+    <AdminCard presentation="field" className="self-start">
       <AdminFormSwitch
         name={name}
-        label={<AdminFormControlHeader presentation="leading-icon" title={label} icon={<AdminModuleTabIcon name="settings" />} />}
+        label={<AdminFormControlHeader presentation="compact-inline" title={label} icon={<AdminModuleTabIcon name="settings" />} />}
         value="true"
         defaultChecked={defaultChecked}
         embedded
+        embeddedLayout="inline"
       />
     </AdminCard>
   );
@@ -68,14 +75,16 @@ function AlignmentChoice({
 }) {
   const [alignment, setAlignment] = useState<ButtonAlignment>(defaultValue);
   return (
-    <AdminCard presentation="premium" className="h-full space-y-3 p-3">
-      <AdminFormControlHeader presentation="leading-icon" title={label} icon={<AdminModuleTabIcon name="settings" />} />
+    <AdminCard presentation="field" className="flex flex-wrap items-center justify-between gap-2 self-start">
+      <AdminFormControlHeader presentation="compact-inline" title={label} icon={<AdminModuleTabIcon name="settings" />} />
       <input type="hidden" name={name} value={alignment} />
       <AdminTextFormatControls
         ariaLabel={label}
         alignmentAriaLabel={label}
         alignment={alignment}
         onAlignmentChange={(next) => setAlignment(next as ButtonAlignment)}
+        embedded
+        density="compact"
       />
     </AdminCard>
   );
@@ -107,35 +116,40 @@ export default function HomeProjectsPlacementEditor({
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
       {section === "all" || section === "projects" ? (
         <AdminFormGrid columns={2}>
-          <AdminCard presentation="premium" className="h-full p-3">
-            <label className={adminFormLabelClassName({ textInset: true })}>
-              <AdminFormControlHeader presentation="leading-icon" title="عدد المشاريع المعروضة" icon={<AdminModuleTabIcon name="section" />} />
+          <AdminCard presentation="field" className="self-start">
+            <AdminFormField
+              layout="inline-compact-control"
+              labelClassName={adminFormLabelClassName()}
+              label={<AdminFormControlHeader presentation="compact-inline" title="عدد المشاريع المعروضة" icon={<AdminModuleTabIcon name="section" />} />}
+            >
               <input
                 name="projects_limit"
                 type="number"
                 min={1}
                 defaultValue={config.projectsLimit ?? ""}
-                placeholder="مثال: 1، 3، 4، 6، 10 — اتركه فارغًا لعرض كل المشاريع"
                 dir="ltr"
-                className={fieldClassName()}
+                className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
               />
-            </label>
+            </AdminFormField>
           </AdminCard>
           <VisibilityToggle
             name="show_project_location"
             label="إظهار موقع المشروع داخل البطاقات"
             defaultChecked={config.showProjectLocation !== false}
           />
-          <AdminCard presentation="premium" className="h-full p-3">
-            <label className={adminFormLabelClassName({ textInset: true })}>
-              <AdminFormControlHeader presentation="leading-icon" title="نص زر الكارت" icon={<AdminModuleTabIcon name="publish" />} />
+          <AdminCard presentation="field" className="self-start">
+            <AdminFormField
+              layout="inline"
+              labelClassName={adminFormLabelClassName()}
+              label={<AdminFormControlHeader presentation="compact-inline" title="نص زر الكارت" icon={<AdminModuleTabIcon name="publish" />} />}
+            >
               <input
                 name="card_cta_label"
                 defaultValue={config.cardCtaLabel ?? "استكشف المشروع"}
                 required
-                className={fieldClassName()}
+                className={adminFormFieldClassName("field-sizing-content min-w-20", "compact")}
               />
-            </label>
+            </AdminFormField>
           </AdminCard>
           <AlignmentChoice
             name="card_cta_alignment"
@@ -147,11 +161,7 @@ export default function HomeProjectsPlacementEditor({
 
       {section === "all" || section === "text" ? (
       <div className="space-y-4">
-        <p className={adminFormHintClassName({ textInset: true })}>
-          اترك أي حقل نصي فارغًا لاستخدام النص الافتراضي الحالي على الموقع.
-        </p>
-
-        <ModuleEditorFieldGrid>
+        <ModuleEditorFieldGrid presentation="plain">
           <ModuleEditorField nature="short-text" span={6}>
             <ModuleEditorVisibilityAlignRow
               label="النص التمهيدي"
@@ -216,20 +226,19 @@ export default function HomeProjectsPlacementEditor({
       ) : null}
 
       {section === "all" || section === "cta" ? (
-        <ModuleEditorFieldGrid className="items-stretch">
+        <ModuleEditorFieldGrid presentation="plain" className="items-stretch">
           <ModuleEditorField nature="link" span={4}>
             <div data-premium-cta-panel="data" className="h-full">
-              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-data" sectionHeading="بيانات الزر" sectionDescription="أدخل نص الزر ورابطه." icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
+              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-data" sectionHeading="بيانات الزر" icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
                 <AdminFormGrid columns={1}>
-                  <AdminCard presentation="premium" className="p-3">
-                    <label className={adminFormLabelClassName({ textInset: true })}>
-                      <span data-admin-form-label-text>نص الزر</span>
+                  <AdminCard presentation="field">
+                    <AdminFormField layout="inline" label="نص الزر">
                       <input
                         name="footer_cta_label"
                         defaultValue={config.footerCta?.label ?? ""}
                         className={fieldClassName()}
                       />
-                    </label>
+                    </AdminFormField>
                   </AdminCard>
                   <AdminCard presentation="premium" className="p-3">
                     <AdminLinkField
@@ -250,20 +259,23 @@ export default function HomeProjectsPlacementEditor({
           </ModuleEditorField>
           <ModuleEditorField nature="standard" span={8}>
             <div data-premium-cta-panel="appearance" className="h-full">
-              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-appearance" sectionHeading="مظهر وسلوك الزر" sectionDescription="خصص ظهور الزر وطريقة فتح رابطه ومحاذاته في الصفحة." icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
+              <ModuleEditorSection presentation="panel" header={<AdminModuleSectionHeader id="home-projects-cta-appearance" sectionHeading="مظهر وسلوك الزر" icon="publish" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} />} className="flex h-full flex-col gap-3">
                 <AdminFormGrid columns={2}>
-                  <div data-premium-cta-control="visibility" className="min-w-0 h-full">
+                  <div data-premium-cta-control="visibility" className="min-w-0">
                     <VisibilityToggle
                       name="show_footer_cta"
                       label="إظهار زر أسفل السكشن"
                       defaultChecked={config.showFooterCta !== false}
                     />
                   </div>
-                  <div data-premium-cta-control="target" className="min-w-0 h-full">
-                    <AdminCard presentation="premium" className="h-full space-y-3 p-3">
+                  <div data-premium-cta-control="target" className="min-w-0">
+                    <AdminCard presentation="field">
                       <AdminFormListboxSelect
                         name="footer_cta_open_target"
-                        label={<AdminFormControlHeader presentation="leading-icon" title="فتح الرابط" description="حدد كيف يتم فتح الرابط." icon={<AdminModuleTabIcon name="publish" />} />}
+                        label={<AdminFormControlHeader presentation="compact-inline" title="فتح الرابط" icon={<AdminModuleTabIcon name="publish" />} />}
+                        layout="inline"
+                        controlSize="compact"
+                        labelClassName={adminFormLabelClassName()}
                         defaultValue={
                           config.footerCta?.target === "_blank" ? "_blank" : "_self"
                         }
@@ -275,7 +287,7 @@ export default function HomeProjectsPlacementEditor({
                       />
                     </AdminCard>
                   </div>
-                  <div data-premium-cta-control="alignment" className="min-w-0 h-full">
+                  <div data-premium-cta-control="alignment" className="min-w-0">
                     <AlignmentChoice
                       name="footer_cta_alignment"
                       label="محاذاة الزر"

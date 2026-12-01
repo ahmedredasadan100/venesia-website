@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { currentArchitectureBoundaryFiles, evaluateArchitectureBoundaries } from "./lib/architecture-boundary-guard.mts";
 import { assertFreshMeasurementControl, createAdminMeasurementRestoreTransition, readCompletedRestoreReceipt } from "./fixtures/admin-measurement-restore-transition.mjs";
 import { classifyVerificationImport, loadVerificationOwner } from "./lib/verification-module-loader.mjs";
-import { selectSourceInventory, sourceIncluded } from "./lib/verification-source-inventory.mts";
+import { planVerificationEnvelope, selectSourceInventory, sourceIncluded } from "./lib/verification-source-inventory.mts";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const required = ["package.json", "package-lock.json", "tsconfig.json"];
@@ -242,13 +242,24 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
   assert.equal((artifact.if as string).replace(/\s+/gu, ""), "${{always()&&steps.qa-change-impact.outcome!='skipped'&&steps.qa-change-impact.outcome!=''}}", "Publish after success/failure/cancellation only when the source step started");
   assert.ok(!Object.hasOwn(artifact, "continue-on-error") || artifact["continue-on-error"] === false);
   assert.ok(record(artifact.with));
-  assert.equal(artifact.with.path, "${{ runner.temp }}/qa-change-impact.json\n.tmp-qa/admission-qualification-*/**\n.tmp-qa/owned-process-controls-*/**\n", "Upload only the exact source report and owned qualification evidence; exclude the source workspace, private files and unrelated proof");
-  assert.equal(artifact.with["include-hidden-files"], true, "Preserve the explicitly selected owned evidence beneath .tmp-qa");
+  assert.equal(artifact.with.path, "${{ runner.temp }}/qa-change-impact.json", "Upload only the candidate identity receipt");
+  assert.ok(!Object.hasOwn(artifact.with, "include-hidden-files") || artifact.with["include-hidden-files"] === false);
   assert.equal(artifact.with["if-no-files-found"], "error");
   assert.ok(!Object.hasOwn(artifact.with, "overwrite") || artifact.with.overwrite === false);
   const browser = exactly(step => step.run === "npx playwright install --with-deps chromium", "Preserve the existing browser installation");
   const gate = exactly(step => step.run === "npm run ci:check", "Preserve the complete canonical required gate once");
   assert.ok(active(browser) && active(gate));
+  const requiredStep = (script: string, command: string) => {
+    assert.equal(scripts[script]?.split(" && ").filter(step => step === command).length, 1,
+      `${script} must execute ${command} exactly once`);
+  };
+  requiredStep("ci:check", "npm run verify:admin-runtime");
+  requiredStep("verify:admin-runtime", "npm run verify:admin-query-save-failure-contracts");
+  requiredStep("verify:admin-runtime", "npm run verify:executable-governance");
+  requiredStep("verify:admin-query-save-failure-contracts", "node --experimental-strip-types scripts/qa-admin-form-guarded-navigation.mts --save-cache-only");
+  requiredStep("verify:executable-governance", "node --experimental-strip-types scripts/verify-executable-governance.mts");
+  requiredStep("verify:executable-governance", "npm run verify:verification-infrastructure");
+  assert.equal(scripts["verify:verification-infrastructure"], "node --experimental-strip-types scripts/verify-verification-infrastructure.mts && npm run verify:local-development-supabase && npm run verify:isolated-supabase");
   assert.equal(steps.indexOf(impact), steps.indexOf(install) + 1, "Inspect source before expensive browser setup");
   assert.equal(steps.indexOf(artifact), steps.indexOf(impact) + 1, "Keep failed source evidence before later steps");
   assert.ok(steps.indexOf(browser) > steps.indexOf(artifact) && steps.indexOf(gate) > steps.indexOf(browser), "Source consistency does not replace Browser or the full required gate");
@@ -301,7 +312,7 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
     ["missing-report skip", value => { (artifact(value).with as Record<string, unknown>)["if-no-files-found"] = "ignore"; }],
     ["broad evidence upload", value => { (artifact(value).with as Record<string, unknown>).path = "."; }],
     ["private or unrelated evidence upload", value => { (artifact(value).with as Record<string, unknown>).path = String((artifact(value).with as Record<string, unknown>).path) + ".tmp-qa/**\n.env.local\n"; }],
-    ["hidden qualification evidence omitted", value => { (artifact(value).with as Record<string, unknown>)["include-hidden-files"] = false; }],
+    ["hidden evidence upload", value => { (artifact(value).with as Record<string, unknown>)["include-hidden-files"] = true; }],
     ["overwritten attempt", value => { (artifact(value).with as Record<string, unknown>).overwrite = true; }],
     ["late source inspection", value => { const selected = impact(value); primary(value).steps = primary(value).steps.filter(step => step !== selected); primary(value).steps.push(selected); }],
     ["missing full gate", value => { primary(value).steps = primary(value).steps.filter(step => step.run !== "npm run ci:check"); }],
@@ -320,8 +331,50 @@ function assertQualityChangeImpactWorkflow(source: string, scripts: Readonly<Rec
     assert.throws(() => assertQualityChangeImpactWorkflow(yaml.dump(changed, { lineWidth: -1 }), scripts), label);
   }
   assert.throws(() => assertQualityChangeImpactWorkflow(source, { ...scripts, "verify:isolated-supabase": "node scripts/parallel-qa.mjs" }), "Canonical source driver cannot be redirected");
+  for (const name of ["verify:admin-query-save-failure-contracts", "verify:executable-governance", "verify:verification-infrastructure"]) {
+    assert.throws(() => assertQualityChangeImpactWorkflow(source, { ...scripts, [name]: "node scripts/parallel-qa.mjs" }), `Full gate must preserve ${name}`);
+  }
   assert.throws(() => assertQualityChangeImpactWorkflow("jobs: [", scripts), "Malformed workflow must fail closed");
   console.log(`PASS existing QA change-impact workflow: 2 positive forms and ${negatives.length + 2} rejection controls; no workflow or integration runtime is executed.`);
+}
+
+{
+  const file = "scripts/lib/isolated-public-verification.mts";
+  const { scripts } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const readme = { status: "M", file: "README.md" };
+  const bounded = planVerificationEnvelope([readme], scripts);
+  assert.equal(bounded.profile, "bounded_documentation");
+  assert.deepEqual(bounded.commands, ["lint", "typecheck", "verify:executable-governance"]);
+  for (const delta of [
+    [], [{ status: "T", file: "README.md" }], [{ status: "D", file: "README.md" }],
+    [{ status: "M", file: "readme.md" }], [{ status: "M", file: "docs/unreviewed.md" }],
+    [readme, { status: "M", file }], [{ status: "M", file: "src/app/page.tsx" }],
+  ]) assert.deepEqual(planVerificationEnvelope(delta, scripts).commands, ["ci:check"], "Unknown impact must select the canonical complete gate");
+  assert.throws(() => planVerificationEnvelope([readme], { ...scripts, "ci:check": "" }), /Missing canonical verification command/u);
+  const productCases = [
+    ["src/components/admin/page-blocks/FeaturedModuleEditClient.tsx", "verify:featured-module"],
+    ["src/components/admin/page-blocks/FeedModuleEditClient.tsx", "verify:feed-module-contract-integrity"],
+    ["src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx", "verify:internal-hero-config"],
+  ];
+  for (const [file, ownerCheck] of productCases) {
+    const delta = [{ status: "M", file }];
+    assert.deepEqual(planVerificationEnvelope(delta, scripts).commands, ["ci:check"]);
+    const candidate = planVerificationEnvelope(delta, scripts, new Set([file]));
+    assert.equal(candidate.profile, "bounded_product_candidate");
+    assert.deepEqual(candidate.commands, [
+      ...bounded.commands, ownerCheck, "verify:page-block-editor-presentation", "verify:specialized-editor-presentation",
+      "build", "verify:product-surface-identity-build", "verify:platform-contracts", "test:e2e:public",
+    ]);
+    assert.throws(() => planVerificationEnvelope(delta, { ...scripts, [ownerCheck]: "" }, new Set([file])), /Missing canonical verification command/u);
+  }
+  for (const file of [
+    "src/components/admin/ui/AdminCard.tsx", "src/components/admin/ui/AdminForm.tsx",
+    "src/components/page-composition/PageSlotLayout.tsx", "src/lib/SharedRuntime.tsx",
+    "src/lib/auth/permissions.ts", "sql/schema.sql", ".github/workflows/quality-gate.yml",
+  ]) {
+    assert.deepEqual(planVerificationEnvelope([{ status: "M", file }], scripts, new Set([file])).commands, ["ci:check"]);
+  }
+  console.log("PASS Git verification envelope: documentation, product, and conservative fallback controls.");
 }
 
 console.log("PASS verification infrastructure: source, loader, owner boundaries and restore transition positive/negative controls.");

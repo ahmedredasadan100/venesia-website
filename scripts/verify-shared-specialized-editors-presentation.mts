@@ -65,6 +65,7 @@ if (process.argv.includes("--unified-header-owner")) {
   verifyExplicitEmbeddedHeaderContexts();
   verifyCurrentEditorNavigation();
   verifyCurrentModuleIdentity();
+  verifyCurrentIdentityLayoutAdoption();
   console.log(`Unified Section Header verification passed (${passed} affected checks; source/SSR only).`);
   process.exit(0);
 }
@@ -695,10 +696,12 @@ function hasFaqCanonicalLabelInset(source: string, fieldSource: string) {
   const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find(
     (property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === name,
   )?.initializer?.getText(tree);
-  if (!canonicalHelper || fields.length !== 2 || !["السؤال", "الإجابة"].every((label) => fields.some((field) =>
+  const expectedFields = [["السؤال", "faq_question"], ["الإجابة", "faq_answer"]];
+  if (!canonicalHelper || fields.length !== 2 || !expectedFields.every(([label, name]) => fields.some((field) =>
     attribute(field.openingElement, "label") === `"${label}"` &&
     attribute(field.openingElement, "labelClassName") === "{panel ? adminFormLabelClassName({ textInset: true }) : undefined}" &&
-    field.openingElement.attributes.properties.length === 2))) return false;
+    field.openingElement.attributes.properties.length === 2 &&
+    field.children.some((child) => ts.isJsxSelfClosingElement(child) && attribute(child, "name") === `"${name}"`)))) return false;
   const nativeFields = nodes.filter(ts.isJsxSelfClosingElement).filter((node) =>
     ["input", "textarea"].includes(node.tagName.getText(tree)) && attribute(node, "onChange") !== undefined,
   );
@@ -713,31 +716,112 @@ function hasFaqCanonicalLabelInset(source: string, fieldSource: string) {
 
   const fieldTree = ts.createSourceFile("AdminForm.tsx", fieldSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const props = fieldTree.statements.find((node): node is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(node) && node.name.text === "AdminFormFieldProps");
-  const port = props && ts.isTypeLiteralNode(props.type) ? props.type.members.find((node): node is ts.PropertySignature =>
-    ts.isPropertySignature(node) && node.name.getText(fieldTree) === "labelClassName",
-  ) : undefined;
+  const ports = props && ts.isTypeLiteralNode(props.type) ? props.type.members.filter(ts.isPropertySignature) : [];
+  if (!["labelClassName", "htmlFor"].every((name) => ports.some((port) =>
+    port.name.getText(fieldTree) === name && port.questionToken && port.type?.kind === ts.SyntaxKind.StringKeyword))) return false;
+
   const owner = fieldTree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "AdminFormField");
-  const markup = owner?.body?.getText(fieldTree) ?? "";
-  return Boolean(port?.questionToken && port.type?.getText(fieldTree) === "string" &&
-    markup.includes('labelClassName ?? adminFormLabelClassName({ textInset: true })') &&
-    markup.includes('<span data-admin-form-label-text>') &&
+  const body = owner?.body;
+  const parameter = owner?.parameters[0]?.name;
+  if (!body || !parameter || !ts.isObjectBindingPattern(parameter) || !parameter.elements.some((element) =>
+    !element.propertyName && !element.initializer && ts.isIdentifier(element.name) && element.name.text === "htmlFor")) return false;
+
+  const jsxElement = (expression: ts.Expression | undefined) => {
+    const element = expression && ts.isParenthesizedExpression(expression) ? expression.expression : expression;
+    return element && ts.isJsxElement(element) ? element : undefined;
+  };
+  const field = jsxElement(body.statements.find(ts.isReturnStatement)?.expression);
+  if (!field) return false;
+  const wrapper = field.openingElement;
+  const bindings = body.statements.filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations]);
+  const wrapperBinding = bindings
+    .find((declaration) => declaration.name.getText(fieldTree) === wrapper.tagName.getText(fieldTree))?.initializer;
+  if (!wrapperBinding || !ts.isConditionalExpression(wrapperBinding) ||
+    wrapperBinding.condition.getText(fieldTree) !== "htmlFor" ||
+    !ts.isStringLiteral(wrapperBinding.whenTrue) || wrapperBinding.whenTrue.text !== "div" ||
+    !ts.isStringLiteral(wrapperBinding.whenFalse) || wrapperBinding.whenFalse.text !== "label") return false;
+
+  const captionGate = field.children.filter(ts.isJsxExpression).map(child => child.expression).find(
+    (expression): expression is ts.ConditionalExpression => Boolean(expression && ts.isConditionalExpression(expression) &&
+      expression.condition.getText(fieldTree) === "label != null || required" && expression.whenFalse.kind === ts.SyntaxKind.NullKeyword),
+  );
+  const caption = captionGate?.whenTrue;
+  if (!caption || !ts.isConditionalExpression(caption) || caption.condition.getText(fieldTree) !== "htmlFor") return false;
+  const explicitCaption = jsxElement(caption?.whenTrue);
+  const implicitCaption = jsxElement(caption?.whenFalse);
+  if (!explicitCaption || !implicitCaption) return false;
+  const labelContent = bindings.find((declaration) => declaration.name.getText(fieldTree) === "labelContent")?.initializer;
+  if (!labelContent || !ts.isJsxFragment(labelContent) || !labelContent.children.some(
+    (child) => ts.isJsxExpression(child) && child.expression?.getText(fieldTree) === "label",
+  )) return false;
+  const explicitLabel = explicitCaption.openingElement;
+  const implicitLabel = implicitCaption.openingElement;
+  const hintExpression = field.children.filter(ts.isJsxExpression).map(child => child.expression).find(
+    (expression): expression is ts.ConditionalExpression => Boolean(expression && ts.isConditionalExpression(expression) && expression.condition.getText(fieldTree) === "hint"),
+  );
+  const hint = jsxElement(hintExpression?.whenTrue);
+  const hintMarkup = hint && hint.openingElement.tagName.getText(fieldTree) === "span" &&
+    getJsxStringValue(getJsxAttribute(hint.openingElement, "data-admin-form-field-support")) === "" &&
+    getJsxAttribute(hint.openingElement, "className")?.initializer?.getText(fieldTree) === "{adminFormHintClassName({ textInset: true })}" &&
+    hint.children.length === 1 && ts.isJsxExpression(hint.children[0]) && hint.children[0].expression?.getText(fieldTree) === "hint" &&
+    hintExpression?.whenFalse.kind === ts.SyntaxKind.NullKeyword;
+  const markup = body.getText(fieldTree);
+  return Boolean(getJsxStringValue(getJsxAttribute(wrapper, "data-admin-form-field")) === "" &&
+    getJsxAttribute(wrapper, "className")?.initializer?.getText(fieldTree).includes('labelClassName ?? adminFormLabelClassName({ textInset: true })') &&
+    explicitLabel.tagName.getText(fieldTree) === "label" && implicitLabel.tagName.getText(fieldTree) === "span" &&
+    getJsxAttribute(explicitLabel, "htmlFor")?.initializer?.getText(fieldTree) === "{htmlFor}" &&
+    !getJsxAttribute(implicitLabel, "htmlFor") &&
+    [explicitCaption, implicitCaption].every((label) =>
+      getJsxAttribute(label.openingElement, "data-admin-form-label-text") &&
+      label.children.some((child) => ts.isJsxExpression(child) && child.expression?.getText(fieldTree) === "labelContent")) &&
     markup.includes('{required ? <> <span className="text-red-400">*</span></> : null}') &&
-    markup.includes('<label data-admin-form-field=""') &&
-    markup.includes('<div data-admin-form-field-control="" className="min-w-0">{children}</div>') &&
-    markup.includes('{hint ? <span className={adminFormHintClassName({ textInset: true })}>{hint}</span> : null}') &&
+    field.children.some((child) => ts.isJsxElement(child) && child.openingElement.tagName.getText(fieldTree) === "div" &&
+      getJsxStringValue(getJsxAttribute(child.openingElement, "data-admin-form-field-control")) === "" &&
+      getJsxStringValue(getJsxAttribute(child.openingElement, "className")) === "min-w-0" &&
+      child.children.some(content => ts.isJsxExpression(content) && content.expression?.getText(fieldTree) === "children")) &&
+    hintMarkup &&
     !markup.includes('presentation ==='));
 }
 
 const formFieldOwnerSource = read("src/components/admin/ui/AdminForm.tsx");
 check("FAQ title rows retain their explicit label port and native controls through the unified Form Field default", hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource));
-check("negative FAQ label fixtures reject local alignment, missing opt-in, changed control padding, required shared ports, lost markers and changed field spacing",
-  !hasFaqCanonicalLabelInset(faqEditorSource.replace('adminFormLabelClassName({ textInset: true })', 'adminFormLabelClassName()'), formFieldOwnerSource) &&
-  !hasFaqCanonicalLabelInset(faqEditorSource.replace('panel ? adminFormLabelClassName({ textInset: true }) : undefined', 'adminFormLabelClassName({ textInset: true })'), formFieldOwnerSource) &&
-  !hasFaqCanonicalLabelInset(faqEditorSource.replace('labelClassName={panel ? adminFormLabelClassName({ textInset: true }) : undefined}', 'labelClassName="ps-3"'), formFieldOwnerSource) &&
-  !hasFaqCanonicalLabelInset(faqEditorSource.replace('className={adminFormFieldClassName()}', 'className={adminFormFieldClassName("pr-3")}'), formFieldOwnerSource) &&
-  !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace('labelClassName?: string;', 'labelClassName: string;')) &&
-  !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace(' data-admin-form-label-text', '')) &&
-  !hasFaqCanonicalLabelInset(faqEditorSource, formFieldOwnerSource.replace('<div data-admin-form-field-control="" className="min-w-0">{children}</div>', '<div>{children}</div>')));
+const faqLabelConsumerMutations = [
+  ["lost FAQ inset", 'adminFormLabelClassName({ textInset: true })', 'adminFormLabelClassName()'],
+  ["lost panel opt-in", 'panel ? adminFormLabelClassName({ textInset: true }) : undefined', 'adminFormLabelClassName({ textInset: true })'],
+  ["local inset class", 'labelClassName={panel ? adminFormLabelClassName({ textInset: true }) : undefined}', 'labelClassName="ps-3"'],
+  ["changed input padding", 'className={adminFormFieldClassName()}', 'className={adminFormFieldClassName("pr-3")}'],
+] as const;
+for (const [name, original, replacement] of faqLabelConsumerMutations) {
+  const mutant = faqEditorSource.replace(original, replacement);
+  assert.notEqual(mutant, faqEditorSource, name);
+  assert.equal(hasFaqCanonicalLabelInset(mutant, formFieldOwnerSource), false, name);
+}
+const swappedFaqLabels = faqEditorSource.replace(/label="(السؤال|الإجابة)"/gu,
+  (_, label) => label === "السؤال" ? 'label="الإجابة"' : 'label="السؤال"');
+assert.notEqual(swappedFaqLabels, faqEditorSource);
+assert.equal(hasFaqCanonicalLabelInset(swappedFaqLabels, formFieldOwnerSource), false, "misassociated FAQ labels");
+const faqLabelOwnerMutations = [
+  ["required label port", 'labelClassName?: string;', 'labelClassName: string;'],
+  ["required htmlFor port", 'htmlFor?: string;', 'htmlFor: string;'],
+  ["lost default inset", 'labelClassName ?? adminFormLabelClassName({ textInset: true })', 'labelClassName ?? adminFormLabelClassName()'],
+  ["lost label content", '<>{label}{required ?', '<>{required ?'],
+  ["reversed wrappers", 'htmlFor ? "div" : "label"', 'htmlFor ? "label" : "div"'],
+  ["detached explicit label", 'htmlFor={htmlFor}', 'htmlFor="foreign"'],
+  ["lost explicit marker", '<label data-admin-form-field-label="" data-admin-form-label-text htmlFor=', '<label data-admin-form-field-label="" htmlFor='],
+  ["lost implicit marker", '<span data-admin-form-field-label="" data-admin-form-label-text>', '<span data-admin-form-field-label="">'],
+  ["lost field marker", 'data-admin-form-field=""', 'data-lost-field=""'],
+  ["lost control wrapper", '<div data-admin-form-field-control="" className="min-w-0"', '<div className="min-w-0"'],
+  ["lost hint support slot", '<span data-admin-form-field-support="" className={adminFormHintClassName', '<span className={adminFormHintClassName'],
+  ["lost hint inset", '<span data-admin-form-field-support="" className={adminFormHintClassName({ textInset: true })}>{hint}</span>', '<span data-admin-form-field-support="" className={adminFormHintClassName()}>{hint}</span>'],
+  ["detached hint value", 'className={adminFormHintClassName({ textInset: true })}>{hint}</span>', 'className={adminFormHintClassName({ textInset: true })}>Missing hint</span>'],
+] as const;
+for (const [name, original, replacement] of faqLabelOwnerMutations) {
+  const mutant = formFieldOwnerSource.replace(original, replacement);
+  assert.notEqual(mutant, formFieldOwnerSource, name);
+  assert.equal(hasFaqCanonicalLabelInset(faqEditorSource, mutant), false, name);
+}
+check(`FAQ label guard rejects ${faqLabelConsumerMutations.length + faqLabelOwnerMutations.length + 1} effective consumer and shared-owner mutations`, true);
 
 function hasFaqPreviewWithoutDuplicateTitle(source: string) {
   const tree = ts.createSourceFile(faqEditorPath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -791,10 +875,43 @@ function hasBoundedEqualHeightGrid(source: string) {
   };
   if (!presentation) return false;
   visit(presentation);
+  const unwrap = (node: ts.Expression | undefined): ts.Expression | undefined => node && ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+  const returns = grid.body.statements.filter(ts.isReturnStatement);
+  if (returns.length !== 1) return false;
+  const returned = unwrap(returns[0].expression), hasWidths = binding.elements.some(node => node.name.getText(tree) === "columnWidths" && node.initializer === undefined);
+  let rendered = returned, columns = unwrap(constants.get("columnsClassName"));
+  const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === name)?.initializer?.getText(tree);
+  if (hasWidths) {
+    if (!returned || !ts.isConditionalExpression(returned) || returned.condition.getText(tree).replace(/\s/gu,"") !== "columnWidths&&!contentWidths" || returned.whenFalse.getText(tree) !== "grid" || !ts.isJsxElement(returned.whenTrue) ||
+      returned.whenTrue.openingElement.tagName.getText(tree) !== "div" || attribute(returned.whenTrue.openingElement, "className") !== '"@container/admin-form-grid min-w-0"' ||
+      returned.whenTrue.children.filter(ts.isJsxExpression).map(node => node.expression?.getText(tree)).join("|") !== "grid" || returned.whenTrue.children.some(node => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node))) return false;
+    const renderDeclarations = declarations.filter(node => node.name.getText(tree) === "grid");
+    if (renderDeclarations.length !== 1 || !(renderDeclarations[0].parent.flags & ts.NodeFlags.Const)) return false;
+    rendered = unwrap(renderDeclarations[0].initializer);
+    if (!columns || !ts.isConditionalExpression(columns) || columns.condition.getText(tree) !== "alignedFieldRows" ||
+      resolveLiteral(columns.whenTrue) !== "grid-cols-[fit-content(40%)_minmax(0,1fr)]") return false;
+    columns = unwrap(columns.whenFalse);
+    if(constants.get("contentWidths")?.getText(tree).replace(/\s/gu,"")!=='columnWidths?.includes("content")??false'||!columns||!ts.isConditionalExpression(columns)||columns.condition.getText(tree)!=="contentWidths"||resolveLiteral(columns.whenTrue)!=="")return false;
+    columns=unwrap(columns.whenFalse);
+    if (!columns || !ts.isConditionalExpression(columns) || columns.condition.getText(tree) !== "columnWidths" || resolveLiteral(columns.whenTrue) !== "grid-cols-1 @min-[48rem]/admin-form-grid:grid-cols-[var(--admin-form-grid-columns)]") return false;
+    columns = unwrap(columns.whenFalse);
+    const widthStyle = unwrap(constants.get("columnWidthStyle")), sizing = unwrap(constants.get("fieldSizingClassName"));
+    if (!widthStyle || !ts.isConditionalExpression(widthStyle) || widthStyle.condition.getText(tree) !== "columnWidths" || widthStyle.whenFalse.getText(tree) !== "undefined" ||
+      !sizing || !ts.isConditionalExpression(sizing) || sizing.condition.getText(tree) !== "columnWidths" || resolveLiteral(sizing.whenFalse) !== ""||
+      !ts.isConditionalExpression(sizing.whenTrue)||sizing.whenTrue.condition.getText(tree)!=="contentWidths"||resolveLiteral(sizing.whenTrue.whenTrue)!==" [&>*]:flex-none [&>*]:max-w-full [&>:nth-child(1)]:w-[var(--admin-form-grid-column-1)] [&>:nth-child(2)]:w-[var(--admin-form-grid-column-2)] [&>:nth-child(3)]:w-[var(--admin-form-grid-column-3)]") return false;
+  }
+  if (!columns || !ts.isConditionalExpression(columns) || columns.condition.getText(tree).replace(/\s+/gu, "") !== 'columns===2&&columnRatio==="3:2"' ||
+    !ts.isConditionalExpression(columns.whenTrue) || columns.whenTrue.condition.getText(tree) !== 'presentation === "equal-height-columns"' ||
+    resolveLiteral(columns.whenTrue.whenTrue) !== "grid-cols-1 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" ||
+    resolveLiteral(columns.whenTrue.whenFalse) !== "grid-cols-1 items-start md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]") return false;
+  if (!rendered || !ts.isJsxElement(rendered) || rendered.openingElement.tagName.getText(tree) !== "div" || attribute(rendered.openingElement, "data-admin-form-grid") !== "{presentation}" ||
+    rendered.openingElement.attributes.properties.some(ts.isJsxSpreadAttribute) || !attribute(rendered.openingElement, "className")?.includes("${presentationClassName}") ||
+    !attribute(rendered.openingElement,"className")?.includes('${contentWidths ? "flex flex-wrap items-start justify-start" : "grid"}')||
+    rendered.children.filter(ts.isJsxExpression).map(node => node.expression?.getText(tree)).join("|") !== "children" ||
+    (hasWidths && attribute(rendered.openingElement, "style") !== "{columnWidthStyle}")) return false;
   return branches.get('presentation === "control-cards"') === "items-stretch [&>*]:rounded-2xl [&>*]:border [&>*]:border-white/10 [&>*]:bg-[#05070B] [&>*]:p-3" &&
-    branches.get('presentation === "aligned-fields"') === "items-start [&>*]:row-span-3 [&>*]:grid [&>*]:grid-rows-subgrid [&>*]:items-start [&>*]:gap-2 [&>*]:space-y-0 [&>*>*]:mt-0 [&>[data-admin-form-grid-item]_[data-admin-form-field]]:contents [&>[data-admin-form-grid-item]_[data-admin-form-field]>[data-admin-form-field-control]]:min-w-0 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents [&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1" &&
-    branches.get('presentation === "equal-height-columns"') === "items-stretch [&>*]:self-stretch" &&
-    grid.body.statements.some((node) => ts.isReturnStatement(node) && node.expression?.getText(tree).includes("${presentationClassName}"));
+    branches.get('presentation === "aligned-fields"') === "items-start [&>*]:row-span-3 [&>*]:grid [&>*]:grid-rows-subgrid [&>*]:items-start [&>*]:gap-2 [&>*]:space-y-0 [&>*>*]:mt-0 [&>[data-admin-form-grid-item]_[data-admin-form-field]:not([data-admin-form-listbox-layout=inline])]:contents [&>[data-admin-form-grid-item]_[data-admin-form-field]>[data-admin-form-field-control]]:min-w-0 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2 [&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents [&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1" &&
+    branches.get('presentation === "equal-height-columns"') === "items-stretch [&>*]:self-stretch";
 }
 
 function hasCanonicalFaqEqualHeightColumns(source: string) {
@@ -844,10 +961,20 @@ verifyCurrentAlignedGridSelectors();
 function verifyCurrentAlignedGridSelectors() {
   const source = read("src/components/admin/ui/AdminFormRuntime.tsx"); assert.ok(hasBoundedEqualHeightGrid(source));
   for (const [from, to] of [
-    ["[&>[data-admin-form-grid-item]_[data-admin-form-field]]:contents", "[&_[data-admin-form-field]]:contents"],
+    ['columnRatio === "3:2"', 'columnRatio === "1:1"'],
+    ["[&>[data-admin-form-grid-item]_[data-admin-form-field]:not([data-admin-form-listbox-layout=inline])]:contents", "[&_[data-admin-form-field]]:contents"],
     ["[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface]]:row-start-2", ""],
     ["[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:contents", "[&>[data-admin-form-grid-item]_[data-admin-form-switch-surface=embedded]]:contents"],
     ["[&>[data-admin-form-switch-surface=embedded]:not([data-admin-form-switch-layout=inline])]:grid-cols-1", "[&_[data-admin-form-switch-surface]]:grid-cols-1"],
+    ["return columnWidths && !contentWidths ?", "return true ?"],
+    ['{grid}</div> : grid', '{grid}</div> : null'],
+    ['{grid}</div> : grid', '{null}</div> : grid'],
+    ['${presentationClassName}${fieldContainerClassName}', '${fieldContainerClassName}'],
+    ['as CSSProperties : undefined', 'as CSSProperties : {}'],
+    ['columnWidths?.includes("content") ?? false','true'],
+    ['flex flex-wrap items-start justify-start','flex items-start justify-start'],
+    ['[&>*]:flex-none','[&>*]:flex-1'],
+    ['[&>*]:max-w-full',''],
   ]) { const mutant = source.replaceAll(from, to); assert.notEqual(mutant, source); assert.equal(hasBoundedEqualHeightGrid(mutant), false); }
   check("Aligned Grid retains current bounded field and embedded Switch routing while rejecting descendant widening and inline loss", true);
 }
@@ -1302,7 +1429,10 @@ function hasEffectiveSectionSlotNegatives(path: string, source: string, owner: s
       for (const property of node.attributes.properties) if (ts.isJsxAttribute(property) && property.name.getText(tree) === "header") slots.push(property);
     ts.forEachChild(node, visit);
   }; visit(tree); assert.ok(slots.length > 0);
-  const imports = tree.statements.filter(ts.isImportDeclaration).filter(node => ts.isStringLiteral(node.moduleSpecifier) && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding => sections.has(binding.name.text)));
+  const consumedSection = (slots[0].parent.parent as ts.JsxOpeningLikeElement).tagName.getText(tree);
+  const imports = tree.statements.filter(ts.isImportDeclaration).filter(node => ts.isStringLiteral(node.moduleSpecifier) &&
+    node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) &&
+    node.importClause.namedBindings.elements.some(binding => binding.name.text === consumedSection));
   assert.equal(imports.length, 1);
   const replace = (node: ts.Node, value: string) => source.slice(0, node.getStart(tree)) + value + source.slice(node.end);
   const candidates = [replace(slots[0].name, "title"), replace(imports[0].moduleSpecifier, '"./ParallelSectionOwner"'), source.replace('sectionHeaderPresentation="premium"', 'sectionHeaderPresentation="default"')];
@@ -1639,6 +1769,8 @@ function hasSharedPremiumMenuPresentation(source: string, requiresGrid: boolean,
       }
       if (owner === "AdminFormControlHeader") headers++;
       if (owner === "AdminFormGrid") grids++;
+      if ((owner === "AdminFormField" || owner === "AdminFormListboxSelect") &&
+        (stringAttribute(node, "layout") !== "inline" || attribute(node, "className"))) valid = false;
       if (owner === "AdminActionButton" && stringAttribute(node, "type") === "submit") {
         submitActions++;
         if (stringAttribute(node, "variant") !== "primary") valid = false;
@@ -1814,6 +1946,11 @@ check(
     ![menu, menuItemForm].some((source) => /menu(?:Field|Label)ClassName/u.test(source)),
 );
 check(
+  "Menu field row guards reject restored local layout or a stacked ordinary field",
+  !hasSharedPremiumMenuPresentation(menuItemForm.replace('layout="inline"', 'layout="inline" className="flex flex-col"'), true) &&
+    !hasSharedPremiumMenuPresentation(menuItemForm.replace('layout="inline"', 'layout="stack"'), true),
+);
+check(
   "Menu item name, Parent and the single parent-only state owner share the existing three-column grid with standalone fallback preserved",
   hasMenuItemIdentityRow(menuItemForm, menuItemLink),
 );
@@ -1953,7 +2090,7 @@ async function verifyMetaListboxDescriptionPort(){
   const tree=ts.createSourceFile('listbox.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),declaration=tree.statements.find((node):node is ts.TypeAliasDeclaration=>ts.isTypeAliasDeclaration(node)&&node.name.text==='AdminFormListboxSelectProps');
   const port=declaration&&ts.isTypeLiteralNode(declaration.type)?declaration.type.members.find((node):node is ts.PropertySignature=>ts.isPropertySignature(node)&&node.name.getText(tree)==='ariaDescribedBy'):undefined;check('Listbox source descriptions are an optional string port on the existing native Form wrapper',port?.questionToken&&port.type?.kind===ts.SyntaxKind.StringKeyword);
   const node=tree.statements.find((node):node is ts.FunctionDeclaration=>ts.isFunctionDeclaration(node)&&node.name?.text==='AdminFormListboxSelect');assert.ok(node);const Stub=()=>null;
-  const load=(body:string)=>{const exports:{default?:(props:Record<string,unknown>)=>ReactNode}={};new Function('React','exports','useEffect','useId','useRef','useState','AdminListboxSelect','adminFormHintClassName','adminFormLabelClassName',ts.transpileModule(body,{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)({createElement},exports,()=>undefined,()=>'-fixture-',()=>({current:null}),(value:unknown)=>[value,()=>undefined],Stub,styles.adminFormHintClassName,styles.adminFormLabelClassName);assert.ok(exports.default);return exports.default;};
+  const load=(body:string)=>{const exports:{default?:(props:Record<string,unknown>)=>ReactNode}={};new Function('React','exports','useEffect','useId','useRef','useState','AdminListboxSelect','adminFormHintClassName','adminFormLabelClassName','adminFormInlineControlWidthStyle','ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME','ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME',ts.transpileModule(body,{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)({createElement},exports,()=>undefined,()=>'-fixture-',()=>({current:null}),(value:unknown)=>[value,()=>undefined],Stub,styles.adminFormHintClassName,styles.adminFormLabelClassName,styles.adminFormInlineControlWidthStyle,styles.ADMIN_FORM_INLINE_FIELD_LAYOUT_CLASS_NAME,styles.ADMIN_FORM_INLINE_INTRINSIC_LISTBOX_CLASS_NAME);assert.ok(exports.default);return exports.default;};
   const verify=(body:string)=>{const Wrapper=load(body);for(const loading of [false,true])for(const error of [null,'local error'])for(const unavailable of [false,true])for(const hint of [undefined,'local hint'])for(const external of [undefined,'source-note']){const rendered=Wrapper({id:'control',name:'field',options:unavailable?[]:[{value:'inherit',label:'inherit'}],defaultValue:'inherit',loading,error,hint,ariaDescribedBy:external});assert(isValidElement<{children?:ReactNode}>(rendered));const findControl=(children:ReactNode):ReactNode=>{for(const child of Children.toArray(children)){if(!isValidElement<{children?:ReactNode}>(child))continue;if(child.type===Stub)return child;const nested=findControl(child.props.children);if(nested)return nested;}return null;};const control=findControl(rendered.props.children);assert(isValidElement<{ariaDescribedBy?:string}>(control));const expected=[...(external?[external]:[]),...((loading||error||unavailable||hint)?['control-status']:[])];assert.deepEqual(control.props.ariaDescribedBy?.split(' ')??[],expected);}};
   const body=node.getText(tree);verify(body);check('Listbox normal/loading/error/unavailable/hint states retain default status IDs and merge the external source note',true);
   for(const mutant of [body.replace('    ariaDescribedBy,','    undefined,'),body.replace('loading || error || unavailable || hint ? statusId : undefined','undefined'),body.replace('ariaDescribedBy={describedBy}','ariaDescribedBy={undefined}')]){assert.notEqual(mutant,body);assert.throws(()=>verify(mutant));}check('Listbox description negatives reject a lost external source note or detached canonical status',true);
@@ -2213,6 +2350,55 @@ const aboutPrinciplesTextFormatConsumer = read(
   "src/components/admin/page-blocks/editors/AboutPrinciplesModuleEditor.tsx",
 );
 
+function canonicalHeroVisibilityAdapter(source: string) {
+  const path = "src/app/admin/pages-blocks/blocks/hero/[id]/HeroVisibilityAlignRow.tsx";
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const imported = tree.statements.filter(ts.isImportDeclaration).flatMap(node => {
+    if (!ts.isStringLiteral(node.moduleSpecifier) || !node.importClause?.namedBindings || !ts.isNamedImports(node.importClause.namedBindings)) return [];
+    const target = resolve(ROOT, dirname(path), node.moduleSpecifier.text).replace(/\.[cm]?[jt]sx?$/u, "");
+    if (target !== resolve(ROOT, "src/components/admin/page-blocks/ModuleEditorPresentation")) return [];
+    return node.importClause.namedBindings.elements.filter(binding => (binding.propertyName ?? binding.name).text === "ModuleEditorVisibilityAlignRow").map(binding => binding.name.text);
+  });
+  const declarations = tree.statements.filter((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && Boolean(ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword)));
+  const declaration = declarations[0], parameter = declaration?.parameters[0];
+  if (imported.length !== 1 || declarations.length !== 1 || !declaration?.body || declaration.parameters.length !== 1 || !parameter || !ts.isIdentifier(parameter.name) || declaration.body.statements.length !== 1) return null;
+  const statement = declaration.body.statements[0];
+  if (!statement || !ts.isReturnStatement(statement) || !statement.expression) return null;
+  let expression = statement.expression;
+  while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+  const opening = ts.isJsxSelfClosingElement(expression) ? expression : ts.isJsxElement(expression) && expression.children.every(child => ts.isJsxText(child) && !child.text.trim()) ? expression.openingElement : null;
+  if (!opening || opening.tagName.getText(tree) !== imported[0] || opening.attributes.properties.length !== 2) return null;
+  const [spread, placement] = opening.attributes.properties;
+  if (!spread || !ts.isJsxSpreadAttribute(spread) || spread.expression.getText(tree) !== parameter.name.text || !placement || !ts.isJsxAttribute(placement) || placement.name.getText(tree) !== "visibilityPlacement") return null;
+  const value = placement.initializer && ts.isJsxExpression(placement.initializer) ? placement.initializer.expression : placement.initializer;
+  return value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+    ts.isPropertyAccessExpression(value.left) && value.left.expression.getText(tree) === parameter.name.text &&
+    value.left.name.text === "visibilityPlacement" && ts.isStringLiteral(value.right) && value.right.text === "tools"
+    ? { tree, declaration, ownerName: imported[0]! } : null;
+}
+
+check(
+  "Hero family adapter forwards the canonical owner contract without parallel cards, native controls or lost children",
+  (() => {
+    assert.ok(canonicalHeroVisibilityAdapter(heroTextFormatConsumer));
+    const placement = 'visibilityPlacement={props.visibilityPlacement ?? "tools"}';
+    assert.ok(canonicalHeroVisibilityAdapter(heroTextFormatConsumer.replace(placement + ' />', placement + '></ModuleEditorVisibilityAlignRow>')));
+    for (const [from, to] of [
+      ["{...props}", "{...{}}"], ["{...props}", "{...{...props, children: null}}"],
+      [placement, 'visibilityPlacement="tools"'],
+      [placement, 'visibilityPlacement={props.visibilityPlacement ?? "title"}'],
+      ['{...props} ' + placement, placement + ' {...props}'],
+      [placement, 'showName="parallel_native" ' + placement],
+      ['return <ModuleEditorVisibilityAlignRow {...props} ' + placement + ' />;', 'return <section><ModuleEditorVisibilityAlignRow {...props} ' + placement + ' /></section>;'],
+      ['/ModuleEditorPresentation"', '/ParallelPresentation"'],
+    ]) {
+      const mutant = heroTextFormatConsumer.replace(from, to); assert.notEqual(mutant, heroTextFormatConsumer);
+      assert.equal(canonicalHeroVisibilityAdapter(mutant), null);
+    }
+    return true;
+  })(),
+);
+
 check(
   "one Design System toolbar owns Bold and icon-only alignment across reference and specialized editors",
   sharedTextFormatControls.includes('data-admin-text-format-controls=""') &&
@@ -2223,9 +2409,7 @@ check(
     sharedTextFormatControls.includes("aria-pressed={active}") &&
     sharedRichTextEditor.includes("AdminTextFormatControls") &&
     sharedModuleEditorPresentation.includes("AdminTextFormatControls") &&
-    heroTextFormatConsumer.includes(
-      "ModuleEditorVisibilityAlignRow as default",
-    ) &&
+    Boolean(canonicalHeroVisibilityAdapter(heroTextFormatConsumer)) &&
     homeProjectsTextFormatConsumer.includes("ModuleEditorVisibilityAlignRow") &&
     aboutPrinciplesTextFormatConsumer.includes(
       "ModuleEditorVisibilityAlignRow",
@@ -2270,7 +2454,8 @@ check(
     [
       "<ModuleEditorHeader",
       "<ModuleEditorTabs",
-      "<ModuleEditorFeedback",
+      "<BlockEditorSaveFeedback",
+      "<AdminFormRuntime",
       "<ModuleEditorPagesTab",
       "<ModuleEditorSaveArea",
     ].every((token) => source.includes(token)),
@@ -2768,8 +2953,42 @@ check(
     misclassifiedInfrastructureTabs.length === 0,
 );
 
-function hasCurrentModuleIdentity(source: string) {
-  const tree = ts.createSourceFile("ModuleEditorPresentation.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+function boundedIdentitySource(source: string) {
+  const tree = ts.createSourceFile("identity.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const identity = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ModuleEditorIdentitySection");
+  const bindings = identity?.parameters[0]?.name;
+  if (!identity?.body || !bindings || !ts.isObjectBindingPattern(bindings) || bindings.elements.find(binding => binding.name.getText(tree) === "fieldContainers")?.initializer?.kind !== ts.SyntaxKind.FalseKeyword) return null;
+  const declarations = identity.body.statements.filter(ts.isVariableStatement).flatMap(statement => [...statement.declarationList.declarations]);
+  const unwrap = (node: ts.Expression | undefined) => { while (node && ts.isParenthesizedExpression(node)) node = node.expression; return node; };
+  const name = unwrap(declarations.find(node => node.name.getText(tree) === "nameField")?.initializer), status = unwrap(declarations.find(node => node.name.getText(tree) === "statusField")?.initializer);
+  if (!name || !ts.isJsxElement(name) || name.openingElement.tagName.getText(tree) !== "AdminFormField" || !status || !ts.isJsxSelfClosingElement(status) || status.tagName.getText(tree) !== "ModuleEditorStatusSwitch") return null;
+  const attribute = (node: ts.JsxOpeningLikeElement, key: string) => node.attributes.properties.find((entry): entry is ts.JsxAttribute => ts.isJsxAttribute(entry) && entry.name.getText(tree) === key);
+  const value = (node: ts.JsxOpeningLikeElement, key: string) => attribute(node, key)?.initializer?.getText(tree).replace(/\s+/gu, "");
+  const inlineBinding=bindings.elements.find(binding=>binding.name.getText(tree)==="fieldRows");if(!inlineBinding||inlineBinding.initializer!==undefined)return null;
+  if (value(name.openingElement, "layout") !== '{fieldRows??(fieldContainers?"inline":undefined)}' || value(name.openingElement, "inlineControlWidth") !== '{fieldRows==="inline"?ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus[0]:fieldContainers?"fill":undefined}' || value(status, "presentation") !== '{fieldContainers?"field":undefined}' || value(status, "controlSize") !== '"compact"') return null;
+  const returned = identity.body.statements.filter(ts.isReturnStatement); let conditional: ts.ConditionalExpression | undefined;
+  const visit = (node: ts.Node) => { if (ts.isConditionalExpression(node) && node.condition.getText(tree) === "fieldContainers") conditional = node; ts.forEachChild(node, visit); };
+  if (returned.length !== 1 || !returned[0].expression) return null;
+  visit(returned[0].expression);
+  if (!conditional || !ts.isJsxExpression(conditional.parent)) return null;
+  const framed = unwrap(conditional.whenTrue), bounded = unwrap(conditional.whenFalse);
+  if (!framed || !ts.isJsxElement(framed) || framed.openingElement.tagName.getText(tree) !== "AdminFormGrid" || !bounded || !ts.isJsxElement(bounded) || bounded.openingElement.tagName.getText(tree) !== "ModuleEditorFieldGrid") return null;
+  if (value(framed.openingElement, "columns") !== "{children?3:2}" || value(framed.openingElement, "presentation") !== '"aligned-fields"' || !attribute(framed.openingElement, "fieldContainers") || attribute(framed.openingElement, "fieldContainers")?.initializer || attribute(framed.openingElement, "columnWidths")) return null;
+  const inlineWidths='{fieldRows==="inline"?children?["content","content",ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus[2]]:["content",ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus[1]]:children?ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus:ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}';
+  if(value(bounded.openingElement,"presentation")!=='{fieldRows==="inline"?"plain":undefined}'||value(bounded.openingElement,"columnWidths")!==inlineWidths)return null;
+  const content = framed.children.filter(node => !ts.isJsxText(node) || node.text.trim());
+  if (content.length !== 3 || content.some((node, index) => !ts.isJsxExpression(node) || node.expression?.getText(tree) !== ["nameField", "children", "statusField"][index])) return null;
+  const boundedDefault=bounded.getText(tree).replace(attribute(bounded.openingElement,"presentation")!.getText(tree),"").replace(attribute(bounded.openingElement,"columnWidths")!.initializer!.getText(tree),"{children ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}");
+  const nameDefault=name.getText(tree).replace(attribute(name.openingElement,"layout")!.initializer!.getText(tree),'{fieldContainers ? "inline" : undefined}').replace(attribute(name.openingElement,"inlineControlWidth")!.initializer!.getText(tree),'{fieldContainers ? "fill" : undefined}');
+  const projection = source.slice(0, conditional.parent.getStart(tree)) + boundedDefault + source.slice(conditional.parent.end);
+  return projection.replaceAll("{nameField}", nameDefault).replaceAll("{statusField}", status.getText(tree));
+}
+
+function hasCurrentModuleIdentity(original: string) {
+  const projected = boundedIdentitySource(original);
+  if (!projected) return false;
+  const source = projected;
+  const tree = ts.createSourceFile(resolve(ROOT, "src/components/admin/page-blocks/ModuleEditorPresentation.tsx"), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const identity = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ModuleEditorIdentitySection");
   const returned = identity?.body?.statements.filter(ts.isReturnStatement) ?? []; let element = returned[0]?.expression;
   while (element && ts.isParenthesizedExpression(element)) element = element.expression;
@@ -2787,6 +3006,17 @@ function hasCurrentModuleIdentity(source: string) {
   const active = (node: ts.Node, scope: ts.Node) => { let cursor: ts.Node | undefined = node; while (cursor && cursor !== scope) { if (ts.isConditionalExpression(cursor) || ts.isBinaryExpression(cursor) || ts.isCallExpression(cursor) || ts.isArrowFunction(cursor) || ts.isFunctionExpression(cursor)) return false; cursor = cursor.parent; } return cursor === scope; };
   let optional = fields[1].parent; while (ts.isParenthesizedExpression(optional)) optional = optional.parent;
   if (grids[0].parent !== element || fields[0].parent !== grids[0] || fields[2].parent !== grids[0] || !ts.isConditionalExpression(optional) || optional.condition.getText(tree) !== "children" || optional.whenFalse.kind !== ts.SyntaxKind.NullKeyword || !within(fields[1], optional.whenTrue) || !ts.isJsxExpression(optional.parent) || optional.parent.parent !== grids[0]) return false;
+  if (value(grids[0].openingElement, "columnWidths")?.replace(/\s+/gu, "") !== "{children?ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus:ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}") return false;
+  const grid = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "ModuleEditorFieldGrid");
+  const forwarded: ts.JsxOpeningLikeElement[] = [];
+  const findGrid = (node: ts.Node) => { if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === "AdminFormGrid") forwarded.push(node); ts.forEachChild(node, findGrid); };
+  if (!grid) return false;
+  findGrid(grid);
+  const bindings = grid.parameters[0]?.name;
+  const presentation = bindings && ts.isObjectBindingPattern(bindings) && bindings.elements.find(binding => binding.name.getText(tree) === "presentation");
+  if (!presentation || presentation.initializer?.getText(tree) !== '"aligned-fields"' || value(grids[0].openingElement, "presentation") !== undefined ||
+    forwarded.length !== 1 || value(forwarded[0], "columnWidths") !== "{columnWidths}" || value(forwarded[0], "columns") !== "{12}" || value(forwarded[0], "presentation") !== "{presentation}" ||
+    !canonicalIdentityImport(tree, "AdminFormGrid", "src/components/admin/ui") || !canonicalIdentityImport(tree, "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS", "src/lib/admin/admin-ui-styles")) return false;
   return fields.every((node, index) => within(node, grids[0]) && value(node.openingElement, "nature") === (index === 2 ? '"binary-state"' : '"standard"') && value(node.openingElement, "span") === (index === 1 ? "{4}" : "{children ? 4 : 6}")) &&
     within(labels[0], fields[0]) && active(labels[0], fields[0]) && value(labels[0].openingElement, "label") === "{nameLabel}" && Boolean(attribute(labels[0].openingElement, "required")) && labels[0].children.filter(node => ts.isJsxExpression(node) && node.expression?.getText(tree) === "nameControl").length === 1 &&
     all.filter(node => ts.isJsxExpression(node) && node.expression?.getText(tree) === "children" && within(node, fields[1]) && active(node, fields[1])).length === 1 &&
@@ -2794,15 +3024,164 @@ function hasCurrentModuleIdentity(source: string) {
 }
 function verifyCurrentModuleIdentity() {
   const source = read("src/components/admin/page-blocks/ModuleEditorPresentation.tsx"); assert.ok(hasCurrentModuleIdentity(source));
-  for (const [from, to] of [['name="name" defaultValue={name}', 'name="foreign_name" defaultValue={name}'], ['{nameControl}', '{null}'], ['label={nameLabel}', 'label={undefined}'], ['nature="binary-state"', 'nature="standard"'], ['span={children ? 4 : 6}', 'span={12}'], ['status={status}', 'status={undefined}']]) {
+  for(const [from,to] of [['  fieldRows,','  fieldRows = "inline",'],['layout={fieldRows ?? (fieldContainers ? "inline" : undefined)}','layout={fieldContainers ? "inline" : undefined}'],['["content", "content", ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus[2]]','[360, "content", ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus[2]]'],['fieldRows === "inline" ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus[0]','fieldRows === "inline" ? "fill"']]) {
+    const mutant=source.replace(from,to);assert.notEqual(mutant,source);assert.equal(hasCurrentModuleIdentity(mutant),false,"Inline identity remains optional, unframed, content-sized and bound to existing preferred-width tokens");
+  }
+  for (const [from, to] of [['name="name" defaultValue={name}', 'name="foreign_name" defaultValue={name}'], ['{nameControl}', '{null}'], ['label={nameLabel}', 'label={undefined}'], ['nature="binary-state"', 'nature="standard"'], ['span={children ? 4 : 6}', 'span={12}'], ['status={status}', 'status={undefined}'], ['ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus', 'ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus'], ['columnWidths={columnWidths}', 'columnWidths={undefined}'], ['presentation = "aligned-fields"', 'presentation = "plain"'], ['columns={12} presentation={presentation}', 'columns={12} presentation="plain"'], ['presentation={fieldRows === "inline" ? "plain" : undefined}', 'presentation="plain"'], ['fieldContainers = false', 'fieldContainers = true'], ['columns={children ? 3 : 2} presentation="aligned-fields" fieldContainers', 'columns={children ? 3 : 2} presentation="aligned-fields"'], ['{nameField}', '{null}'], ['{statusField}', '{null}'], ['inlineControlWidth={fieldRows === "inline" ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus[0] : fieldContainers ? "fill" : undefined}', 'inlineControlWidth={undefined}'], ['presentation={fieldContainers ? "field" : undefined}', 'presentation={undefined}']]) {
     const mutant = source.replace(from, to); assert.notEqual(mutant, source); assert.equal((ts.createSourceFile("mutant.tsx", mutant, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX) as ts.SourceFile & {parseDiagnostics:readonly ts.Diagnostic[]}).parseDiagnostics.length, 0); assert.equal(hasCurrentModuleIdentity(mutant), false);
   }
   const tree = ts.createSourceFile("ModuleEditorPresentation.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), identity = tree.statements.find((node):node is ts.FunctionDeclaration=>ts.isFunctionDeclaration(node)&&node.name?.text === "ModuleEditorIdentitySection"); assert.ok(identity);
   let firstField: ts.JsxElement | undefined; const findField = (node:ts.Node) => { if (!firstField && ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "ModuleEditorField") firstField = node; ts.forEachChild(node, findField); }; findField(identity); assert.ok(firstField);
   const inactive = source.slice(0, firstField.getStart(tree)) + `{false && (${firstField.getText(tree)})}` + source.slice(firstField.end); assert.notEqual(inactive,source); assert.equal((ts.createSourceFile("mutant.tsx", inactive, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX) as ts.SourceFile & {parseDiagnostics:readonly ts.Diagnostic[]}).parseDiagnostics.length, 0); assert.equal(hasCurrentModuleIdentity(inactive), false);
-  check("Module identity uses actual active Field Grid name, optional children and publication bindings with seven effective negatives", true);
+  check("Module identity retains default A/B widths and the optional unframed inline profile with active native fields; original and ownership negatives reject regressions", true);
 }
 verifyCurrentModuleIdentity();
+verifyCurrentIdentityLayoutAdoption();
+
+/** Source inventory is derived before checking adoption; a width prop alone grants no consumer credit. */
+function canonicalIdentityImportNames(tree: ts.SourceFile, symbol: string, sourceFile: string): Set<string> {
+  return new Set(tree.statements.flatMap(statement => {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return [];
+    const imported = statement.importClause?.namedBindings;
+    if (!imported || !ts.isNamedImports(imported) || statement.importClause?.isTypeOnly) return [];
+    if (resolve(dirname(tree.fileName), statement.moduleSpecifier.text).replace(/\.[cm]?[jt]sx?$/u, "") !== resolve(ROOT, sourceFile)) return [];
+    return imported.elements.filter(entry => !entry.isTypeOnly && (entry.propertyName ?? entry.name).text === symbol).map(entry => entry.name.text);
+  }));
+}
+
+function canonicalIdentityImport(tree: ts.SourceFile, symbol: string, sourceFile: string): boolean {
+  return canonicalIdentityImportNames(tree, symbol, sourceFile).has(symbol);
+}
+
+function activeCanonicalModuleIdentity(file: string, source: string): number {
+  const tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const names = canonicalIdentityImportNames(tree, "ModuleEditorIdentitySection", "src/components/admin/page-blocks/ModuleEditorPresentation");
+  if (names.size === 0) return 0;
+  let count = 0;
+  const visit = (node: ts.Node) => {
+    const opening = ts.isJsxSelfClosingElement(node) ? node : ts.isJsxElement(node) ? node.openingElement : undefined;
+    if (opening && names.has(opening.tagName.getText(tree))) {
+      let cursor: ts.Node | undefined = node.parent, active = true;
+      while (cursor) {
+        if ((ts.isBinaryExpression(cursor) && cursor.left.kind === ts.SyntaxKind.FalseKeyword) ||
+          (ts.isConditionalExpression(cursor) && cursor.condition.kind === ts.SyntaxKind.FalseKeyword && node.pos >= cursor.whenTrue.pos && node.end <= cursor.whenTrue.end)) active = false;
+        cursor = cursor.parent;
+      }
+      if (active) count++;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  return count;
+}
+
+function hasTaxonomyIdentityWidths(file: string, source: string, selectionName: string): boolean {
+  const tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  if (!canonicalIdentityImport(tree, "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS", "src/lib/admin/admin-ui-styles") || !canonicalIdentityImport(tree, "AdminFormGrid", "src/components/admin/ui/AdminFormRuntime") || !canonicalIdentityImport(tree, "AdminFormField", "src/components/admin/ui")) return false;
+  const all: ts.Node[] = []; const visit = (node: ts.Node) => { all.push(node); ts.forEachChild(node, visit); }; visit(tree);
+  const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((row): row is ts.JsxAttribute => ts.isJsxAttribute(row) && row.name.getText(tree) === name)?.initializer?.getText(tree).replace(/\s+/gu, "");
+  const grids = all.filter((node): node is ts.JsxElement => ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "AdminFormGrid" && attribute(node.openingElement, "columnWidths") !== undefined);
+  if (grids.length !== 1) return false;
+  const grid = grids[0];
+  if (attribute(grid.openingElement, "columns") !== "{isEdit?3:4}" || attribute(grid.openingElement, "columnWidths") !== "{isEdit?ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus:undefined}" || attribute(grid.openingElement, "presentation") !== '"aligned-fields"') return false;
+  const inside = (node: ts.Node) => node.pos >= grid.pos && node.end <= grid.end;
+  const controls = all.filter((node): node is ts.JsxOpeningLikeElement => (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && inside(node));
+  const input = controls.filter(node => node.tagName.getText(tree) === "input" && attribute(node, "name") === '"name"');
+  const selection = controls.filter(node => node.tagName.getText(tree) === "AdminFormListboxSelect" && attribute(node, "name") === JSON.stringify(selectionName));
+  const publication = controls.filter(node => node.tagName.getText(tree) === "AdminFormSwitch" && attribute(node, "name") === '"is_published"');
+  const slug = controls.filter(node => node.tagName.getText(tree) === "AdminSlugField");
+  if (input.length !== 1 || selection.length !== 1 || publication.length !== 1 || slug.length !== 1 || !(input[0].pos < selection[0].pos && selection[0].pos < publication[0].pos)) return false;
+  let slugBranch: ts.Node | undefined = slug[0].parent;
+  while (slugBranch && !ts.isConditionalExpression(slugBranch)) slugBranch = slugBranch.parent;
+  return Boolean(slugBranch && ts.isConditionalExpression(slugBranch) && slugBranch.condition.getText(tree).replace(/\s+/gu, "") === "!isEdit" && slugBranch.whenFalse.kind === ts.SyntaxKind.NullKeyword &&
+    attribute(input[0], "disabled") === "{pending}" && attribute(selection[0], "disabled") === "{pending}" && attribute(selection[0], "sizing") === '"full"' && attribute(publication[0], "disabled") === "{pending}");
+}
+
+function verifyCurrentIdentityLayoutAdoption() {
+  const files = discoverSourceFiles("src"), sources = new Map(files.map(file => [file, read(file)]));
+  const actual = files.filter(file => activeCanonicalModuleIdentity(file, sources.get(file)!) > 0).sort();
+  const registered = ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST.filter((entry): entry is RegisteredModuleEditor => "registryModuleKind" in entry && entry.registryModuleKind !== undefined);
+  assert.deepEqual(registered.map(entry => entry.registryModuleKind).sort(), [...PAGE_MODULE_KINDS].sort(), "The independently derived consumer scope retains every current registered module kind");
+  const expected = registered.map(entry => {
+    const graph = collectExecutableSourceGraph({ root: ROOT, entrySourceFiles: entry.sourceFiles, symbolAware: true });
+    const owners = [...graph].filter(([file, source]) => activeCanonicalModuleIdentity(file, source.getFullText()) > 0).map(([file]) => normalizePath(file).replace(normalizePath(ROOT) + "/", ""));
+    assert.equal(owners.length, 1, `${entry.id}: one reachable identity consumer, independently of width success`);
+    return owners[0];
+  }).sort();
+  assert.equal(new Set(expected).size, PAGE_MODULE_KINDS.length);
+  assert.deepEqual(actual, expected, "Every actual identity consumer reconciles with current registered Page Module routes");
+  for (const file of actual) {
+    assert.equal(activeCanonicalModuleIdentity(file, sources.get(file)!), 1, `${file}: one active canonical identity owner`);
+    const source = sources.get(file)!, tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const identity: ts.Node[] = []; const visit = (node: ts.Node) => { if ((ts.isJsxElement(node) ? node.openingElement.tagName.getText(tree) : ts.isJsxSelfClosingElement(node) ? node.tagName.getText(tree) : "") === "ModuleEditorIdentitySection") identity.push(node); ts.forEachChild(node, visit); }; visit(tree);
+    assert.equal(identity.length, 1);
+    const inactive = source.slice(0, identity[0].getStart(tree)) + `{false && (${identity[0].getText(tree)})}` + source.slice(identity[0].end);
+    assert.equal(activeCanonicalModuleIdentity(file, inactive), 0, `${file}: inactive canonical markup is not adoption`);
+    if(file==="src/app/admin/pages-blocks/blocks/hero/[id]/HeroEditClient.tsx"||file==="src/components/admin/page-blocks/ContentModuleEditClient.tsx") {
+      const usesDefault=(candidate:string)=>{
+        const candidateTree=ts.createSourceFile(file,candidate,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),calls:ts.JsxOpeningLikeElement[]=[];
+        const find=(node:ts.Node)=>{if((ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node))&&node.tagName.getText(candidateTree)==="ModuleEditorIdentitySection")calls.push(node);ts.forEachChild(node,find);};find(candidateTree);
+        if(calls.length!==1)return false;
+        const properties=calls[0].attributes.properties,has=(name:string)=>properties.some(property=>ts.isJsxAttribute(property)&&property.name.getText(candidateTree)===name);
+        const framing=properties.find((property):property is ts.JsxAttribute=>ts.isJsxAttribute(property)&&property.name.getText(candidateTree)==="fieldContainers");
+        const rows=properties.find((property):property is ts.JsxAttribute=>ts.isJsxAttribute(property)&&property.name.getText(candidateTree)==="fieldRows");
+        return (!framing||framing.initializer?.getText(candidateTree)==="{false}")&&["columnWidths","columnRatio","className","style"].every(name=>!has(name))&&
+          (file.endsWith("HeroEditClient.tsx")
+            ? rows?.initializer?.getText(candidateTree) === '"inline"'
+            : rows?.initializer?.getText(candidateTree) === '{moduleProductKind === "hero" ? "inline" : undefined}');
+      };
+      assert.ok(usesDefault(source),`${file}: Hero remains unframed and adopts inline captions only where approved`);
+      for(const override of ["fieldContainers",'fieldContainers={true}','columnWidths={[360,180,160]}','columnRatio="3:2"','style={{width:360}}']) {
+        const mutant=source.replace("<ModuleEditorIdentitySection",`<ModuleEditorIdentitySection ${override}`);
+        assert.notEqual(mutant,source);assert.equal(usesDefault(mutant),false,"Identity source adoption rejects reintroduced cards and consumer-owned sizing");
+      }
+      const rowsMutant = file.endsWith("HeroEditClient.tsx")
+        ? source.replace('fieldRows="inline"', 'fieldRows={undefined}')
+        : source.replace('fieldRows={moduleProductKind === "hero" ? "inline" : undefined}', 'fieldRows="inline"');
+      assert.notEqual(rowsMutant,source);assert.equal(usesDefault(rowsMutant),false,"Inline captions cannot disappear from Physical Hero or leak into unchanged default consumers");
+    }
+  }
+  const taxonomy = [
+    ["src/app/admin/content/categories/CategoryForm.tsx", "parent_id"],
+    ["src/app/admin/content/series/SeriesForm.tsx", "category_id"],
+  ] as const;
+  const candidateGridNames = (file: string, source: string) => {
+    const tree = ts.createSourceFile(resolve(ROOT, file), source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), grids: ts.JsxElement[] = [];
+    const find = (node: ts.Node) => { if (ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "AdminFormGrid") grids.push(node); ts.forEachChild(node, find); }; find(tree);
+    return grids.flatMap(grid => {
+      const names = new Set<string>(); let namedInput = false, switchControl = false;
+      const visit = (node: ts.Node) => {
+        const control = ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node) ? node : undefined;
+        if (control && ["input", "select", "AdminFormListboxSelect", "AdminFormSwitch"].includes(control.tagName.getText(tree))) {
+          const name = control.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === "name")?.initializer;
+          if (name && ts.isStringLiteral(name)) { names.add(name.text); namedInput ||= control.tagName.getText(tree) === "input" && name.text === "name"; switchControl ||= control.tagName.getText(tree) === "AdminFormSwitch"; }
+        }
+        ts.forEachChild(node, visit);
+      }; visit(grid);
+      return namedInput && switchControl ? [[...names].sort()] : [];
+    });
+  };
+  const menuDefault = "src/app/admin/pages-blocks/menus/MenuBuilderClient.tsx";
+  const candidates = files.filter(file => sources.get(file)!.includes('name="name"') && sources.get(file)!.includes("AdminFormSwitch") && candidateGridNames(file, sources.get(file)!).length > 0).sort();
+  assert.deepEqual(candidates, [...taxonomy.map(([file]) => file), menuDefault].sort(), "Identity-row candidates are discovered from actual name and Switch composition before considering any width adoption");
+  const menuNames = candidateGridNames(menuDefault, sources.get(menuDefault)!);
+  assert.ok(menuNames.length > 0 && menuNames.every(names => JSON.stringify(names) === JSON.stringify(["is_active", "location", "name", "slug"])) && !sources.get(menuDefault)!.includes("columnWidths"), "The distinct four-field Menu Edit composition retains its existing default; it is not an A/B header strip");
+  for (const [file, selection] of taxonomy) {
+    const source = sources.get(file)!;
+    assert.deepEqual(candidateGridNames(file, source.replaceAll("columnWidths", "detachedWidths")), candidateGridNames(file, source), "Missing width adoption cannot hide an applicable candidate");
+    assert.ok(hasTaxonomyIdentityWidths(file, source, selection), `${file}: Edit adopts B while Create retains its four fields and native owners`);
+    for (const [from, to] of [["isEdit ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : undefined", "ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus"], ['name="is_published"', 'name="foreign_status"'], ['columns={isEdit ? 3 : 4}', 'columns={3}'], ['sizing="full"', 'sizing="compact"']]) {
+      const mutant = source.replace(from, to); assert.notEqual(mutant, source); assert.equal(hasTaxonomyIdentityWidths(file, mutant, selection), false);
+    }
+  }
+  const widthSites = files.filter(file => /\bcolumnWidths\s*=/u.test(sources.get(file)!));
+  const projectsHubSettings = "src/components/admin/page-blocks/editors/ProjectsHubHeroModuleEditor.tsx";
+  assert.match(sources.get(projectsHubSettings)!, /<ModuleEditorFieldGrid presentation="plain" columnWidths=\{\["content", "content", "content"\]\}>/u,
+    "Projects Hub non-identity controls retain the shared intrinsic grid contract");
+  assert.deepEqual(widthSites.sort(), ["src/components/admin/page-blocks/ModuleEditorPresentation.tsx", projectsHubSettings, ...taxonomy.map(([file]) => file)].sort(),
+    "Every current explicit Grid width site remains classified");
+  check(`Header field layout scope reconciles ${actual.length} registered Module consumers and ${taxonomy.length} Edit taxonomy consumers; Create and unrelated width sites remain excluded`, true);
+}
 check(
   "identity composition is shared by every root and no empty Settings tab survives",
   moduleEditorRootSources
@@ -2932,6 +3311,36 @@ const moduleEditorGridConsumers = moduleEditorSources.filter(
     source.includes("ModuleEditorRepeaterGrid"),
 );
 
+function hasFeaturedTextGrid(source: string) {
+  const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const usesSharedGrid = tree.statements.some(statement =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) &&
+    statement.moduleSpecifier.text === "../ui" && statement.importClause?.namedBindings &&
+    ts.isNamedImports(statement.importClause.namedBindings) && statement.importClause.namedBindings.elements.some(
+      binding => binding.name.text === "AdminFormGrid" && !binding.propertyName,
+    ),
+  );
+  function findTextGrid(node: ts.Node): ts.JsxElement | undefined {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "textFields") {
+      const initializer = node.initializer;
+      const body = initializer && ts.isParenthesizedExpression(initializer) ? initializer.expression : initializer;
+      if (body && ts.isJsxElement(body) && body.openingElement.tagName.getText(tree) === "AdminFormGrid") return body;
+    }
+    return ts.forEachChild(node, findTextGrid);
+  }
+  const grid = findTextGrid(tree);
+  if (!usesSharedGrid || !grid || getJsxAttribute(grid.openingElement, "className")) return false;
+  const rows = grid.children.filter(ts.isJsxElement);
+  return rows.length === 3 && rows.every((row, index) =>
+    row.openingElement.tagName.getText(tree) === "ModuleEditorVisibilityAlignRow" &&
+    getJsxStringValue(getJsxAttribute(row.openingElement, "showName")) === ["show_eyebrow", "show_title", "show_description"][index],
+  );
+}
+const featuredEditor = read("src/components/admin/page-blocks/FeaturedModuleEditClient.tsx");
+check("Featured Text uses the shared Grid and original text rows without local spacing overrides", hasFeaturedTextGrid(featuredEditor));
+const featuredTextWithLocalSpacing = featuredEditor.replace(/(const textFields = \(\s*<AdminFormGrid) /u, '$1 className="mt-4" ');
+check("Featured Text guard rejects restored local Grid spacing", featuredTextWithLocalSpacing !== featuredEditor && !hasFeaturedTextGrid(featuredTextWithLocalSpacing));
+
 check(
   "shared listboxes, switches, and grids own standard Module Editor controls",
   moduleEditorListboxConsumers.length > 0 &&
@@ -2950,7 +3359,6 @@ check(
     [
       "ModuleEditorVisibilityAlignRow",
       'controlMode="visibility-only"',
-      '<AdminFormGrid columns={1} className="mt-4">',
     ].every((token) =>
       read(
         "src/components/admin/page-blocks/FeaturedModuleEditClient.tsx",
@@ -2975,9 +3383,9 @@ check(
     read(
       "src/app/admin/pages-blocks/blocks/hero/[id]/HeroCtaFields.tsx",
     ).includes("HeroVisibilityAlignRow") &&
-    read(
+    Boolean(canonicalHeroVisibilityAdapter(read(
       "src/app/admin/pages-blocks/blocks/hero/[id]/HeroVisibilityAlignRow.tsx",
-    ).includes("ModuleEditorVisibilityAlignRow as default") &&
+    ))) &&
     sharedModuleEditorPresentation.includes("AdminFormSwitch"),
 );
 

@@ -28,13 +28,18 @@ test("All finite phases validate without client data",()=>{for(const recipe of O
 
 // Exercise the actual private config builders without importing Server Actions.
 // AST extracts only the reviewed pure declarations; dependencies are real owners.
-const configs=await jiti.import<typeof import("../src/lib/page-blocks/configs.ts")>(resolve(root,"src/lib/page-blocks/configs.ts"));
+const configs: typeof import("../src/lib/page-blocks/configs.ts")=await jiti.import<typeof import("../src/lib/page-blocks/configs.ts")>(resolve(root,"src/lib/page-blocks/configs.ts"));
+test("CTA default alignment remains template-specific and explicit values still override it",()=>{
+ assert.equal(configs.getCtaBlockDefaultAlignment({slug:"about-projects-cta"}),"center");
+ for(const template of [undefined,{slug:"contact-cta"},{slug:"topics-insight-cta"},{slug:"unknown"},{slug:null}])assert.equal(configs.getCtaBlockDefaultAlignment(template),"right");
+ for(const alignment of ["left","right","center"] as const)assert.equal(configs.asCtaConfig({titleAlignment:alignment},{slug:"about-projects-cta"}).titleAlignment,alignment);
+});
 const adminUtils=await jiti.import<typeof import("../src/lib/page-blocks/admin-utils.ts")>(resolve(root,"src/lib/page-blocks/admin-utils.ts"));
 const links=await jiti.import<typeof import("../src/lib/admin/links/block-save.ts")>(resolve(root,"src/lib/admin/links/block-save.ts"));
 function privateBuilder(kind:string,names:string[]){
  const file=resolve(root,"src/app/admin/pages-blocks/blocks",kind,"actions.ts"),source=readFileSync(file,"utf8"),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true);
  const declarations=names.map(name=>{const matches=ast.statements.filter(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);assert.equal(matches.length,1);return matches[0].getText(ast);}).join("\n");
- const dependencies={cleanText:adminUtils.cleanText,parseNumber:adminUtils.parseNumber,parseFormBoolean:adminUtils.parseFormBoolean,buildPageBlockTextFormattingPatch:configs.buildPageBlockTextFormattingPatch,linkFieldFromFormData:links.linkFieldFromFormData,hasSavedLinkField:links.hasSavedLinkField};
+ const dependencies={cleanText:adminUtils.cleanText,parseNumber:adminUtils.parseNumber,parseFormBoolean:adminUtils.parseFormBoolean,buildPageBlockTextFormattingPatch:configs.buildPageBlockTextFormattingPatch,getCtaBlockDefaultAlignment:configs.getCtaBlockDefaultAlignment,linkFieldFromFormData:links.linkFieldFromFormData,hasSavedLinkField:links.hasSavedLinkField};
  const javascript=ts.transpileModule(declarations,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
  return new Function(...Object.keys(dependencies),javascript+"\nreturn "+names.at(-1)+";")(...Object.values(dependencies)) as (f:FormData)=>Record<string,unknown>;
 }
@@ -142,7 +147,11 @@ for(const bold of [undefined,false,true])test("CTA actual public mappers retain 
  const config={...ctaResolvedLinks,eyebrow:"تمهيد",title:"عنوان",description:"نص حرفي *كما هو*",backgroundImage:"/images/111.png",...(bold===undefined?{}:{ctaBold:bold})};
  const about=aboutCtaMapper.mapLegacyProjectsCtaBlock(ctaPublicBlock(config,"about-projects-cta"));
  const topics=topicsCtaMapper.mapTopicsInsightCtaBlock(ctaPublicBlock(config,"topics-insight-cta"));
- const contact=contactCtaMapper.mapContactCtaBlock(ctaPublicBlock(config,"contact-cta"));
+ const contact: import("../src/components/contact/contact-cms-mappers.ts").ContactCtaContent=contactCtaMapper.mapContactCtaBlock(ctaPublicBlock(config,"contact-cta"));
+ assert.equal(contact.ctaBold,bold);
+ assert.equal(contact.primaryTarget,"_blank");
+ assert.equal(contact.secondaryTarget,"_self");
+ assert.equal(contact.formatting?.title?.bold,true);
  for(const mapped of [about,topics,contact]){
   assert.equal(mapped.ctaBold,bold);
   assert.equal(mapped.title,config.title);
@@ -166,6 +175,143 @@ test("Non-CTA About and home-contact mapper does not adopt CTA family weight con
  assert.equal(Object.hasOwn(result,"ctaBold"),false);
  assert.equal(result.button.href,"/contact");
  assert.equal(result.title,"عنوان");
+});
+
+// Render the actual Public owners with their canonical format/link dependencies.
+// The controlled source compilation avoids loading a hosted provider or changing
+// Product modules; negative variants run only in memory.
+const publicReact=await import("react"), publicSsr=await import("react-dom/server");
+const nextLinkOwner=await import("next/link.js"), nextImageOwner=await import("next/image.js");
+const contactCtaSource=readFileSync(resolve(root,"src/components/contact/ContactCTASection.tsx"),"utf8");
+const aboutCtaSource=readFileSync(resolve(root,"src/components/modules/AboutCtaModuleSection.tsx"),"utf8");
+function publicCtaComponent(source:string,names:string[],dependencies:Record<string,unknown>){
+ const tree=ts.createSourceFile("ActualCtaPublic.tsx",source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ const selected=names.map(name=>{const matches=tree.statements.filter(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);assert.equal(matches.length,1);return matches[0].getText(tree).replace(/^export default /u,"").replace(/^export /u,"");}).join("\n");
+ const js=ts.transpileModule(selected,{compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React,module:ts.ModuleKind.None}}).outputText;
+ return new Function("React",...Object.keys(dependencies),js+"\nreturn "+names.at(-1)+";")(publicReact,...Object.values(dependencies)) as (props:{cmsContent:unknown})=>import("react").ReactNode;
+}
+const publicDependencies={...configs,Link:nextLinkOwner.default,Image:Reflect.get(nextImageOwner.default,"default"),CONTACT_ICONS:["◌","◌","◌","◌"],isContactIconKey:()=>false,renderContactIcon:()=>null};
+const contactRenderer=(source=contactCtaSource)=>publicCtaComponent(source,["ContactCTASection"],publicDependencies);
+const aboutRenderer=(source=aboutCtaSource)=>publicCtaComponent(source,["hasContactCopy","contactRowPadding","ContactValue","AboutCtaModuleSection"],publicDependencies);
+const renderPublicCta=(component:(props:{cmsContent:unknown})=>import("react").ReactNode,cmsContent:unknown)=>publicSsr.renderToStaticMarkup(publicReact.createElement(component,{cmsContent}));
+const contactPublicConfig=(patch:Partial<import("../src/lib/page-blocks/configs.ts").CtaBlockConfig>={})=>configs.asCtaConfig({title:"Isolated CTA title",description:"Isolated CTA description",primaryCta:{label:"Isolated CTA primary",href:"https://example.com/primary",target:"_blank"},secondaryCta:{label:"Isolated CTA secondary",href:"https://example.com/secondary",target:"_self"},...patch});
+function assertContactCtaBindings(component=contactRenderer()){
+ const block=ctaPublicBlock(contactPublicConfig({showTitle:false,showDescription:false,showCta:false}),"contact-cta");
+ assert.equal(renderPublicCta(component,contactCtaMapper.mapContactCtaBlock(block)),"","All hidden copy with no image retains the existing empty result.");
+ const visible=renderPublicCta(component,contactCtaMapper.mapContactCtaBlock(ctaPublicBlock(contactPublicConfig({showTitle:true,titleBold:false,titleAlignment:"left",showDescription:true,descriptionBold:true,descriptionAlignment:"center",showCta:true,ctaAlignment:"left"}),"track-contact-cta")));
+ assert.match(visible,/<h2[^>]*font-normal[^>]*!text-left/u);
+ assert.match(visible,/<p[^>]*!text-center[^>]*font-bold/u);
+ assert.match(visible,/mt-8 flex flex-wrap gap-4 justify-end/u);
+ assert.match(visible,/<a href="https:\/\/example.com\/primary" target="_blank" rel="noreferrer"/u);
+ assert.match(visible,/<a href="https:\/\/example.com\/secondary" class=/u);
+}
+test("Actual Contact-style CTA applies already-rendered shared visibility/alignment, approved title weight and both native link targets",()=>assertContactCtaBindings());
+function assertContactCtaDefaults(component=contactRenderer()){
+ const current=renderPublicCta(component,contactCtaMapper.mapContactCtaBlock(ctaPublicBlock(contactPublicConfig(),"contact-cta")));
+ assert.match(current,/<h2[^>]*text-3xl font-semibold[^>]*@3xl\/slot-module:text-5xl/u);
+ assert.doesNotMatch(current,/<h2[^>]*font-bold/u);
+ for(const frame of ["border-[#d2a75a]/25 p-6","relative max-w-2xl","mt-5 leading-8 text-white/70","mt-8 flex flex-wrap gap-4","px-7 py-4"])assert.ok(current.includes(frame));
+ assert.ok(!current.includes("Isolated eyebrow")&&!current.includes("Isolated highlight"));
+}
+test("Contact-style defaults preserve existing typography, padding and CTA geometry without new copy",()=>assertContactCtaDefaults());
+test("Contact-style negative guards reject lost visibility, alignment, title600 preservation and target bindings",()=>{
+ const changes=[
+  contactCtaSource.replaceAll("ctaFormat?.visible !== false", "true").replaceAll("titleFormat?.visible !== false", "true").replaceAll("descriptionFormat?.visible !== false", "true"),
+  contactCtaSource.replaceAll("pageBlockTextAlignClass(titleFormat.alignment)", '""'),
+  contactCtaSource.replace('"font-normal" : "font-semibold"', '"font-normal" : "font-bold"'),
+  contactCtaSource.replace('target={cta.primaryTarget === "_blank" ? "_blank" : undefined}',"target={undefined}"),
+ ];
+ for(const source of changes){assert.notEqual(source,contactCtaSource);assert.throws(()=>{const component=contactRenderer(source);assertContactCtaBindings(component);assertContactCtaDefaults(component);});}
+});
+function assertAboutPhysicalCtaBindings(component=aboutRenderer()){
+ const hidden=aboutCtaMapper.mapLegacyProjectsCtaBlock(ctaPublicBlock(contactPublicConfig({showCta:false}),"about-projects-cta"));
+ const hiddenHtml=renderPublicCta(component,hidden);assert.ok(!hiddenHtml.includes("Isolated CTA primary"));
+ const shown=aboutCtaMapper.mapLegacyProjectsCtaBlock(ctaPublicBlock(contactPublicConfig({showCta:true}),"about-projects-cta"));
+ const shownHtml=renderPublicCta(component,shown);assert.match(shownHtml,/<a[^>]*target="_blank"[^>]*rel="noreferrer"/u);assert.ok(shownHtml.includes("Isolated CTA primary"));
+ assert.ok(!shownHtml.includes("Isolated CTA secondary"),"The existing single-button About presentation gains no second button.");
+}
+test("Actual About physical CTA honors optional visibility/target without adding a second action",()=>assertAboutPhysicalCtaBindings());
+test("About Content consumers retain their absent CTA-format contract and exact existing button composition",()=>{
+ const contentConfig:import("../src/lib/page-blocks/configs.ts").AboutCtaModuleConfig={eyebrow:"About",title:"Unchanged content title",button:{label:"Unchanged content button",href:"/contact",target:"_blank"}};
+ const contentBlock:Extract<import("../src/lib/page-blocks/types.ts").ResolvedPageBlock,{blockType:"content"}>={...ctaPublicBlock({},"about-cta"),blockType:"content",template:{...ctaPublicBlock({},"about-cta").template,variant:"about-cta",config:contentConfig}};
+ const legacy=aboutCtaMapper.mapAboutCtaBlock(contentBlock);
+ assert.equal(legacy.formatting.cta,undefined);
+ const current=renderPublicCta(aboutRenderer(),legacy);
+ assert.match(current,/<a(?=[^>]*href="\/contact")(?=[^>]*class="mt-7 inline-flex h-12 items-center justify-center rounded-full)[^>]*>/u);
+ assert.doesNotMatch(current,/target="_blank"|justify-start|justify-end/u);
+ assert.ok(current.includes("text-center [direction:rtl]"));
+});
+test("About physical CTA negative guards reject lost optional visibility or target without changing Content",()=>{
+ for(const source of [aboutCtaSource.replace('ctaFormat?.visible !== false && content.button.label.trim()',"content.button.label.trim()"),aboutCtaSource.replace('target={ctaFormat && content.button.target === "_blank" ? "_blank" : undefined}',"target={undefined}")]){assert.notEqual(source,aboutCtaSource);assert.throws(()=>assertAboutPhysicalCtaBindings(aboutRenderer(source)));}
+});
+
+const ctaContext={slug:"about-projects-cta"};
+test("CTA alignment normalization preserves About center, all other right defaults and every explicit camel/snake value",()=>{
+ assert.equal(configs.asCtaConfig({},ctaContext).ctaAlignment,"center");
+ for(const context of [undefined,{slug:"contact-cta"},{slug:"topics-insight-cta"},{slug:"independent-cta"}])assert.equal(configs.asCtaConfig({},context).ctaAlignment,"right");
+ for(const key of ["ctaAlignment","cta_alignment"])for(const alignment of ["right","center","left"]){
+  assert.equal(configs.asCtaConfig({[key]:alignment},ctaContext).ctaAlignment,alignment);
+ }
+ assert.equal(configs.asCtaConfig({ctaAlignment:"left",cta_alignment:"right"},ctaContext).ctaAlignment,"left");
+});
+const presentationLoader=createJiti(import.meta.url,{fsCache:false,moduleCache:false,jsx:{runtime:"automatic"},alias:{"server-only":resolve(root,"node_modules/next/dist/compiled/server-only/empty.js")}});
+const actualCtaRow=await presentationLoader.import<typeof import("../src/components/admin/page-blocks/ModuleEditorPresentation.tsx")>(resolve(root,"src/components/admin/page-blocks/ModuleEditorPresentation.tsx"));
+function ctaAlignmentNative(config:import("../src/lib/page-blocks/configs.ts").CtaBlockConfig){
+ const html=publicSsr.renderToStaticMarkup(publicReact.createElement(actualCtaRow.ModuleEditorVisibilityAlignRow,{label:"CTA alignment roundtrip",showName:"show_cta",alignmentName:"cta_alignment",alignmentDefault:configs.resolvePageBlockTextFormat(config,"cta").alignment,boldName:"cta_bold",boldDefault:config.ctaBold,preserveUnsetBold:true}));
+ const field=html.match(/<input(?=[^>]*name="cta_alignment")(?=[^>]*value="([^"]+)")[^>]*>/u);
+ assert.ok(field,"The actual shared Row must submit its existing native alignment field.");
+ return {value:field[1],html};
+}
+test("Old missing About alignment survives actual shared Edit controls, unrelated Action save and Public readback as center",()=>{
+ const oldRaw={title:"Unrelated saved title",primaryCta:{label:"Same CTA",href:"/about"}};
+ const editorConfig=configs.asCtaConfig(oldRaw,ctaContext),native=ctaAlignmentNative(editorConfig);
+ assert.equal(native.value,"center");assert.match(native.html,/<button(?=[^>]*aria-pressed="true")(?=[^>]*data-admin-text-alignment="center")[^>]*>/u);
+ const saved=cta(form({slug:ctaContext.slug,title:oldRaw.title,primary_cta_label:oldRaw.primaryCta.label,...link("primary_cta","https://example.com/primary","_self"),cta_alignment:native.value}));
+ const reloaded=configs.asCtaConfig(JSON.parse(JSON.stringify(saved)),ctaContext);
+ assert.equal(saved.ctaAlignment,"center");assert.equal(reloaded.ctaAlignment,"center");assert.equal(reloaded.title,oldRaw.title);
+ const mapped=aboutCtaMapper.mapLegacyProjectsCtaBlock(ctaPublicBlock(reloaded,ctaContext.slug));
+ assert.equal(mapped.formatting.cta?.alignment,"center");
+ assert.match(renderPublicCta(aboutRenderer(),mapped),/class="mt-7 inline-flex h-12/u);
+});
+test("About explicit left/right/center survive unchanged Native and Action bindings while unrelated CTA defaults stay right",()=>{
+ for(const alignment of ["left","center","right"]){
+  const raw={title:"Explicit authored value",cta_alignment:alignment},native=ctaAlignmentNative(configs.asCtaConfig(raw,ctaContext));
+  assert.equal(native.value,alignment);
+  const saved=cta(form({slug:ctaContext.slug,title:raw.title,cta_alignment:native.value}));
+  assert.equal(configs.asCtaConfig(saved,ctaContext).ctaAlignment,alignment);
+  const mapped=aboutCtaMapper.mapLegacyProjectsCtaBlock(ctaPublicBlock({...saved,primaryCta:{label:"Aligned CTA",href:"/about"}},ctaContext.slug));
+  const html=renderPublicCta(aboutRenderer(),mapped);
+  assert.ok(html.includes(alignment==="center"?"mt-7 inline-flex":alignment==="left"?"flex w-fit mr-auto ml-0":"flex w-fit ml-auto mr-0"));
+ }
+ assert.equal(ctaAlignmentNative(configs.asCtaConfig({}, {slug:"other-cta"})).value,"right");
+ assert.equal(cta(form({slug:ctaContext.slug})).ctaAlignment,"center");
+ assert.equal(cta(form({slug:"other-cta"})).ctaAlignment,"right");
+});
+const ctaRuntimeContexts=[
+ ["src/app/admin/pages-blocks/blocks/cta/[id]/page.tsx","block.config","block"],
+ ["src/lib/page-blocks/load-page-blocks.ts","template.config","template"],
+ ["src/components/sections/CtaSection.tsx","block.template.config","block.template"],
+ ["src/components/modules/about-cta-mappers.ts","block.template.config","block.template"],
+] as const;
+function assertCtaRuntimeContext(source:string,value:string,context:string){
+ const tree=ts.createSourceFile("actual-cta-context.tsx",source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),calls:ts.CallExpression[]=[];
+ const visit=(node:ts.Node)=>{if(ts.isCallExpression(node)&&node.expression.getText(tree)==="asCtaConfig")calls.push(node);ts.forEachChild(node,visit);};visit(tree);
+ const matches=calls.filter(node=>node.arguments[0]?.getText(tree)===value);
+ assert.equal(matches.length,1);assert.equal(matches[0].arguments.length,2);assert.equal(matches[0].arguments[1].getText(tree),context);
+ return {tree,call:matches[0]};
+}
+test("Every actual CTA normalization entry retains Template context and rejects dropping it",()=>{
+ for(const[file,value,context]of ctaRuntimeContexts){
+  const source=readFileSync(resolve(root,file),"utf8"),{tree,call}=assertCtaRuntimeContext(source,value,context);
+  const lost=source.replace(call.getText(tree),"asCtaConfig("+call.arguments[0].getText(tree)+")");
+  assert.notEqual(lost,source);assert.throws(()=>assertCtaRuntimeContext(lost,value,context));
+ }
+});
+test("Actual CTA Create and Update use the normalized saved slug for the shared formatting default",()=>{
+ const source=readFileSync(resolve(root,"src/app/admin/pages-blocks/blocks/cta/actions.ts"),"utf8"),tree=ts.createSourceFile("cta-actions.ts",source,ts.ScriptTarget.Latest,true),calls:ts.CallExpression[]=[];
+ const visit=(node:ts.Node)=>{if(ts.isCallExpression(node)&&node.expression.getText(tree)==="buildCtaConfig")calls.push(node);ts.forEachChild(node,visit);};visit(tree);
+ assert.equal(calls.length,2);
+ for(const call of calls){assert.equal(call.arguments.length,2);assert.ok(ts.isObjectLiteralExpression(call.arguments[1]));const properties=call.arguments[1].properties;assert.equal(properties.length,1);assert.ok(ts.isShorthandPropertyAssignment(properties[0])&&properties[0].name.text==="slug");}
 });
 
 // Cards adoption retains the existing structured writer, legacy link normalization and specialized projections.
@@ -253,7 +399,7 @@ for(const spec of [
    assert.equal(mapped.description,"");
    assert.deepEqual(mapped.items,items.map(item=>({icon:item.icon,title:item.title,description:item.body})));
   }else if(spec.slug==="contact-trust-cards"){
-   assert.deepEqual(contactCtaMapper.mapContactTrustCardsBlock(block),items.map((item,index)=>({type:item.icon,label:item.title,value:"قيمة "+index,description:"وصف *حرفي* <tag>",href:item.href})));
+   assert.deepEqual(contactCtaMapper.mapContactTrustCardsBlock(block),items.map((item,index)=>({type:item.icon,label:item.title,value:"قيمة "+index,description:"وصف *حرفي* <tag>",href:item.href,target:"_self"})));
   }else if(spec.slug==="contact-reasons"){
    assert.deepEqual(contactCtaMapper.mapContactReasonsBlock(block),{title:"عنوان القسم",items:items.map(item=>({title:item.title,text:item.body}))});
   }else if(spec.slug==="contact-departments"){

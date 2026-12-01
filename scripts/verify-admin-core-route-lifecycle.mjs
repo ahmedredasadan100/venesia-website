@@ -1,9 +1,10 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
-import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import { readFileSync } from 'node:fs';
 import {registerCorePageRoute} from './fixtures/admin-core-form-permission-context.mjs';
 import {chromium} from 'playwright';
-const stage='.tmp-qa/core-route-lifecycle';mkdirSync(stage,{recursive:true});
+const stage=allocateEvidenceRun('core-route-lifecycle').directory;
 const source=readFileSync('scripts/fixtures/admin-core-template-library-journeys.mjs','utf8');
 const command=source.slice(source.indexOf('  async function heldCommand('),source.indexOf('  async function statusFilter('));
 const guardSource=readFileSync('scripts/qa-admin-adoption-journeys.mjs','utf8');
@@ -13,7 +14,7 @@ let writes=0,foreignHits=0;
 const foreign=createServer((req,res)=>{foreignHits++;res.end('must not arrive');});
 const server=createServer((req,res)=>{if(req.method==='POST'){writes++;res.setHeader('content-type','text/plain');res.end('ok');}else if(req.url?.startsWith('/pulse'))res.end('pulse');else{res.setHeader('content-type','text/html');res.end('<button id="go">Go</button><script>document.querySelector("button").onclick=async()=>{await fetch(location.pathname,{method:"POST",headers:{"next-action":"owned-probe"}});for(let i=0;i<16;i++)fetch("/pulse?i="+i).catch(()=>{});};</script>');}});
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));await new Promise(resolve=>foreign.listen(0,'127.0.0.1',resolve));
-const origin='http://127.0.0.1:'+server.address().port,foreignOrigin='http://127.0.0.1:'+foreign.address().port;let browser;
+const origin='http://127.0.0.1:'+server.address().port,foreignOrigin='http://127.0.0.1:'+foreign.address().port;let browser,completedEvidence;
 try{
  browser=await chromium.launch({headless:true});const context=await browser.newContext();const page=await context.newPage();
  const allowedStorage=[],expectedBlockedRequests=[],externalRequests=[],expectedLogoutDestination=null,coreClosure=true,activeCase='probe';
@@ -69,5 +70,7 @@ try{
  }
  await context.unrouteAll({behavior:'wait'});await context.close();assert.deepEqual(errors,[]);
  const result={status:'pass',checks,installedPlaywright:JSON.parse(readFileSync('node_modules/playwright-core/package.json')).version,writes,foreignHits,externalDenied:externalRequests.length,unhandledErrors:errors,scope:'Actual installed Chromium and exact source-extracted heldCommand/ownedNetworkOnly; local disposable HTTP servers only, no application DB or Product execution.'};
- writeFileSync(stage+'/controls.json',JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
+ completedEvidence=result;
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));await new Promise(resolve=>foreign.close(resolve));}
+
+writeEvidenceFile(stage+'/controls.json',JSON.stringify(completedEvidence,null,2));console.log(JSON.stringify(completedEvidence,null,2));

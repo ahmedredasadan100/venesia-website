@@ -1,9 +1,10 @@
+import { allocateEvidenceRun } from '../lib/verification-evidence.mjs';
 import assert from'node:assert/strict';import{readFileSync,writeFileSync,mkdirSync}from'node:fs';import{resolve}from'node:path';import{createRequire}from'node:module';import{createServer}from'node:http';import ts from'typescript';import{chromium,expect}from'playwright/test';import{createCoreDomainVisibilityControl}from'./admin-core-domain-visibility-control.mjs';
 
 /** Mounted canonical owners with fixed local transport ports. This is not an
  * authenticated Product or PostgreSQL proof and grants no capability credit. */
 export async function verifyCoreDomainVisibilityMounted(){
- const root=process.cwd(),out=resolve('.tmp-qa/core-domain-visibility-contract');mkdirSync(out,{recursive:true});const require=createRequire(import.meta.url),checks=[];
+ const root=process.cwd(),out=allocateEvidenceRun('core-domain-visibility-contract',{root}).directory;mkdirSync(out,{recursive:true});const require=createRequire(import.meta.url),checks=[];
  const extraction={};
  for(const [entity,path,name]of [['redirects','src/app/admin/seo/redirects/RedirectsClient.tsx','createRedirectColumns'],['admin_users','src/app/admin/users-roles/UsersManagementClient.tsx','createAdminUserColumns']]){
   const source=readFileSync(path,'utf8'),ast=ts.createSourceFile(path,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert.ok(fn);

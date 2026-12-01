@@ -69,7 +69,7 @@ export function AdminFormControlHeader({
 }
 
 export type AdminModuleTabIconName = ModuleEditorIconToken | "database" | "statistics" | "link" |
-  "categories" | "users" | "security" | "navigation" | "activity" |
+  "categories" | "users" | "security" | "navigation" | "activity" | "layout-grid" |
   "youtube" | "vimeo" | "facebook" | "tiktok" | "instagram";
 
 type AdminModuleTabNavigationLabel =
@@ -213,6 +213,13 @@ export function AdminModuleTabIcon({ name }: { name: AdminModuleTabIconName }) {
       <>
         <path d="M3.5 12s3-6 8.5-6 8.5 6 8.5 6-3 6-8.5 6-8.5-6-8.5-6Z" />
         <circle cx="12" cy="12" r="2.5" />
+      </>
+    ) : name === "layout-grid" ? (
+      <>
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <rect x="14" y="14" width="7" height="7" rx="1" />
       </>
     ) : name === "plans" ? (
       <>

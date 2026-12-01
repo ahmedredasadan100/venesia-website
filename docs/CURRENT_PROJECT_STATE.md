@@ -1,11 +1,257 @@
 # Current Project State
 
 **Status:** Official volatile state record
-**Updated:** 2026-10-27 — PR #228 scoped QA correction approval; earlier snapshots remain dated below
+**Updated:** 2026-12-01 — Main governs QA and release qualification
 **Repository:** `ahmedredasadan100/venesia-website`
 **Default branch:** `main`
 
 This file records the minimum current facts needed to begin work safely. Architecture authority remains `../AI_ARCHITECTURE_PRINCIPLES.md`; executable manifests and guards remain the authority for adopter details.
+
+## Current local phase — QA governance reconciliation
+
+The Owner confirmed Main `5a16bb951fa292d734669dafae7dd74dd5ba5cf7` as the authority for QA and release. The candidate is being reconciled against that contract. Prior qualification receipts retain their original outcomes. **globalClosed=false.**
+
+## Previous local phase — Qualification source protection closure, 15 November 2026
+
+The unchanged canonical source analyzer binds all32 prior obligations on the final source:28 missing current-contract adoption bindings and four intentionally retired Public Search exports whose private server-owner transfer is now protected. Ten existing verifier files changed; Product source, manifests, command definitions, the attachment/qualification owners, approved fingerprints and historical evidence did not. Positive and negative targeted controls, TypeScript, scoped ESLint and final diff-check are recorded in the [closure report](../.tmp-qa/qualification-source-closure-20261115/final-delivery/VENESIA_QUALIFICATION_DRIFT_AND_SOURCE_PROTECTION_CLOSURE_REPORT.txt). The task baseline and separate source delta preserve prior local changes.
+
+All three Qualification DRIFT reasons still require Owner decisions: the prior Evidence Safety command-contract integration and exact source/effect review for Executable Governance and Verification Infrastructure. Local source binding is not formal Qualification, Admission or release approval. The source analyzer also retains two owner/operator-coverage review flags against HEAD; both predate this task, and the task baseline-to-final comparison has no decreased owner/operator bucket. They remain separate review requirements, not waived by the32 exact bindings. All prior task-baseline assertions remain represented, with two explicit equivalence reviews. No Native Attachment, live handle, SQL, Docker command, credential rotation, Next/browser, Full QA, Final Build or Release Qualification ran. Retained Run `461e08d5eaca410293af8357d26e3edf` was untouched and its live state was not rechecked. **globalClosed=false.**
+
+## Previous local phase — Attachment contract local correction; stop before native resumption, 15 November 2026
+
+The retained attachment owner now uses the existing preservation semantics for container mount order. An optional order-only witness must reconstruct the immutable B raw inventory SHA before equivalence is accepted; no baseline or historical fingerprint was replaced. Safe comparison evidence is published before rejection. Real mount values, ownership, resource identity and all other arrays remain strict. This task performed no Docker command, Attachment, live handle, SQL, password rotation, Next/browser or resource operation; the ten resources of Run `461e08d5eaca410293af8357d26e3edf` were not touched or rechecked.
+
+All four Safe Reattachment source-protection gaps are locally bound through the existing analyzer contract; the new comparison/request contracts are also protected. The32previous gaps remain separately classified. Three prior Qualification DRIFT reasons remain blocking: the Evidence Safety command contract and two reviewed source-effect identities. Accepted fingerprints and assertions are unchanged; no formal Qualification or Full QA ran. Native resumption requires a separate Owner decision after qualification/protection alignment. The original failed pre-assertion inventory remains unavailable; local correction does not relabel that incident or establish product journeys. [Attachment Contract Closure](../.tmp-qa/attachment-contract-closure-20261115/final-delivery/VENESIA_PHASE_C_ATTACHMENT_CONTRACT_CLOSURE_REPORT.txt). **globalClosed=false.**
+
+## Previous local phase — Safe Reattachment implemented; Phase C product journeys blocked by attachment and Qualification, 15 November 2026
+
+Native attachment stopped: PRIOR_BASELINE_CHANGED at cleanup-preflight; handoff reached=false. No bridge, SQL connection, live handle, retry or write followed. Application124/Storage70 evidence remains historical Phase B proof. The comparable full-final inventory receipts match B exactly (true); the failed foreign-only comparison did not retain its current digest, so no exact drifting resource or field is proven. Captured resources0 means the acceptance stage was not reached, not that resources disappeared.
+
+The current owner retains the ten resources, does not create a new environment or apply migrations, and closes transient access/invalidates its live handle on exit. QA ID2 rotation is implemented in the existing fixture but was not invoked. Attachment178/B179/cleanup133 controls, TypeScript, scoped ESLint and diff-check pass. Current source Qualification remains blocked; no live admission, Next/browser or eight product journeys were executed. Native metadata is not full RLS, Storage lifecycle, Save/Public Read or persistent-cache proof. No gate/fingerprint weakening, Full QA/Build/Release or hosted writes. [Report](../.tmp-qa/native-phase-c-execution-20261115/final-delivery/VENESIA_PHASE_C_NATIVE_PRODUCT_VERIFICATION_REPORT.txt). **globalClosed=false.**
+
+## Previous local phase — Phase C stopped before safe reattachment, 15 November 2026
+
+The Owner authorized NativeProductVerification on retainedRun `461e08d5eaca410293af8357d26e3edf` only, with an explicit stop if the currentowner lacks safeattachment. Source review confirms no supported attachment entry: normalexecution createsaRun, priorIntent is cleanupOnly, and Bexpiredits privateWeakSet handle/closeditsbridge. No connection, Dockeroperation, credentialrotation, Next/browser or Cjourney was executed.
+
+A bounded extension inside existing isolated-supabase.mts is proposed for approval, including exact tenresource/receipt/source validation, privateenv reuse, internal livehandle creation, no migrations/resourcecreation/removal and retention onexit. QAplaintextcredentials were memory-only; verifiedsyntheticQAID2 needs explicit localrotation through the existingfixture for laterLogin. Currentapplicationqualification andselector mapping remain mandatory; no serializedPASS/fingerprintbypass or FullRelease. [Phase C report](../.tmp-qa/native-phase-c-reattachment-review-20261115/final-delivery/VENESIA_PHASE_C_NATIVE_PRODUCT_VERIFICATION_REPORT.txt) links the concrete approvalpackage.
+
+B124/70 provisioning evidence is preserved, not refreshed nativehealth/RLS/browser/cacheproof. All eightjourneys remain NOTRUN. Baseline and evidence retained; onlydocumentation changed. **globalClosed=false.**
+
+## Previous local phase — Phase B complete; retained native environment, 15 November 2026
+
+After exact cleanup of the failed oldRun, external power was verified and the single authorized fresh B retry completed successfully. Run `461e08d5eaca410293af8357d26e3edf` owns6 healthy containers,3 volumes and1 internal network. Existing canonical owner/CLI applied124/124 current application migrations with official source-bound provenance; independent READ ONLY SQL confirms the ordered ledger,17 current tables/basic constraints and active synthetic QA AdminID2/session1/no-login. Storage70/70 is a separate verified chain.
+
+Temporary sleep inhibition was released, no Sleep/Resume event was observed during the run, and no permanent power settings changed. Existing sitePID31860/port3000 and prior Docker resources are unchanged. Host bridges/clients closed and56065–56068 released; the new private compose env and all ten resources are retained. C requires separate authorization and controlled owned reattachment; the B handle expired. Successful-run cleanup is not authorized.
+
+Cleanup132/provisioning178 targeted controls, TypeScript, scopedESLint and finaldiff-check PASS. No C/Next/browser/login/save/publicreadback, hosted writes, schema source/Auth/.env.local changes, FullQA/Build/ReleaseQualification orGitdelivery. [Final Phase B report](../.tmp-qa/native-phase-b-retry-20261115/final-native-delivery/VENESIA_PHASE_B_ISOLATED_NATIVE_PROVISIONING_RETRY_REPORT.txt). **globalClosed=false.**
+
+## Previous local phase — Phase B cleanup and retry readiness, 15 November 2026
+
+The Owner authorized cleanup of the exact ten failed-run resources and one fresh B attempt. The existing owner completed cleanup with all ten identities verified, zero remaining owned resources and the historical operational inventory unchanged. Only the generated private compose env was removed; historical evidence remains preserved. Ports56065–56068 are free; existing site3000 remains unchanged.
+
+The bounded retained cleanup entry and verifier pass132 cleanup controls and178 retained provisioning controls, TypeScript and scoped ESLint. Temporary one-thread sleep mitigation was probed and released with no permanent Windows setting changes. It cannot prevent explicit Sleep, lid closure or battery-critical shutdown.
+
+The host is still discharging at12% battery in the final observation. **New B has not started**; the single authorized retry is unused and pending external power. No new resources/migrations/Admin account or C execution is claimed. Continue the existing authorization after a fresh power/ports/images/source check; do not repeat successful unchanged tests or create resources speculatively. [Report](../.tmp-qa/native-phase-b-retry-20261115/final-delivery/VENESIA_PHASE_B_CLEANUP_AND_RETRY_READINESS_REPORT.txt). **globalClosed=false.**
+
+## Previous local phase — Isolated Native Provisioning, Phase B, 15 November 2026
+
+The Owner authorized B only, including a bounded existing-owner invocation and
+retention of the ten new Docker resources. Phase A had already proved the local
+Docker Engine ready. No application/browser/C or release authorization follows.
+
+The existing isolated owner and CLI now expose `--provision-retained`. It binds
+the approved ports, refuses mixed modes and C capabilities, applies only the
+canonical measurement-provision handoff plus a fresh synthetic Admin fixture,
+and preserves Docker resources/private generated compose state on success or
+failure. Transient clients/bridge are closed; the live handle expires. Default
+cleanup remains unchanged. Source/fixture checks pass177; TypeScript and scoped
+ESLint pass. Earlier test-tooling failures remain retained.
+
+Native attempt1 created exactly six containers, three volumes and one internal
+network under `venisia-qa-035ceff7cbb044b895b53cf22559b8a7`. All six remain
+running/healthy. The locked twelve upstream files and five local images passed
+provenance checks. PostgreSQL17.6 and the exact70 bundled Storage migrations,
+ownership/ACL prerequisites, loopback access and external-route denial passed.
+Existing Docker resources remained unchanged; no image pull or domain public
+readback occurred.
+
+**B is incomplete:** the initial application CLI dry-run passed, then the
+required pre-apply connection stalled across a recorded Windows sleep/resume
+interval. The owner stopped with PREPARATION_PHASE_TIMEOUT and observed
+DB_CONNECTION_TIMEOUT. A subsequent identity-checked READ ONLY transaction
+proved the application registry, all11 first-migration tables and admin_users
+absent: **0/124 application migrations; synthetic Admin not created**. This is
+not a proven SQL/RLS/product regression, and no timeout/assertion was weakened.
+
+All ten resources and the generated private compose env remain retained. Host
+ports56065–56068 are released; the existing site remains port3000/PID31860.
+No cleanup or retry was performed. C remains blocked pending B completion and
+separate owner-controlled reattachment/credential and execution decisions.
+The [Phase B report](../.tmp-qa/native-phase-b-20261115/final-delivery/VENESIA_PHASE_B_ISOLATED_NATIVE_PROVISIONING_REPORT.txt) joins the exact resource identities, source
+baseline, targeted checks, power events and read-only database proof, and gives
+the separately approved cleanup/fresh-attempt plan. No schema/Auth/Permissions
+source or .env.local changed. Full QA, Final Build, Release Qualification,
+Hosted Writes and Git delivery remain unexecuted. `globalClosed=false`.
+
+## Previous local phase — Native Readiness and Qualification Recovery, 15 November 2026
+
+The checkout remains on `codex/unified-product-admin-batch-01-02`, HEAD
+`3c9cbda1acacfe3b2a83431e4a04f7e996f9821b`, with an empty Index.
+The [new baseline](../.tmp-qa/native-readiness-qualification-recovery-20261115/baseline.json)
+captures 2037 files, 204 tracked modifications and 361 untracked files. All76
+prior task changes matched exactly before this work. The bounded new delta
+repairs existing verification owners and documentation; Product source and
+the native/schema/authentication owners remain unchanged.
+
+The existing public qualification owner now gives Admin adoption a fresh
+driver evidence directory inside its staged source, while preserving the
+canonical native IPC/control root. The existing filesystem helper archives
+complete driver evidence outside the disposable source. Exclusive canonical
+publication occurs after successful driver/cleanup, with terminal PASS last.
+Collisions fail closed, and preservation/cleanup failure retains staged bytes.
+The [targeted integration](../.tmp-qa/native-readiness-qualification-recovery-20261115/output-integration-attempt1/result.json)
+passed30 controls. This is not a native qualified invocation or Release PASS.
+All230 existing 64-hex literals,22 historical paths and six historical
+qualification validator functions remain unchanged; no fingerprint refresh.
+
+The ledger defect was stale classification of87 newly adopted obligations:
+70 lifecycle,16 capability and one Preview. Original959 identities and their
+hash remain fixed; current1067 equals959 historical plus108 post-historical
+(21 prior plus87 new). No historical ledger was regenerated. Tracking passes73
+and Journey passes862 plus1548 effective descriptor mutations. Every inventory
+cell remains open without behavioral evidence. Details are in the
+[ledger result](../.tmp-qa/native-readiness-qualification-recovery-20261115/ledger-final/summary.json).
+
+Docker Desktop is installed, but no running canonical engine or owned native
+environment was observed. Startup success, native SQL/RLS/PostgREST/Storage,
+eight product lifecycles and persistent-cache/crash proof remain BLOCKED or
+NOT VERIFIED. The existing six-service isolated owner,124 migration corpus,
+eight lifecycle plans and exact approval boundaries are documented in the
+[11-section report](../.tmp-qa/native-readiness-qualification-recovery-20261115/final-delivery/VENESIA_NATIVE_READINESS_AND_QUALIFICATION_RECOVERY_REPORT.txt).
+Desktop startup, new native resources/images/SQL/fixtures, and owned application
+build/browser/fault execution require separate explicit authority. CRM and the
+existing port3000 app are not substitutes. Admin application auth is distinct
+from Supabase Auth/GoTrue, which the current isolated stack does not provide.
+
+Evidence Safety17, the affected integration/ledger tests, TypeScript, scoped
+ESLint and diff-check pass within their recorded local boundaries. Earlier
+unaffected PASS remains retained; no Full QA, Final Build or Release Qualification
+was executed. Owner visual/functional approval and Breadcrumb receipt deferral
+remain independent. No Hosted Writes, native creation/migration, Auth/Permission
+change, Commit/Push/PR/Merge/Deploy or environment startup. `globalClosed=false`.
+The previous phase is retained below.
+
+## Previous local phase — Product Safety Gap Closure, 15 November 2026
+
+The checkout and empty Index remain on branch
+`codex/unified-product-admin-batch-01-02`, HEAD
+`3c9cbda1acacfe3b2a83431e4a04f7e996f9821b`. The independent
+[baseline](../.tmp-qa/product-safety-gap-closure-20261115/baseline.json)
+protects the prior 144 tracked modifications and 359 untracked files. The task
+changes verification output handling and the three explicitly authorized QA
+fixtures; Product source, schema, Auth, permissions and defaults remain outside
+the change. Final hashes and the task-only patch are in the
+[delivery evidence](../.tmp-qa/product-safety-gap-closure-20261115/final-delivery/preservation-final.json).
+
+Evidence writers now use fresh run identities and exclusive complete-file
+publication through a small filesystem helper under the existing verification
+owners. Existing artifact payloads and Product assertions are preserved; this
+is not a new execution Runtime or a qualification bypass. The original replay
+artifact's current bytes are preserved, but its lost earlier bytes remain
+unknown. Historical preservation failure is not retroactively closed. The
+new corpus comparison found all 572067 reachable inventoried evidence files
+identical; 1522 exclusions and six unreadable directories remain explicit.
+
+Search and Projects guards pass their corrected current contracts and effective
+negative controls. After separate Owner approval, the full Hero guard also
+passed 1064 checks with one RAM-only PGlite verifier database and 25 actual
+action Create/Update/readback cases on memory ports. Its source stayed frozen
+and resources closed. Native SQL/RLS proof remains independently BLOCKED. The qualified
+public caller still supplies an existing output directory and therefore fails
+closed under fresh-only output ownership; integration/requalification remains
+BLOCKED. Tracking inventory retains the unchanged 1046-versus-959 accounting
+failure. Neither ledger nor qualification fingerprints were changed.
+
+Read-only environment checks found the Docker CLI but no accessible canonical
+daemon or task-owned native handle. Existing PostgreSQL processes belong to
+CRM and were not reused; the existing localhost app has non-loopback backend
+configuration. All eight requested native lifecycles, SQL/RLS/PostgREST/Auth/
+Storage and durable cache proofs remain BLOCKED. No fresh authenticated browser
+run or login occurred. The [Owner Review package](../.tmp-qa/product-safety-gap-closure-20261115/owner-review-package/OWNER_REVIEW_PACKAGE.txt)
+reuses seven valid prior screenshots and rejects the eight invalid captures;
+visual/functional approval and Pages pagination remain pending.
+
+The [15-section report](../.tmp-qa/product-safety-gap-closure-20261115/final-delivery/VENESIA_PRODUCT_SAFETY_GAP_CLOSURE_REPORT.txt)
+separates scoped PASS, retained FAIL and BLOCKED work. Breadcrumb Create/Duplicate
+receipt remains deferred. Gallery/FAQ remain Product Decision Pending, Slider
+retired and Hero Carousel preserved. No Full Gate/Final Build/qualification or
+release claim follows from these local checks. No Commit/Push/PR/Merge/Deploy,
+Hosted Writes, migration, Auth/Permission change, preferences write or restore.
+`globalClosed=false`. The previous PSV record is retained below.
+
+## Previous local phase — Product Safety Verification, 15 November 2026
+
+The preserved checkout remains `E:\web\venisia`, branch
+`codex/unified-product-admin-batch-01-02`, HEAD
+`3c9cbda1acacfe3b2a83431e4a04f7e996f9821b`, with an empty Index.
+The new [baseline](../.tmp-qa/product-safety-verification-20261115/baseline.json)
+records 144 tracked modifications, 359 untracked files, 2035 copied source files
+and 8464 inventoried prior evidence files. Product source is unchanged by this
+verification task. Its only executable change repairs the missing native input
+constructor in the existing Modal test fixture; the aggregate now passes 58
+checks across 17 consumers. Source, controlled Runtime, PGlite SQL and live
+browser read evidence remain separate in the
+[18-section report](../.tmp-qa/product-safety-verification-20261115/VENESIA_PRODUCT_SAFETY_VERIFICATION_REPORT.txt).
+
+Search, Hero and Projects aggregate expectations retain fresh classified
+failures. Nine Page Blocks libraries and existing editors were read live, but
+this does not prove all nine CRUD lifecycles. Native PostgreSQL/Storage and
+multi-session RLS proof are blocked by the unavailable owned Docker stack;
+the existing app is treated as hosted-connected, with no mutation authorized.
+Later Admin navigation reached Login; no new login or Auth workaround was
+performed. Some screenshots are invalid captures, and owner visual/functional
+approval remains pending. Breadcrumb Create/Duplicate receipt remains deferred.
+
+**Evidence-preservation exception:** the permission-replay guard overwrote its
+pre-existing fixed output `core-final-closure/form-permission-replay-controls.json`.
+Prior bytes were unavailable; preservation or restoration of that artifact
+cannot be claimed. The [incident](../.tmp-qa/product-safety-verification-20261115/reliability/evidence-incident.json)
+is separate from Product test results and the earlier preferences incident.
+The [final comparison](../.tmp-qa/product-safety-verification-20261115/preservation-final.json)
+covers inventoried files and any natural append to the existing dev-server log.
+
+`globalClosed=false`. No Full QA, Final Build, release qualification, commit,
+push, PR, merge, deploy, migration, Auth/Permission change or Hosted Writes.
+Gallery/FAQ remain Product Decision Pending; the independent Slider remains
+retired. The preceding Architecture Foundation snapshot is retained below.
+
+## Previous local phase — Architecture Foundation, 14–15 November 2026
+
+The active preserved checkout is `E:\web\venisia`, branch
+`codex/unified-product-admin-batch-01-02`, HEAD
+`3c9cbda1acacfe3b2a83431e4a04f7e996f9821b`. The entering Index was empty;
+120 tracked modifications and 359 untracked files were preserved in the
+[task baseline](../.tmp-qa/architecture-foundation-modernization-20261114/baseline.json).
+No branch/worktree switch, commit, remote release action, hosted write, migration,
+SQL/RPC or Auth/Permission change is authorized by this phase.
+
+Controlled modernization retains the existing Form/Data/Composition/Media/Cache
+owners. Its local delta covers acknowledged-write/cache-warning adoption,
+private Public Content query grammar, canonical assignment ordering and the
+Confirmation pending initial-focus correction. See the latest Architecture
+Foundation entry in [the existing system registry](VENESIA_ADMIN_SYSTEM_REGISTRY.md)
+and the [scoped delivery evidence](../.tmp-qa/architecture-foundation-modernization-20261114/delivery-report.txt).
+
+The Owner explicitly deferred the Breadcrumb Create durable receipt decision
+until final-report review. Gallery/FAQ remain Product Decision Pending; Slider
+remains retired. The nine registered Page Blocks families retain their earlier
+local readiness only. Owner visual/functional approval, Hosted Persistence,
+SQL/RLS, Persistent Cache and inherited Hero/QA/Qualification gaps remain
+separate and open. `globalClosed=false`; no Release Qualification is claimed.
+
+The dated release and active-phase snapshots below are historical evidence;
+they do not supersede this local checkout or grant current release authority.
+The previous header update was 2026-10-27 for the PR #228 scoped QA correction.
 
 ## Current official baseline
 
@@ -50,7 +296,7 @@ F05/F06's broader authenticated consumer/domain parity remains governed by the c
 - **Previous Final Quality Gate:** **Stopped by Owner — Not Passed**. R3 stopped during Admin Core Closure after 6/69 quality-prefix steps; Final Build/Public E2E and remote CI were not reached. The next completed batch still requires its release gate.
 - **Evidence and cleanup:** `.tmp-qa/hero-ui-01/owner-stop-handoff.md` and `.tmp-qa/hero-ui-01/owner-stop.json` preserve the stop decision and receipts. Prior cleanup reports 10 owned resources removed, zero remaining, and original resources unchanged; this is historical cleanup proof, not a new environment inspection.
 - **Current scope:** Existing governing documents and targeted documentation consistency checks only; one local policy commit on the same branch. No Product Code, QA-script, CI, branch-protection, Vercel-setting, Auth/Permission, Database, or Migration change.
-- **Next session:** Apply Constitution Section 25.4 / ADR-028 and `QA_RELEASE_CLOSURE.md`: targeted verification and Local Owner approval per change, local commits, then one batch release gate before authorized Push/PR and required CI. Ready and Merge retain separate authorization.
+- **Release workflow:** Constitution Section 25.4 / ADR-028 and `QA_RELEASE_CLOSURE.md` allow authorized candidate Push and Draft PR after basic checks and protected-work review. Complete risk-selected qualification and required CI before Ready. Ready and Standard Merge retain separate authorization.
 
 ## Current architecture truth
 

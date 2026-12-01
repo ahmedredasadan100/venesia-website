@@ -24,6 +24,8 @@ type SidebarMostReadWidgetProps = {
   formatting?: import("../../lib/page-blocks/configs").PageBlockTextFormattingConfig;
 };
 
+const POPULAR_SEPARATOR_CLASS_NAME = "[&>*]:relative [&>*:not(:last-child)]:after:absolute [&>*:not(:last-child)]:after:inset-x-0 [&>*:not(:last-child)]:after:bottom-0 [&>*:not(:last-child)]:after:h-px [&>*:not(:last-child)]:after:rounded-none [&>*:not(:last-child)]:after:bg-[#D8B87A]/25 [&>*:not(:last-child)]:after:content-['']";
+
 export default function SidebarMostReadWidget({
   items,
   eyebrow,
@@ -58,7 +60,7 @@ export default function SidebarMostReadWidget({
         data-feed-article-card="popular"
         data-feed-article-views={item.viewsCount}
       >
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#D8B87A]/25 text-xs text-[#D8B87A]">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#D8B87A]/70 text-sm text-[#D8B87A]">
           {index + 1}
         </span>
         {showImage ? (
@@ -76,7 +78,7 @@ export default function SidebarMostReadWidget({
           <div className="min-w-0 flex-1 space-y-1">
             {resolvedCardFormatting.showTitle ? (
               <h4
-                className={`line-clamp-2 text-sm leading-6 text-white/65 transition group-hover:text-[#D8B87A] ${resolvedCardFormatting.titleBold ? "font-bold" : "font-normal"} ${pageBlockTextAlignClass(resolvedCardFormatting.titleAlignment)}`.trim()}
+                className={`line-clamp-3 text-base leading-6 text-white/90 transition group-hover:text-[#D8B87A] ${resolvedCardFormatting.titleBold ? "font-bold" : "font-normal"} ${pageBlockTextAlignClass(resolvedCardFormatting.titleAlignment)}`.trim()}
                 data-feed-article-title=""
               >
                 {item.title}
@@ -105,20 +107,20 @@ export default function SidebarMostReadWidget({
   });
 
   return (
-    <SidebarFeedPanel eyebrow={eyebrow ?? undefined} title={title} formatting={formatting}>
+    <SidebarFeedPanel eyebrow={eyebrow ?? undefined} title={title} formatting={formatting} presentation="separated">
       {presentationVariant.layout === "list" ? (
         <FeedGroupedList
           itemsPerGroup={presentationVariant.list.itemsPerGroup}
           showDots={presentationVariant.list.showDots}
           intervalSeconds={presentationVariant.list.intervalSeconds}
           itemLabel="الأكثر قراءة"
-          className="space-y-4"
+          className={`${POPULAR_SEPARATOR_CLASS_NAME} [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0`}
         >
           {cards}
         </FeedGroupedList>
       ) : (
         <div
-          className={`grid gap-4 ${feedGridColumnsClass(presentationVariant.columns)}`}
+          className={`grid gap-4 ${POPULAR_SEPARATOR_CLASS_NAME} ${feedGridColumnsClass(presentationVariant.columns)}`}
           data-feed-presentation="grid"
           data-feed-grid-columns={presentationVariant.columns}
         >

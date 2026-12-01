@@ -7,6 +7,8 @@ import { revalidateCommittedPageBlockAction } from "../../../../../lib/page-bloc
 import { adminActionSuccess, adminActionWarning } from "../../../../../lib/admin/admin-action-result";
 
 import { requireAdminSession } from "../../../../../lib/admin/auth/require-admin-session";
+import { resolveAdminEntityPreviewActions } from "../../../../../lib/admin/interaction-system/entity-preview-capability";
+import { getHeroSectionState } from "../../../../../lib/load-hero-section";
 import { buildCmsAuditAction } from "../../../../../lib/admin/audit/cms-audit-actions";
 import { recordCmsAdminAudit } from "../../../../../lib/admin/audit-log";
 import { coordinateMediaReferenceEntityMutation } from "../../../../../lib/admin/media-catalog/domain-write-coordination";
@@ -36,6 +38,7 @@ import { revalidateMediaCenterPublicPaths } from "../../../../../lib/media-cente
 import {
   PROJECT_DETAIL_HERO_ELEMENT_KEYS,
   isDomainBackedHeroTemplateVariant,
+  isSingletonHeroTemplateVariant,
   parseHeroTemplateVariant,
   parseHeroContentControlsFormData,
   normalizeHeroTemplateProductConfig,
@@ -43,6 +46,7 @@ import {
   resolveHeroImageCompositionPreset,
   type HeroTemplateVariant,
 } from "../../../../../lib/hero/hero-content-controls";
+import { parseProjectsHubHeroFormData } from "../../../../../lib/page-blocks/projects-hub-config";
 import { normalizeRichTextContent } from "../../../../../lib/rich-text/html-utils";
 import { mutatePageComposition } from "../../pages/page-actions/helpers";
 
@@ -50,6 +54,7 @@ export type HeroTemplateRow = Pick<
   Tables<"hero_templates">,
   "id" | "name" | "slug" | "description" | "status" | "variant"
 > & {
+  previewHref?: string | null;
   hero_assignments: Array<
     Pick<Tables<"hero_assignments">, "id" | "path" | "is_active">
   >;
@@ -80,6 +85,15 @@ function parseNumber(value: FormDataEntryValue | null, fallback = 1) {
 }
 
 function buildHeroConfig(formData: FormData, variant: HeroTemplateVariant) {
+  if (variant === "projects-hub") {
+    return {
+      ...parseProjectsHubHeroFormData(formData),
+      imageComposition: resolveHeroImageCompositionPreset(
+        formData.get("image_composition"),
+      ),
+    };
+  }
+
   const primaryCtaLabel = cleanText(formData.get("primary_cta_label"));
   const secondaryCtaLabel = cleanText(formData.get("secondary_cta_label"));
   const primaryCtaLink = serializeAdminLink(
@@ -172,7 +186,7 @@ async function findDomainBackedVariantTemplate(
   variant: HeroTemplateVariant,
   excludeId?: number,
 ) {
-  if (!isDomainBackedHeroTemplateVariant(variant)) return null;
+  if (!isSingletonHeroTemplateVariant(variant)) return null;
 
   let query = getSupabaseAdmin()
     .from("hero_templates")
@@ -398,7 +412,7 @@ export async function deleteHeroTemplate(formData: FormData) {
     .eq("id", id)
     .maybeSingle();
   if (lookupError) throw new Error(lookupError.message);
-  if (isDomainBackedHeroTemplateVariant(existing?.variant)) {
+  if (isSingletonHeroTemplateVariant(existing?.variant)) {
     throw new Error(
       "قالب Hero المعتمد لتفاصيل المشروع لا يُحذف؛ يمكن إخفاؤه من حالة النشر.",
     );
@@ -442,7 +456,7 @@ export async function duplicateHeroTemplate(formData: FormData) {
     .single();
 
   if (error || !hero) throw new Error(error?.message || "Hero not found.");
-  if (isDomainBackedHeroTemplateVariant(hero.variant)) {
+  if (isSingletonHeroTemplateVariant(hero.variant)) {
     throw new Error(
       "هذا Hero هو Configuration معتمدة للـvariant ولا يقبل إنشاء نسخة موازية.",
     );
@@ -457,7 +471,9 @@ export async function duplicateHeroTemplate(formData: FormData) {
     section_key: hero.section_key,
     variant: hero.variant,
     style_preset: hero.style_preset,
-    source_type: "manual",
+    source_type: isDomainBackedHeroTemplateVariant(hero.variant)
+      ? "domain-backed"
+      : "manual",
     source_id: null,
     source_slug: null,
     limit_count: 1,
@@ -537,7 +553,7 @@ export async function bulkHeroTemplates(formData: FormData) {
     if (lookupError) throw new Error(lookupError.message);
     if (
       (existingRows ?? []).some((row) =>
-        isDomainBackedHeroTemplateVariant(row.variant),
+        isSingletonHeroTemplateVariant(row.variant),
       )
     ) {
       throw new Error(
@@ -721,11 +737,60 @@ export async function getHeroTemplateRows(): Promise<HeroTemplateRow[]> {
   const { data, error } = await getSupabaseAdmin()
     .from("hero_templates")
     .select(
-      "id,name,slug,description,status,variant,hero_assignments(id,path,is_active)",
+      "id,name,slug,description,status,variant,hero_assignments(id,path,is_active,target_type,target_id)",
     )
     .order("sort_order", { ascending: true })
     .order("id", { ascending: true });
 
   if (error) throw new Error(error.message);
-  return data ?? [];
+  const rows = data ?? [];
+  const assignments = rows.flatMap((row) => row.hero_assignments)
+    .filter((assignment) => assignment.is_active && assignment.target_type === "page");
+  const pageIds = [...new Set(assignments.flatMap((assignment) =>
+    assignment.target_id === null ? [] : [assignment.target_id],
+  ))];
+  const pagePaths = [...new Set(assignments.flatMap((assignment) =>
+    assignment.path ? [assignment.path] : [],
+  ))];
+  const [pagesById, pagesByPath] = await Promise.all([
+    pageIds.length
+      ? getSupabaseAdmin().from("pages").select("id,slug,path,status")
+        .eq("status", "published").in("id", pageIds)
+      : Promise.resolve({ data: [], error: null }),
+    pagePaths.length
+      ? getSupabaseAdmin().from("pages").select("id,slug,path,status")
+        .eq("status", "published").in("path", pagePaths)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (pagesById.error) throw new Error(pagesById.error.message);
+  if (pagesByPath.error) throw new Error(pagesByPath.error.message);
+  const pages = [...new Map(
+    [...(pagesById.data ?? []), ...(pagesByPath.data ?? [])]
+      .map((page) => [page.id, page]),
+  ).values()];
+  const previewByHeroId = new Map<number, string>();
+  // The public owner retains ID/path precedence, assignment priority and visibility.
+  for (let index = 0; index < pages.length; index += 4) {
+    const previews = await Promise.all(pages.slice(index, index + 4).map(async (page) => {
+      const state = await getHeroSectionState(page.slug);
+      if (state.visibility === "error") {
+        throw new Error(state.sourceIssue ?? "Hero preview read failed.");
+      }
+      if (state.visibility !== "visible" || !state.hero) return null;
+      const preview = resolveAdminEntityPreviewActions({
+        entityType: "page",
+        entityId: page.id,
+        publicationStatus: page.status,
+        routes: { publicView: page.path },
+        access: { "internal-preview": "hidden", "public-view": "allowed" },
+      }).find((action) => action.kind === "public-view" && !action.disabled);
+      return preview ? { heroId: state.hero.id, href: preview.href } : null;
+    }));
+    for (const preview of previews) {
+      if (preview && !previewByHeroId.has(preview.heroId)) {
+        previewByHeroId.set(preview.heroId, preview.href);
+      }
+    }
+  }
+  return rows.map((row) => ({ ...row, previewHref: previewByHeroId.get(row.id) ?? null }));
 }

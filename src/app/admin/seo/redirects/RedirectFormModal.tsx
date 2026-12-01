@@ -87,7 +87,7 @@ export default function RedirectFormModal({
               <input type="hidden" name="id" value={redirect.id} />
             ) : null}
 
-            <AdminFormField label="مسار المصدر" required>
+            <AdminFormField layout="inline" label="مسار المصدر" required>
               <input
                 name="source_path"
                 defaultValue={redirect?.source_path ?? ""}
@@ -107,7 +107,7 @@ export default function RedirectFormModal({
               <AdminFormError name="source_path" />
             </AdminFormField>
 
-            <AdminFormField label="الوجهة" required>
+            <AdminFormField layout="inline" label="الوجهة" required>
               <input
                 name="destination_path"
                 defaultValue={redirect?.destination_path ?? ""}
@@ -129,7 +129,7 @@ export default function RedirectFormModal({
               <AdminFormError name="destination_path" />
             </AdminFormField>
 
-            <AdminFormGrid>
+            <AdminFormGrid fieldRows="inline">
               <AdminFormListboxSelect
                 name="redirect_type"
                 focusTargetId="redirect_type"

@@ -252,7 +252,7 @@ function BasicTab({
               />
               <AdminFormError name="slug" />
             </div>
-            <AdminFormGrid columns={2} presentation="aligned-fields">
+            <AdminFormGrid columns={2} presentation="aligned-fields" fieldRows="inline">
               <Field name="homepage_order" label="ترتيب الصفحة الرئيسية">
                 <input
                   id="homepage_order"
@@ -289,6 +289,7 @@ function BasicTab({
               {mode === "create" ? (
                 <div>
                   <AdminFormListboxSelect
+                    layout="inline"
                     id="project-type"
                     focusTargetId="type"
                     name="type"

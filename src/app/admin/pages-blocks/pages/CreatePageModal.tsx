@@ -58,7 +58,7 @@ export default function CreatePageModal() {
             <>
               <AdminFormError />
 
-              <AdminFormGrid columns={1}>
+              <AdminFormGrid fieldRows="inline" columns={1}>
                 <AdminFormField label="اسم الصفحة" required>
                   <input
                     name="title"

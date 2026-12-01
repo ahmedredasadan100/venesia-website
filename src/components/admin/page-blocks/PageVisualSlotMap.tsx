@@ -82,8 +82,9 @@ export default function PageVisualSlotMap({
   const layoutPlan = resolveVenesiaThemeLayout({
     layoutKey,
     regions,
-    hasSidebarContent: (grouped.get("sidebar") ?? []).some((row) =>
-      normalizeBoolean(row.is_publicly_visible, false)),
+    // The Admin map represents the configured Regions, including an empty
+    // sidebar. Public layout can still collapse its own empty sidebar.
+    hasSidebarContent: regions.some((region) => region.key === "sidebar"),
   });
   const regionsByKey = new Map(regions.map((region) => [region.key, region]));
   const orderedKeys = [...new Set([...layoutPlan.regionOrder, ...regions.map((region) => region.key)])]

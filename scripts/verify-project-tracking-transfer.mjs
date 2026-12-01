@@ -1,12 +1,13 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from 'node:assert/strict';
 import { verifyTrackingTransferActions } from './fixtures/tracking-transfer-actions.mjs';
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 const container = `venisia-tracking-transfer-${randomUUID().slice(0,8)}`;
 let ownedId;
-const evidence = '.tmp-qa/tracking-transfer';
-mkdirSync(evidence,{recursive:true});
+const evidence = allocateEvidenceRun('tracking-transfer-native').directory;
+
 const records=[];
 function docker(args,input='') {
  const child=spawn('docker',args,{windowsHide:true,stdio:['pipe','pipe','pipe']}); let stdout='',stderr='';
@@ -144,5 +145,5 @@ try {
  console.log('PASS records='+records.length);
 } finally {
  if(ownedId){const inspect=await docker(['inspect',container,'--format','{{.Id}}']).done;assert.equal(inspect.stdout.trim(),ownedId);const stopped=await docker(['stop','--time','5',container]).done;assert.equal(stopped.code,0,stopped.stderr);assert.notEqual((await docker(['inspect',container]).done).code,0);console.log('CLEANUP exact owned container removed; tmpfs destroyed; no ports/network/host volumes');}
- writeFileSync(evidence+'/native-results-'+ownedId?.slice(0,8)+'.json',JSON.stringify({container,ownedId,isolated:true,cleanup:!!ownedId,records},null,2));
+ writeEvidenceFile(evidence+'/native-results-'+ownedId?.slice(0,8)+'.json',JSON.stringify({container,ownedId,isolated:true,cleanup:!!ownedId,records},null,2));
 }

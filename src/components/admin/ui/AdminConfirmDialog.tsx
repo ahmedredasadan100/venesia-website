@@ -93,9 +93,10 @@ export default function AdminConfirmDialog({
     document.body.style.overflow = "hidden";
 
     const focusFrame = window.requestAnimationFrame(() => {
-      panelRef.current
-        ?.querySelector<HTMLElement>("[data-admin-confirm-cancel]")
-        ?.focus();
+      const panel = panelRef.current;
+      if (!panel) return;
+      const cancel = panel.querySelector<HTMLButtonElement>("[data-admin-confirm-cancel]");
+      (cancel && !cancel.disabled ? cancel : panel).focus();
     });
 
     function handleKeyDown(event: KeyboardEvent) {

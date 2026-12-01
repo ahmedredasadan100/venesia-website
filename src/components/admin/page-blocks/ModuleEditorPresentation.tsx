@@ -29,8 +29,9 @@ import {
   type AdminModuleTabsProps,
 } from "../ui";
 import type { AdminTextAlignment } from "../ui/AdminTextFormatControls";
+import { useOptionalAdminFormRuntime } from "../ui/AdminFormRuntime";
 import AdminModuleTabs, { AdminModuleSectionHeader, AdminModuleTabIcon } from "../ui/AdminModuleTabs";
-import { ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_IDENTITY_COLUMN_WIDTHS, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../lib/admin/admin-ui-styles";
 import BlockEditorContextHeader, {
   BlockEditorSaveFeedback,
   type BlockEditorContextHeaderProps,
@@ -86,12 +87,13 @@ export function ModuleEditorHeader({
     eyebrow: metadata.eyebrowAr,
     title: metadata.titleAr,
     description: metadata.descriptionAr,
+    composition: "editor",
     visualPreset: props.visualPreset ?? (
       moduleKind === "media-hub" || moduleKind === "media-sidebar" ? "media" :
       moduleKind === "breadcrumb" || moduleKind === "cta" ? "navigation" :
       moduleKind === "content" ? "content" : "blocks"
     ),
-  } satisfies Pick<AdminPageContextHeaderProps, "eyebrow" | "title" | "description" | "visualPreset">;
+  } satisfies Pick<AdminPageContextHeaderProps, "eyebrow" | "title" | "description" | "visualPreset" | "composition">;
 
   const returnNavigation = resolveModuleEditorReturnNavigation(
     searchParams.get(MODULE_EDITOR_RETURN_PAGE_QUERY_PARAM),
@@ -132,6 +134,8 @@ type ModuleEditorTab = Omit<
   AdminModuleTab,
   "navigationLabel" | "label" | "sectionHeading" | "sectionDescription" | "icon"
 > & {
+  /** A tab can keep its navigation ID while using metadata for its current role. */
+  metadataId?: string;
   /** Use neutral when this tab already composes independently titled section panels. */
   contentSurface?: "panel" | "neutral";
 };
@@ -152,15 +156,15 @@ export function ModuleEditorTabs({
 }: ModuleEditorTabsProps) {
   const searchParams = useSearchParams();
   const resolvedTabs = tabs
-    .map((tab, sourceIndex) => {
+    .map(({ metadataId, ...tab }, sourceIndex) => {
       const metadata = getModuleEditorSectionMetadata(
         moduleKind,
-        tab.id,
+        metadataId ?? tab.id,
         moduleSlug,
       );
       if (!metadata) {
         throw new Error(
-          `Missing Module Editor section metadata for ${moduleKind}:${moduleSlug ?? "default"}:${tab.id}`,
+          `Missing Module Editor section metadata for ${moduleKind}:${moduleSlug ?? "default"}:${metadataId ?? tab.id}`,
         );
       }
 
@@ -187,7 +191,7 @@ export function ModuleEditorTabs({
                 sectionHeaderClassName={[ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME, tab.sectionHeaderClassName].filter(Boolean).join(" ")}
               />
             }>
-              <div className={ADMIN_FORM_STACK_CLASS_NAME}>{tab.content}</div>
+              <div className={ADMIN_FORM_STACK_CLASS_NAME} data-admin-field-geometry="compact">{tab.content}</div>
             </AdminFormSection>
           ),
         },
@@ -214,7 +218,7 @@ export function ModuleEditorTabs({
 
   return (
     <>
-      {activeTabId ? <input type="hidden" name={MODULE_EDITOR_TAB_FORM_FIELD} value={activeTabId} /> : null}
+      {activeTabId ? <input type="hidden" name={MODULE_EDITOR_TAB_FORM_FIELD} value={activeTabId} data-admin-form-navigation-context="" /> : null}
       <AdminModuleTabs
         {...props}
         tabs={resolvedTabs}
@@ -276,12 +280,17 @@ export function ModuleEditorSectionHeading({
 export function ModuleEditorFieldGrid({
   children,
   className = "",
+  columnWidths,
+  presentation = "aligned-fields",
 }: {
   children: ReactNode;
   className?: string;
+  columnWidths?: React.ComponentProps<typeof AdminFormGrid>["columnWidths"];
+  /** Complete cards can retain normal flow without allocating label, control and support rows. */
+  presentation?: "plain" | "aligned-fields";
 }) {
   return (
-    <AdminFormGrid columns={12} presentation="aligned-fields" className={className}>
+    <AdminFormGrid columns={12} presentation={presentation} columnWidths={columnWidths} className={className}>
       {children}
     </AdminFormGrid>
   );
@@ -363,6 +372,7 @@ export function ModuleEditorRepeaterCard({
   actions,
   children,
   className = "",
+  stretch = true,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -370,10 +380,11 @@ export function ModuleEditorRepeaterCard({
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  stretch?: boolean;
 }) {
 
   return (
-    <AdminCard presentation="premium" className={`h-full p-3 ${className}`.trim()}>
+    <AdminCard presentation="premium" className={`${stretch ? "h-full" : "self-start"} p-3 ${className}`.trim()}>
       <div data-module-editor-repeater-card="" className="space-y-3">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <AdminFormControlHeader presentation="leading-icon" title={<span role="heading" aria-level={3}>{title}</span>} description={description} icon={icon} />
@@ -422,11 +433,15 @@ export function ModuleEditorStatusSwitch({
   label = "منشور",
   surface = true,
   className = "",
+  controlSize,
+  presentation,
 }: {
   status: string | null | undefined;
   label?: ReactNode;
   surface?: boolean;
   className?: string;
+  controlSize?: React.ComponentProps<typeof AdminFormSwitch>["controlSize"];
+  presentation?: React.ComponentProps<typeof AdminFormSwitch>["presentation"];
 }) {
   return (
     <AdminFormSwitch
@@ -436,7 +451,9 @@ export function ModuleEditorStatusSwitch({
       uncheckedValue="unpublished"
       defaultChecked={status === "published"}
       surface={surface}
-      className={`${surface ? "min-h-[46px]" : ""} ${className}`.trim()}
+      controlSize={controlSize}
+      presentation={presentation}
+      className={`${surface && controlSize !== "compact" ? "min-h-[46px]" : ""} ${className}`.trim()}
     />
   );
 }
@@ -449,6 +466,9 @@ type ModuleEditorVisibilityAlignRowBaseProps = {
   description?: ReactNode;
   icon?: ReactNode;
   className?: string;
+  cardPresentation?: "premium" | "field";
+  /** Keep the visibility switch next to the title when the family adopts that composition. */
+  visibilityPlacement?: "tools" | "title";
   children?: ReactNode;
 };
 
@@ -493,8 +513,11 @@ export function ModuleEditorVisibilityAlignRow({
   description,
   icon,
   className = "",
+  cardPresentation = "field",
+  visibilityPlacement = "tools",
   children,
 }: ModuleEditorVisibilityAlignRowProps) {
+  const runtime = useOptionalAdminFormRuntime();
   const [alignment, setAlignment] =
     useState<AdminTextAlignment>(alignmentDefault);
   const [show, setShow] = useState(showDefault);
@@ -505,6 +528,8 @@ export function ModuleEditorVisibilityAlignRow({
     controlMode === "text" && enableAlignment && Boolean(alignmentName);
   const hasBoldControl =
     controlMode === "text" && enableBold && Boolean(boldName);
+  const compactCard = cardPresentation === "field";
+  const titleVisibility = visibilityPlacement === "title";
 
   const submittedBold = hasBoldControl
     ? bold
@@ -543,12 +568,15 @@ export function ModuleEditorVisibilityAlignRow({
     >
       {enableVisibility && part !== "format" ? (
         <AdminFormSwitch
-          label={show ? "ظاهر" : "مخفي"}
+          label={compactCard || titleVisibility ? `إظهار ${label}` : show ? "ظاهر" : "مخفي"}
+          showLabel={!compactCard && !titleVisibility}
           checked={show}
           onChange={(event) => setShow(event.target.checked)}
           surface={false}
+          embedded={compactCard || titleVisibility}
+          embeddedLayout="inline"
           wrapLabel
-          className={density === "compact" ? "!min-w-0 !gap-1 !px-1" : undefined}
+          className={!compactCard && !titleVisibility && density === "compact" ? "!min-w-0 !gap-1 !px-1" : undefined}
         />
       ) : null}
       {part !== "visibility" && (hasAlignmentControl || hasBoldControl) ? (
@@ -558,11 +586,17 @@ export function ModuleEditorVisibilityAlignRow({
           alignment={hasAlignmentControl ? alignment : undefined}
           onAlignmentChange={
             hasAlignmentControl
-              ? setAlignment
+              ? (value) => {
+                  setAlignment(value);
+                  runtime?.notifyProjectionChange();
+                }
               : undefined
           }
           bold={hasBoldControl ? (bold ?? false) : undefined}
-          onBoldChange={hasBoldControl ? setBold : undefined}
+          onBoldChange={hasBoldControl ? (value) => {
+            setBold(value);
+            runtime?.notifyProjectionChange();
+          } : undefined}
           embedded
           density={density}
         />
@@ -571,18 +605,20 @@ export function ModuleEditorVisibilityAlignRow({
   );
 
 
+  const cardClassName = compactCard ? "self-start" : "self-start p-3";
   return (
-    <AdminCard presentation="premium" className={`self-start p-3 ${className}`.trim()}>
-      <div data-module-editor-control-row="" data-module-editor-control-mode={controlMode} data-module-editor-settings-composition="compact-inline" className="space-y-2.5">
+    <AdminCard presentation={cardPresentation} className={`${cardClassName} ${className}`.trim()}>
+      <div data-module-editor-control-row="" data-module-editor-control-mode={controlMode} data-module-editor-settings-composition="compact-inline" data-module-editor-visibility-placement={titleVisibility ? "title" : undefined} className={compactCard ? "space-y-2" : "space-y-2.5"}>
         {submittedValues}
         <div data-module-editor-settings-header="" className="flex min-w-0 flex-wrap items-center gap-1">
-          <div className="min-w-20 flex-1">
+          <div className={titleVisibility ? "flex min-w-20 flex-1 flex-wrap items-center gap-2" : "min-w-20 flex-1"}>
             <AdminFormControlHeader title={label} description={description} icon={icon} presentation="compact-inline" />
+            {titleVisibility && enableVisibility ? renderControls(`إظهار ${label}`, "visibility", "compact") : null}
           </div>
-          <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1">
+          {!titleVisibility || hasAlignmentControl || hasBoldControl ? <div data-module-editor-header-actions="" className={`flex max-w-full shrink-0 flex-wrap items-center gap-1${compactCard && icon ? " min-h-8" : ""}`}>
             {hasAlignmentControl || hasBoldControl ? renderControls(`تنسيق ${label}`, "format", "compact") : null}
-            {enableVisibility ? renderControls(`إظهار ${label}`, "visibility", "compact") : null}
-          </div>
+            {!titleVisibility && enableVisibility ? renderControls(`إظهار ${label}`, "visibility", "compact") : null}
+          </div> : null}
         </div>
         {children ? <div data-module-editor-settings-body="" className="min-w-0">{children}</div> : null}
       </div>
@@ -599,6 +635,8 @@ export function ModuleEditorIdentitySection({
   statusLabel = "حالة النشر",
   inputClassName,
   className = "",
+  fieldContainers = false,
+  fieldRows,
 }: {
   name: string;
   status: string | null | undefined;
@@ -607,22 +645,38 @@ export function ModuleEditorIdentitySection({
   statusLabel?: ReactNode;
   inputClassName: string;
   className?: string;
+  /** Ordinary identity cards use the canonical Grid; bounded identity rows retain their contract. */
+  fieldContainers?: boolean;
+  /** Optional inline captions preserve the existing control widths without adding field cards. */
+  fieldRows?: "inline";
 }) {
   const nameControl = <input name="name" defaultValue={name} required className={inputClassName} />;
+  const nameField = (
+    <AdminFormField label={nameLabel} required presentation="panel" layout={fieldRows ?? (fieldContainers ? "inline" : undefined)} inlineControlWidth={fieldRows === "inline" ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus[0] : fieldContainers ? "fill" : undefined}>
+      {nameControl}
+    </AdminFormField>
+  );
+  const statusField = (
+    <ModuleEditorStatusSwitch status={status} label={statusLabel} surface controlSize="compact" presentation={fieldContainers ? "field" : undefined} />
+  );
   return (
     <ModuleEditorSection
       data-module-editor-identity=""
       className={className}
     >
-      <ModuleEditorFieldGrid>
+      {fieldContainers ? (
+        <AdminFormGrid columns={children ? 3 : 2} presentation="aligned-fields" fieldContainers>
+          {nameField}
+          {children}
+          {statusField}
+        </AdminFormGrid>
+      ) : <ModuleEditorFieldGrid presentation={fieldRows === "inline" ? "plain" : undefined} columnWidths={fieldRows === "inline" ? children ? ["content", "content", ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus[2]] : ["content", ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus[1]] : children ? ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus : ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameStatus}>
         <ModuleEditorField
           nature="standard"
           span={children ? 4 : 6}
         >
           <div data-module-editor-name-field="" className="contents">
-              <AdminFormField label={nameLabel} required presentation="panel">
-                {nameControl}
-              </AdminFormField>
+              {nameField}
             </div>
         </ModuleEditorField>
         {children ? (
@@ -643,14 +697,10 @@ export function ModuleEditorIdentitySection({
           span={children ? 4 : 6}
         >
           <div className="contents">
-            <ModuleEditorStatusSwitch
-              status={status}
-              label={statusLabel}
-              surface
-            />
+            {statusField}
           </div>
         </ModuleEditorField>
-      </ModuleEditorFieldGrid>
+      </ModuleEditorFieldGrid>}
     </ModuleEditorSection>
   );
 }

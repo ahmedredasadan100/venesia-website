@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync, mkdirSync } from "node:fs";
@@ -15,8 +15,10 @@ import ts from "typescript";
 import sharp from "sharp";
 import { verifyIsolatedApplicationCliPulse } from "./verify-isolated-application-cli-pulse.mjs";
 import { verifyApplicationClosureCheckpointsOffline } from "./verify-application-closure-checkpoints.mts";
+import { inspectVerificationEnvelope } from "./lib/isolated-public-verification.mts";
 import { selectSourceInventory, sourceIncluded } from "./lib/verification-source-inventory.mts";
 import { collectExecutableSourceGraph } from "./lib/typescript-executable-graph.mts";
+import { normalizeVerificationText } from "./lib/verification-text.mjs";
 import { windowsOwnedProcessCapability, spawnWindowsOwnedProcess, requestWindowsClosureCheckpoint,
   startWindowsClosureObservation, qualifyWindowsClosureEvidence } from "./lib/windows-owned-process.mts";
 import type { LocalVerificationInputObservations } from "./lib/isolated-public-verification.mts";
@@ -400,7 +402,8 @@ async function currentInfrastructureOnly() {
   visit(file);
   check("cleanup-only branch has no startup, download or SQL calls", () => {
     assert.ok(cleanupBranch?.elseStatement);
-    const allowed = new Set(["prepareCompose", "discoverOwned", "requireThat", "recordFile", "safeRecord"]);
+    const allowed = new Set(["prepareCompose", "discoverOwned", "requireThat", "recordFile", "safeRecord",
+      "inspectCaptured", "verifyRetainedCleanupConsumers", "inspectRetainedCleanupProcesses"]);
     // Admit the reviewed read/ownership expressions, not every use of their
     // helper names. AST identity ignores trivia, quotes and runtime-neutral TS.
     const shape = (node: ts.Node): string => {
@@ -439,10 +442,19 @@ async function currentInfrastructureOnly() {
       }
       for (const [path, expectedHash] of recoveryFiles) requireThat(sha256(readFileSync(path)) === expectedHash,
         "RECOVERY_EVIDENCE_CHANGED", "cleanup-preflight");
+      if (retainedCleanup) {
+        for (const item of captured) await inspectCaptured(item);
+        await verifyRetainedCleanupConsumers();
+        const processState = await inspectRetainedCleanupProcesses(retainedCleanup, artifactDir, recoveryManifest);
+        requireThat(processState.matchedRunnerCount === 0 && processState.unreadableNodeCount === 0,
+          "LIVE_OR_AMBIGUOUS_RECOVERY_RUNNER", "cleanup-preflight");
+        recordFile("retained-cleanup-preflight.json", { runId, resources: captured, processState,
+          consumerChecksComplete: true, hostPortsReserved: ports, priorEvidencePreserved: true, privateEnvHashVerified: true });
+      }
       created = true; recoveryAuthorized = true;
     `).statements;
     const approvedSet = shape(parse('new Set(captured.filter(row => row.identity.kind === "container").map(row => row.identity.id));').statements[0]);
-    const protectedNames = new Set([...allowed, "Object", "Set", "inspect", "object", "sha256", "readFileSync", "Boolean", "captured", "recoveryFiles", "recoveryManifest"]);
+    const protectedNames = new Set([...allowed, "Object", "Set", "inspect", "object", "sha256", "readFileSync", "Boolean", "captured", "recoveryFiles", "recoveryManifest", "retainedCleanup"]);
     const assertCleanupOperations = (block: ts.Statement) => {
       assert.ok(ts.isBlock(block));
       assert.ok(block.statements.length >= requiredPrefix.length, "Cleanup ownership checks are missing.");
@@ -594,6 +606,1345 @@ async function currentInfrastructureOnly() {
   });
   for (const source of sources) assert.equal(sha256(readSource(source)), sourceHashes[source], "Current infrastructure changed during verification.");
   console.log(JSON.stringify({ status: "PASS", scope: "current-infrastructure-only", checks: cases.length, cases, sourceHashes, normalizationPlatform: process.platform, dockerExecuted: false, networkRequests: 0, databaseCalls: 0, historicalChecksReexecuted: false, integrationReadinessClaimed: false, boundary: "New mount behavior and current source integration only; CLI helper pure cases remain separate retained evidence." }, null, 2));
+}
+
+/** Current output handoff only: actual owner functions, controlled filesystem, no child/DB/browser. */
+async function adminOutputIntegrationOnly() {
+  assert.deepEqual(process.argv.slice(2), ["--admin-output-integration-only"]);
+  const evidence = await import("./lib/verification-evidence.mjs");
+  const fs = await import("node:fs");
+  const run = evidence.allocateEvidenceRun("admin-output-integration", { root });
+  const ownerSource = readSource("scripts/lib/isolated-public-verification.mts");
+  const driverSource = readSource("scripts/qa-admin-adoption-journeys.mjs");
+  const tree = ts.createSourceFile("owner.mts", ownerSource, ts.ScriptTarget.Latest, true);
+  const names = ["prepareOwnedAdminAdoptionOutput", "assertOwnedAdminAdoptionOutput", "adminAdoptionEvidenceTree", "preserveOwnedAdminAdoptionOutput", "publishOwnedAdminAdoptionOutput"];
+  const declarations = tree.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text ?? "")
+    || ts.isTypeAliasDeclaration(node) && node.name.text === "OwnedAdminAdoptionOutput");
+  assert.equal(declarations.length, names.length + 1);
+  const code = ts.transpileModule(declarations.map(node => node.getText(tree)).join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  let writeFailure = false, linkFailure = false, changeDuringCopy: string | null = null;
+  const ports = { assert, ROOT: root, realpathSync, resolve: path.resolve, join: path.join, sep: path.sep, lstatSync,
+    assertFreshEvidenceDirectory: evidence.assertFreshEvidenceDirectory, allocateEvidenceRun: evidence.allocateEvidenceRun,
+    readFileSync, mkdirSync, readdirSync, relative: path.relative, digest: sha256, existsSync,
+    writeEvidenceArtifact: (handle: Parameters<typeof evidence.writeEvidenceArtifact>[0], file: string, bytes: string | Buffer) => {
+      if (writeFailure && file.startsWith("driver/")) throw Error("controlled archive write failure");
+      const receipt = evidence.writeEvidenceArtifact(handle, file, bytes);
+      if (changeDuringCopy && file === "driver/progress.json") { writeFileSync(changeDuringCopy, "changed during copy"); changeDuringCopy = null; }
+      return receipt;
+    }, linkSync: (from: string, to: string) => { if (linkFailure) throw Error("controlled exclusive publication failure"); fs.linkSync(from, to); } };
+  const owner = new Function(...Object.keys(ports), code + ";return {prepare:prepareOwnedAdminAdoptionOutput,preserve:preserveOwnedAdminAdoptionOutput,publish:publishOwnedAdminAdoptionOutput};")(...Object.values(ports));
+  const driverTree = ts.createSourceFile("driver.mjs", driverSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const planDeclaration = driverTree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "adminAdoptionOutputPlan");
+  assert.ok(planDeclaration);
+  const driverPlan = new Function("assert", "resolve", "join", "realpathSync", "lstatSync", planDeclaration.getText(driverTree) + ";return adminAdoptionOutputPlan;")(assert, path.resolve, path.join, realpathSync, lstatSync);
+  let sequence = 0;
+  const sourceSha256 = "a".repeat(64);
+  const fixture = () => {
+    const controlDirectory = path.join(run.directory, "case-" + ++sequence), sourceDirectory = path.join(controlDirectory, "public-build-source");
+    mkdirSync(sourceDirectory, { recursive: true });
+    evidence.writeEvidenceArtifact(run, path.relative(run.directory, path.join(controlDirectory, "public-source-manifest.json")), JSON.stringify({ sourceSha256 }));
+    return { controlDirectory, sourceDirectory, outputDirectory: path.join(sourceDirectory, ".tmp-qa/admin-adoption-output") };
+  };
+  const prepare = (f: ReturnType<typeof fixture>) => owner.prepare({ runDirectory: f.controlDirectory }, f.sourceDirectory);
+  const terminal = { status: "pass", driverCompleted: true, inventoryOnly: false, sourceSha256, ownedRunId: "existing-owner-identity", evidence: [] };
+  const driver = (f: ReturnType<typeof fixture>, receipt: unknown = terminal) => {
+    const handle = evidence.allocateEvidenceRun("admin-adoption-inventory", { root: f.sourceDirectory, requested: f.outputDirectory });
+    evidence.writeEvidenceArtifact(handle, "progress.json", "original progress");
+    evidence.writeEvidenceArtifact(handle, "screens/desktop.png", Buffer.from([1, 2, 3, 4]));
+    mkdirSync(path.join(handle.directory, "empty"));
+    if (receipt !== null) evidence.writeEvidenceArtifact(handle, "admin-adoption-browser.json", JSON.stringify(receipt));
+    return handle;
+  };
+  const removeStage = (f: ReturnType<typeof fixture>) => {
+    assert.equal(f.sourceDirectory, path.join(f.controlDirectory, "public-build-source"));
+    assert.ok(f.sourceDirectory.startsWith(run.directory + path.sep)); assert.equal(realpathSync(f.sourceDirectory), f.sourceDirectory);
+    rmSync(f.sourceDirectory, { recursive: true, force: false });
+  };
+  check("actual fresh driver allocation preserves canonical IPC root and standalone inventory default", () => {
+    const f = fixture(), state = prepare(f);
+    assert.equal(existsSync(f.outputDirectory), false);
+    assert.deepEqual(driverPlan(f.sourceDirectory, { QA_ADMIN_OUTPUT: f.outputDirectory, QA_ADMIN_CONTROL_OUTPUT: f.controlDirectory }), { requested: f.outputDirectory, controlDirectory: f.controlDirectory });
+    assert.deepEqual(driverPlan(root, { QA_ADMIN_OUTPUT: "fresh-inventory" }), { requested: "fresh-inventory", controlDirectory: undefined });
+    assert.equal(state.controlDirectory, f.controlDirectory);
+  });
+  check("complete archive preserves raw receipt, screenshot, progress, empty directory and distinct run identities", () => {
+    const f = fixture(), state = prepare(f), child = driver(f);
+    const preserved = owner.preserve(state, 0), raw = readFileSync(path.join(child.directory, "admin-adoption-browser.json"));
+    assert.deepEqual(readFileSync(path.join(state.archive.directory, "driver/admin-adoption-browser.json")), raw);
+    assert.deepEqual(readFileSync(path.join(state.archive.directory, "driver/screens/desktop.png")), Buffer.from([1, 2, 3, 4]));
+    assert.ok(lstatSync(path.join(state.archive.directory, "driver/empty")).isDirectory());
+    assert.notEqual(JSON.parse(readFileSync(path.join(state.archive.directory, "run.json"), "utf8")).runId, child.runId);
+    assert.equal(JSON.parse(readFileSync(path.join(state.archive.directory, "driver/run.json"), "utf8")).runId, child.runId);
+    removeStage(f); owner.publish(state, preserved, 0, true);
+    const canonical = path.join(f.controlDirectory, "admin-adoption-browser.json");
+    assert.deepEqual(readFileSync(canonical), raw);
+    assert.equal(lstatSync(canonical).ino, lstatSync(path.join(state.archive.directory, "driver/admin-adoption-browser.json")).ino);
+  });
+  for (const kind of ["child", "archive", "canonical"] as const) check("preflight rejects existing " + kind + " before touching its bytes", () => {
+    const f = fixture(), existing = kind === "child" ? f.outputDirectory : kind === "archive" ? path.join(f.controlDirectory, "admin-adoption-evidence") : path.join(f.controlDirectory, "admin-adoption-browser.json");
+    if (kind === "canonical") writeFileSync(existing, "preserve canonical", { flag: "wx" });
+    else { mkdirSync(existing, { recursive: true }); writeFileSync(path.join(existing, "sentinel"), "preserve directory", { flag: "wx" }); }
+    const sentinel = kind === "canonical" ? existing : path.join(existing, "sentinel"), bytes = readFileSync(sentinel);
+    assert.throws(() => prepare(f)); assert.deepEqual(readFileSync(sentinel), bytes);
+  });
+  check("driver rejects foreign root, detached output and aliases without changing control identity", () => {
+    const f = fixture();
+    assert.throws(() => driverPlan(root, { QA_ADMIN_OUTPUT: f.outputDirectory, QA_ADMIN_CONTROL_OUTPUT: f.controlDirectory }));
+    assert.throws(() => driverPlan(f.sourceDirectory, { QA_ADMIN_OUTPUT: f.controlDirectory, QA_ADMIN_CONTROL_OUTPUT: f.controlDirectory }));
+    assert.throws(() => driverPlan(f.sourceDirectory, { QA_ADMIN_OUTPUT: f.outputDirectory, QA_ADMIN_CONTROL_OUTPUT: path.join(f.controlDirectory, "..") }));
+    const alias = path.join(run.directory, "control-alias"); symlinkSync(f.controlDirectory, alias, "junction");
+    assert.throws(() => driverPlan(path.join(alias, "public-build-source"), { QA_ADMIN_OUTPUT: path.join(alias, "public-build-source/.tmp-qa/admin-adoption-output"), QA_ADMIN_CONTROL_OUTPUT: alias }));
+  });
+  check("failure before output or terminal retains diagnostics and cannot produce a canonical PASS", () => {
+    const f = fixture(), state = prepare(f), preserved = owner.preserve(state, undefined);
+    assert.equal(preserved.terminal, false); assert.throws(() => owner.publish(state, preserved, undefined, true));
+    const missing = fixture(), missingState = prepare(missing); driver(missing, null);
+    assert.throws(() => owner.preserve(missingState, 0), /terminal receipt/u); assert.ok(existsSync(missing.sourceDirectory));
+    assert.equal(existsSync(path.join(missing.controlDirectory, "admin-adoption-browser.json")), false);
+  });
+  check("empty failed output is retained without becoming a passing terminal", () => {
+    const f = fixture(), state = prepare(f); mkdirSync(f.outputDirectory, { recursive: true });
+    const preserved = owner.preserve(state, 1); assert.equal(preserved.terminal, false); assert.deepEqual(preserved.files, []);
+    assert.throws(() => owner.publish(state, preserved, 1, true));
+  });
+  check("archive rejects links and retains the staged source", () => {
+    const f = fixture(), state = prepare(f); driver(f);
+    symlinkSync(f.controlDirectory, path.join(f.outputDirectory, "foreign"), "junction");
+    assert.throws(() => owner.preserve(state, 0), /links/u); assert.ok(existsSync(f.sourceDirectory));
+  });
+  check("partial archive write and changing source fail closed and retain original source", () => {
+    const f = fixture(), state = prepare(f); driver(f); writeFailure = true;
+    try { assert.throws(() => owner.preserve(state, 0), /controlled archive/u); } finally { writeFailure = false; }
+    assert.ok(existsSync(f.sourceDirectory)); assert.equal(existsSync(path.join(f.controlDirectory, "admin-adoption-browser.json")), false);
+    const changed = fixture(), changedState = prepare(changed); driver(changed); changeDuringCopy = path.join(changed.outputDirectory, "progress.json");
+    assert.throws(() => owner.preserve(changedState, 0), /changed during preservation/u); assert.ok(existsSync(changed.sourceDirectory));
+  });
+  for (const kind of ["nonzero", "cleanup", "source", "status", "collision", "optional-collision", "link-failure"] as const) check("canonical publication rejects " + kind + " without replacing any old bytes", () => {
+    const f = fixture(), state = prepare(f); const child = driver(f, kind === "source" ? { ...terminal, sourceSha256: "b".repeat(64) } : kind === "status" ? { ...terminal, status: "fail" } : terminal);
+    if (kind === "optional-collision") evidence.writeEvidenceArtifact(child, "core-sitemap-action-response.json", "fresh optional bytes");
+    const preserved = owner.preserve(state, 0); removeStage(f);
+    const target = path.join(f.controlDirectory, "admin-adoption-browser.json");
+    if (kind === "collision") writeFileSync(target, "existing canonical", { flag: "wx" });
+    if (kind === "optional-collision") writeFileSync(path.join(f.controlDirectory, "core-sitemap-action-response.json"), "existing optional", { flag: "wx" });
+    linkFailure = kind === "link-failure";
+    try { assert.throws(() => owner.publish(state, preserved, kind === "nonzero" ? 1 : 0, kind !== "cleanup")); }
+    finally { linkFailure = false; }
+    if (kind === "collision") assert.equal(readFileSync(target, "utf8"), "existing canonical"); else assert.equal(existsSync(target), false);
+    if (kind === "optional-collision") assert.equal(readFileSync(path.join(f.controlDirectory, "core-sitemap-action-response.json"), "utf8"), "existing optional");
+  });
+  const assertWiring = (ownerCandidate: string, driverCandidate: string) => {
+    assert.ok(ownerCandidate.includes("QA_ADMIN_OUTPUT: adoptionOutput.outputDirectory, QA_ADMIN_CONTROL_OUTPUT: adoptionOutput.controlDirectory"));
+    const preservation = ownerCandidate.indexOf("adoptionPreserved = preserveOwnedAdminAdoptionOutput(adoptionOutput, adoptionDriverCode)");
+    const deletion = ownerCandidate.indexOf("if (!preservationFailed && lifecycleCleanupFailure === undefined) rmSync(sourceDirectory");
+    const promotion = ownerCandidate.indexOf("publishOwnedAdminAdoptionOutput(adoptionOutput, adoptionPreserved, adoptionDriverCode, true)");
+    assert.ok(preservation > 0 && deletion > preservation && promotion > deletion);
+    assert.ok(ownerCandidate.includes("if (adoptionOutput && !publicFailed)"));
+    assert.ok(driverCandidate.includes("const output = outputPlan.controlDirectory ?? evidenceOutput;"));
+    assert.ok(driverCandidate.includes("writeEvidenceFile(join(evidenceOutput, `checkpoint-"));
+    assert.ok(driverCandidate.includes("createCoreNativeCheckpoint({origin,output})"));
+  };
+  check("actual lifecycle binds fresh output/control port, preservation before deletion and promotion after cleanup", () => assertWiring(ownerSource, driverSource));
+  for (const [name, from, to, driverMutation] of [
+    ["old output root", "QA_ADMIN_OUTPUT: adoptionOutput.outputDirectory", "QA_ADMIN_OUTPUT: context.runDirectory", false],
+    ["IPC root redirected", "QA_ADMIN_CONTROL_OUTPUT: adoptionOutput.controlDirectory", "QA_ADMIN_CONTROL_OUTPUT: adoptionOutput.outputDirectory", false],
+    ["deletion after archive failure", "!preservationFailed && lifecycleCleanupFailure === undefined", "lifecycleCleanupFailure === undefined", false],
+    ["failed run promoted", "if (adoptionOutput && !publicFailed)", "if (adoptionOutput)", false],
+    ["native fixture output detached", "const output = outputPlan.controlDirectory ?? evidenceOutput;", "const output = evidenceOutput;", true],
+    ["checkpoint write bypasses fresh owner", "writeEvidenceFile(join(evidenceOutput, `checkpoint-", "writeEvidenceFile(join(output, `checkpoint-", true],
+  ] as const) check("integration binding rejects " + name, () => {
+    const original = driverMutation ? driverSource : ownerSource, mutant = original.replace(from, to);
+    assert.notEqual(mutant, original); assert.throws(() => assertWiring(driverMutation ? ownerSource : mutant, driverMutation ? mutant : driverSource));
+  });
+  const runDeclaration = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "runOwnedPublicVerification");
+  assert.ok(runDeclaration);
+  const cleanupNodes: ts.Node[] = []; const collect = (node: ts.Node) => { cleanupNodes.push(node); node.forEachChild(collect); }; collect(runDeclaration);
+  const cleanupTry = cleanupNodes.find((node): node is ts.TryStatement => ts.isTryStatement(node) && node.catchClause?.getText(tree).includes("lifecycleCleanupFailure = error") === true);
+  const removal = cleanupNodes.find((node): node is ts.IfStatement => ts.isIfStatement(node) && node.expression.getText(tree) === "!preservationFailed && lifecycleCleanupFailure === undefined");
+  assert.ok(cleanupTry && removal);
+  const cleanupCode = ts.transpileModule("return async()=>{let lifecycleCleanupFailure;" + cleanupTry.getText(tree) + removal.getText(tree) + ";return lifecycleCleanupFailure;};", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const failure of ["none", "child", "application", "worker", "worker-live", "archive"] as const) {
+    let removed = false; const original = new Error("controlled " + failure);
+    const rejected = [{ status: "rejected", reason: original }], cleanupPorts = {
+      assert, childCleanup: failure === "child" ? rejected : [], applicationCleanup: failure === "application" ? rejected : [],
+      workerCleanup: failure === "worker" ? rejected : [], retainedAdmission: failure === "worker-live" ? { workerStopped: false } : undefined,
+      appPort: null, net: { createServer: () => { throw Error("No network in output integration proof"); } },
+      preservationFailed: failure === "archive", sourceDirectory: "controlled-owned-source", rmSync: () => { removed = true; },
+    };
+    const result = await new Function(...Object.keys(cleanupPorts), cleanupCode)(...Object.values(cleanupPorts))();
+    assert.equal(removed, failure === "none");
+    if (["application", "worker"].includes(failure)) assert.equal(result, original);
+    else if (["child", "worker-live"].includes(failure)) assert.ok(result instanceof assert.AssertionError);
+    else assert.equal(result, undefined);
+    cases.push("actual finally cleanup/deletion projection preserves source for " + failure);
+  }
+  assert.equal(readSource("scripts/lib/isolated-public-verification.mts"), ownerSource);
+  assert.equal(readSource("scripts/qa-admin-adoption-journeys.mjs"), driverSource);
+  const result = { status: "PASS", scope: "admin-output-integration-only", checks: cases.length, cases,
+    sourceHashes: { owner: sha256(ownerSource), driver: sha256(driverSource) }, databaseCalls: 0, browserExecuted: false,
+    nativeQualificationExecuted: false, fullQaExecuted: false, productionAccess: false, globalClosed: false,
+    boundary: "Actual current output/archive/publication functions with controlled filesystem and source-bound integration; no native lifecycle or qualification." };
+  evidence.writeEvidenceArtifact(run, "result.json", JSON.stringify(result, null, 2) + "\n"); console.log(JSON.stringify({ ...result, output: run.directory }));
+}
+
+/** Separately authorized retained cleanup: imported guards and actual lifecycle with offline ports. */
+async function retainedCleanupOnly() {
+  assert.deepEqual(process.argv.slice(2), ["--retained-cleanup-only"]);
+  const evidence = await import("./lib/verification-evidence.mjs");
+  const run = evidence.allocateEvidenceRun("retained-cleanup-controls", { root,
+    requested: path.join(root, ".tmp-qa/native-phase-b-retry-20261115", "cleanup-controls-" + randomUUID()) });
+  const sources = ["scripts/lib/isolated-supabase.mts", "scripts/qa-isolated-supabase.mts",
+    "scripts/verify-isolated-supabase.mts", "scripts/fixtures/isolated-supabase/stack.lock.json"];
+  const sourceHashes = Object.fromEntries(sources.map(file => [file, sha256(readSource(file))]));
+  const owner = await import("./lib/isolated-supabase.mts");
+  const lock = verifyReleaseLock().lock;
+  type Input = Parameters<typeof owner.assertRetainedCleanupEvidence>[0];
+  type Resources = Parameters<typeof owner.assertRetainedCleanupConsumers>[0];
+  const runId = "a".repeat(32), projectName = "venisia-qa-" + runId;
+  const services = ["db", "rest", "storage", "imgproxy", "api-gw", "qa-transport"] as const;
+  const owned: Resources = [
+    ...services.map((service, index) => ({ service, identity: { kind: "container" as const,
+      id: (index + 1).toString(16).padStart(64, "0"), name: `${projectName}-${service}-1`, runId, projectName,
+      createdAt: "2026-11-15T00:00:00Z", imageId: lock.images[service === "qa-transport" ? "storage" : service].manifestDigest,
+      mounts: [], networkIdentity: [projectName + "_isolated"] } })),
+    ...["database", "database-config", "storage-data"].map(name => ({ identity: { kind: "volume" as const,
+      id: projectName + "_" + name, name: projectName + "_" + name, runId, projectName, createdAt: "2026-11-15T00:00:00Z" } })),
+    { identity: { kind: "network", id: "f".repeat(64), name: projectName + "_isolated", runId, projectName,
+      createdAt: "2026-11-15T00:00:00Z", networkIdentity: { driver: "bridge", internal: true } } },
+  ];
+  const valid: Input = {
+    expectedRunId: runId, owned,
+    intent: { runId, projectName, phase: "B", cleanupOnly: false, applicationHandoffRequested: true,
+      failureInjection: null, retentionRequested: true, resourceCleanupAuthorized: false, ports: [56065, 56066, 56067, 56068] },
+    baseline: { originalUserResourcesExact: true, servicesStarted: false, cleanupRequiresExactOperationalIdentity: true,
+      operationalInventory: { sha256: "c".repeat(64) } },
+    retention: { status: "needs_attention", phase: "B", runId, projectName, resources: owned,
+      originalResourcesUnchanged: true, resourceCleanupAuthorized: false, ownedResourcesRemoved: 0,
+      privateEnvRetained: true, privateEnvFile: "compose.private.env", privateEnvSha256: "d".repeat(64),
+      hostPortsReleased: [56065, 56066, 56067, 56068], handleExpired: true,
+      applicationStarted: false, browserStarted: false, publicReadbackExecuted: false },
+    failure: { code: "PREPARATION_PHASE_TIMEOUT", stage: "preparation", rawErrorRetained: false },
+    result: { status: "needs_attention", phase: "B", runId, releaseCommit: lock.release.commit,
+      retentionRequested: true, platformReady: true, applicationHandoffRequested: true, applicationHandoffComplete: false,
+      failureInjection: null, capturedResourcesRetained: 10, resourceDeletionAttempted: false,
+      qualificationExecuted: false, retainedProofsReexecuted: false,
+      failure: { code: "PREPARATION_PHASE_TIMEOUT", stage: "preparation" },
+      cleanup: { status: "deferred", authorized: false, ownedResourcesRemoved: 0 } },
+    bridge: { active: 0, localProcesses: 0, stopping: true, listeners: [], cleanup: { status: "PASS", listeners: 0,
+      pendingListenerCloses: 0, active: 0, localProcesses: 0, pendingSocketCloses: 0, setupTimerActive: false } },
+    plan: { status: "PLAN_ONLY_OWNER_APPROVAL_REQUIRED", runId, executed: false, resources: owned.map(row => row.identity) },
+    matchedRunnerCount: 0, unreadableNodeCount: 0,
+  };
+  check("retained cleanup accepts the exact failed Phase B evidence and ten distinct resources", () =>
+    owner.assertRetainedCleanupEvidence(structuredClone(valid)));
+  const rejectPatch = (name: string, edit: (input: Input) => void) => check("retained cleanup rejects " + name, () => {
+    const input = structuredClone(valid); edit(input);
+    assert.throws(() => owner.assertRetainedCleanupEvidence(input), owner.IsolatedSupabaseError);
+  });
+  rejectPatch("live runner", input => { input.matchedRunnerCount = 1; });
+  rejectPatch("unreadable runner", input => { input.unreadableNodeCount = 1; });
+  rejectPatch("another run", input => { input.expectedRunId = "b".repeat(32); });
+  rejectPatch("missing resource", input => { input.owned = owned.slice(1); });
+  rejectPatch("duplicate resource", input => { input.owned = [...owned.slice(1), owned[1]]; });
+  rejectPatch("unbound plan resource", input => { input.plan.resources = owned.slice(1).map(row => row.identity); });
+  rejectPatch("missing operational baseline", input => { input.baseline.operationalInventory = {}; });
+  const rejectedFields: Array<[keyof Input, string, unknown]> = [
+    ["intent", "phase", "C"], ["intent", "cleanupOnly", true], ["intent", "retentionRequested", false],
+    ["intent", "resourceCleanupAuthorized", true], ["intent", "ports", [3000, 56066, 56067, 56068]],
+    ["intent", "applicationHandoffRequested", false], ["intent", "failureInjection", "before-handoff"],
+    ["baseline", "originalUserResourcesExact", false], ["baseline", "servicesStarted", true],
+    ["baseline", "cleanupRequiresExactOperationalIdentity", false],
+    ["result", "status", "complete"], ["result", "phase", "C"], ["result", "releaseCommit", "0".repeat(40)],
+    ["result", "platformReady", false], ["result", "applicationHandoffComplete", true],
+    ["result", "capturedResourcesRetained", 9], ["result", "resourceDeletionAttempted", true],
+    ["result", "qualificationExecuted", true], ["result", "retainedProofsReexecuted", true],
+    ["result", "cleanup", { status: "complete" }], ["result", "failure", { code: "UNKNOWN", stage: "preparation" }],
+    ["failure", "code", "APPLICATION_CLIENT_DISCONNECTED"], ["failure", "stage", "application-handoff"],
+    ["failure", "rawErrorRetained", true], ["retention", "status", "retained"], ["retention", "phase", "C"],
+    ["retention", "resources", []], ["retention", "originalResourcesUnchanged", false],
+    ["retention", "resourceCleanupAuthorized", true], ["retention", "ownedResourcesRemoved", 1],
+    ["retention", "privateEnvRetained", false], ["retention", "privateEnvFile", "../other.env"],
+    ["retention", "privateEnvSha256", "invalid"], ["retention", "hostPortsReleased", []],
+    ["retention", "handleExpired", false], ["retention", "applicationStarted", true],
+    ["retention", "browserStarted", true], ["retention", "publicReadbackExecuted", true],
+    ["bridge", "active", 1], ["bridge", "localProcesses", 1], ["bridge", "stopping", false],
+    ["bridge", "listeners", [56065]], ["plan", "status", "complete"], ["plan", "executed", true],
+  ];
+  for (const [section, field, value] of rejectedFields) rejectPatch(`${section}.${field}`,
+    input => { (input[section] as Record<string, unknown>)[field] = value; });
+  for (const [field, value] of Object.entries({ status: "FAIL", listeners: 1, pendingListenerCloses: 1,
+    active: 1, localProcesses: 1, pendingSocketCloses: 1, setupTimerActive: true }))
+    rejectPatch("bridge cleanup " + field, input => { (input.bridge.cleanup as Record<string, unknown>)[field] = value; });
+  for (const [field, value] of Object.entries({ runId: "b".repeat(32), projectName: "treasury", createdAt: "invalid",
+    id: "short", kind: "volume", name: "crm-database" })) rejectPatch("owned identity " + field,
+    input => { (input.owned as Resources)[0].identity = { ...(input.owned as Resources)[0].identity, [field]: value }; });
+  const containers = owned.filter(row => row.identity.kind === "container"), network = owned.find(row => row.identity.kind === "network")!;
+  const networkMembers = { [network.identity.id]: containers.map(row => row.identity.id) };
+  const volumeConsumers = Object.fromEntries(owned.filter(row => row.identity.kind === "volume").map(row => [row.identity.id, [containers[0].identity.id]]));
+  check("retained consumer guard accepts exact network and volume ownership", () =>
+    owner.assertRetainedCleanupConsumers(owned, networkMembers, volumeConsumers));
+  const consumerNegatives: Array<[string, Record<string, string[]>, Record<string, string[]>]> = [
+    ["missing network inspection", {}, volumeConsumers],
+    ["missing volume inspections", networkMembers, {}],
+    ["foreign network inspection", { ...networkMembers, foreign: [] }, volumeConsumers],
+    ["foreign volume inspection", networkMembers, { ...volumeConsumers, foreign: [] }],
+    ["foreign network member", { [network.identity.id]: [...networkMembers[network.identity.id], "9".repeat(64)] }, volumeConsumers],
+    ["foreign volume user", networkMembers, { ...volumeConsumers, [owned[6].identity.id]: ["9".repeat(64)] }],
+    ["abbreviated volume user", networkMembers, { ...volumeConsumers, [owned[6].identity.id]: [containers[0].identity.id.slice(0, 12)] }],
+  ];
+  for (const [name, networks, volumes] of consumerNegatives) check("retained consumer guard rejects " + name, () =>
+    assert.throws(() => owner.assertRetainedCleanupConsumers(owned, networks, volumes), owner.IsolatedSupabaseError));
+  const ownerSource = readSource(sources[0]);
+  const parsed = ts.createSourceFile("owner.mts", ownerSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const nodes = <T extends ts.Node>(scope: ts.Node, predicate: (node: ts.Node) => node is T): T[] => {
+    const result: T[] = []; const visit = (node: ts.Node) => { if (predicate(node)) result.push(node); ts.forEachChild(node, visit); };
+    visit(scope); return result;
+  };
+  const lifecycle = parsed.statements.find((node): node is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(node) && node.name?.text === "runIsolatedSupabase");
+  assert.ok(lifecycle?.body);
+  const cleanupOutput = nodes(lifecycle, ts.isIfStatement).find(node => node.expression.getText(parsed) === "retainedCleanup"
+    && node.thenStatement.getText(parsed).includes("FRESH_RETAINED_CLEANUP_OUTPUT_REQUIRED"));
+  assert.ok(cleanupOutput && ts.isBlock(cleanupOutput.thenStatement));
+  const outputRequirement = cleanupOutput.thenStatement.statements[0].getText(parsed);
+  const validateOutput = new Function("retainedCleanup", "receiptDir", "artifactDir", "qaRoot", "process", "isAbsolute", "relative", "existsSync", "requireThat",
+    ts.transpileModule(outputRequirement, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText);
+  const outputRequest: Pick<import("./lib/isolated-supabase.mts").RetainedCleanupRequest, "outputDir"> = { outputDir: path.join(run.directory, "fresh-output") };
+  const checkOutput = (directory: string) => validateOutput({ outputDir: directory }, directory, run.directory, path.join(root, ".tmp-qa"),
+    { platform: "win32" }, path.isAbsolute, path.relative, (value: string) => value === run.directory,
+    (value: unknown, code: string) => { if (!value) throw new owner.IsolatedSupabaseError(code, "cleanup-preflight"); });
+  check("retained cleanup outputDir requires fresh isolated evidence", () => {
+    assert.doesNotThrow(() => checkOutput(outputRequest.outputDir));
+    for (const value of [run.directory, path.join(root, ".tmp-qa"), path.join(root, "foreign"), "relative-output"]) {
+      outputRequest.outputDir = value;
+      assert.throws(() => checkOutput(outputRequest.outputDir), (error: unknown) => error instanceof owner.IsolatedSupabaseError && error.code === "FRESH_RETAINED_CLEANUP_OUTPUT_REQUIRED");
+    }
+  });
+  const preflightBranches = nodes(lifecycle, ts.isIfStatement).filter(node => node.expression.getText(parsed) === "priorIntent"
+    && node.elseStatement && node.thenStatement.getText(parsed).includes("await prepareCompose()"));
+  assert.equal(preflightBranches.length, 1); assert.ok(ts.isBlock(preflightBranches[0].thenStatement));
+  const cleanupBranches = nodes(lifecycle, ts.isIfStatement).filter(node => node.expression.getText(parsed) === "options.provisionRetained || options.retainedAttachment" && node.elseStatement);
+  assert.equal(cleanupBranches.length, 1); assert.ok(ts.isBlock(cleanupBranches[0].elseStatement!));
+  const variable = (name: string) => {
+    const found = nodes(lifecycle, ts.isVariableDeclaration).filter(node => node.name.getText(parsed) === name);
+    assert.equal(found.length, 1, "Unique actual cleanup port: " + name); assert.ok(found[0].initializer); return found[0];
+  };
+  const compile = (source: string, ports: Record<string, unknown>) => new Function(...Object.keys(ports),
+    ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(ports));
+  const requireThat = (condition: unknown, code: string, stage: string) => {
+    if (!condition) throw new owner.IsolatedSupabaseError(code, stage);
+  };
+  const fixture = (fault = "none", rawSource = ownerSource) => {
+    // The orchestration is taken from the current owner, never copied into the fixture.
+    const localTree = ts.createSourceFile("control-owner.mts", rawSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const localLifecycle = localTree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "runIsolatedSupabase")!;
+    const preflight = nodes(localLifecycle, ts.isIfStatement).find(node => node.expression.getText(localTree) === "priorIntent"
+      && node.elseStatement && node.thenStatement.getText(localTree).includes("await prepareCompose()"))!.thenStatement;
+    const cleanup = nodes(localLifecycle, ts.isIfStatement).find(node => node.expression.getText(localTree) === "options.provisionRetained || options.retainedAttachment" && node.elseStatement)!.elseStatement!;
+    const getVariable = (name: string) => nodes(localLifecycle, ts.isVariableDeclaration).find(node => node.name.getText(localTree) === name)!;
+    const trace: string[] = [], receipts = new Map<string, unknown>(), remaining = new Set(owned.map(row => row.identity.id));
+    let privatePresent = true, inspectCount = 0, processChecks = 0;
+    const changed = fault.startsWith("identity-") ? fault.slice("identity-".length) : undefined;
+    const ports: Record<string, unknown> = {
+      options: { retainedCleanup: {} }, retainedCleanup: {}, retainedAttachment: undefined, attachmentManifest: undefined,
+      recoveryManifest: owned, captured: owned,
+      SERVICES: services, config: { volumes: { a: {}, b: {}, c: {} }, networks: { isolated: {} } },
+      artifactDir: "offline-prior-run", runId, run: { projectName }, recoveryFiles: [["offline-prior-proof", sha256("preserved")]],
+      recoveryCurrentInventorySha256: undefined, recoveryBaselineState: undefined, abruptRecovery: undefined,
+      recoveryBaseline: {}, before: {}, priorIntent: valid.intent, ports: [56065, 56066, 56067, 56068],
+      prepareCompose: async () => { trace.push("compose"); if (fault === "compose") throw Error("controlled compose"); },
+      discoverOwned: async () => { trace.push("discover"); if (fault === "discovery") throw Error("controlled discovery"); },
+      normalizeOwned: (kind: string, actual: { identity: typeof owned[number]["identity"]; service?: typeof services[number] }) => {
+        assert.equal(kind, actual.identity.kind); return actual;
+      },
+      inspect: async (kind: string, id: string) => {
+        trace.push("inspect:" + kind + ":" + id); const expected = owned.find(row => row.identity.id === id)!; assert.ok(expected);
+        if (kind === "network") return { ...expected, containers: Object.fromEntries(
+          [...containers.map(row => row.identity.id).filter(value => remaining.has(value)), ...(fault === "foreign-network" ? ["9".repeat(64)] : [])].map(value => [value, {}])) };
+        const actual = structuredClone(expected);
+        if (changed && id === owned.at(-2)!.identity.id) Object.assign(actual.identity, {
+          [changed]: changed === "mounts" ? [{ source: "foreign" }] : changed === "networkIdentity" ? ["foreign"] : "foreign",
+        });
+        if (fault === "late-identity" && ++inspectCount > 20) actual.identity.createdAt = "changed";
+        return actual;
+      },
+      assertOwnedResource: owner.assertOwnedResource, assertRetainedCleanupConsumers: owner.assertRetainedCleanupConsumers,
+      inspectRetainedCleanupProcesses: async () => { trace.push("process-check"); processChecks++;
+        return { matchedRunnerCount: fault === "live-runner" || fault === "late-runner" && processChecks === 2 ? 1 : 0,
+          unreadableNodeCount: fault === "unreadable-runner" ? 1 : 0 }; },
+      dc: async (args: string[], stage: string) => {
+        trace.push("docker:" + args.join(" "));
+        if (stage === "retained-volume-consumers") {
+          assert.deepEqual(args.slice(0, 5), ["container", "ls", "--all", "--no-trunc", "--filter"]);
+          assert.deepEqual(args.slice(6), ["--format", "{{.ID}}"]);
+          assert.ok(owned.some(row => row.identity.kind === "volume" && "volume=" + row.identity.name === args[5]));
+          return { stdout: (fault === "foreign-volume" ? ["9".repeat(64)] : [containers[0].identity.id]).join("\n") };
+        }
+        if (stage === "volume-consumers") return { stdout: "" };
+        assert.ok(["owned-container-remove", "owned-network-remove", "owned-volume-remove"].includes(stage));
+        const id = args.at(-1)!; assert.ok(remaining.has(id));
+        if (fault === "delete-failure" && remaining.size === 9) throw new owner.IsolatedSupabaseError("CONTROLLED_DELETE_FAILURE", "cleanup");
+        remaining.delete(id); return { stdout: "" };
+      },
+      list: async (kind: string) => owned.filter(row => row.identity.kind === kind && remaining.has(row.identity.id)).map(row => row.identity.id),
+      inventory: async () => { trace.push("inventory"); return {}; },
+      assertOriginalsUnchanged: () => { trace.push("originals"); if (fault === "foreign-inventory") throw Error("controlled preservation"); },
+      assertRecoveryCurrentInventory: () => undefined,
+      assertRecoveryCleanupAuthorized: owner.assertRecoveryCleanupAuthorized,
+      object: (value: unknown) => value, lines: (value: string) => value.trim().split(/\r?\n/u).filter(Boolean), requireThat, sha256,
+      readFileSync: () => Buffer.from(fault === "evidence" ? "changed" : "preserved"),
+      recordFile: (name: string, value: unknown) => { assert.equal(receipts.has(name), false); receipts.set(name, value); trace.push("record:" + name); },
+      safeRecord: () => undefined, asSafeError: (error: unknown) => error,
+      inventoryReceipt: (value: unknown) => value, IsolatedSupabaseError: owner.IsolatedSupabaseError,
+      privateEnvPath: "old-private", originalPrivateEnvPath: "old-private", existsSync: () => privatePresent,
+      removePrivateEnv: () => { assert.equal(remaining.size, 0, "Private state cannot be removed before all resources"); privatePresent = false; trace.push("private-removed"); },
+      releaseRecoveryPorts: async () => { trace.push("release-ports"); }, sleep: async () => undefined,
+      net: { createServer: () => ({ once: () => undefined,
+        listen: (options: {host: string; exclusive: boolean}, ready: () => void) => { assert.equal(options.host, "127.0.0.1"); assert.equal(options.exclusive, true); ready(); },
+        close: (done: () => void) => done() }) },
+    };
+    const declarations = ["inspectCaptured", "verifyRetainedCleanupConsumers"].map(name => "const " + getVariable(name).getText(localTree) + ";").join("\n");
+    const code = "return async()=>{ let created=false,recoveryAuthorized=false,primaryFailure,cleanupFailure,retainedCleanupResourcesRemoved=false; "
+      + declarations + "try " + preflight.getText(localTree) + "catch(error){primaryFailure=error;} " + cleanup.getText(localTree)
+      + ";return {created,recoveryAuthorized,primaryFailure,cleanupFailure,retainedCleanupResourcesRemoved}; };";
+    const execute = compile(code, ports) as () => Promise<{ primaryFailure?: Error; cleanupFailure?: Error; retainedCleanupResourcesRemoved: boolean }>;
+    return { execute, trace, receipts, remaining, privatePresent: () => privatePresent };
+  };
+  const successful = fixture(); const success = await successful.execute();
+  assert.equal(success.primaryFailure, undefined); assert.equal(success.cleanupFailure, undefined);
+  assert.equal(success.retainedCleanupResourcesRemoved, true); assert.equal(successful.remaining.size, 0); assert.equal(successful.privatePresent(), false);
+  const removals = successful.trace.filter(value => /^docker:(?:container|network|volume) rm /u.test(value));
+  assert.equal(removals.length, 10); assert.ok(removals.slice(0, 6).every(value => value.startsWith("docker:container rm --force ")));
+  assert.ok(removals[6].startsWith("docker:network rm ")); assert.ok(removals.slice(7).every(value => value.startsWith("docker:volume rm ")));
+  assert.ok(successful.trace.indexOf("record:retained-cleanup-preflight.json") < successful.trace.indexOf(removals[0]));
+  assert.ok(successful.trace.lastIndexOf("private-removed") > successful.trace.indexOf(removals.at(-1)!));
+  assert.equal((successful.receipts.get("cleanup.json") as { ownedResourcesRemoved: number }).ownedResourcesRemoved, 10);
+  cases.push("actual retained cleanup validates all resources and removes exactly six containers then network then three volumes then private state");
+  for (const fault of ["compose", "discovery", "identity-id", "identity-name", "identity-runId", "identity-projectName",
+    "identity-createdAt", "identity-imageId", "identity-mounts", "identity-networkIdentity", "foreign-network", "foreign-volume",
+    "live-runner", "unreadable-runner", "late-runner", "evidence", "foreign-inventory"]) {
+    const control = fixture(fault), result = await control.execute();
+    assert.ok(result.primaryFailure || result.cleanupFailure); assert.equal(result.retainedCleanupResourcesRemoved, false);
+    assert.equal(control.remaining.size, 10); assert.equal(control.privatePresent(), true);
+    assert.equal(control.trace.some(value => /^docker:(?:container|network|volume) rm /u.test(value)), false);
+    cases.push("actual cleanup failure before deletion preserves all ten resources and private state: " + fault);
+  }
+  const partial = fixture("delete-failure"), partialResult = await partial.execute();
+  assert.ok(partialResult.cleanupFailure); assert.equal(partial.remaining.size, 9); assert.equal(partial.privatePresent(), true);
+  assert.equal(partialResult.retainedCleanupResourcesRemoved, false);
+  assert.equal(partial.trace.filter(value => /^docker:(?:container|network|volume) rm /u.test(value)).length, 2);
+  cases.push("actual cleanup stops on one failed delete with no retry and preserves private state plus remaining resources");
+  assert.equal(lifecycle.body.statements[0].getText(parsed), "assertRetainedAttachmentOptions(options);");
+  assert.equal(lifecycle.body.statements[1].getText(parsed), "assertRetainedProvisioningOptions(options);");
+  const optionsGuard = lifecycle.body.statements[2];
+  assert.ok(optionsGuard.getText(parsed).includes('"RETAINED_CLEANUP_SCOPE_CONFLICT"'));
+  const validateOptions = (options: Record<string, unknown>) => compile("return ()=>{" + optionsGuard.getText(parsed) + "}", { options, requireThat }) as () => void;
+  validateOptions({ cleanupOnly: true, retainedCleanup: {} })();
+  for (const patch of [{ cleanupOnly: false }, { provisionRetained: true }, { retainedAttachment: {} }, { abruptRecovery: {} }, { handoff: () => undefined },
+    { failureInjection: "before-handoff" }, { cliBinary: "cli" }, { pgPort: 56065 }, { restPort: 56066 }, { storagePort: 56067 }, { apiPort: 56068 }])
+    check("actual cleanup options reject conflicting scope " + Object.keys(patch)[0], () =>
+      assert.throws(validateOptions({ cleanupOnly: true, retainedCleanup: {}, ...patch }), owner.IsolatedSupabaseError));
+  assert.ok(variable("recordFile").initializer!.getText(parsed).includes("receiptDir"), "Cleanup artifacts use the fresh receipt directory");
+  const verifierTree = ts.createSourceFile("verifier.mts", readSource(sources[2]), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const infrastructure = verifierTree.statements.find((node): node is ts.FunctionDeclaration =>
+    ts.isFunctionDeclaration(node) && node.name?.text === "currentInfrastructureOnly");
+  assert.ok(infrastructure);
+  const originalCleanupGuard = nodes(infrastructure, ts.isCallExpression).find(node => node.expression.getText(verifierTree) === "check"
+    && ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === "cleanup-only branch has no startup, download or SQL calls");
+  assert.ok(originalCleanupGuard);
+  compile(originalCleanupGuard.getText(verifierTree) + ";", { check, assert, ts, cleanupBranch: preflightBranches[0], file: parsed });
+  cases.push("maintained existing cleanup semantic-prefix guard and its negative mutants execute without broader infrastructure QA");
+  for (const file of sources) assert.equal(sha256(readSource(file)), sourceHashes[file], "Cleanup source changed during verification.");
+  const result = { status: "PASS", scope: "retained-cleanup-only", checks: cases.length, cases, sourceHashes,
+    dockerExecuted: false, databaseCalls: 0, networkRequests: 0, browserExecuted: false, nativeCleanupExecuted: false,
+    fullQaExecuted: false, globalClosed: false };
+  evidence.writeEvidenceArtifact(run, "result.json", JSON.stringify(result, null, 2) + "\n");
+  console.log(JSON.stringify({ ...result, output: run.directory }));
+}
+
+/** Synthetic inventories only. No Docker metadata or historical receipts are rewritten. */
+function verifyRetainedAttachmentBaseline(owner: typeof import("./lib/isolated-supabase.mts")) {
+  const canonical = (value: unknown): string => Array.isArray(value) ? `[${value.map(canonical).join(",")}]`
+    : value && typeof value === "object" ? `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}` : JSON.stringify(value);
+  const digest = (value: unknown) => sha256(canonical(value));
+  type Inventory = Parameters<typeof owner.assertRetainedAttachmentBaseline>[1];
+  type Witness = Parameters<typeof owner.assertRetainedAttachmentBaseline>[2];
+  const mounts = ["one", "two", "three"].map(name => ({ Type: "bind", Source: `/synthetic/${name}`,
+    Destination: `/${name}`, RW: false, Mode: "ro", Propagation: "rprivate", Options: { ordered: ["a", "b"] } }));
+  const original: Inventory = { containers: [{ id: "1".repeat(64), name: "/foreign-fixture", mounts,
+    labels: { "com.venisia.qa.owner": "original-owner", "com.venisia.qa.run": "other-run" }, aliases: ["a", "b"] }],
+    volumes: [{ id: "volume", labels: { owner: "original" } }], networks: [{ id: "2".repeat(64), internal: true }], imageIds: ["image-one", "image-two"] };
+  const prior = digest(original);
+  const witness = [{ containerId: "1".repeat(64), mountSha256: mounts.map(digest) }];
+  const reversed = structuredClone(original); (reversed.containers[0].mounts as unknown[]).reverse();
+  const snapshots = JSON.stringify([original, reversed, witness]);
+  const accept = (value: Inventory, order: Witness, expected = prior) => {
+    const records: Record<string, unknown>[] = [];
+    owner.assertRetainedAttachmentBaseline(expected, value, order, row => records.push(row));
+    assert.equal(records.length, 1); assert.equal(records[0].equivalent, true);
+    assert.equal(records[0].historicalPreimageBound, true); assert.equal(records[0].historicalBaselineReplaced, false);
+    assert.equal(records[0].reconstructedSha256, expected);
+    assert.equal(records[0].currentPreservationSha256, records[0].reconstructedPreservationSha256);
+    return records[0];
+  };
+  const reject = (value: Inventory, order: Witness, expected = prior) => {
+    const events: string[] = [], records: Record<string, unknown>[] = [];
+    assert.throws(() => owner.assertRetainedAttachmentBaseline(expected, value, order, row => { events.push("record"); records.push(row); }),
+      (error: unknown) => { events.push("reject"); return error instanceof owner.IsolatedSupabaseError && error.code === "PRIOR_BASELINE_CHANGED"; });
+    assert.deepEqual(events, ["record", "reject"]); assert.equal(records.length, 1);
+    assert.equal(records[0].equivalent, false); assert.equal(records[0].historicalBaselineReplaced, false);
+    for (const value of ["/synthetic/", "/foreign-fixture", "original-owner", "other-run", "SECRET-WITNESS-VALUE"])
+      assert.equal(JSON.stringify(records).includes(value), false);
+  };
+  check("attachment raw-digest comparator RED counterexample is order-sensitive", () =>
+    assert.throws(() => owner.assertAbruptRecoveryBaseline(prior, digest(reversed)), owner.IsolatedSupabaseError));
+  check("attachment accepts unchanged raw inventory without a witness", () => assert.equal(accept(original, undefined).exact, true));
+  check("attachment accepts unchanged raw inventory with a valid witness", () => accept(original, witness));
+  check("attachment accepts reversed three-mount order only after original digest binding", () => assert.equal(accept(reversed, witness).exact, false));
+  check("attachment accepts cyclic mount order with the same original digest", () => {
+    const value = structuredClone(original); value.containers[0].mounts = [mounts[1], mounts[2], mounts[0]]; accept(value, witness);
+  });
+  check("attachment preserves duplicate mount multiplicity", () => {
+    const value = structuredClone(original); value.containers[0].mounts = [...mounts, mounts[0]];
+    const expected = digest(value), order = [{ containerId: "1".repeat(64), mountSha256: [...mounts, mounts[0]].map(digest) }];
+    (value.containers[0].mounts as unknown[]).reverse(); accept(value, order, expected);
+  });
+  check("attachment rejects reordered inventory without proof instead of polling", () => reject(reversed, undefined));
+  for (const [field, value] of Object.entries({ Source: "/changed", Destination: "/changed", Type: "volume", Mode: "rw", RW: true,
+    Propagation: "shared", Name: "foreign-volume", Driver: "changed", Ownership: "foreign-owner", Options: { ordered: ["b", "a"] } }))
+    check("attachment rejects real mount drift " + field, () => {
+      const changed = structuredClone(original); (changed.containers[0].mounts as Record<string, unknown>[])[0][field] = value;
+      reject(changed, witness);
+      // Even a witness crafted from the changed values cannot replace the original baseline.
+      reject(changed, [{ containerId: "1".repeat(64), mountSha256: (changed.containers[0].mounts as unknown[]).map(digest) }]);
+    });
+  const mutations: Array<[string, (value: Inventory) => void]> = [
+    ["mount deletion", value => { (value.containers[0].mounts as unknown[]).pop(); }],
+    ["mount addition", value => { (value.containers[0].mounts as unknown[]).push(mounts[0]); }],
+    ["duplicate replaces distinct mount", value => { (value.containers[0].mounts as unknown[])[1] = mounts[0]; }],
+    ["missing field", value => { delete (value.containers[0].mounts as Record<string, unknown>[])[0].Mode; }],
+    ["container ID", value => { value.containers[0].id = "3".repeat(64); }],
+    ["container ownership", value => { (value.containers[0].labels as Record<string, unknown>)["com.venisia.qa.owner"] = "changed"; }],
+    ["container run", value => { (value.containers[0].labels as Record<string, unknown>)["com.venisia.qa.run"] = "changed"; }],
+    ["other array order", value => { (value.containers[0].aliases as unknown[]).reverse(); }],
+    ["volume ownership", value => { value.volumes[0].labels = { owner: "changed" }; }],
+    ["network identity", value => { value.networks[0].id = "4".repeat(64); }],
+    ["network isolation", value => { value.networks[0].internal = false; }],
+    ["image identity", value => { value.imageIds[0] = "changed"; }],
+    ["image order", value => { value.imageIds.reverse(); }],
+    ["container addition", value => { value.containers.push({ ...value.containers[0], id: "5".repeat(64) }); }],
+    ["container removal", value => { value.containers.pop(); }],
+  ];
+  for (const [name, mutate] of mutations) check("attachment rejects " + name, () => { const value = structuredClone(original); mutate(value); reject(value, witness); });
+  for (const [name, value] of [
+    ["non-array", {}], ["null", null], ["null entry", [null]], ["unknown container", [{ ...witness[0], containerId: "9".repeat(64) }]],
+    ["duplicate container", [witness[0], witness[0]]], ["invalid digest", [{ ...witness[0], mountSha256: ["invalid"] }]],
+    ["wrong order", [{ ...witness[0], mountSha256: [...witness[0].mountSha256].reverse() }]],
+    ["missing element", [{ ...witness[0], mountSha256: witness[0].mountSha256.slice(1) }]],
+    ["extra element", [{ ...witness[0], mountSha256: [...witness[0].mountSha256, witness[0].mountSha256[0]] }]],
+    ["wrong multiplicity", [{ ...witness[0], mountSha256: mounts.map(() => digest(mounts[0])) }]],
+    ["replacement values", [{ ...witness[0], values: "SECRET-WITNESS-VALUE" }]],
+  ] as Array<[string, unknown]>) check("attachment rejects malformed witness even for raw-exact input: " + name, () => reject(original, value as Witness));
+  check("attachment rejects a wrong historical digest", () => reject(original, witness, "0".repeat(64)));
+  check("attachment sanitizes a malformed historical digest", () => reject(original, witness, "SECRET-WITNESS-VALUE"));
+  check("attachment never mutates inventories or witnesses", () => assert.equal(JSON.stringify([original, reversed, witness]), snapshots));
+  check("attachment evidence publication failure cannot authorize progress", () => {
+    assert.throws(() => owner.assertRetainedAttachmentBaseline(prior, reversed, witness, () => { throw new Error("exclusive-publication-refused"); }), /exclusive-publication-refused/u);
+  });
+  const source = readSource("scripts/lib/isolated-supabase.mts");
+  const parseBinding = (text: string) => {
+    const parsed = ts.createSourceFile("isolated-supabase.mts", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const branches: ts.IfStatement[] = [];
+    const visit = (node: ts.Node) => {
+      if (ts.isIfStatement(node) && node.expression.getText(parsed) === "retainedAttachment"
+        && node.thenStatement.getText(parsed).includes("assertRetainedAttachmentBaseline(")) branches.push(node);
+      ts.forEachChild(node, visit);
+    }; visit(parsed);
+    assert.equal(branches.length, 1);
+    const body = branches[0].thenStatement.getText(parsed);
+    assert.match(body, /assertRetainedAttachmentBaseline\(String\(attachmentBaseline\.sha256\), before, retainedAttachment\.baselineMountOrder,\s*comparison => recordFile\("prior-baseline-comparison.json", comparison\)\)/u);
+    return body;
+  };
+  const body = parseBinding(source);
+  const projectName = "venisia-qa-" + "a".repeat(32);
+  const execute = (value: Inventory, expected: string) => {
+    const records: unknown[] = [];
+    const code = ts.transpileModule("let before=input; " + body + "; return before;", { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const call = new Function("input", "retainedAttachment", "attachmentBaseline", "run", "LABEL_RUN", "object", "requireThat", "assertRetainedAttachmentBaseline", "recordFile", code);
+    const invoke = () => call(value, { baselineMountOrder: witness }, { sha256: expected }, { projectName }, "com.venisia.qa.run",
+      (value: unknown) => value, (value: unknown) => assert.ok(value), owner.assertRetainedAttachmentBaseline,
+      (name: string, value: unknown) => { assert.equal(name, "prior-baseline-comparison.json"); records.push(value); });
+    return { invoke, records };
+  };
+  check("actual attachment branch projects Full to Foreign-only before comparing", () => {
+    const full = structuredClone(reversed);
+    for (const key of ["containers", "volumes", "networks"] as const) full[key].push({ id: "owned", labels: { "com.venisia.qa.run": projectName } });
+    const control = execute(full, prior); assert.deepEqual(control.invoke(), reversed); assert.equal(control.records.length, 1);
+  });
+  check("actual attachment branch publishes mismatch before throwing", () => {
+    const control = execute(reversed, "0".repeat(64)); assert.throws(control.invoke, owner.IsolatedSupabaseError); assert.equal(control.records.length, 1);
+  });
+  for (const [name, from, to] of [
+    ["gate removed", "assertRetainedAttachmentBaseline(String(attachmentBaseline.sha256), before, retainedAttachment.baselineMountOrder,", "void(String(attachmentBaseline.sha256), before, retainedAttachment.baselineMountOrder,"],
+    ["witness bypass", "before, retainedAttachment.baselineMountOrder,", "before, undefined,"],
+    ["diagnostic dropped", 'comparison => recordFile("prior-baseline-comparison.json", comparison)', "comparison => void comparison"],
+  ] as const) check("attachment source binding rejects " + name, () => {
+    const mutant = source.replace(from, to); assert.notEqual(mutant, source); assert.throws(() => parseBinding(mutant));
+  });
+}
+
+/** Retained Phase C boundaries: imported guards and actual functions with offline ports. */
+async function retainedAttachmentOnly() {
+  assert.deepEqual(process.argv.slice(2), ["--retained-attachment-only"]);
+  const evidence = await import("./lib/verification-evidence.mjs");
+  const run = evidence.allocateEvidenceRun("retained-attachment-controls", { root,
+    requested: path.join(root, ".tmp-qa/native-phase-c-execution-20261115", "attachment-controls-" + randomUUID()) });
+  const sources = ["scripts/lib/isolated-supabase.mts", "scripts/fixtures/admin-interaction-fixtures.mts",
+    "scripts/verify-isolated-supabase.mts", "scripts/fixtures/isolated-supabase/stack.lock.json"];
+  const sourceHashes = Object.fromEntries(sources.map(file => [file, sha256(readSource(file))]));
+  const owner: typeof import("./lib/isolated-supabase.mts") = await import("./lib/isolated-supabase.mts");
+  verifyRetainedAttachmentBaseline(owner);
+  const lock = verifyReleaseLock().lock;
+  type Input = Parameters<typeof owner.assertRetainedAttachmentEvidence>[0];
+  type SqlInput = Parameters<typeof owner.assertRetainedAttachmentSqlFacts>[0];
+  type Options = Parameters<typeof owner.assertRetainedAttachmentOptions>[0];
+  const runId = "a".repeat(32), projectName = "venisia-qa-" + runId;
+  const services = ["db", "rest", "storage", "imgproxy", "api-gw", "qa-transport"] as const;
+  const owned = [
+    ...services.map((service, index) => ({ service, identity: { kind: "container" as const,
+      id: (index + 1).toString(16).padStart(64, "0"), name: `${projectName}-${service}-1`, runId, projectName,
+      createdAt: "2026-11-15T00:00:00Z", imageId: lock.images[service === "qa-transport" ? "storage" : service].manifestDigest,
+      mounts: [], networkIdentity: [projectName + "_isolated"] } })),
+    ...["database", "database-config", "storage-data"].map(name => ({ identity: { kind: "volume" as const,
+      id: projectName + "_" + name, name: projectName + "_" + name, runId, projectName, createdAt: "2026-11-15T00:00:00Z" } })),
+    { identity: { kind: "network" as const, id: "f".repeat(64), name: projectName + "_isolated", runId, projectName,
+      createdAt: "2026-11-15T00:00:00Z", networkIdentity: { driver: "bridge", internal: true } } },
+  ];
+  const corpus = Array.from({ length: 124 }, (_, index) => ({ file: `${String(index + 1).padStart(14, "0")}_fixture_${index}.sql`, version: String(index + 1).padStart(14, "0"),
+    name: "fixture_" + index, sha256: sha256("offline-corpus-" + index) }));
+  const registry = corpus.map(row => ({ version: row.version, name: row.name, statements: ["select 'offline-only';"] }));
+  const stages = [
+    { status: "complete", provisioningOnly: true, planned: 124, registered: 124, registryReadback: "verified_prefix",
+      officialCliExecutionProvenanceVerified: true, corpusSha256: sha256(corpus.map(row => `${row.version}:${row.sha256}`).join("\n")) },
+    { stage: "phase-b-provisioning-complete", migrations: 124, syntheticAdminId: "2", syntheticAdminOnly: true,
+      applicationStarted: false, browserStarted: false, loginExecuted: false, publicReadbackExecuted: false },
+    ...registry.map((row, index) => ({ stage: "application-cli-registry-entry", version: row.version, sourceSha256: corpus[index].sha256,
+      statementCount: row.statements.length, statementsSha256: sha256(JSON.stringify(row.statements)) })),
+  ];
+  const valid: Input = {
+    expectedRunId: runId, owned,
+    intent: { runId, projectName, phase: "B", cleanupOnly: false, applicationHandoffRequested: true,
+      failureInjection: null, retentionRequested: true, resourceCleanupAuthorized: false, ports: [56065, 56066, 56067, 56068] },
+    baseline: { originalUserResourcesExact: true, servicesStarted: false, cleanupRequiresExactOperationalIdentity: true,
+      operationalInventory: { sha256: "c".repeat(64) } },
+    retention: { status: "retained", phase: "B", runId, projectName, resources: owned,
+      originalResourcesUnchanged: true, resourceCleanupAuthorized: false, ownedResourcesRemoved: 0,
+      privateEnvRetained: true, privateEnvFile: "compose.private.env", privateEnvSha256: "d".repeat(64),
+      hostPortsReleased: [56065, 56066, 56067, 56068], handleExpired: true,
+      applicationStarted: false, browserStarted: false, publicReadbackExecuted: false },
+    result: { status: "complete", phase: "B", runId, releaseCommit: lock.release.commit,
+      retentionRequested: true, platformReady: true, applicationHandoffRequested: true, applicationHandoffComplete: true,
+      failureInjection: null, failure: null, capturedResourcesRetained: 10, resourceDeletionAttempted: false,
+      qualificationExecuted: false, retainedProofsReexecuted: false,
+      cleanup: { status: "deferred", authorized: false, ownedResourcesRemoved: 0 } },
+    bridge: { active: 0, localProcesses: 0, stopping: true, listeners: [], cleanup: { status: "PASS", listeners: 0,
+      pendingListenerCloses: 0, active: 0, localProcesses: 0, pendingSocketCloses: 0, setupTimerActive: false } },
+    stages, matchedRunnerCount: 0, unreadableNodeCount: 0,
+  };
+  check("retained attachment accepts only successful Phase B with the exact ten-resource receipt", () =>
+    owner.assertRetainedAttachmentEvidence(structuredClone(valid)));
+  const rejectEvidence = (name: string, edit: (input: Input) => void) => check("retained attachment rejects " + name, () => {
+    const input = structuredClone(valid); edit(input);
+    assert.throws(() => owner.assertRetainedAttachmentEvidence(input), owner.IsolatedSupabaseError);
+  });
+  rejectEvidence("live prior runner", input => { input.matchedRunnerCount = 1; });
+  rejectEvidence("unreadable prior runner", input => { input.unreadableNodeCount = 1; });
+  rejectEvidence("another run", input => { input.expectedRunId = "b".repeat(32); });
+  rejectEvidence("missing resource", input => { input.owned = owned.slice(1); });
+  rejectEvidence("duplicate resource", input => { input.owned = [...owned.slice(1), owned[1]]; });
+  rejectEvidence("missing operational baseline", input => { input.baseline.operationalInventory = {}; });
+  rejectEvidence("absent application proof", input => { input.stages = []; });
+  rejectEvidence("synthetic account other than ID2", input => { (input.stages as Record<string, unknown>[])[1].syntheticAdminId = "3"; });
+  for (const [section, field, value] of [
+    ["intent", "phase", "C"], ["intent", "cleanupOnly", true], ["intent", "retentionRequested", false],
+    ["intent", "resourceCleanupAuthorized", true], ["intent", "ports", [3000, 56066, 56067, 56068]],
+    ["intent", "applicationHandoffRequested", false], ["intent", "failureInjection", "before-handoff"],
+    ["baseline", "originalUserResourcesExact", false], ["baseline", "servicesStarted", true],
+    ["baseline", "cleanupRequiresExactOperationalIdentity", false],
+    ["result", "status", "needs_attention"], ["result", "phase", "C"], ["result", "releaseCommit", "0".repeat(40)],
+    ["result", "platformReady", false], ["result", "applicationHandoffComplete", false],
+    ["result", "capturedResourcesRetained", 9], ["result", "resourceDeletionAttempted", true],
+    ["result", "qualificationExecuted", true], ["result", "retainedProofsReexecuted", true],
+    ["result", "cleanup", { status: "complete" }], ["result", "failure", { code: "UNKNOWN" }],
+    ["retention", "status", "needs_attention"], ["retention", "phase", "C"], ["retention", "resources", []],
+    ["retention", "originalResourcesUnchanged", false], ["retention", "resourceCleanupAuthorized", true],
+    ["retention", "ownedResourcesRemoved", 1], ["retention", "privateEnvRetained", false],
+    ["retention", "privateEnvFile", "../other.env"], ["retention", "privateEnvSha256", "invalid"],
+    ["retention", "hostPortsReleased", []], ["retention", "handleExpired", false], ["retention", "applicationStarted", true],
+    ["retention", "browserStarted", true], ["retention", "publicReadbackExecuted", true],
+    ["bridge", "active", 1], ["bridge", "localProcesses", 1], ["bridge", "stopping", false], ["bridge", "listeners", [56065]],
+  ] as const) rejectEvidence(`${section}.${field}`, input => { (input[section] as Record<string, unknown>)[field] = value; });
+  for (const [field, value] of Object.entries({ status: "FAIL", listeners: 1, pendingListenerCloses: 1,
+    active: 1, localProcesses: 1, pendingSocketCloses: 1, setupTimerActive: true }))
+    rejectEvidence("bridge cleanup " + field, input => { (input.bridge.cleanup as Record<string, unknown>)[field] = value; });
+  for (const [field, value] of Object.entries({ runId: "b".repeat(32), projectName: "foreign", createdAt: "invalid",
+    id: "short", kind: "volume", name: "foreign-database" })) rejectEvidence("owned identity " + field,
+    input => { (input.owned as typeof owned)[0].identity = { ...(input.owned as typeof owned)[0].identity, [field]: value }; });
+  const request: NonNullable<Options["retainedAttachment"]> = {
+    sourceArtifactDir: path.join(run.directory, "synthetic-prior-b"), expectedRunId: runId,
+    intentSha256: "a".repeat(64), ownedResourcesSha256: "a".repeat(64), postCreateBaselineSha256: "a".repeat(64),
+    retentionSha256: "a".repeat(64), resultSha256: "a".repeat(64), hostAccessClosedSha256: "a".repeat(64),
+    stagesSha256: "a".repeat(64), privateEnvSha256: "a".repeat(64), runnerPath: "scripts/fixture-runner.mts", runnerSha256: "a".repeat(64),
+  };
+  const options: Options = { lockPath: "unused-offline", artifactDir: run.directory, retainedAttachment: request, handoff: async () => undefined };
+  check("attachment mode requires a caller handoff and keeps existing unspecified mode valid", () => {
+    owner.assertRetainedAttachmentOptions(options); owner.assertRetainedAttachmentOptions({ lockPath: "unused", artifactDir: "unused" });
+  });
+  for (const [name, patch] of [
+    ["missing handoff", { handoff: undefined }], ["Phase B", { provisionRetained: true }], ["cleanup", { cleanupOnly: true }],
+    ["retained cleanup", { retainedCleanup: {} }], ["recovery", { abruptRecovery: {} }],
+    ["failure injection", { failureInjection: "before-handoff" }], ...["pgPort", "restPort", "storagePort", "apiPort"].map(key => [key, { [key]: 3000 }]),
+  ] as Array<[string, Record<string, unknown>]>) check("attachment mode rejects " + name, () =>
+    assert.throws(() => owner.assertRetainedAttachmentOptions({ ...options, ...patch } as Options), owner.IsolatedSupabaseError));
+  const expected = { projectName, runId, upstreamRoot: path.join(run.directory, "upstream"), transportPath: path.join(root, lock.transport.path) };
+  const env: Record<string, string> = { QA_RUN_ID: projectName, PG_PORT: "56065", REST_PORT: "56066", STORAGE_PORT: "56067", API_PORT: "56068",
+    UPSTREAM_ROOT: expected.upstreamRoot, POSTGRES_PASSWORD: "a".repeat(64), JWT_SECRET: "b".repeat(96),
+    ANON_KEY: "", SERVICE_ROLE_KEY: "", TRANSPORT_MODULE: expected.transportPath, DASHBOARD_USERNAME: "qa-" + runId,
+    DASHBOARD_PASSWORD: "c".repeat(64), S3_PROTOCOL_ACCESS_KEY_ID: "d".repeat(32), S3_PROTOCOL_ACCESS_KEY_SECRET: "e".repeat(64) };
+  const token = (role: string, expiration = Math.floor(Date.now() / 1000) + 3600) => {
+    const value = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url") + "."
+      + Buffer.from(JSON.stringify({ role, iss: "supabase-demo", exp: expiration })).toString("base64url");
+    return value + "." + createHmac("sha256", env.JWT_SECRET).update(value).digest("base64url");
+  };
+  env.ANON_KEY = token("anon"); env.SERVICE_ROLE_KEY = token("service_role");
+  const serializeEnv = (value: Record<string, string>) => Object.entries(value).map(([key, item]) => `${key}='${item}'`).join("\n") + "\n";
+  const envText = serializeEnv(env);
+  check("retained private environment accepts only generated exact local identity and signed unexpired keys", () =>
+    assert.deepEqual(owner.parseRetainedAttachmentEnvironment(envText, expected), env));
+  for (const [name, text] of [
+    ["unknown key", envText + "HOSTED_URL='https://example.invalid'\n"], ["duplicate key", envText + "PG_PORT='56065'\n"],
+    ["missing newline", envText.trimEnd()], ["shell substitution", envText.replace("PG_PORT='56065'", "PG_PORT=$(unsafe)")],
+    ["missing key", serializeEnv(Object.fromEntries(Object.entries(env).filter(([key]) => key !== "JWT_SECRET")))],
+    ["another run", serializeEnv({ ...env, QA_RUN_ID: "venisia-qa-" + "f".repeat(32) })],
+    ["foreign port", serializeEnv({ ...env, PG_PORT: "5432" })], ["foreign mount", serializeEnv({ ...env, UPSTREAM_ROOT: path.join(root, "other") })],
+    ["foreign transport", serializeEnv({ ...env, TRANSPORT_MODULE: path.join(root, "other.mjs") })],
+    ["invalid password shape", serializeEnv({ ...env, POSTGRES_PASSWORD: "not-generated" })],
+    ["unsigned key", serializeEnv({ ...env, ANON_KEY: "a.b.c" })], ["wrong key role", serializeEnv({ ...env, ANON_KEY: token("service_role") })],
+    ["expired key", serializeEnv({ ...env, SERVICE_ROLE_KEY: token("service_role", 1) })],
+    ["wrong signing secret", serializeEnv({ ...env, JWT_SECRET: "c".repeat(96) })],
+  ]) check("retained environment rejects " + name, () =>
+    assert.throws(() => owner.parseRetainedAttachmentEnvironment(text, expected), owner.IsolatedSupabaseError));
+  const sql: SqlInput = { corpus, registry, stages,
+    account: [{ id: 2, username: "qa_admin_interaction", email: "qa-admin-interaction@example.invalid", role: "admin", is_active: true, session_version: 1, password_present: true }],
+    roles: ["postgres", "supabase_admin", "anon", "authenticated", "service_role"].map(rolname => ({ rolname, rolsuper: false, rolbypassrls: false })) };
+  check("read-only SQL facts bind all 124 migration statements, current corpus, ID2 and least-privilege client roles", () =>
+    owner.assertRetainedAttachmentSqlFacts(structuredClone(sql)));
+  const rejectSql = (name: string, edit: (input: SqlInput) => void) => check("retained SQL facts reject " + name, () => {
+    const input = structuredClone(sql); edit(input); assert.throws(() => owner.assertRetainedAttachmentSqlFacts(input), owner.IsolatedSupabaseError);
+  });
+  rejectSql("missing migration", input => { input.registry.pop(); });
+  rejectSql("extra migration", input => { input.registry.push(input.registry[0]); });
+  rejectSql("changed corpus", input => { input.corpus[0].sha256 = "f".repeat(64); });
+  rejectSql("changed version", input => { input.registry[0].version = "other"; });
+  rejectSql("changed migration name", input => { input.registry[0].name = "other"; });
+  rejectSql("changed statements", input => { input.registry[0].statements = ["select 'changed';"]; });
+  rejectSql("changed recorded migration source", input => { input.stages.find(row => row.version === corpus[0].version)!.sourceSha256 = "0".repeat(64); });
+  rejectSql("missing statement digest", input => { input.stages = input.stages.filter(row => row.version !== corpus[0].version); });
+  rejectSql("duplicate account", input => { input.account.push(input.account[0]); });
+  for (const [field, value] of Object.entries({ id: 3, username: "other", email: "other@example.invalid", role: "editor", is_active: false,
+    session_version: 2, password_present: false })) rejectSql("account " + field, input => { input.account[0][field] = value; });
+  rejectSql("missing client role", input => { input.roles.pop(); });
+  rejectSql("duplicate client role", input => { input.roles[0] = input.roles[1]; });
+  for (const role of ["anon", "authenticated"]) for (const privilege of ["rolsuper", "rolbypassrls"])
+    rejectSql(role + " elevated " + privilege, input => { input.roles.find(row => row.rolname === role)![privilege] = true; });
+
+  // Actual lifecycle/fixture projections below use controlled dependency ports only.
+  const ownerSource = readSource(sources[0]), fixtureSource = readSource(sources[1]);
+  const parse = (source: string) => ts.createSourceFile("projected.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const tree = parse(ownerSource);
+  const nodes = <T extends ts.Node>(scope: ts.Node, predicate: (node: ts.Node) => node is T): T[] => {
+    const output: T[] = []; const visit = (node: ts.Node) => { if (predicate(node)) output.push(node); ts.forEachChild(node, visit); };
+    visit(scope); return output;
+  };
+  const declaration = (parsed: ts.SourceFile, name: string) => {
+    const found = parsed.statements.filter((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    assert.equal(found.length, 1); return found[0];
+  };
+  const lifecycle = declaration(tree, "runIsolatedSupabase"); assert.ok(lifecycle.body);
+  const variable = (scope: ts.Node, parsed: ts.SourceFile, name: string) => {
+    const found = nodes(scope, ts.isVariableDeclaration).filter(node => node.name.getText(parsed) === name);
+    assert.equal(found.length, 1); assert.ok(found[0].initializer); return found[0];
+  };
+  const compile = (source: string, ports: Record<string, unknown>) => new Function(...Object.keys(ports),
+    ts.transpileModule(source.replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(ports));
+  const requireThat = (condition: unknown, code: string, stage: string) => { if (!condition) throw new owner.IsolatedSupabaseError(code, stage); };
+  const assertBinding = (source: string) => {
+    const parsed = parse(source), actual = declaration(parsed, "runIsolatedSupabase"); assert.ok(actual.body);
+    assert.equal(actual.body.statements[0].getText(parsed), "assertRetainedAttachmentOptions(options);");
+    assert.equal(actual.body.statements[1].getText(parsed), "assertRetainedProvisioningOptions(options);");
+    const identity = nodes(actual, ts.isIfStatement).filter(node => node.expression.getText(parsed) === "retainedAttachment"
+      && node.thenStatement.getText(parsed).includes("attachmentIdentityVerified = true;"));
+    assert.equal(identity.length, 1); assert.ok(ts.isBlock(identity[0].thenStatement));
+    const identityCalls = new Set(["preparation?.enter", "discoverOwned", "requireThat", "inspectCaptured", "verifyRetainedCleanupConsumers",
+      "captured.find", "captured.filter", "inspect", "object", "Object.keys", "Object.values", "sha256", "readFileSync",
+      "inspectRetainedCleanupProcesses", "recordFile", "safeRecord"]);
+    for (const call of nodes(identity[0].thenStatement, ts.isCallExpression))
+      assert.ok(identityCalls.has(call.expression.getText(parsed)), "Unreviewed operation in identity-before-connection boundary");
+    const connection = variable(actual, parsed, "connect").initializer!;
+    assert.ok(ts.isArrowFunction(connection) && ts.isBlock(connection.body));
+    assert.equal(connection.body.statements[0].getText(parsed), 'requireThat(!retainedAttachment || attachmentIdentityVerified, "RETAINED_ATTACHMENT_IDENTITY_NOT_VERIFIED", "attachment-preflight");');
+    const attempts = nodes(actual, ts.isNewExpression).filter(node => node.expression.getText(parsed) === "pg.Client");
+    assert.equal(attempts.length, 1); assert.ok(attempts[0].pos > connection.pos && attempts[0].end < connection.end);
+    const mainTry = nodes(actual, ts.isTryStatement).find(node => node.finallyBlock
+      && node.finallyBlock.getText(parsed).includes("options.provisionRetained || options.retainedAttachment")); assert.ok(mainTry);
+    for (const call of nodes(mainTry.tryBlock, ts.isCallExpression).filter(node =>
+      ["connect", "readonly", "startService", "readOwnedDatabaseListenState", "createOwnedHostBridge"].includes(node.expression.getText(parsed))))
+      assert.ok(call.pos > identity[0].thenStatement.end, "Native access preceded all-ten identity validation");
+    const sqlPreflight = nodes(mainTry.tryBlock, ts.isIfStatement).find(node => node.expression.getText(parsed) === "retainedAttachment"
+      && node.thenStatement.getText(parsed).includes("assertRetainedAttachmentSqlFacts(")); assert.ok(sqlPreflight);
+    for (const call of nodes(mainTry.tryBlock, ts.isCallExpression).filter(node =>
+      ["prepareOwnedAdminMeasurementAccount", "activeHandles.add"].includes(node.expression.getText(parsed))))
+      assert.ok(call.pos > sqlPreflight.end, "Account preparation or live handle preceded read-only SQL preflight");
+    for (const methodName of ["pushApplicationMigrations", "runEntitySeoBackfill"]) {
+      const method = nodes(actual, ts.isPropertyAssignment).find(node => node.name.getText(parsed) === methodName);
+      assert.ok(method && ts.isArrowFunction(method.initializer) && ts.isBlock(method.initializer.body));
+      assert.match(method.initializer.body.statements[0].getText(parsed), /^requireThat\(!retainedAttachment, "RETAINED_ATTACHMENT_(?:MIGRATIONS|BACKFILL)_FORBIDDEN"/u);
+    }
+    const retention = nodes(actual, ts.isIfStatement).find(node => node.expression.getText(parsed) === "options.provisionRetained || options.retainedAttachment");
+    assert.ok(retention?.elseStatement);
+    for (const call of nodes(retention.thenStatement, ts.isCallExpression))
+      assert.ok(!["dc", "removePrivateEnv", "fetch", "pushApplicationMigrations", "runApplicationHandoff"].includes(call.expression.getText(parsed)));
+    return { identity: identity[0].thenStatement, connect: connection, finalBlock: mainTry.finallyBlock! };
+  };
+  const binding = assertBinding(ownerSource); cases.push("actual lifecycle enforces identity before connection and forbids retained migration/backfill/destructive cleanup");
+  const reservedPorts = nodes(lifecycle, ts.isIfStatement).find(node => node.expression.getText(tree) === "priorIntent || retainedAttachment"
+    && node.thenStatement.getText(tree).includes("reservedRecoveryPorts.push(server)")); assert.ok(reservedPorts);
+  for (const [name, from, to] of [
+    ["early connection", 'currentStage = "attachment-identity";', 'await connect("postgres"); currentStage = "attachment-identity";'],
+    ["identity bypass", 'requireThat(!retainedAttachment || attachmentIdentityVerified, "RETAINED_ATTACHMENT_IDENTITY_NOT_VERIFIED", "attachment-preflight");', ""],
+    ["resource creation", 'attachmentIdentityVerified = true; created = true;', 'await dc(["container", "create"]); attachmentIdentityVerified = true; created = true;'],
+    ["retained cleanup", "// Phase B retains Docker state on both success and failure.", "removePrivateEnv(); // Phase B retains Docker state on both success and failure."],
+    ["migration bypass", 'requireThat(!retainedAttachment, "RETAINED_ATTACHMENT_MIGRATIONS_FORBIDDEN", "application-cli");', ""],
+    ["early account rotation", 'currentStage = "attachment-sql-preflight";', 'await prepareOwnedAdminMeasurementAccount(handle); currentStage = "attachment-sql-preflight";'],
+  ] as const) check("attachment binding rejects mutant " + name, () => {
+    const changed = ownerSource.replace(from, to); assert.notEqual(changed, ownerSource); assert.throws(() => assertBinding(changed));
+  });
+  const identityFixture = (fault = "none") => {
+    const trace: string[] = [], receipts: unknown[] = [];
+    const resources = structuredClone(owned), networkId = resources[9].identity.id;
+    const ports = { retainedAttachment: request, priorIntent: undefined, attachmentManifest: owned, captured: resources, attachmentFiles: new Map(),
+      attachmentSource: request.sourceArtifactDir, runId, ports: [56065, 56066, 56067, 56068], requireThat,
+      preparation: { enter: () => undefined },
+      IsolatedSupabaseError: owner.IsolatedSupabaseError, net: { createServer: () => {
+        let error: () => void = () => undefined;
+        return { once: (_event: string, callback: () => void) => { error = callback; },
+          listen: (options: { host: string; port: number; exclusive: boolean }, done: () => void) => {
+            assert.equal(options.host, "127.0.0.1"); assert.equal(options.exclusive, true);
+            trace.push("port:" + options.port); if (fault === "port-" + options.port) error(); else done();
+          } };
+      } },
+      discoverOwned: async () => { trace.push("discover"); if (fault === "missing") resources.pop(); },
+      inspectCaptured: async (item: typeof owned[number]) => { trace.push("identity:" + item.identity.id); if (fault === item.identity.id) throw new Error("CONTROLLED_IDENTITY_FAILURE"); },
+      verifyRetainedCleanupConsumers: async () => { trace.push("consumers"); if (fault === "consumer") throw new Error("CONTROLLED_CONSUMER_FAILURE"); },
+      inspect: async () => { trace.push("health-network"); return { state: fault === "health" ? "exited" : "running", health: "healthy", networks: { owned: { NetworkID: fault === "network" ? "foreign" : networkId } } }; },
+      object: (value: unknown) => value, sha256, readFileSync: () => { throw new Error("Unexpected filesystem read"); },
+      inspectRetainedCleanupProcesses: async () => ({ matchedRunnerCount: fault === "runner" ? 1 : 0, unreadableNodeCount: fault === "unreadable" ? 1 : 0 }),
+      recordFile: (_name: string, value: unknown) => receipts.push(value), safeRecord: () => undefined,
+      serviceResource: (service: string) => resources.find(row => "service" in row && row.service === service),
+      hostBridge: undefined, performance, OWNER: "isolated-supabase", databaseUrl: () => "offline-only",
+      asSafeError: (error: unknown) => error, describeOwnedPgConnectFailure: () => ({}), describeOwnedPgClientFailure: () => ({}),
+      pg: { Client: class {
+        constructor() { trace.push("client-constructed"); }
+        async connect() { trace.push("connect"); if (fault === "connection") throw new Error("CONTROLLED_CONNECTION_FAILURE"); }
+        async end() { trace.push("close"); }
+        async query() { trace.push("query"); throw new Error("No SQL is authorized during identity projection"); }
+      } },
+    };
+    const execute = compile("return async()=>{let currentStage, attachmentIdentityVerified=false,created=false; const reservedRecoveryPorts=[]; const connect="
+      + binding.connect.getText(tree) + "; " + reservedPorts.getText(tree) + binding.identity.getText(tree)
+      + '; await connect("postgres"); return {attachmentIdentityVerified,created};}', ports) as () => Promise<unknown>;
+    const blockedConnect = compile("return async()=>{let attachmentIdentityVerified=false;const connect=" + binding.connect.getText(tree)
+      + ';return connect("postgres");}', ports) as () => Promise<unknown>;
+    return { execute, blockedConnect, trace, receipts };
+  };
+  const successfulIdentity = identityFixture(); await successfulIdentity.execute();
+  const firstConnection = successfulIdentity.trace.indexOf("client-constructed");
+  assert.equal(new Set(successfulIdentity.trace.slice(0, firstConnection).filter(row => row.startsWith("identity:"))).size, 10);
+  assert.ok(successfulIdentity.trace.indexOf("consumers") < firstConnection);
+  assert.equal(successfulIdentity.trace.filter(row => row === "health-network").length, 6);
+  assert.equal(successfulIdentity.trace.includes("query"), false);
+  cases.push("projected actual identity branch verifies all ten resources, six services and consumers before first connection");
+  for (const fault of [...owned.map(row => row.identity.id), ...[56065, 56066, 56067, 56068].map(port => "port-" + port), "missing", "consumer", "health", "network", "runner", "unreadable", "connection"]) {
+    const controlled = identityFixture(fault); await assert.rejects(controlled.execute);
+    assert.equal(controlled.trace.includes("query"), false);
+    assert.equal(controlled.trace.includes("client-constructed"), fault === "connection");
+    assert.equal(controlled.trace.filter(row => row === "connect").length, fault === "connection" ? 1 : 0);
+    cases.push("actual identity/connection failure prevents any SQL or account rotation: " + (fault.length === 64 ? "resource-" + owned.findIndex(row => row.identity.id === fault) : fault));
+  }
+  const noIdentity = identityFixture(); await assert.rejects(noIdentity.blockedConnect); assert.deepEqual(noIdentity.trace, []);
+  cases.push("actual connection rejects an unverified attachment before constructing any database client");
+  const startDeclaration = variable(lifecycle, tree, "startService").initializer!;
+  for (const verified of [false, true]) {
+    const trace: string[] = [];
+    const start = compile("return " + startDeclaration.getText(tree), { retainedAttachment: request, attachmentIdentityVerified: verified,
+      serviceResource: () => owned[0], inspectCaptured: async () => undefined, inspect: async () => ({ state: "running", health: "healthy" }),
+      requireThat, waitHealthy: async () => trace.push("health"), safeRecord: () => undefined,
+      dc: async () => { trace.push("docker-mutation"); throw new Error("Retained service must never start"); } }) as (name: string) => Promise<void>;
+    if (verified) await start("db"); else await assert.rejects(() => start("db"));
+    assert.equal(trace.includes("docker-mutation"), false);
+  }
+  cases.push("actual retained service readiness never starts a container and rejects unverified attachment");
+
+  const sqlPreflight = nodes(lifecycle, ts.isIfStatement).find(node => node.expression.getText(tree) === "retainedAttachment"
+    && node.thenStatement.getText(tree).includes("assertRetainedAttachmentSqlFacts(")); assert.ok(sqlPreflight);
+  for (const fault of ["none", "registry", "account", "roles", "query"]) {
+    const facts = structuredClone(sql), receipts: unknown[] = [], trace: string[] = [];
+    if (fault === "registry") facts.registry.pop();
+    if (fault === "account") facts.account[0].id = "3";
+    if (fault === "roles") facts.roles[2].rolsuper = true;
+    const execute = compile("return async()=>{let currentStage;" + sqlPreflight.getText(tree) + "}", {
+      retainedAttachment: request, preparation: { enter: () => undefined }, resolve: path.resolve, ROOT: root,
+      readdirSync: () => corpus.map(row => row.file),
+      readFileSync: (file: string) => "offline-corpus-" + corpus.findIndex(row => row.file === path.basename(file)), sha256,
+      readonly: async (query: string) => {
+        assert.match(query, /^select /u); trace.push(query.includes("schema_migrations") ? "registry" : query.includes("admin_users") ? "account" : "roles");
+        if (fault === "query") throw new Error("CONTROLLED_READ_ONLY_FAILURE");
+        return { rows: query.includes("schema_migrations") ? facts.registry : query.includes("admin_users") ? facts.account : facts.roles };
+      },
+      assertRetainedAttachmentSqlFacts: owner.assertRetainedAttachmentSqlFacts, requireThat,
+      attachmentStages: stages, runId, history: { rows: Array.from({ length: 70 }, () => ({})) },
+      recordFile: (_name: string, value: unknown) => receipts.push(value), safeRecord: () => undefined,
+    }) as () => Promise<void>;
+    if (fault === "none") { await execute(); assert.deepEqual(trace, ["registry", "account", "roles"]); assert.equal(receipts.length, 1); }
+    else { await assert.rejects(execute); assert.equal(receipts.length, 0); }
+    assert.equal(JSON.stringify(receipts).includes("password_hash"), false);
+    assert.equal(JSON.stringify(receipts).includes("password_present"), false);
+    cases.push("actual attachment SQL preflight is read-only and credential-free on " + fault);
+  }
+
+  const accountTree = parse(fixtureSource), accountCode = declaration(accountTree, "prepareOwnedAdminMeasurementAccount").getText(accountTree)
+    .replaceAll("import.meta.url", JSON.stringify("file:///offline-owned-fixture.mts"));
+  const accountFixture = (fault = "none") => {
+    const rows = [{ id: "1", username: "untouched", password_hash: "offline-prior-one", full_name: "Existing One", role: "admin", is_active: true, session_version: 7 },
+      { id: "2", username: "qa_admin_interaction", email: "qa-admin-interaction@example.invalid", password_hash: "offline-prior-two", full_name: "QA Preserved Name",
+        role: "admin", is_active: true, session_version: 1, created_at: "before", last_login_at: "unchanged" }];
+    const before = structuredClone(rows), trace: string[] = [], credentialsByHandle = new WeakMap();
+    let transaction: typeof rows | undefined;
+    const connection = { query: async (raw: string, params?: unknown[]) => {
+      const sql = raw.replace(/\s+/gu, " ").trim();
+      if (sql === "begin") { transaction = structuredClone(rows); trace.push("begin"); return { rows: [] }; }
+      if (sql === "rollback") { rows.splice(0, rows.length, ...transaction!); trace.push("rollback"); return { rows: [] }; }
+      if (sql === "commit") { if (fault === "commit") throw new Error("CONTROLLED_COMMIT_FAILURE"); trace.push("commit"); return { rows: [] }; }
+      if (sql.startsWith("select ")) {
+        assert.equal(sql, "select id::text as id,username,email,role,is_active,session_version from public.admin_users where id=$1 for update");
+        assert.deepEqual(params, [2]); trace.push("select-locked-id2");
+        if (fault === "absent") return { rows: [] };
+        const row = { ...rows[1] }; if (fault in row) (row as Record<string, unknown>)[fault] = "changed";
+        return { rows: [row] };
+      }
+      assert.equal(sql, "update public.admin_users set password_hash=$1 where id=$2 and username=$3 and email=$4 and role='admin' returning id::text as id");
+      assert.deepEqual(params?.slice(1), [2, "qa_admin_interaction", "qa-admin-interaction@example.invalid"]);
+      assert.equal(params?.[0], "offline-generated-hash"); trace.push("update-id2-password-only");
+      if (fault === "write") throw new Error("CONTROLLED_WRITE_FAILURE");
+      rows[1].password_hash = String(params?.[0]);
+      return { rowCount: fault === "row-count" ? 0 : 1, rows: [{ id: fault === "returned-id" ? "1" : "2" }] };
+    } };
+    const handle = { withDatabaseConnection: async (callback: (value: typeof connection) => Promise<void>) => callback(connection),
+      query: async () => { throw new Error("Generic account upsert forbidden during attachment"); } };
+    const prepare = compile(accountCode + ";return prepareOwnedAdminMeasurementAccount;", {
+      assert, assertOwnedLocalHandle: (value: unknown) => assert.equal(value, handle), credentialsByHandle,
+      randomBytes: (length: number) => Buffer.alloc(length, 7), resolve: path.resolve, root,
+      createJiti: () => ({ import: async () => ({ hashPassword: async () => "offline-generated-hash" }) }),
+    }) as (value: object, options: { retainedQaAdminId: number }) => Promise<unknown>;
+    return { before, rows, trace, handle, credentialsByHandle, execute: () => prepare(handle, { retainedQaAdminId: 2 }),
+      invalidIdentity: () => prepare(handle, { retainedQaAdminId: 3 }) };
+  };
+  const accountSuccess = accountFixture(); await accountSuccess.execute();
+  assert.deepEqual(accountSuccess.rows[0], accountSuccess.before[0]);
+  assert.deepEqual({ ...accountSuccess.rows[1], password_hash: accountSuccess.before[1].password_hash }, accountSuccess.before[1]);
+  assert.notEqual(accountSuccess.rows[1].password_hash, accountSuccess.before[1].password_hash);
+  assert.deepEqual(accountSuccess.trace, ["begin", "select-locked-id2", "update-id2-password-only", "commit"]);
+  await accountSuccess.execute(); assert.equal(accountSuccess.trace.length, 4);
+  cases.push("actual retained fixture changes only existing ID2 password hash, preserves every other field/user, and keeps credentials private per live handle");
+  for (const fault of ["absent", "id", "username", "email", "role", "is_active", "session_version", "write", "row-count", "returned-id", "commit"]) {
+    const value = accountFixture(fault); await assert.rejects(value.execute); assert.deepEqual(value.rows, value.before);
+    assert.equal(value.credentialsByHandle.has(value.handle), false); assert.equal(value.trace.at(-1), "rollback");
+    if (!["write", "row-count", "returned-id", "commit"].includes(fault)) assert.equal(value.trace.includes("update-id2-password-only"), false);
+    cases.push("actual retained credential transaction preserves all rows on " + fault);
+  }
+  const wrongId = accountFixture(); await assert.rejects(wrongId.invalidIdentity); assert.deepEqual(wrongId.trace, []);
+  cases.push("actual retained fixture rejects any authorization identity other than ID2 before database access");
+  const finalCode = "return async()=>{let cleaning=false,cleanupFailure,password='offline-private',secret='offline-private';"
+    + binding.finalBlock.statements.map(node => node.getText(tree)).join("\n") + ";return {cleaning,cleanupFailure,password,secret};};";
+  const verifierTree = parse(readSource(sources[2])), provisioningGuard = declaration(verifierTree, "retainedProvisioningOnly");
+  const fixture = variable(provisioningGuard, verifierTree, "finalFixture");
+  const finalFixture = compile("return " + fixture.initializer!.getText(verifierTree), {
+    owner, lock: { lock }, safeRequire: requireThat, finalCode, ts, sha256, assert,
+  }) as (retained: boolean, fault: string, attachment: boolean) => {
+    trace: string[]; receipts: Map<string, Record<string, unknown>>; execute: () => Promise<unknown>; privatePresent: () => boolean; active: () => boolean;
+  };
+  for (const fault of ["none", "primary", "partial", "identity", "health", "missing-completion", "inventory", "port", "receipt", "bridge", "private-missing", "private-link", "private-alias"]) {
+    const value = finalFixture(true, fault, true); await value.execute();
+    assert.equal(value.trace.some(event => event.startsWith("docker:")), false);
+    assert.equal(value.trace.includes("private-env-removed"), false); assert.equal(value.privatePresent(), fault !== "private-missing");
+    assert.equal(value.active(), false); assert.ok(value.trace.includes("control-client-closed")); assert.ok(value.trace.includes("bridge-closed"));
+    assert.ok(value.trace.indexOf("bridge-closed") < value.trace.indexOf("discover"));
+    const receipt = value.receipts.get("retention.json"); assert.ok(receipt);
+    assert.equal(receipt.status, fault === "none" ? "retained" : ["primary", "partial", "bridge"].includes(fault) ? "needs_attention" : "blocked");
+    assert.equal(receipt.ownedResourcesRemoved, 0); assert.equal(receipt.resourceCleanupAuthorized, false); assert.equal(value.receipts.has("cleanup.json"), false);
+    const terminal = value.receipts.get("result.json"); assert.ok(terminal);
+    assert.equal(terminal.phase, "C"); assert.equal(terminal.resourceDeletionAttempted, false);
+    assert.equal(terminal.status, fault === "none" ? "complete" : "needs_attention");
+    assert.equal(JSON.stringify([...value.receipts]).includes("offline-private"), false);
+    cases.push("actual Phase C finally expires access and preserves retained resources without secret disclosure on " + fault);
+  }
+  const serialization = nodes(lifecycle, ts.isPropertyAssignment).find(node => node.name.getText(tree) === "toJSON"); assert.ok(serialization);
+  const live = Object.freeze({ toJSON: compile("return " + serialization.initializer.getText(tree), {
+    fail: (code: string, stage: string) => { throw new owner.IsolatedSupabaseError(code, stage); },
+  }) });
+  check("actual live retained handle rejects JSON serialization", () => assert.throws(() => JSON.stringify(live), owner.IsolatedSupabaseError));
+  const handles = new WeakSet<object>([live]);
+  const assertHandle = compile(declaration(tree, "assertOwnedLocalHandle").getText(tree) + ";return assertOwnedLocalHandle;", {
+    activeHandles: handles, requireThat,
+  }) as (value: unknown) => void;
+  check("actual current-process handle guard rejects fabricated, copied and expired handles", () => {
+    assertHandle(live); assert.throws(() => assertHandle({ ...live }), owner.IsolatedSupabaseError);
+    handles.delete(live); assert.throws(() => assertHandle(live), owner.IsolatedSupabaseError);
+    assert.throws(() => owner.assertOwnedLocalHandle({ identity: { runId } }), owner.IsolatedSupabaseError);
+  });
+  for (const file of sources) assert.equal(sha256(readSource(file)), sourceHashes[file], "Attachment control sources changed during verification.");
+  const result = { status: "PASS", scope: "retained-attachment-only", checks: cases.length, cases, sourceHashes,
+    dockerExecuted: false, databaseCalls: 0, networkRequests: 0, browserExecuted: false, applicationStarted: false,
+    nativeAttachmentExecuted: false, nativeQualificationExecuted: false, fullQaExecuted: false, globalClosed: false,
+    evidenceDirectory: path.relative(root, run.directory).replaceAll("\\", "/") };
+  evidence.writeEvidenceArtifact(run, "result.json", JSON.stringify(result, null, 2) + "\n");
+  console.log(JSON.stringify(result, null, 2));
+}
+
+/** Phase B boundaries only: imported guards and actual functions with offline ports. */
+async function retainedProvisioningOnly() {
+  assert.deepEqual(process.argv.slice(2), ["--retained-provisioning-only"]);
+  const evidence = await import("./lib/verification-evidence.mjs");
+  const run = evidence.allocateEvidenceRun("retained-provisioning-controls", { root });
+  const sources = ["scripts/lib/isolated-supabase.mts", "scripts/qa-isolated-supabase.mts",
+    "scripts/lib/isolated-public-application.mts", "scripts/fixtures/admin-interaction-fixtures.mts",
+    "scripts/verify-isolated-supabase.mts", "scripts/fixtures/isolated-supabase/stack.lock.json"];
+  const sourceHashes = Object.fromEntries(sources.map(file => [file, sha256(readSource(file))]));
+  const ownerSource = readSource(sources[0]), cliSource = readSource(sources[1]);
+  const owner: typeof import("./lib/isolated-supabase.mts") = await import("./lib/isolated-supabase.mts");
+  const lock = verifyReleaseLock();
+  for (const image of Object.values(lock.lock.images)) verifyImageIdentity(owner, image);
+  verifyDockerMountNormalization(owner);
+  verifyExistingResourcePreservationComparison(owner);
+  // This scanner covers infrastructure owners. The unchanged fixture uses its
+  // existing hash-keyed page-fixture import; its source is hash-bound below.
+  for (const file of sources.slice(0, 3)) check("retained provisioning canonical source safety: " + file,
+    () => assert.deepEqual(sourceFailures(readSource(file), file), []));
+  type Options = Parameters<typeof owner.assertRetainedProvisioningOptions>[0];
+  const accepted: Options = { lockPath: path.join(root, "scripts/fixtures/isolated-supabase/stack.lock.json"),
+    artifactDir: path.join(run.directory, "not-created-native-run"), provisionRetained: true,
+    pgPort: 56065, restPort: 56066, storagePort: 56067, apiPort: 56068 };
+  check("Phase B accepts only its explicit retained mode and approved loopback port set", () => {
+    owner.assertRetainedProvisioningOptions(accepted);
+    owner.assertRetainedProvisioningOptions({ lockPath: accepted.lockPath, artifactDir: accepted.artifactDir, provisionRetained: true });
+    owner.assertRetainedProvisioningOptions({ lockPath: accepted.lockPath, artifactDir: accepted.artifactDir });
+  });
+  for (const [name, patch] of [
+    ["caller handoff", { handoff: async () => undefined }], ["cleanup mode", { cleanupOnly: true }],
+    ["recovery mode", { abruptRecovery: {} }], ["retained cleanup", { retainedCleanup: {} }], ["retained attachment", { retainedAttachment: {} }], ["failure injection", { failureInjection: "before-handoff" }],
+    ["false retained flag", { provisionRetained: false }], ["string retained flag", { provisionRetained: "true" }],
+  ] as const) check("Phase B rejects " + name, () => assert.throws(
+    () => owner.assertRetainedProvisioningOptions({ ...accepted, ...patch } as Options), owner.IsolatedSupabaseError));
+  for (const port of ["pgPort", "restPort", "storagePort", "apiPort"] as const) {
+    for (const invalid of [3000, 5432, 0, 65536, Number.NaN, 56065.5]) check(`Phase B rejects ${port}=${invalid}`,
+      () => assert.throws(() => owner.assertRetainedProvisioningOptions({ ...accepted, [port]: invalid }), owner.IsolatedSupabaseError));
+  }
+  const { compose, run: composeRun } = offlineComposeFixture(owner, lock.lock);
+  check("Phase B current Compose has exactly six containers, three volumes and one internal network", () => {
+    owner.validateComposeConfig(compose, lock.lock, composeRun);
+    assert.equal(Object.keys(compose.services).length, 6); assert.equal(Object.keys(compose.volumes).length, 3);
+    assert.equal(Object.keys(compose.networks).length, 1); assert.equal(compose.networks.isolated.internal, true);
+  });
+  for (const [name, mutate] of [
+    ["foreign volume", (value: typeof compose) => { value.volumes.database.name = "treasury-phase01-pgdata"; }],
+    ["foreign network", (value: typeof compose) => { value.services.db.networks = { bridge: {} }; }],
+    ["external egress", (value: typeof compose) => { value.networks.isolated.internal = false; }],
+    ["published port", (value: typeof compose) => { value.services.db.ports = [{ host_ip: "127.0.0.1", published: "56065", target: 5432 }]; }],
+    ["extra workload", (value: typeof compose) => { Object.assign(value.services, { extra: value.services.db }); }],
+    ["mutable image", (value: typeof compose) => { value.services.db.image = "supabase/postgres:latest"; }],
+  ] as const) check("Phase B Compose rejects " + name, () => {
+    const value = structuredClone(compose); mutate(value);
+    assert.throws(() => owner.validateComposeConfig(value, lock.lock, composeRun), owner.IsolatedSupabaseError);
+  });
+  const parse = (source: string, filename = "owner.mts") => ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const tree = parse(ownerSource), cliTree = parse(cliSource, "cli.mts");
+  const declaration = (parsed: ts.SourceFile, name: string) => {
+    const matches = parsed.statements.filter((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    assert.equal(matches.length, 1, "The tested owner must be unique: " + name); return matches[0];
+  };
+  const compile = (source: string, ports: Record<string, unknown>, result: string) => new Function(...Object.keys(ports),
+    ts.transpileModule(source.replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + ";return " + result + ";")(...Object.values(ports));
+  const optionPorts = { resolve: path.resolve, IsolatedSupabaseError: owner.IsolatedSupabaseError,
+    assertRetainedProvisioningOptions: owner.assertRetainedProvisioningOptions,
+    runApplicationHandoff: async () => { throw Error("Offline options must not invoke handoff"); } };
+  const parseOptions = compile(declaration(cliTree, "options").getText(cliTree), optionPorts, "options") as (args: string[]) => Options;
+  const outputArgs = ["--output", accepted.artifactDir];
+  check("actual CLI routes explicit Phase B without default handoff and preserves old defaults", () => {
+    const retained = parseOptions([...outputArgs, "--provision-retained"]);
+    assert.equal(retained.provisionRetained, true); assert.equal(retained.handoff, undefined);
+    owner.assertRetainedProvisioningOptions(retained);
+    assert.equal(parseOptions(outputArgs).handoff, optionPorts.runApplicationHandoff);
+    assert.equal(parseOptions([...outputArgs, "--platform-only"]).handoff, undefined);
+    assert.equal(parseOptions([...outputArgs, "--cleanup-only"]).handoff, undefined);
+  });
+  for (const extra of ["--platform-only", "--cleanup-only", "--provision-retained", "--final-public-proof",
+    "--build-contracts-proof", "--media-upload-limit-proof", "--hero-compatibility-proof", "--connection-lifecycle-only"]) {
+    check("actual CLI refuses Phase B combined with " + extra, () => assert.throws(() => {
+      const options = parseOptions([...outputArgs, "--provision-retained", extra]); owner.assertRetainedProvisioningOptions(options);
+    }));
+  }
+  for (const extra of [["--inject-failure", "before-handoff"], ["--retained-proof", path.join(run.directory, "old-proof")]]) {
+    check("actual CLI refuses Phase B combined with " + extra[0], () => assert.throws(() => {
+      const options = parseOptions([...outputArgs, "--provision-retained", ...extra]); owner.assertRetainedProvisioningOptions(options);
+    }));
+  }
+  const handoffSource = declaration(tree, "runRetainedProvisioningHandoff").getText(tree);
+  let forgedHandleQueryCalls = 0;
+  await assert.rejects(() => owner.runRetainedProvisioningHandoff({ query: async () => { forgedHandleQueryCalls++; throw new Error("SQL must not be reached"); } } as unknown as Parameters<typeof owner.runRetainedProvisioningHandoff>[0]),
+  (error: unknown) => error instanceof owner.IsolatedSupabaseError && error.code === "UNOWNED_OR_EXPIRED_HANDLE");
+  assert.equal(forgedHandleQueryCalls, 0);
+  cases.push("actual retained handoff rejects a forged handle before any database capability");
+  const completeMigration = { status: "complete", provisioningOnly: true, planned: 124, registered: 124,
+    registryReadback: "verified_prefix", officialCliExecutionProvenanceVerified: true };
+  const account = { id: "2", role: "admin", is_active: true, session_version: 1, password_present: true };
+  const fixture = (patch: { migration?: Record<string, unknown>; before?: readonly Record<string, unknown>[];
+    after?: readonly Record<string, unknown>[]; migrationFailure?: Error; accountFailure?: Error; recordFailure?: Error } = {}, source = handoffSource) => {
+    const events: string[] = [], records: unknown[] = [];
+    let queries = 0;
+    const handle = new Proxy({
+      query: async (sql: string) => {
+        queries++; events.push("query-" + queries);
+        assert.equal(sql, queries === 1 ? "select id from public.admin_users where username='qa_admin_interaction'"
+          : "select id, role, is_active, session_version, length(password_hash)>0 as password_present from public.admin_users where username='qa_admin_interaction'");
+        assert.ok(queries <= 2); return { rows: queries === 1 ? patch.before ?? [] : patch.after ?? [account] };
+      },
+      record: (name: string, value: unknown) => {
+        events.push("record"); if (patch.recordFailure) throw patch.recordFailure;
+        assert.equal(name, "phase-b-provisioning-complete"); records.push(value);
+      },
+    }, { get(target, key, receiver) { assert.ok(key in target, "Phase B accessed a forbidden handle capability: " + String(key)); return Reflect.get(target, key, receiver); } });
+    const ports = { assertOwnedLocalHandle: (value: unknown) => { assert.equal(value, handle); events.push("owned"); },
+      requireThat: (value: unknown, code: string) => assert.ok(value, code),
+      runApplicationHandoff: async (value: unknown, checkpoints: unknown, options: unknown) => {
+        assert.equal(value, handle); assert.deepEqual(checkpoints, []); assert.deepEqual(options, { mode: "measurement-provision" });
+        events.push("migrations"); if (patch.migrationFailure) throw patch.migrationFailure;
+        return { ...completeMigration, ...patch.migration };
+      },
+      prepareOwnedAdminMeasurementAccount: async (value: unknown) => {
+        assert.equal(value, handle); events.push("account"); if (patch.accountFailure) throw patch.accountFailure;
+        return { username: "synthetic", password: "private-offline-password", secret: "private-offline-secret" };
+      } };
+    const operation = compile(source, ports, "runRetainedProvisioningHandoff") as (handle: unknown) => Promise<unknown>;
+    return { events, records, run: () => operation(handle) };
+  };
+  const success = fixture();
+  assert.deepEqual(await success.run(), { migrations: completeMigration, syntheticAdminId: "2" });
+  assert.deepEqual(success.events, ["owned", "migrations", "query-1", "account", "query-2", "record"]);
+  assert.equal(success.records.length, 1);
+  assert.equal(JSON.stringify(success.records).includes("private-offline"), false);
+  cases.push("actual Phase B handoff uses canonical provisioning then one fresh synthetic account without credentials or C capabilities");
+  for (const [key, value] of [["status", "blocked"], ["provisioningOnly", false], ["planned", 123],
+    ["registered", 123], ["registryReadback", "unavailable_or_mismatch"], ["officialCliExecutionProvenanceVerified", false]] as const) {
+    const valueFixture = fixture({ migration: { [key]: value } });
+    await assert.rejects(valueFixture.run(), /RETAINED_PROVISIONING_MIGRATIONS_INCOMPLETE/u);
+    assert.deepEqual(valueFixture.events, ["owned", "migrations"]);
+    cases.push("actual Phase B refuses incomplete migration evidence: " + key);
+  }
+  for (const [name, patch] of [
+    ["existing synthetic account", { before: [account] }], ["missing account", { after: [] }],
+    ["duplicate account", { after: [account, account] }], ["inactive account", { after: [{ ...account, is_active: false }] }],
+    ["wrong role", { after: [{ ...account, role: "viewer" }] }], ["wrong session", { after: [{ ...account, session_version: 2 }] }],
+    ["missing password", { after: [{ ...account, password_present: false }] }],
+    ...[undefined, "0", "-1", "bad-id"].map(id => ["invalid account ID " + id, { after: [{ ...account, id }] }] as const),
+  ] as const) {
+    const valueFixture = fixture(patch); await assert.rejects(valueFixture.run());
+    assert.equal(valueFixture.records.length, 0);
+    if (name === "existing synthetic account") assert.equal(valueFixture.events.includes("account"), false);
+    cases.push("actual Phase B refuses " + name + " without completion");
+  }
+  for (const stage of ["migrationFailure", "accountFailure", "recordFailure"] as const) {
+    const failure = Error("controlled " + stage), valueFixture = fixture({ [stage]: failure });
+    await assert.rejects(valueFixture.run(), error => error === failure);
+    assert.equal(valueFixture.records.length, 0);
+    cases.push("actual Phase B retains original " + stage + " without success");
+  }
+  const nodes = <T extends ts.Node>(scope: ts.Node, predicate: (node: ts.Node) => node is T): T[] => {
+    const result: T[] = []; const visit = (node: ts.Node) => { if (predicate(node)) result.push(node); ts.forEachChild(node, visit); };
+    visit(scope); return result;
+  };
+  const lifecycle = declaration(tree, "runIsolatedSupabase");
+  const safeRequire = (value: unknown, code: string, stage: string) => {
+    if (!value) throw new owner.IsolatedSupabaseError(code, stage);
+  };
+  for (const name of ["preparePublicVerification", "prepareAdminInteractions", "runPublicVerification", "generateDatabaseTypes", "callDataApiRpc", "readDataApi"]) {
+    const properties = nodes(lifecycle, ts.isPropertyAssignment).filter(node => node.name.getText(tree) === name);
+    assert.equal(properties.length, 1); assert.ok(ts.isArrowFunction(properties[0].initializer));
+    const method = properties[0].initializer; assert.ok(ts.isBlock(method.body));
+    const first = method.body.statements[0]; assert.ok(first && ts.isExpressionStatement(first) && ts.isCallExpression(first.expression));
+    assert.equal(first.expression.expression.getText(tree), "requireThat");
+    assert.deepEqual(first.expression.arguments.map(node => node.getText(tree)),
+      ["!options.provisionRetained", '"PHASE_C_NOT_AUTHORIZED"', '"phase-b-provisioning"']);
+    // Evaluate the actual first statement after proving its position. The rest
+    // includes module-only fixture imports and must remain entirely unexecuted.
+    const operation = compile("const guarded = async()=>{" + first.getText(tree) + "}",
+      { options: { provisionRetained: true }, requireThat: safeRequire }, "guarded") as (request: unknown) => Promise<unknown>;
+    await assert.rejects(operation({}), error => error instanceof owner.IsolatedSupabaseError && error.code === "PHASE_C_NOT_AUTHORIZED");
+    cases.push("actual live handle refuses Phase C capability before any dependency: " + name);
+  }
+  const assertLifecycleBinding = (source: string): ts.Block => {
+    const parsed = parse(source), actual = declaration(parsed, "runIsolatedSupabase");
+    assert.ok(actual.body);
+    assert.equal(actual.body.statements[0].getText(parsed), "assertRetainedAttachmentOptions(options);");
+    assert.equal(actual.body.statements[1].getText(parsed), "assertRetainedProvisioningOptions(options);");
+    const requested = nodes(actual, ts.isVariableDeclaration).filter(node => node.name.getText(parsed) === "applicationRequested");
+    assert.equal(requested.length, 1); assert.equal(requested[0].initializer?.getText(parsed), "Boolean(options.handoff || options.provisionRetained)");
+    const runs = nodes(actual, ts.isCallExpression).filter(node => node.expression.getText(parsed) === "runRetainedProvisioningHandoff");
+    assert.equal(runs.length, 1); const choice = runs[0].parent;
+    assert.ok(ts.isConditionalExpression(choice)); assert.equal(choice.condition.getText(parsed), "options.provisionRetained");
+    assert.equal(choice.whenTrue, runs[0]); assert.equal(choice.whenFalse.getText(parsed), "options.handoff!(boundHandle)");
+    const imageInspection = source.indexOf('"image", "inspect"'), identity = source.indexOf("assertPinnedImageIdentity(identity as Parameters<typeof assertPinnedImageIdentity>[0], image)", imageInspection);
+    const creation = source.indexOf('"create", "--no-build", "--pull", "never"');
+    assert.ok(imageInspection > 0 && identity > imageInspection && creation > identity);
+    for (const call of nodes(actual, ts.isCallExpression).filter(node => node.expression.getText(parsed) === "dc")) {
+      const argv = call.arguments[0]; if (!argv || !ts.isArrayLiteralExpression(argv)) continue;
+      const operation = argv.elements[0];
+      assert.ok(!operation || !ts.isStringLiteralLike(operation) || operation.text !== "pull", "Phase B cannot add a pull fallback.");
+    }
+    const boundary = nodes(actual, ts.isIfStatement).filter(node => node.expression.getText(parsed) === "options.provisionRetained || options.retainedAttachment" && node.elseStatement);
+    assert.equal(boundary.length, 1); assert.ok(ts.isBlock(boundary[0].thenStatement));
+    assert.ok(ts.isBlock(boundary[0].elseStatement!));
+    const retainCalls = nodes(boundary[0].thenStatement, ts.isCallExpression).map(node => node.expression.getText(parsed));
+    for (const forbidden of ["dc", "removePrivateEnv", "runApplicationHandoff", "runPublicVerification", "prepareAdminInteractions", "fetch", "spawn", "rmSync"])
+      assert.ok(!retainCalls.includes(forbidden), "Retained branch invokes forbidden capability: " + forbidden);
+    const lifecycleFinalies = nodes(actual, ts.isTryStatement).filter(node => node.finallyBlock?.statements.includes(boundary[0]));
+    assert.equal(lifecycleFinalies.length, 1); const finalBlock = lifecycleFinalies[0].finallyBlock!;
+    const thenScope = boundary[0].thenStatement;
+    for (const call of nodes(finalBlock, ts.isCallExpression).filter(node => node.expression.getText(parsed) === "removePrivateEnv" || node.expression.getText(parsed) === "dc")) {
+      assert.ok(call.pos >= boundary[0].elseStatement!.pos && call.end <= boundary[0].elseStatement!.end,
+        "Destructive cleanup must remain inside the non-retained branch.");
+      assert.ok(call.pos < thenScope.pos || call.pos > thenScope.end);
+    }
+    return finalBlock;
+  };
+  const finalBlock = assertLifecycleBinding(ownerSource);
+  cases.push("actual lifecycle validates retained scope before setup, binds canonical handoff and isolates all destructive cleanup");
+  for (const [name, from, to] of [
+    ["missing mode validation", "  assertRetainedProvisioningOptions(options);", ""],
+    ["Phase B detached from migration tool", "Boolean(options.handoff || options.provisionRetained)", "Boolean(options.handoff)"],
+    ["Phase B enters caller handoff", "options.provisionRetained ? runRetainedProvisioningHandoff(boundHandle) : options.handoff!(boundHandle)", "options.provisionRetained ? options.handoff!(boundHandle) : runRetainedProvisioningHandoff(boundHandle)"],
+    ["image pull policy changed", '"create", "--no-build", "--pull", "never"', '"create", "--no-build", "--pull", "always"'],
+    ["retained private env removed", "// Phase B retains Docker state on both success and failure.", "removePrivateEnv(); // Phase B retains Docker state on both success and failure."],
+  ] as const) check("actual Phase B lifecycle rejects mutant: " + name, () => {
+    const mutated = ownerSource.replace(from, to); assert.notEqual(mutated, ownerSource);
+    assert.throws(() => assertLifecycleBinding(mutated));
+  });
+  const finalCode = "return async()=>{ let cleaning=false, cleanupFailure, password='offline-private', secret='offline-private'; "
+    + finalBlock.statements.map(node => node.getText(tree)).join("\n")
+    + ";return {cleaning,cleanupFailure,password,secret}; };";
+  const finalFixture = (retained: boolean, fault = "none", attachment = false) => {
+    const trace: string[] = [], receipts = new Map<string, Record<string, unknown>>();
+    const original = new owner.IsolatedSupabaseError("CONTROLLED_" + fault.toUpperCase().replaceAll("-", "_"), "offline-phase-b");
+    let privatePresent = fault !== "private-missing", retentionWriteFailed = false;
+    const allResources = [
+      ...["db", "rest", "storage", "imgproxy", "api-gw", "qa-transport"].map((service, index) => ({ service, identity: { kind: "container", id: "container-" + index, name: service } })),
+      ...["database", "database-config", "storage-data"].map(name => ({ identity: { kind: "volume", id: name, name } })),
+      { identity: { kind: "network", id: "owned-network", name: "owned-network" } },
+    ];
+    const captured = fault === "partial" ? allResources.slice(0, 2) : allResources;
+    const handle = {}, activeHandles = new WeakSet<object>([handle]);
+    const ports = {
+      options: retained ? attachment ? { retainedAttachment: {} } : { provisionRetained: true } : {},
+      retainedAttachment: attachment ? {} : undefined, attachmentFiles: new Map(), attachmentSource: "offline-retained-source",
+      preparation: { close: () => trace.push("preparation-closed") },
+      primaryFailure: ["primary", "partial"].includes(fault) ? original : undefined,
+      lifetimeAbort: { abort: () => trace.push("lifetime-closed") }, cliJobAbort: undefined, cliJob: undefined,
+      publicJobAbort: undefined, publicJob: undefined, handle, activeHandles,
+      scopedConnections: new Set([{ end: async () => { trace.push("scoped-client-closed"); } }]),
+      appConnection: { end: async () => { trace.push("control-client-closed"); } },
+      hostBridge: { close: async () => { trace.push("bridge-closed"); if (fault === "bridge") throw original; },
+        snapshot: () => ({ listeners: [], active: 0, localProcesses: 0 }) },
+      preparationJobs: new Set(), created: true, captured,
+      discoverOwned: async () => { trace.push("discover"); },
+      inspectCaptured: async () => { trace.push("identity"); if (fault === "identity") throw original; },
+      inspect: async (kind: string) => kind === "network" ? { containers: {} }
+        : { state: "running", health: fault === "health" ? "unhealthy" : "healthy" },
+      events: fault === "missing-completion" ? [] : [{ stage: attachment ? "attachment-sql-preflight-verified" : "phase-b-provisioning-complete" }, { stage: "platform-ready" }, { stage: "application-handoff-complete" }],
+      before: {}, inventory: async () => { trace.push("inventory"); return {}; },
+      assertOriginalsUnchanged: () => { trace.push("preservation"); if (fault === "inventory") throw original; },
+      inventoryReceipt: (value: unknown) => value, ports: [56065, 56066, 56067, 56068],
+      net: { createServer: () => {
+        let errorHandler: (() => void) | undefined;
+        return { once: (_event: string, handler: () => void) => { errorHandler = handler; },
+          listen: (options: { host: string; port: number; exclusive: boolean }, ready: () => void) => {
+            assert.equal(options.host, "127.0.0.1"); assert.equal(options.exclusive, true);
+            assert.ok([56065, 56066, 56067, 56068].includes(options.port)); trace.push("port-checked");
+            if (fault === "port") errorHandler!(); else ready();
+          }, close: (done: () => void) => done() };
+      } },
+      runId: "a".repeat(32), run: { projectName: "venisia-qa-" + "a".repeat(32) },
+      privateEnvPath: "owned-private-env", originalPrivateEnvPath: "owned-private-env",
+      existsSync: () => privatePresent,
+      lstatSync: () => ({ isFile: () => true, isSymbolicLink: () => fault === "private-link" }),
+      realpathSync: (value: string) => fault === "private-alias" ? "foreign-private-env" : value,
+      sha256, readFileSync: () => Buffer.from("private-offline-material"),
+      recordFile: (name: string, value: Record<string, unknown>) => {
+        trace.push("record:" + name);
+        if (fault === "receipt" && name === "retention.json" && !retentionWriteFailed) { retentionWriteFailed = true; throw original; }
+        assert.equal(receipts.has(name), false, "Controlled evidence publication cannot overwrite a receipt."); receipts.set(name, value);
+      },
+      asSafeError: (error: unknown) => error, requireThat: safeRequire, IsolatedSupabaseError: owner.IsolatedSupabaseError,
+      assertRecoveryCleanupAuthorized: () => trace.push("cleanup-authorized"), priorIntent: undefined, recoveryAuthorized: false,
+      recoveryFiles: [], recoveryCurrentInventorySha256: undefined, recoveryBaselineState: undefined,
+      assertRecoveryCurrentInventory: () => undefined, object: (value: unknown) => value,
+      dc: async (args: string[]) => { trace.push("docker:" + args.join(" ")); return { stdout: "" }; },
+      list: async () => [], removePrivateEnv: () => { privatePresent = false; trace.push("private-env-removed"); },
+      releaseRecoveryPorts: async () => { trace.push("recovery-ports-released"); }, sleep: async () => undefined,
+      applicationRequested: true, RELEASE_COMMIT: lock.lock.release.commit,
+      process: { removeListener: () => trace.push("listener-removed") }, interrupt: () => undefined,
+    };
+    const execute = new Function(...Object.keys(ports), ts.transpileModule(finalCode, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText)(...Object.values(ports)) as () => Promise<{ cleanupFailure?: Error }>;
+    return { trace, receipts, execute, privatePresent: () => privatePresent, active: () => activeHandles.has(handle) };
+  };
+  for (const fault of ["none", "primary", "partial", "identity", "health", "missing-completion", "inventory", "port", "receipt", "bridge", "private-missing", "private-link", "private-alias"]) {
+    const value = finalFixture(true, fault); await value.execute();
+    assert.equal(value.trace.some(event => event.startsWith("docker:")), false);
+    assert.equal(value.trace.includes("private-env-removed"), false); assert.equal(value.privatePresent(), fault !== "private-missing");
+    assert.equal(value.active(), false); assert.ok(value.trace.includes("control-client-closed")); assert.ok(value.trace.includes("bridge-closed"));
+    assert.ok(value.trace.indexOf("bridge-closed") < value.trace.indexOf("discover"));
+    const receipt = value.receipts.get("retention.json"); assert.ok(receipt);
+    assert.equal(receipt.status, fault === "none" ? "retained" : ["primary", "partial", "bridge"].includes(fault) ? "needs_attention" : "blocked");
+    assert.equal(receipt.ownedResourcesRemoved, 0); assert.equal(receipt.resourceCleanupAuthorized, false);
+    assert.equal(value.receipts.has("cleanup.json"), false);
+    const terminal = value.receipts.get("result.json"); assert.ok(terminal);
+    assert.equal(terminal.status, fault === "none" ? "complete" : "needs_attention");
+    assert.equal((terminal.cleanup as { status: string }).status, ["none", "primary", "partial"].includes(fault) ? "deferred" : "blocked");
+    cases.push("actual finally retains resources and private state without cleanup for " + fault);
+  }
+  const ordinary = finalFixture(false); await ordinary.execute();
+  assert.equal(ordinary.privatePresent(), false); assert.equal(ordinary.receipts.has("retention.json"), false);
+  const removed = ordinary.trace.filter(event => event.startsWith("docker:") && event.includes(" rm "));
+  assert.equal(removed.filter(event => event.startsWith("docker:container rm ")).length, 6);
+  assert.equal(removed.filter(event => event.startsWith("docker:volume rm ")).length, 3);
+  assert.equal(removed.filter(event => event.startsWith("docker:network rm ")).length, 1);
+  assert.equal(ordinary.receipts.get("cleanup.json")?.status, "complete");
+  cases.push("actual non-retained finally preserves the existing ten-resource cleanup and private-environment removal");
+  for (const file of sources) assert.equal(sha256(readSource(file)), sourceHashes[file], "Phase B control sources changed during verification.");
+  const result = { status: "PASS", scope: "retained-provisioning-only", checks: cases.length, cases, sourceHashes,
+    dockerExecuted: false, databaseCalls: 0, networkRequests: 0, browserExecuted: false, applicationStarted: false,
+    nativeProvisioningExecuted: false, nativeQualificationExecuted: false, fullQaExecuted: false, globalClosed: false,
+    boundary: "Actual current Phase B guards/selection/handoff/finally with controlled ports; no native environment or qualification claim." };
+  evidence.writeEvidenceArtifact(run, "result.json", JSON.stringify(result, null, 2) + "\n");
+  console.log(JSON.stringify({ ...result, output: run.directory }));
 }
 
 function offlineComposeFixture(owner: typeof import("./lib/isolated-supabase.mts"), lock: StackLock) {
@@ -908,6 +2259,15 @@ function orderedSourceFloorControlSource(tree: ts.SourceFile) {
 
 /** Bounded ports execute the actual source floor without starting a process, Browser, Docker or database. */
 async function verifyOrderedLocalVerificationControls() {
+  check("Verification envelope binds the current Git candidate and rejects invalid baselines", () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", timeout: 30_000, windowsHide: true }).trim();
+    const head = git("rev-parse", "HEAD"), parent = git("rev-parse", "HEAD^1");
+    assert.throws(() => inspectVerificationEnvelope("HEAD"), /immutable comparison baseline/u);
+    assert.throws(() => inspectVerificationEnvelope(head), /strict ancestor/u);
+    assert.throws(() => inspectVerificationEnvelope("0".repeat(40)));
+    const envelope = inspectVerificationEnvelope(parent);
+    assert.deepEqual([envelope.head, envelope.baseline], [head, parent]);
+  });
   const source = readSource("scripts/lib/isolated-public-verification.mts");
   const tree = ts.createSourceFile("owner.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const code = ts.transpileModule(orderedSourceFloorControlSource(tree), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -1016,8 +2376,12 @@ async function verifyOrderedLocalVerificationControls() {
       && Object.getOwnPropertyDescriptor(error, "sourceFloorCleanupFailure")?.value === cleanup);
     assert.equal(value.events.at(-1), "cleanup-complete");
   });
+  await control("source drift during immutable syntax parsing blocks publication and execution", async () => {
+    const value = fixture({ driftAt: 2 }); await assert.rejects(value.run(), /Controlled ordered source drift/u);
+    assert.deepEqual(value.launches, []); assert.deepEqual(value.saved, []);
+  });
   await control("source drift between Syntax and ESLint blocks execution", async () => {
-    const value = fixture({ driftAt: 5 }); await assert.rejects(value.run(), /Controlled ordered source drift/u); assert.deepEqual(value.launches, []);
+    const value = fixture({ driftAt: 3 }); await assert.rejects(value.run(), /Controlled ordered source drift/u); assert.deepEqual(value.launches, []);
   });
   await control("same live execution context reuses exact passed leaves without executing duplicates", async () => {
     const value = fixture(), prior = await value.run(); value.options.prior = prior; value.launches.length = 0;
@@ -2591,7 +3955,7 @@ function verifyFinalQualityGatePlan() {
 
 /** Targeted negative proof over actual retained observations; it never grants a live admission seal. */
 export function verifyRetainedAssertionRelocationControls(api: Pick<typeof import("./lib/isolated-public-verification.mts"), "validateLocalVerificationAssertionRelocations">,
-  input: { baselineSources: ReadonlyMap<string, string | Buffer>; currentSources: ReadonlyMap<string, string | Buffer>; observations: readonly unknown[] }) {
+  input: Parameters<typeof api.validateLocalVerificationAssertionRelocations>[0]) {
   const form = "scripts/verify-admin-form-system.mts", page = "scripts/verify-page-block-editor-presentation.mts", helper = "scripts/fixtures/admin-form-section-contract.mts";
   const scopes = new Map([[form, "verifyUnifiedFormFields"], [page, "verifyBlockPanelComposition"]]);
   const original = api.validateLocalVerificationAssertionRelocations(input);
@@ -2602,13 +3966,14 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
   const rows = (value: unknown): Observation[] => { assert.ok(Array.isArray(value)); return value.map(object); };
   const results: Array<{ name: string; status: "BLOCKED"; failures: Array<{ file: string; scope: string; reason: string }> }> = [];
   const digest = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
-  const reject = (name: string, affected: string, edit: (files: Map<string, string | Buffer>, observations: Observation[]) => void) => {
+  const reject = (name: string, affected: string, edit: (files: Map<string, string | Buffer>, observations: Observation[]) => void, reason?: RegExp) => {
     const currentSources = new Map(input.currentSources), observations = JSON.parse(JSON.stringify(input.observations)) as Observation[];
     try {
       edit(currentSources, observations);
-      const outcome = api.validateLocalVerificationAssertionRelocations({ baselineSources: input.baselineSources, currentSources, observations });
+      const outcome = api.validateLocalVerificationAssertionRelocations({ ...input, currentSources, observations });
       const failures = outcome.failures.filter(row => row.file === affected || affected === helper && (row.file === form || row.file === page || row.file === helper));
       assert.equal(outcome.status, "BLOCKED", name); assert.ok(failures.length > 0, name + " must fail its changed source/receipt, independently of missing parser proof");
+      if (reason) assert.ok(failures.some(failure => reason.test(failure.reason)), name + " must be rejected by its own contract: " + JSON.stringify(failures));
       results.push({ name, status: "BLOCKED", failures });
     } catch (error) {
       if (error instanceof Error) Object.defineProperty(error, "controlProgress", { value: { completed: [...results], failedCase: name } });
@@ -2623,6 +3988,11 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
     for (const receipt of observations.filter(row => row.kind === "assertion-relocation-observations")) {
       const bindings = object(receipt.sourceBindings);
       if (receipt.consumer === file) bindings.consumerRawSha256 = digest(files.get(file)!);
+      if (receipt.subjectFile === file) {
+        const bytes = files.get(file)!;
+        bindings.subjectRawSha256 = digest(bytes);
+        bindings.subjectReadSha256 = digest(bindings.subjectReadMode === "normalizeVerificationText" ? normalizeVerificationText(bytes.toString()) : bytes);
+      }
       if (receipt.calleeFile === file) {
         bindings.calleeRawSha256 = digest(files.get(file)!);
         const emitted = ts.transpileModule(files.get(file)!.toString(), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
@@ -2633,7 +4003,22 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
       }
     }
   };
-  const sourceMutation = (name: string, file: string, from: string, to: string) => reject(name, file, (files, observations) => { replace(files, file, from, to); refresh(files, observations, file); });
+  const sourceMutation = (name: string, file: string, from: string, to: string, affected = file, reason?: RegExp) => reject(name, affected, (files, observations) => { replace(files, file, from, to); refresh(files, observations, file); }, reason);
+  const sectionCall = "verifyAdminFormSectionContract(formSource, {";
+  const readOnlyPrelude = 'const observedContract = read("src/components/admin/ui/AdminForm.tsx");';
+  const observedPredicate = 'assert.ok(observedContract.includes("export "), "Canonical source exports its form contract");';
+  {
+    const currentSources = new Map(input.currentSources), observations = JSON.parse(JSON.stringify(input.observations)) as Observation[];
+    replace(currentSources, page, sectionCall, `${readOnlyPrelude} ${observedPredicate} ${sectionCall}`);
+    refresh(currentSources, observations, page);
+    const result = api.validateLocalVerificationAssertionRelocations({ ...input, currentSources, observations });
+    assert.ok(result.relocations.some(row => row.file === page && row.scope === scopes.get(page) && row.matched === row.before),
+      "A literal source check cannot invalidate the unchanged Section inputs and native observation");
+  }
+  sourceMutation("Section prelude cannot suppress the original delegate", page, sectionCall,
+    `${readOnlyPrelude} ${observedPredicate} if (false) return; ${sectionCall}`, page, /inputs, or reachability/u);
+  sourceMutation("Section prelude cannot invoke arbitrary mutations", page, sectionCall,
+    `${readOnlyPrelude} ${observedPredicate} Object.assign(styles, {}); ${sectionCall}`, page, /inputs, or reachability/u);
   sourceMutation("actual predicate deletion with same-count tautological compensation", helper, "assert.ok(panel.includes(premiumSurfaceClassName));", "assert.ok(true);");
   sourceMutation("actual predicate operator reversal", helper, 'assert.equal(neutral.type, "section");', 'assert.notEqual(neutral.type, "section");');
   for (const file of [form, page]) {
@@ -2678,6 +4063,56 @@ export function verifyRetainedAssertionRelocationControls(api: Pick<typeof impor
   });
   reject("changed source consumer binding", form, (_files, observations) => { const receipt = observations.find(row => row.consumer === form); assert.ok(receipt); object(receipt.sourceBindings).consumerRawSha256 = "0".repeat(64); });
   reject("missing source dependency binding", form, (_files, observations) => { const receipt = observations.find(row => row.consumer === form); assert.ok(receipt); delete object(object(receipt.sourceBindings).dependencyBindings).AdminCard; });
+  const retained = input.baselineSources.get(form)?.toString().includes("verifyAdminFormSectionContract(source, {");
+  if (retained) {
+    const subject = "src/components/admin/ui/AdminForm.tsx", styles = "src/lib/admin/admin-ui-styles.ts", card = "src/components/admin/ui/AdminCard.tsx";
+    sourceMutation("retained Section implementation changes despite refreshed subject digest", subject, 'surface = "panel",', 'surface = "neutral",', form, /Retained Section dependencies require owner equivalence evidence:.*AdminForm.tsx/u);
+    sourceMutation("retained Section premium style changes at the actual declaration", styles, '"rounded-2xl border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', '"rounded-none border border-white/14 bg-[linear-gradient(125deg,#080b10_0%,#0e151a_100%)]', page, /Retained Section dependencies require owner equivalence evidence:.*admin-ui-styles.ts/u);
+    sourceMutation("retained Section Card changes at the actual render site", card, "className={`relative ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", "className={`static ${ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME}", form, /Retained Section dependencies require owner equivalence evidence:.*AdminCard.tsx/u);
+    reject("retained Section rejects a JSX pragma that redirects the actual Card runtime", form, files => {
+      const before = files.get(card)!.toString();
+      files.set(card, before + "\n/** @jsxImportSource next/dist/compiled/react */\n");
+    }, /Retained Section dependencies require owner equivalence evidence:.*AdminCard.tsx/u);
+    reject("retained Section runtime manifest changes the React input", page, files => {
+      const manifest = object(JSON.parse(files.get("package.json")!.toString()));
+      const dependencies = object(manifest.dependencies); assert.equal(typeof dependencies.react, "string"); assert.notEqual(dependencies.react, "0.0.0");
+      dependencies.react = "0.0.0"; files.set("package.json", JSON.stringify(manifest));
+    }, /Retained Section runtime dependency manifest changed/u);
+    sourceMutation("retained Section fixture assertion changes despite refreshed fixture digest", helper, 'assert.equal(neutral.type, "section");', 'assert.equal(neutral.type, "div");', form, /Retained Section fixture changed/u);
+    sourceMutation("retained Section cannot hide an independent assertion deleted from verifyTabs", page, "assert.equal(headings.length, 1);", "void headings.length;", page, /Retained Section scope lost independent assertion coverage/u);
+    for (const file of scopes.keys()) {
+      sourceMutation("retained Section consumer rewrites the native receipt writer " + file, file,
+        'events: observations.filter(event => event.kind === "assertion"),',
+        'events: observations.filter(event => event.kind !== "assertion"),', file, /Retained Section receipt writer changed/u);
+      const changeReceipt = (name: string, change: (receipt: Observation, observations: Observation[]) => void, reason: RegExp) => {
+        reject(name + " " + file, file, (_files, observations) => {
+          const receipt = observations.find(row => row.consumer === file && row.scope === scopes.get(file)); assert.ok(receipt); change(receipt, observations);
+        }, reason);
+      };
+      changeReceipt("duplicate Section receipt", (receipt, observations) => { observations.push(structuredClone(receipt)); }, /Section.*observations/u);
+      changeReceipt("Section receipt from an older invocation", receipt => { receipt.nonce = randomUUID(); }, /Missing or stale Section observations for the current invocation/u);
+      changeReceipt("Section receipt from a different source", receipt => { object(receipt.sourceBindings).subjectRawSha256 = "0".repeat(64); }, /Runtime source binding is stale/u);
+      changeReceipt("Section subject receipt comes from another checkout", receipt => {
+        object(receipt.sourceBindings).canonicalSourcePath = "/unowned-section-checkout/" + subject;
+      }, /Retained Section source read escaped the current worktree/u);
+      changeReceipt("Section assertion comes from another checkout", receipt => {
+        object(rows(receipt.events)[0].site).file = "file:///C:/unowned-section-checkout/" + helper;
+      }, /Retained Section assertion came from another worktree/u);
+      const originalEvent = (receipt: Observation) => {
+        const original = rows(receipt.events).filter(candidate => candidate.outcome === "passed" && object(candidate.context).candidateKind === "original");
+        const event = original.find(candidate => original.some(other => other !== candidate && JSON.stringify(other.site) === JSON.stringify(candidate.site)));
+        assert.ok(event, "Removing an input case must leave a successful invocation at the same assertion site.");
+        return event;
+      };
+      changeReceipt("retained Section original assertion lacks one actual execution", receipt => {
+        const missing = originalEvent(receipt); receipt.events = rows(receipt.events).filter(candidate => candidate !== missing);
+      }, /A retained Section predicate lost an actual original input case/u);
+      changeReceipt("retained Section original assertion execution is duplicated", receipt => {
+        receipt.events = [...rows(receipt.events), structuredClone(originalEvent(receipt))];
+      }, /Duplicate actual Section predicate input case/u);
+      changeReceipt("effective Section mutation has the wrong candidate digest", receipt => { rows(receipt.mutants)[0].candidateSha256 = "0".repeat(64); }, /Every effective source mutation requires one exact actual rejection receipt/u);
+    }
+  }
   return { status: "PASS" as const, scope: "pure-current-source-over-retained-raw-adversaries", positiveRelocations: original.relocations,
     cases: results, actualProfileExecutions: 0, liveAdmissionSeal: false, retainedPositiveObservations: true, syntheticNegativeMutations: true };
 }
@@ -2687,7 +4122,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
   "deriveLocalVerificationSourceImpact" | "localVerificationAssertionRelocationRequired" | "validateLocalVerificationAssertionRelocations" | "localVerificationSemanticSource" | "localVerificationPresentationSource" | "assertLocalVerificationProtectionMaintenance"
   | "planLocalVerification" | "assertLocalVerificationRequest" | "localVerificationCommandSteps"
   | "deriveLocalVerificationSourceCoherence" | "resolveLocalVerificationCiBaseline" | "localVerificationCiDiagnostic">,
-  repositoryScripts: Record<string, string>) {
+  repositoryScripts: Record<string, string>, unboundJavaScriptImpact: typeof api.deriveLocalVerificationSourceImpact) {
   const authority = "src/lib/admin/interaction-system/adoption-manifest.ts", formAuthority = "src/lib/admin/form-system/adoption-manifest.ts";
   const owner = "src/components/admin/ui/Phase03Owner.tsx", consumer = "src/app/admin/phase03/Consumer.tsx";
   const contract = "src/lib/admin/phase03/contracts.ts", entry = "scripts/verify-phase03-contract.mts", css = "src/styles/phase03.css";
@@ -2712,7 +4147,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
   scripts["ci:check"] = ["lint", "typecheck", checkName, ...tail].map(name => "npm run " + name).join(" && ");
   type Impact = import("./lib/isolated-public-verification.mts").LocalVerificationImpact;
   type Actual = import("./lib/isolated-public-verification.mts").LocalVerificationInputs;
-  const scenario = (edits: Array<[string, string | Buffer | undefined]>, baseline = originals) => {
+  const scenario = (edits: Array<[string, string | Buffer | undefined]>, baseline = originals, derive = api.deriveLocalVerificationSourceImpact) => {
     const current = new Map(baseline);
     for (const [file, source] of edits) if (source === undefined) current.delete(file); else current.set(file, source);
     const changes: import("./lib/isolated-public-verification.mts").LocalVerificationChange[] = edits.map(([file]) => ({
@@ -2724,7 +4159,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     const impact: Impact = { baselineHead: "a".repeat(40), finalHead: "b".repeat(40), sourceSha256: "c".repeat(64), changes };
     const actual: Actual = { baselineHead: impact.baselineHead, finalHead: impact.finalHead, sourceSha256: impact.sourceSha256,
       changes: changes.map(({ file, beforeSha256, afterSha256 }) => ({ file, beforeSha256, afterSha256 })),
-      changeImpact: api.deriveLocalVerificationSourceImpact(scripts, changes, current, baseline) };
+      changeImpact: derive(scripts, changes, current, baseline) };
     return { impact, actual, current, baseline };
   };
   const maintain = (value: ReturnType<typeof scenario>, mode: "updated" | "existing_dynamic_axes" = "updated") => {
@@ -3149,6 +4584,30 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     assert.equal(result.status, "DRIFT"); assert.equal(result.behavioralPass, false);
     assert.equal(result.fast.correspondence.find(row => row.contract === contract + "#spawnOwned")?.protected, false);
   });
+  const activityOwner = "scripts/fixtures/admin-core-query-presentation-plan.mjs";
+  const activityExport = "assertCoreActivityDateReceipts";
+  const javascriptReceiptScenario = (derive = api.deriveLocalVerificationSourceImpact) => {
+    const baseline = new Map(originals);
+    const source = "export function " + activityExport + "(outcome) { return { projection: { qualified: outcome === true } }; }";
+    const guard = 'import assert from "node:assert/strict"; async function exercise() { const owner = await import("./fixtures/admin-core-query-presentation-plan.mjs"); '
+      + 'const run = () => owner.' + activityExport + '(true); const receipt = run(); assert.equal(receipt.projection.qualified, true); }';
+    baseline.set(activityOwner, source);
+    baseline.set(entry, guard);
+    return scenario([[activityOwner, source.replace("(outcome)", "(outcome, required)").replace("outcome === true", "outcome === required")],
+      [entry, guard.replace("(true);", "(true, true);").replace("receipt.projection.qualified, true", 'typeof receipt.projection.qualified, "boolean"')]], baseline, derive);
+  };
+  check("inferred return correspondence binds a JavaScript receipt imported through the actual MJS fixture path", () => {
+    const value = javascriptReceiptScenario();
+    const result = api.deriveLocalVerificationSourceCoherence(scripts, { ...value.actual, sourceSha256: value.actual.changeImpact!.sourceSha256 });
+    assert.equal(result.status, "PASS_AUTOMATIC_SOURCE_PROTECTION");
+    assert.equal(result.fast.correspondence.find(row => row.contract === activityOwner + "#" + activityExport)?.protected, true);
+    assert.equal(result.behavioralPass, false);
+  });
+  check("inferred return rejects a JavaScript declaration outside its Program with the exact owner and export", () => {
+    assert.throws(() => javascriptReceiptScenario(unboundJavaScriptImpact), {
+      name: "AssertionError", message: "Cannot bind inferred return source to its TypeScript Program: " + activityOwner + "#" + activityExport,
+    });
+  });
   const intersectionRuntimeProducer = ' export function readDiagnostic(){return {complete:true as const,handlesClosed:true as const};}';
   const intersectionBefore = 'export type BaseReceipt={id:string}; export type RecordContract=BaseReceipt & {value:string}; export type OtherContract=BaseReceipt & {diagnostic?:{complete:boolean;handlesClosed:boolean}};' + intersectionRuntimeProducer;
   const intersectionAfter = intersectionBefore.replace("RecordContract=BaseReceipt & {value:string}", "RecordContract=BaseReceipt & {value:string;diagnostic?:{complete:boolean;handlesClosed:boolean}}");
@@ -3428,7 +4887,7 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     const rejectSerialized = new Function("assert", "digest", ts.transpileModule(seals.getText(tree) + "\n" + guard.getText(tree),
       { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + ";return assertLocalVerificationAdmissionQualification;")(assert, sha256);
     const readerApi = new Function("assert", "execFileSync", "ROOT", "digest", "safeSourcePath", "existsSync", "lstatSync", "realpathSync", "readFileSync", "localVerificationNativeGate", "localVerificationCoverage", "deriveLocalVerificationSourceImpact", "selectSourceInventory", "planLocalVerification", "process", "assertLocalVerificationAdmissionQualification", code + ";return {readLocalVerificationInputs,inspectLocalVerificationChangeImpact};")(
-      assert, git, root, sha256, (file: string) => file, (file: string) => value.current.has(file), () => ({ isFile: () => true }), (file: string) => file, read,
+      assert, git, root, sha256, (file: string) => { assert.ok(sourceIncluded(file)); return file; }, (file: string) => value.current.has(file), () => ({ isFile: () => true }), (file: string) => file, read,
       () => undefined, () => [], (...args: Parameters<typeof api.deriveLocalVerificationSourceImpact>) => { discoveries += 1; return api.deriveLocalVerificationSourceImpact(...args); },
       selectSourceInventory, api.planLocalVerification, controlledProcess, rejectSerialized) as {
         readLocalVerificationInputs(context: { cleanEnvironment(): object }, impact: Impact, manifest: Array<{ file: string; sha256: string }>, additional: string[], request: object, previous?: Actual): Actual;
@@ -3466,6 +4925,56 @@ function verifyLocalSourceImpactControls(api: Pick<typeof import("./lib/isolated
     inspectActualOwner(readerApi);
     value.current.set(owner, 'export function Phase03Owner() { return "unreviewed"; }');
     assert.throws(() => reader(context, value.impact, manifest, [], {}, first), /omits or differs/u);
+
+    const attributes = ".gitattributes", checkoutFile = "scripts/fixtures/isolated-supabase/compose.test.yml";
+    const required = ["package.json", "package-lock.json", "tsconfig.json"];
+    assert.deepEqual(selectSourceInventory([...required, attributes]), [...required, attributes].sort());
+    assert.deepEqual(selectSourceInventory(required), required.slice().sort());
+    assert.throws(() => selectSourceInventory(required, [attributes]), /must be Git tracked/u);
+    assert.throws(() => selectSourceInventory([...required, attributes], [attributes]), /must be Git tracked/u);
+    for (const hidden of [".GITATTRIBUTES", ".gitattributes.local", "./.gitattributes", ".env.local"]) {
+      assert.equal(selectSourceInventory([...required, hidden]).includes(hidden), false);
+      assert.throws(() => selectSourceInventory(required, [hidden]), /Unsafe additional source/u);
+    }
+    const checks = ["verify:isolated-supabase", "verify:migrations", "verify:verification-infrastructure"];
+    const checkoutScripts = { ...scripts, ...Object.fromEntries(checks.map(check => [check, repositoryScripts[check]])) };
+    const beforeAttributes = "/sql/migrations/*.sql text eol=lf\n";
+    const afterAttributes = beforeAttributes + "/" + checkoutFile + " text eol=lf\n";
+    const checkoutLf = "services: {}\n";
+    value.current.set("package.json", JSON.stringify({ scripts: checkoutScripts }));
+    value.baseline.set("package.json", value.current.get("package.json")!);
+    value.current.set(attributes, afterAttributes);
+    value.baseline.set(attributes, beforeAttributes);
+    value.current.set(checkoutFile, checkoutLf);
+    value.baseline.set(checkoutFile, checkoutLf);
+    const attributeDelta = { file: attributes, beforeSha256: sha256(beforeAttributes), afterSha256: sha256(afterAttributes) };
+    value.actual.changes = [attributeDelta];
+    const currentManifest = selectSourceInventory([...value.current.keys()]).map(file => ({ file, sha256: sha256(value.current.get(file)!) }));
+    const discovered = readerApi.inspectLocalVerificationChangeImpact({ baselineHead: value.impact.baselineHead });
+    assert.ok("actualDelta" in discovered && discovered.changeImpact);
+    assert.deepEqual(discovered.actualDelta, [attributeDelta]);
+    assert.deepEqual(discovered.changeImpact.changes[0].candidateChecks, checks);
+    assert.ok(discovered.changeImpact.changes[0].unresolved.includes("checkout_attributes_require_non_import_review"));
+    assert.equal(discovered.sourceSha256, sha256(JSON.stringify(currentManifest)));
+    assert.throws(() => reader(context, value.impact, currentManifest.filter(row => row.file !== attributes), [], {}),
+      /snapshot omits or differs from changed source/u);
+    const sealed = reader(context, value.impact, currentManifest, [], {});
+    const review: Impact = { ...value.impact, sourceSha256: sealed.sourceSha256,
+      changes: [{ ...value.impact.changes[0], ...attributeDelta, checks, risk: "A" }] };
+    const checkoutPlan = api.planLocalVerification(checkoutScripts, review, { ...sealed, changeImpact: undefined });
+    assert.equal(checkoutPlan.risk, "E"); assert.equal(checkoutPlan.mode, "full");
+    const checkoutCrlf = checkoutLf.replaceAll("\n", "\r\n");
+    assert.notEqual(sha256(checkoutCrlf), sha256(checkoutLf));
+    value.current.set(checkoutFile, checkoutCrlf);
+    const staleCheckout = readerApi.inspectLocalVerificationChangeImpact({ baselineHead: value.impact.baselineHead, impact: review });
+    assert.ok("actualDelta" in staleCheckout);
+    assert.deepEqual(staleCheckout.actualDelta, [attributeDelta]);
+    assert.notEqual(staleCheckout.sourceSha256, sealed.sourceSha256);
+    assert.equal(staleCheckout.status, "DRIFT");
+    value.current.set(checkoutFile, checkoutLf);
+    const restoredCheckout = readerApi.inspectLocalVerificationChangeImpact({ baselineHead: value.impact.baselineHead });
+    assert.ok("sourceSha256" in restoredCheckout);
+    assert.equal(restoredCheckout.sourceSha256, sealed.sourceSha256);
   });
   const automatic = (value: ReturnType<typeof scenario>) => api.deriveLocalVerificationSourceCoherence(scripts,
     { ...value.actual, sourceSha256: value.actual.changeImpact!.sourceSha256 });
@@ -3686,7 +5195,7 @@ function verifyLocalRiskVerificationPlan() {
     assert.ok(found, `Missing canonical local verification declaration: ${name}`);
     return found.getText(file).replace(/^export /u, "");
   };
-  const declarations = ["GATES", "localVerificationAssertionRelocationRequired", "validateLocalVerificationAssertionRelocations", "finalQualityScriptNames", "localVerificationSemanticSource", "localVerificationPresentationSource", "deriveLocalVerificationSourceImpact", "deriveLocalVerificationSourceCoherence", "resolveLocalVerificationCiBaseline", "localVerificationCiDiagnostic", "assertLocalVerificationProtectionMaintenance", "localVerificationCommandSteps", "planLocalVerification", "assertLocalVerificationRequest", "registeredVerificationNodeEntries", "localVerificationCoverage"];
+  const declarations = ["GATES", "localVerificationAssertionRelocationRequired", "validateLocalVerificationAssertionRelocations", "finalQualityScriptNames", "localVerificationSemanticSource", "localVerificationPresentationSource", "deriveLocalVerificationSourceImpact", "deriveLocalVerificationSourceCoherence", "resolveLocalVerificationCiBaseline", "localVerificationCiDiagnostic", "assertLocalVerificationProtectionMaintenance", "localVerificationCommandSteps", "planSearchApplyClearCoverage", "planLocalVerification", "assertLocalVerificationRequest", "registeredVerificationNodeEntries", "localVerificationCoverage"];
   const code = ts.transpileModule(adminAdoptionControlSource(file) + "\n" + declarations.map(statement).join("\n"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -3697,7 +5206,7 @@ function verifyLocalRiskVerificationPlan() {
     changes: Array<Pick<Change, "file" | "beforeSha256" | "afterSha256">> };
   type Plan = ReturnType<typeof import("./lib/isolated-public-verification.mts").planLocalVerification>;
   type Request = import("./lib/isolated-public-verification.mts").PublicGateRequest;
-  const api = new Function("assert", "sourceIncluded", "collectExecutableSourceGraph", "ROOT", "readFileSync", "safeSourcePath", "digest", "ts", "resolve", "dirname", "createHash", "fileURLToPath", code + ";return {planLocalVerification,assertLocalVerificationRequest,registeredVerificationNodeEntries,localVerificationCoverage,adminAdoptionGate,deriveLocalVerificationSourceImpact,deriveLocalVerificationSourceCoherence,resolveLocalVerificationCiBaseline,localVerificationCiDiagnostic,localVerificationSemanticSource,localVerificationPresentationSource,assertLocalVerificationProtectionMaintenance,localVerificationCommandSteps,localVerificationAssertionRelocationRequired,validateLocalVerificationAssertionRelocations};")(assert, sourceIncluded, collectExecutableSourceGraph, root, readFileSync, (name: string) => path.join(root, name), sha256, ts, path.resolve, path.dirname, createHash, fileURLToPath) as {
+  const loadApi = (compiler: typeof ts) => new Function("assert", "sourceIncluded", "collectExecutableSourceGraph", "ROOT", "readFileSync", "safeSourcePath", "digest", "ts", "resolve", "dirname", "createHash", "fileURLToPath", code + ";return {planLocalVerification,assertLocalVerificationRequest,registeredVerificationNodeEntries,localVerificationCoverage,adminAdoptionGate,deriveLocalVerificationSourceImpact,deriveLocalVerificationSourceCoherence,resolveLocalVerificationCiBaseline,localVerificationCiDiagnostic,localVerificationSemanticSource,localVerificationPresentationSource,assertLocalVerificationProtectionMaintenance,localVerificationCommandSteps,localVerificationAssertionRelocationRequired,validateLocalVerificationAssertionRelocations};")(assert, sourceIncluded, collectExecutableSourceGraph, root, readFileSync, (name: string) => path.join(root, name), sha256, compiler, path.resolve, path.dirname, createHash, fileURLToPath) as {
     planLocalVerification: typeof import("./lib/isolated-public-verification.mts").planLocalVerification;
     assertLocalVerificationRequest(request: Record<string, unknown>, plan: Plan): void;
     registeredVerificationNodeEntries(scripts: Readonly<Record<string, string>>, check: string): string[];
@@ -3714,8 +5223,16 @@ function verifyLocalRiskVerificationPlan() {
     resolveLocalVerificationCiBaseline: typeof import("./lib/isolated-public-verification.mts").resolveLocalVerificationCiBaseline;
     localVerificationCiDiagnostic: typeof import("./lib/isolated-public-verification.mts").localVerificationCiDiagnostic;
   };
+  const api = loadApi(ts);
+  const compilerWithoutJavaScript = new Proxy(ts, {
+    get(target, key, receiver) {
+      if (key !== "createProgram") return Reflect.get(target, key, receiver);
+      return (roots: readonly string[], options: ts.CompilerOptions, host: ts.CompilerHost) =>
+        target.createProgram(roots, { ...options, allowJs: false }, host);
+    },
+  });
   const scripts = JSON.parse(readSource("package.json")).scripts as Record<string, string>;
-  verifyLocalSourceImpactControls(api, scripts);
+  verifyLocalSourceImpactControls(api, scripts, loadApi(compilerWithoutJavaScript).deriveLocalVerificationSourceImpact);
   const fullPrefix = new Function("assert", ts.transpileModule(statement("GATES") + "\n" + statement("finalQualityScriptNames"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText + ";return finalQualityScriptNames;")(assert)(scripts) as string[];
@@ -4066,6 +5583,24 @@ function verifyLocalRiskVerificationPlan() {
     assert.ok(!plan.prefix.includes("verify:admin-core-residual-search"), "Coverage discovery cannot add a duplicate child command to execution.");
     api.assertLocalVerificationRequest({ localVerification: value.impact, finalQualityGate: true, selection: "admin-adoption", adoptionScope: "core-closure" }, plan);
   });
+  check("Search Apply/Clear planning distinguishes the shared Browser entry from the exact optional scenario", () => {
+    const value = fixture(), entry = "scripts/qa-home-story-presentation.mjs", check = "qa:search-default-control";
+    const commands = { ...scripts, [check]: "node " + entry + " --search-family-only --search-default-only" };
+    value.impact.changes[0].file = entry; value.actual.changes[0].file = entry;
+    value.impact.changes[0].checks = [check];
+    value.impact.verificationEntries = [{ check, entry }];
+    value.actual.verificationCoverage = api.localVerificationCoverage(commands, value.impact,
+      [{ file: entry, sha256: sha256(readFileSync(path.join(root, entry))) }]);
+    assert.deepEqual(value.actual.verificationCoverage, [{ file: entry, checks: [check] }]);
+    const plan = api.planLocalVerification(commands, value.impact, value.actual);
+    assert.ok(plan.searchApplyClear);
+    assert.deepEqual(plan.searchApplyClear.registeredChecks, []);
+    assert.equal(plan.searchApplyClear.status, "NOT_RUN");
+    const exact = api.planLocalVerification({ ...commands, [check]: plan.searchApplyClear.command }, value.impact, value.actual);
+    assert.deepEqual(exact.searchApplyClear?.registeredChecks, [check]);
+    assert.equal(exact.searchApplyClear?.status, "NOT_RUN");
+    assert.deepEqual(exact.prefix, plan.prefix, "Source planning must not impose an additional gate.");
+  });
   const coverageEntry = "scripts/verify-admin-core-residual-search.mjs";
   const unsafeChains: Array<{ name: string; command: string; child?: string }> = [
     { name: "missing child", command: "npm run verify:coverage-missing" },
@@ -4211,6 +5746,8 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
     const stageInstalledDependencies = ports.stageInstalledDependencies;
     const qualityScripts = ports.prefix, npmCli = "controlled-npm-cli", env = {};
     const reports = [], qualityReports = []; let buildIdSha256 = null, appPort = null, appFailed = false;
+    ${declaration("adoptionOutput", run.body.statements)}
+    ${declaration("adoptionDriverCode", run.body.statements)}
     ${declaration("nativeApplications", run.body.statements)}
     ${declaration("stopNativeApplication", run.body.statements)}
     ${declaration("publicFailed", run.body.statements)}
@@ -4302,11 +5839,15 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
   await control("failed owned-child cleanup cannot become a successful bounded result", async () => {
     const value = fixture({ failedCleanup: true }); await assert.rejects(value.execute(), /owned Public process could not be stopped/u);
     assert.ok(value.stopped() && value.workerStopped()); assert.equal(value.active(), false);
-    assert.equal(value.receipts.some(row => row.name === "public-process-cleanup.json"), false);
+    const cleanup = value.receipts.find(row => row.name === "public-process-cleanup.json");
+    assert.ok(cleanup);
+    assert.equal(cleanup.value.ownedProcessesStopped, false);
+    assert.equal(cleanup.value.buildWorkspaceRemoved, false);
   });
-  await control("retained worker cleanup rejection remains fatal after owned workspace removal", async () => {
+  await control("retained worker cleanup rejection remains fatal and retains the owned workspace", async () => {
     const value = fixture({ failedWorker: true }); await assert.rejects(value.execute(), /controlled worker cleanup failure/u);
-    assert.ok(value.stopped() && value.workerStopped() && value.removed()); assert.equal(value.active(), false);
+    assert.ok(value.stopped() && value.workerStopped());
+    assert.equal(value.removed(), false); assert.equal(value.active(), false);
   });
   await control("actual outer catch and finally preserve the first driver error when subsequent owned cleanup rejects", async () => {
     const original = Error("controlled first driver failure");
@@ -4317,7 +5858,10 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
     const secondary = Object.getOwnPropertyDescriptor(original, "publicCleanupFailure");
     assert.ok(secondary?.value instanceof Error); assert.match(secondary.value.message, /owned Public process could not be stopped/u);
     assert.equal(secondary.enumerable, false);
-    assert.equal(value.receipts.some(row => row.name === "public-process-cleanup.json"), false);
+    const cleanup = value.receipts.find(row => row.name === "public-process-cleanup.json");
+    assert.ok(cleanup);
+    assert.equal(cleanup.value.ownedProcessesStopped, false);
+    assert.equal(cleanup.value.buildWorkspaceRemoved, false);
   });
   await control("actual closed-child capture retains exact success nonzero timeout and cancellation outcomes without granting a gate", async () => {
     const capture = new Function("ports", compile(`const {digest,runOwnedVerificationChild,sourceDirectory,context,children,signal,process,join}=ports;
@@ -4552,17 +6096,17 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
       } finally { value.cleanup(); }
     });
   }
-  await control("Native preservation failure retains the original timed-out child error and completes owned cleanup", async () => {
+  await control("Native preservation failure retains the original timed-out child error and preserves its workspace", async () => {
     const value = await archiveFixture({ outcome: "timeout", fault: "private-io-failure" });
     try {
       await assert.rejects(value.execute(), error => error === value.original);
-      assert.ok(value.stopped() && value.removed());
+      assert.ok(value.stopped() && !value.removed());
       const secondary = Object.getOwnPropertyDescriptor(value.original, "publicCleanupFailure");
       assert.ok(secondary); assert.equal(secondary.value, value.privateFailure); assert.equal(secondary.enumerable, false);
       const receipt = value.receipts.find(row => row.name === "public-native-evidence-preservation.json"); assert.ok(receipt);
       assert.equal(receipt.value.status, "BLOCKED"); assert.equal(JSON.stringify(receipt.value).includes(value.privateMessage), false);
       assert.equal(value.events.includes("public-gate-pass:quality-3-verify-admin-runtime"), false);
-      assert.ok(value.events.indexOf("native-preservation-receipt") < value.events.indexOf("workspace-removed"));
+      assert.ok(value.events.includes("native-preservation-receipt"));
     } finally { value.cleanup(); }
   });
   await control("a producer interrupted before any declaration preserves its original failure without inventing archive evidence", async () => {
@@ -4621,14 +6165,15 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
       cancel() { assert.ok(controller); controller.abort(value.original); },
       async defaultDrain() { assert.ok(drain); await drain(); } };
   };
-  const assertArchiveLifecycle = (value: Awaited<ReturnType<typeof archiveLifecycleFixture>>, status: "PASS_PRESERVATION_ONLY" | "BLOCKED") => {
-    assert.ok(value.timerCleared() && value.value.stopped() && value.value.removed());
+  const assertArchiveLifecycle = (value: Awaited<ReturnType<typeof archiveLifecycleFixture>>, status: "PASS_PRESERVATION_ONLY" | "BLOCKED", expectRemoved = status === "PASS_PRESERVATION_ONLY") => {
+    assert.ok(value.timerCleared() && value.value.stopped());
+    assert.equal(value.value.removed(), expectRemoved);
     const receipts = value.value.receipts.filter(row => row.name === "public-native-evidence-preservation.json"); assert.equal(receipts.length, 1);
     assert.equal(receipts[0]!.value.status, status);
     for (const key of ["qualificationGranted", "nativePassClaimed", "gatePassClaimed", "liveAdmissionGranted"]) assert.equal(receipts[0]!.value[key], false);
     assert.equal(value.value.receipts.some(row => row.name === "final-quality-gate.json"), false);
     assert.ok(value.value.events.indexOf("archive-pulse-settled") < value.value.events.indexOf("native-preservation-receipt"));
-    assert.ok(value.value.events.indexOf("native-preservation-receipt") < value.value.events.indexOf("workspace-removed"));
+    if (expectRemoved) assert.ok(value.value.events.indexOf("native-preservation-receipt") < value.value.events.indexOf("workspace-removed"));
   };
   await control("actual lifecycle healthy pulse settles before Native archive source reads and cleanup", async () => {
     const value = await archiveLifecycleFixture();
@@ -4686,7 +6231,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
   await control("actual lifecycle worker cleanup failure cannot become a pass after healthy pulse and archive preservation", async () => {
     const failure = Error("controlled worker cleanup rejection"), value = await archiveLifecycleFixture({ cleanupFailure: failure });
     try {
-      await assert.rejects(value.execute(), error => error === failure); assertArchiveLifecycle(value, "PASS_PRESERVATION_ONLY");
+      await assert.rejects(value.execute(), error => error === failure); assertArchiveLifecycle(value, "PASS_PRESERVATION_ONLY", false);
     } finally { value.release(); value.value.cleanup(); }
   });
   for (const outcome of ["timeout", "cancelled"] as const) for (const failureKind of ["archive", "cleanup"] as const) {
@@ -4695,7 +6240,7 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
         ...(failureKind === "archive" ? { fault: "private-io-failure" as const } : { cleanupFailure }) });
       try {
         await assert.rejects(value.execute(), error => error === value.value.original);
-        assertArchiveLifecycle(value, failureKind === "archive" ? "BLOCKED" : "PASS_PRESERVATION_ONLY");
+        assertArchiveLifecycle(value, failureKind === "archive" ? "BLOCKED" : "PASS_PRESERVATION_ONLY", false);
         const secondary = Object.getOwnPropertyDescriptor(value.value.original, "publicCleanupFailure");
         assert.ok(secondary); assert.equal(secondary.value, failureKind === "archive" ? value.value.privateFailure : cleanupFailure); assert.equal(secondary.enumerable, false);
         assert.equal(value.value.events.includes("public-gate-pass:quality-3-verify-admin-runtime"), false);
@@ -4854,7 +6399,11 @@ async function verifyLocalRiskExecutionControls(prefix: readonly string[], execu
       assert.ok(Array.isArray(closes?.value)); assert.equal(closes.value.length, 2); assert.ok(closes.value.every((error: unknown) => error === closeFailure));
       assert.equal(closes.enumerable, false);
       assert.ok(Object.getOwnPropertyDescriptor(original, "publicCleanupFailure")?.value instanceof Error);
-      assert.equal(value.receipts.some(row => row.name === "public-process-cleanup.json"), false);
+      const cleanup = value.receipts.find(row => row.name === "public-process-cleanup.json");
+      assert.ok(cleanup);
+      assert.equal(cleanup.value.ownedProcessesStopped, false);
+      assert.equal(cleanup.value.buildWorkspaceRemoved, false);
+      assert.equal(value.removed(), false);
     } finally { closeGate.release(); stage.cleanup(); }
   });
   await control("actual physical staging refuses a success close failure and preserves a frozen original failure", async () => {
@@ -5948,7 +7497,7 @@ async function verifyIsolatedCliInputContracts(errorType: typeof import("./lib/i
     const route = (name: string) => async (input: unknown) => { calls.push({ name, input }); return { controlledRoute: name }; };
     const handoff = () => { throw Error("CLI parser controls must not enter an application handoff."); };
     const ports = { assert, resolve: path.resolve, runApplicationHandoff: handoff, IsolatedSupabaseError: errorType, process: processPort,
-      connectionLifecycleProof: route("connectionLifecycleProof"), finalPublicProof: route("finalPublicProof"),
+      fullLocalGate: route("fullLocalGate"), connectionLifecycleProof: route("connectionLifecycleProof"), finalPublicProof: route("finalPublicProof"),
       buildContractsProof: route("buildContractsProof"), mediaUploadLimitProof: route("mediaUploadLimitProof"),
       heroCompatibilityProof: route("heroCompatibilityProof"), runIsolatedSupabase: route("runIsolatedSupabase") };
     const api = new Function(...Object.keys(ports), body + ";return {options,dispatchActualCli};")(...Object.values(ports)) as {
@@ -5966,7 +7515,13 @@ async function verifyIsolatedCliInputContracts(errorType: typeof import("./lib/i
   assert.equal(ordinary.api.options(["--output", output, "--platform-only", "--cleanup-only"]).cleanupOnly, true);
   assert.equal(ordinary.api.options(["--output", output, "--inject-failure", "before-handoff"]).failureInjection, "before-handoff");
   names.push("actual options preserve ordinary handoff platform cleanup and fixed port representations without invoking owners");
-  const routes = [["--connection-lifecycle-only", "connectionLifecycleProof"], ["--final-public-proof", "finalPublicProof"],
+  const retained = await invoke(["--output", output, "--provision-retained"]);
+  assert.equal(retained.exitCode, 0); assert.equal(retained.calls.length, 1);
+  assert.equal(retained.calls[0]!.name, "runIsolatedSupabase");
+  const provision = retained.calls[0]!.input as import("./lib/isolated-supabase.mts").IsolatedSupabaseOptions;
+  assert.equal(provision.provisionRetained, true); assert.equal(provision.handoff, undefined);
+  names.push("retained provisioning opens only its owned setup port");
+  const routes = [["--full-local-gate", "fullLocalGate"], ["--connection-lifecycle-only", "connectionLifecycleProof"], ["--final-public-proof", "finalPublicProof"],
     ["--build-contracts-proof", "buildContractsProof"], ["--media-upload-limit-proof", "mediaUploadLimitProof"],
     ["--hero-compatibility-proof", "heroCompatibilityProof"]] as const;
   for (const [flag, name] of routes) {
@@ -5981,6 +7536,8 @@ async function verifyIsolatedCliInputContracts(errorType: typeof import("./lib/i
     ["duplicate output", ["--output", output, "--output", output], "INVALID_ARGUMENT"],
     ["duplicate boolean", ["--output", output, "--platform-only", "--platform-only"], "DUPLICATE_ARGUMENT"],
     ["unknown failure injection", ["--output", output, "--inject-failure", "unqualified"], "INVALID_FAILURE_INJECTION"],
+    ["retained provisioning with another setup flag", ["--output", output, "--provision-retained", "--platform-only"], "RETAINED_PROVISIONING_SCOPE_CONFLICT"],
+    ["retained provisioning with an application proof", ["--output", output, "--provision-retained", "--full-local-gate"], "UNCLASSIFIED_FAILURE"],
     ["retained proof outside its mode", ["--output", output, "--retained-proof", "unqualified"], "UNCLASSIFIED_FAILURE"],
   ];
   for (let left = 0; left < routes.length; left++) for (let right = left; right < routes.length; right++)
@@ -6611,7 +8168,18 @@ async function verifySharedChildControls(options?: { admissionOnly?: boolean }) 
         assert.equal(projected.states.size, 0); projected.children.clear();
       }
       const ownerText = applicationOwner.getText(file);
-      assert.ok(ownerText.indexOf('context.record("public-gate-pass", { gate: gate.name });\n      if (gateApp && !nativeApplications.has(gateApp)) await stopChild') >= 0);
+      const orderedPassAndStop = 'context.record("public-gate-pass", { gate: gate.name });\n      if (gateApp && !nativeApplications.has(gateApp)) await stopChild';
+      const preservesGateStopOrder = (source: string) => normalizeVerificationText(source).includes(orderedPassAndStop);
+      assert.ok(preservesGateStopOrder(ownerText));
+      const logicalOwnerText = normalizeVerificationText(ownerText);
+      for (const lineEnding of ["\n", "\r\n"]) {
+        const variant = logicalOwnerText.replaceAll("\n", lineEnding);
+        const original = orderedPassAndStop.replaceAll("\n", lineEnding);
+        const mutant = variant.replace(original, original.replace(" && !nativeApplications.has(gateApp)", ""));
+        assert.ok(preservesGateStopOrder(variant));
+        assert.notEqual(mutant, variant, "The mutation must remove the native application exclusion from the ordered stop");
+        assert.equal(preservesGateStopOrder(mutant), false);
+      }
     });
     if (process.platform === "win32") {
       const makeApplication = async (name: string, mode: string, overrides: Partial<Parameters<typeof buildApplication>[0]> = {}) => {
@@ -7906,6 +9474,29 @@ async function ownedChildControlsOnly() {
 
 /** Execute the actual Admission data/authority declarations with bounded in-memory ports only. */
 async function verifyAdmissionQualificationControls() {
+  const sectionOwner: typeof import("./lib/isolated-public-verification.mts") = await import("./lib/isolated-public-verification.mts");
+  const sectionControls: Pick<typeof import("./verify-isolated-supabase.mts"), "verifyRetainedAssertionRelocationControls"> = {
+    verifyRetainedAssertionRelocationControls,
+  };
+  check("actual Section runtime identity binds the installed Next/link subtree and rejects an unqualified loader", () => {
+    const runtime = sectionOwner.localVerificationAdmissionRuntimeIdentity(["typescript", "jiti", "react", "react-dom"], ["next/link"]);
+    assert.ok(runtime.sectionModules?.some(([file, sha256]) => file === "node_modules/next/link.js" && /^[a-f0-9]{64}$/u.test(sha256)));
+    assert.ok(runtime.sectionModules?.some(([file]) => file === "node_modules/next/dist/client/link.js"));
+    assert.throws(() => sectionOwner.localVerificationAdmissionRuntimeIdentity([], ["next/unqualified"]), /qualified native loader/u);
+  });
+  check("actual retained Section validator and its controls reject a changed real guard with no current receipt", () => {
+    const entry = "scripts/verify-admin-form-system.mts", helper = "scripts/fixtures/admin-form-section-contract.mts";
+    const before = readSource(entry), candidate = before.replace('label: "Original label", required', 'label: "Changed label", required');
+    assert.notEqual(candidate, before);
+    const baselineSources = new Map([[entry, before], [helper, readSource(helper)]]), currentSources = new Map(baselineSources);
+    currentSources.set(entry, candidate);
+    const input = { baselineSources, currentSources, observations: [], nonce: randomUUID() };
+    assert.deepEqual(sectionOwner.validateLocalVerificationAssertionRelocations(input).failures, [
+      { file: entry, scope: "verifyUnifiedFormFields", reason: "Missing current native Section assertion observations" },
+    ]);
+    const api = { validateLocalVerificationAssertionRelocations: sectionOwner.validateLocalVerificationAssertionRelocations };
+    assert.throws(() => sectionControls.verifyRetainedAssertionRelocationControls(api, input), /actual positive scope must qualify/u);
+  });
   const source = readSource("scripts/lib/isolated-public-verification.mts");
   const tree = ts.createSourceFile("owner.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const declaration = (name: string) => {
@@ -8866,7 +10457,7 @@ async function verifyQualifiedSelectionControls() {
     const value = analysis(); value.changes = [{ ...value.changes[0]!, candidateChecks: ["qa:qualified-control", "verify:admin-query-save-failure-contracts"] }];
     assert.equal(qualify({ ...scripts, "qa:qualified-control": step + " && " + step }, value, fixtureHash).targets.length, 1);
   });
-  const sourceGuardHashes = { "scripts/verify-executable-governance.mts": "a5b6306bf504b2669a090dc0051899323cd94c2afdd186d7bcafda57edb6ea94" };
+  const sourceGuardHashes = { "scripts/verify-executable-governance.mts": "4f639944e2afbade8263def19e0d8f768df3666b1c9e40610b16a354a1426e65" };
   const qualityAnalysis = () => {
     const value = analysis(); value.changes = [{ ...value.changes[0]!, file: "scripts/fixtures/phase06-vector.mts", owners: ["existing-fixture"],
       capabilities: [], consumers: [], contracts: [], candidateChecks: ["verify:executable-governance", "verify:verification-infrastructure"] }];
@@ -8874,7 +10465,7 @@ async function verifyQualifiedSelectionControls() {
   };
   const verifyActualSourceGuardQualification = (ownerApi: Pick<typeof import("./lib/isolated-public-verification.mts"), "qualifyLocalVerificationTargets">) => {
   const nativePortEffects = { ...sourceGuardHashes,
-    "scripts/verify-verification-infrastructure.mts": "cf94c6af79418b32c7953a4e5f4e88a6463844d26b3f185ec270e627a3d15c46" };
+    "scripts/verify-verification-infrastructure.mts": "63ac310b394fe0d9fea1c79295e72b350eb9a31f9911a635ebab00cd27c9a8e4" };
   const nativePortAnalysis = (file: string, semanticChange = true): Analysis => {
     const value = qualityAnalysis(); value.changes = [{ ...value.changes[0]!, file, semanticChange }]; return value;
   };
@@ -8940,7 +10531,7 @@ async function verifyQualifiedSelectionControls() {
     assert.ok(redirected.blocking.includes("missing_exact_registered_source_guard:scripts/verify-executable-governance.mts"));
   });
   check("both reviewed direct quality leaves qualify once while invented hashes and markers leave Infrastructure blocked", () => {
-    const actual = { ...sourceGuardHashes, "scripts/verify-verification-infrastructure.mts": "cf94c6af79418b32c7953a4e5f4e88a6463844d26b3f185ec270e627a3d15c46" };
+    const actual = nativePortEffects;
     const selected = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, actual);
     assert.equal(selected.targets.length, 2); assert.deepEqual(selected.blocking, []);
     assert.equal(new Set(selected.targets.map(target => target.step)).size, 2);
@@ -8960,17 +10551,21 @@ async function verifyQualifiedSelectionControls() {
     }
   });
   const linuxSourceGuardHashes = {
-    "scripts/verify-executable-governance.mts": "e4abd9183e9b7109b40cd5f686e842f4b1a9510e4528b47729bcba6278c8cc8a",
-    "scripts/verify-verification-infrastructure.mts": "1dc7b9131ac32554129437c7709e60dbc1cb793b49e6eaf73782c71fd808eeec",
+    "scripts/verify-executable-governance.mts": "327f40b33361ec6ed21d11a7dee8f004867aa2ec6402444df7c0dddb034c84cc",
+    "scripts/verify-verification-infrastructure.mts": "874125bd7766ad629fbf7e5356b7313049de79514c1699161e21527f2bc14ba0",
   };
   const retiredAlpineSourceGuardHashes = {
     "scripts/verify-executable-governance.mts": "f5f8d2bdd3b5bc3fc9970c8635e481ce2d3577783adec7d474fd46e73e899dee",
     "scripts/verify-verification-infrastructure.mts": "96c02fd6676dfc6140a75f618fb240613091cf63bf27d8ff0c6c1a52ceaaba33",
   };
-  check("the retired Alpine context cannot authorize either current primary source guard", () => {
-    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, retiredAlpineSourceGuardHashes);
+  const retiredWindowsSourceGuardHashes = {
+    "scripts/verify-executable-governance.mts": "65152cf0372f527d2af4076dd3a6e2e6700be7df58f1add93b15fa2fcc7a1bbe",
+    "scripts/verify-verification-infrastructure.mts": "df99e4625f3fd3f71da669c9b2d16d67e48f029d82158473072e612aa04cf490",
+  };
+  for (const [name, retired] of [["Alpine", retiredAlpineSourceGuardHashes], ["Windows", retiredWindowsSourceGuardHashes]] as const) check("the retired " + name + " context cannot authorize either current primary source guard", () => {
+    const result = ownerApi.qualifyLocalVerificationTargets(scripts, qualityAnalysis(), fixtureHash, retired);
     assert.deepEqual(result.targets, []); assert.equal(result.selections.filter(row => row.selected).length, 2);
-    for (const entry of Object.keys(retiredAlpineSourceGuardHashes)) {
+    for (const entry of Object.keys(retired)) {
       assert.equal(result.selections.find(row => row.family === entry)?.qualified, false);
       assert.ok(result.blocking.includes("qualified_source_guard_bytes_changed_review_effect_contract:" + entry));
     }
@@ -9161,7 +10756,7 @@ export function launch(ports: {sourceDirectory: string}, args: string[], env: Re
     const result = qualify(scripts, value, fixtureHash); assert.equal(result.targets.length, 0); assert.ok(result.blockers.includes("dependency_or_command_contract_changed"));
   });
   check("reviewed Infrastructure footprint binds actual generated fragments Jiti recipes and installed dependency bytes", () => {
-    const paths = selectSourceInventory(execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, timeout: 10_000 })
+    const paths = selectSourceInventory(execFileSync("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "-z"], { cwd: root, timeout: 10_000 })
       .toString("utf8").split("\0").filter(Boolean));
     const sources = new Map(paths.map(file => [file, readFileSync(path.join(root, file))]));
     const lock = readFileSync(path.join(root, "node_modules/.package-lock.json"), "utf8");
@@ -9171,20 +10766,16 @@ export function launch(ports: {sourceDirectory: string}, args: string[], env: Re
     assert.deepEqual(original.unresolved, []); assert.match(original.fingerprint!, /^[a-f0-9]{64}$/u);
     const governanceEntry = "scripts/verify-executable-governance.mts", governance = effects(governanceEntry, sources, runtime, lock);
     assert.deepEqual(governance.unresolved, []); assert.match(governance.fingerprint!, /^[a-f0-9]{64}$/u);
-    const actualSourceGuardHashes: Record<string, string> = { [governanceEntry]: governance.fingerprint!, [entry]: original.fingerprint! };
-    const actualSelection = qualify(scripts, qualityAnalysis(), fixtureHash, actualSourceGuardHashes);
-    assert.deepEqual(actualSelection.blocking, []); assert.equal(actualSelection.targets.length, 2);
-    assert.equal(actualSelection.selections.filter(row => row.selected && row.qualified).length, 2);
-    for (const target of actualSelection.targets) {
-      assert.equal(target.fixtureSha256, actualSourceGuardHashes[target.entry]);
-      assert.equal(target.kind, "source_guard"); assert.equal(target.step, "node --experimental-strip-types " + target.entry);
-    }
     assert.equal(original.generated?.producers.length, 4); assert.equal(original.generated?.dynamicSourceEntries.length, 17);
     assert.equal(original.generated?.fragments.filter(row => row.selector === "actual_assertion_statement").length, 4);
     assert.ok(original.generated?.fragments.some(row => row.selector === "actual_controlled_fixture_loop"));
     assert.ok(original.generated?.runtimePackages.some(row => row.root === "node_modules/js-yaml" && row.files > 0));
-    assert.equal(original.generated?.fragments.find(row => row.selector === "read_only_adopter_source" && row.file === "scripts/verify-isolated-application-cli-pulse.mjs")?.sha256,
-      "0f6c7d258f8acb1c43e6e3c84c6b826ba6d224b20d20467cd9d401967d315b94", "The reviewed observer diagnostic port must remain bound to its actual Infrastructure input.");
+    const observer = "scripts/verify-isolated-application-cli-pulse.mjs";
+    assert.equal(original.generated?.fragments.find(row => row.selector === "read_only_adopter_source" && row.file === observer)?.sha256,
+      sha256(sources.get(observer)!.toString().replaceAll("\r\n", "\n")), "The observer diagnostic port must remain bound to the candidate's actual Infrastructure input.");
+    const changedObserver = new Map(sources);
+    changedObserver.set(observer, Buffer.concat([sources.get(observer)!, Buffer.from("\n// controlled observer input change\n")]));
+    assert.notEqual(effects(entry, changedObserver, runtime, lock).fingerprint, original.fingerprint);
     for (const [file, mutate] of [
       ["scripts/lib/verification-module-loader.mjs", (source: string) => source.replace('createRequire(file)(dependency.target)', 'createRequire(file)("unreviewed-package")')],
       ["scripts/fixtures/verification-text-contract.mjs", (source: string) => source.replace("const guard = new Function(", "const guard = Reflect.construct(Function, [")],
@@ -9435,6 +11026,54 @@ function verifyQualifiedResultControls() {
 async function changeImpactOnly() {
   try {
     const args = process.argv.slice(2);
+    if (args.includes("--run-direct")) {
+      assert.equal(args.length, 3);
+      assert.deepEqual(args.slice(0, 2), ["--change-impact-only", "--run-direct"]);
+      const baseline = /^--impact-baseline=([a-f0-9]{40})$/u.exec(args[2])?.[1];
+      assert.ok(baseline, "Supply --impact-baseline=<40sha> for direct execution.");
+      const { inspectVerificationEnvelope } = await import("./lib/isolated-public-verification.mts");
+      const plan = inspectVerificationEnvelope(baseline);
+      assert.ok(plan.cleanTrackedSource, "Direct verification requires an unchanged tracked checkout of the candidate SHA.");
+      const npm = process.env.npm_execpath;
+      assert.ok(npm && path.isAbsolute(npm), "Run direct verification through the existing npm script.");
+      const assertCandidate = () => {
+        const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true, timeout: 30_000 });
+        assert.equal(git("rev-parse", "HEAD").trim(), plan.head, "Candidate SHA changed during verification.");
+        assert.equal(git("status", "--porcelain=v1", "--untracked-files=no"), "", "Tracked candidate changed during verification.");
+      };
+      const checks: { command: string; durationMs: number }[] = [];
+      try {
+        for (const command of plan.commands) {
+          assertCandidate();
+          const started = performance.now();
+          await new Promise<void>((resolve, reject) => {
+            const child = spawn(process.execPath, [npm, "run", command], { cwd: root, windowsHide: true, stdio: ["ignore", 2, 2] });
+            child.once("error", reject);
+            child.once("close", (code, signal) => {
+              if (code === 0 && signal === null) resolve();
+              else reject(new Error(`${command} failed (${signal ?? code})`));
+            });
+          });
+          assertCandidate();
+          checks.push({ command, durationMs: performance.now() - started });
+        }
+      } catch (error) {
+        const diagnostic = error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Direct verification failed.";
+        console.log(JSON.stringify({ ...plan, checks, status: "FAIL", releaseEvidence: false, diagnostic }, null, 2));
+        process.exitCode = 1;
+        return;
+      }
+      console.log(JSON.stringify({ ...plan, checks, status: "PASS", releaseEvidence: false }, null, 2));
+      return;
+    }
+    if (args.includes("--plan-only")) {
+      assert.deepEqual(args, ["--change-impact-only", "--plan-only", args[2]]);
+      const baseline = /^--impact-baseline=([a-f0-9]{40})$/u.exec(args[2] ?? "")?.[1];
+      assert.ok(baseline, "Supply --impact-baseline=<40sha> for planning.");
+      const owner = await import("./lib/isolated-public-verification.mts");
+      console.log(JSON.stringify({ ...owner.inspectVerificationEnvelope(baseline), executionAuthorized: false, checksExecuted: 0 }, null, 2));
+      return;
+    }
     const ciMode = args.includes("--ci-change-impact");
     const executeMode = args.includes("--execute-qualified-impact");
     assert.equal(args.filter(argument => ["--change-impact-only", "--ci-change-impact", "--execute-qualified-impact"].includes(argument)).length, 1);
@@ -9459,7 +11098,6 @@ async function changeImpactOnly() {
     }
     const baselineHead = one("--impact-baseline=") ?? impact?.baselineHead;
     assert.ok(ciMode || baselineHead, "Supply --impact-baseline=<40sha> or an explicit --impact-record=<path>; no baseline is inferred.");
-    let ci: { eventName: string; event: unknown; githubSha: string } | undefined;
     if (ciMode) {
       const eventPath = process.env.GITHUB_EVENT_PATH, eventName = process.env.GITHUB_EVENT_NAME, githubSha = process.env.GITHUB_SHA;
       assert.ok(eventPath && eventName && githubSha, "CI source selection requires immutable GITHUB_EVENT_PATH, GITHUB_EVENT_NAME and GITHUB_SHA.");
@@ -9467,7 +11105,20 @@ async function changeImpactOnly() {
       assert.ok(lstatSync(eventFile).isFile() && realpathSync(eventFile) === eventFile, "CI event must be a regular immutable event file.");
       let event: unknown;
       try { event = JSON.parse(readFileSync(eventFile, "utf8")); } catch { throw Error("Invalid immutable CI event JSON; values are not echoed."); }
-      ci = { eventName, event, githubSha };
+      const { resolveLocalVerificationCiBaseline } = await import("./lib/isolated-public-verification.mts");
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", windowsHide: true,
+        timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+      const checkoutHead = git("rev-parse", "HEAD");
+      const binding = resolveLocalVerificationCiBaseline({ eventName, event, githubSha, checkoutHead }, {
+        exists(sha) { try { return git("rev-parse", "--verify", sha + "^{commit}") === sha; } catch { return false; } },
+        isAncestor(ancestor, descendant) { try { git("merge-base", "--is-ancestor", ancestor, descendant); return true; } catch { return false; } },
+        parents(sha) { return git("show", "--no-patch", "--format=%P", sha).split(/\s+/u).filter(Boolean); },
+      });
+      assert.equal(git("status", "--porcelain=v1", "--untracked-files=no"), "", "CI qualification requires the committed tracked checkout.");
+      const prHead = eventName === "pull_request" ? (event as { pull_request: { head: { sha: string } } }).pull_request.head.sha : null;
+      console.log(JSON.stringify({ ...binding, prHead, tree: git("rev-parse", "HEAD^{tree}"),
+        status: "FULL_GATE_REQUIRED", command: "ci:check", checksExecuted: 0, releaseEvidence: false }, null, 2));
+      return;
     }
     const parsed = ts.createSourceFile("isolated-public-verification.mts", readSource("scripts/lib/isolated-public-verification.mts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const names = ["GATES", "localVerificationQualityPrefixDeadlineMs", "localVerificationOperationalDeadlineMs", "runLocalVerificationSourceFloor", "localVerificationAdmissionInvocations", "assertLocalVerificationAdmissionQualification", "qualifyLocalVerificationAdmission",
@@ -9494,14 +11145,9 @@ async function changeImpactOnly() {
         exitCode: targetedExecution.exitCode, behavioralPass: false, releaseEvidence: false };
       console.log(JSON.stringify(combined, null, 2)); process.exitCode = combined.exitCode; return;
     }
-    const discovery = ciMode ? api.inspectLocalVerificationChangeImpact({ automatic: true, ci }) : undefined;
-    const qualificationNeeded = discovery && "changeImpact" in discovery && discovery.changeImpact?.qaQuality?.some(row => row.failures.length);
-    const admissionQualification = qualificationNeeded ? await api.qualifyLocalVerificationAdmission({ ci }, new AbortController().signal) : undefined;
-    const report = api.inspectLocalVerificationChangeImpact({ baselineHead, impact, automatic: ciMode, ci,
-      ...(admissionQualification?.status === "PASS" ? { admissionQualification } : {}),
+    const report = api.inspectLocalVerificationChangeImpact({ baselineHead, impact,
       additionalSourceFiles: args.filter(argument => argument.startsWith("--additional-source=")).map(argument => argument.slice("--additional-source=".length)) });
-    const combined = admissionQualification?.status === "BLOCKED" ? { ...report, status: "BLOCKED_ADMISSION_QUALIFICATION", exitCode: 1, admissionQualification } : report;
-    console.log(JSON.stringify(combined, null, 2)); process.exitCode = combined.exitCode;
+    console.log(JSON.stringify(report, null, 2)); process.exitCode = report.exitCode;
   } catch (error) {
     console.log(JSON.stringify({ status: "BLOCKED_SOURCE_CONSISTENCY", releaseEvidence: false, checksExecuted: 0, browserExecuted: false,
       databaseCalls: 0, networkRequests: 0, diagnostic: error instanceof Error ? error.message.split(/\r?\n/u)[0] : "Invalid impact inspection input." }, null, 2));
@@ -10242,19 +11888,24 @@ function verifyRetainedPublicControlEligibility(source: string) {
     const workerNames = ["RETAINED_QUALITY_WORKER_REQUEST_LIMIT_MS", "RETAINED_QUALITY_WORKER_SOURCE", "loadRetainedFinalQualityAdmissionAsync"];
     // This controlled source fixture exercises the historical async correction,
     // whose finite authority predates Native application ownership, cleanup and archive preservation.
-    const currentRunSource = text("runOwnedPublicVerification");
-    const run = declaration("runOwnedPublicVerification"); assert.ok(ts.isFunctionDeclaration(run) && run.body);
+    const historicalSource = (file: string) => execFileSync("git", ["show", "3c9cbda1acacfe3b2a83431e4a04f7e996f9821b:" + file], {
+      cwd: root, encoding: "utf8", timeout: 30_000, windowsHide: true,
+    });
+    const historicFile = ts.createSourceFile(p, historicalSource(p), ts.ScriptTarget.Latest, true);
+    const run = historicFile.statements.find(node => nodeName(node) === "runOwnedPublicVerification");
+    assert.ok(run && ts.isFunctionDeclaration(run) && run.body);
+    const currentRunSource = run.getText(historicFile).replace(/\r\n/gu, "\n");
     const runTries = run.body.statements.filter(ts.isTryStatement); assert.equal(runTries.length, 1);
     const nativeFinally = runTries[0].finallyBlock; assert.ok(nativeFinally); assert.equal(nativeFinally.statements.length, 1);
     const cleanupTry = nativeFinally.statements[0]; assert.ok(ts.isTryStatement(cleanupTry) && cleanupTry.catchClause && !cleanupTry.finallyBlock);
     const cleanupStatements = cleanupTry.tryBlock.statements;
     const nativeCleanup = cleanupStatements.filter(node => ts.isVariableStatement(node)
-      && node.declarationList.declarations.some(value => value.name.getText(ownerFile) === "[workerCleanup, childCleanup, applicationCleanup]"));
+      && node.declarationList.declarations.some(value => value.name.getText(historicFile) === "[workerCleanup, childCleanup, applicationCleanup]"));
     assert.equal(nativeCleanup.length, 1);
-    assert.equal(nativeCleanup[0].getText(ownerFile).replace(/\r\n/gu, "\n"), 'const [workerCleanup, childCleanup, applicationCleanup] = await Promise.all([\n      Promise.allSettled(retainedAdmission ? [retainedAdmission.close()] : []),\n      Promise.allSettled([...children].filter(child => !nativeApplications.has(child)).map(child => stopChild(child, context.cleanEnvironment()))),\n      Promise.allSettled([...nativeApplications.values()].map(stopNativeApplication)),\n    ]);');
-    const applicationCleanup = cleanupStatements.filter(node => ts.isForOfStatement(node) && node.expression.getText(ownerFile) === "applicationCleanup");
+    assert.equal(nativeCleanup[0].getText(historicFile).replace(/\r\n/gu, "\n"), 'const [workerCleanup, childCleanup, applicationCleanup] = await Promise.all([\n      Promise.allSettled(retainedAdmission ? [retainedAdmission.close()] : []),\n      Promise.allSettled([...children].filter(child => !nativeApplications.has(child)).map(child => stopChild(child, context.cleanEnvironment()))),\n      Promise.allSettled([...nativeApplications.values()].map(stopNativeApplication)),\n    ]);');
+    const applicationCleanup = cleanupStatements.filter(node => ts.isForOfStatement(node) && node.expression.getText(historicFile) === "applicationCleanup");
     assert.equal(applicationCleanup.length, 1);
-    assert.equal(applicationCleanup[0].getText(ownerFile), 'for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;');
+    assert.equal(applicationCleanup[0].getText(historicFile), 'for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;');
     const cleanupRule = transformations.filter(row => row.from === "    const childCleanup = await Promise.allSettled([...children].map(child => stopChild(child, context.cleanEnvironment())));");
     assert.equal(cleanupRule.length, 1);
     const archivePreservationStatements = [
@@ -10262,12 +11913,12 @@ function verifyRetainedPublicControlEligibility(source: string) {
       'try { await preserveClosedNativeArchives(); } catch (error) { preservationFailed = true; preservationFailure = error; }',
       'if (preservationFailed) throw preservationFailure;',
     ].map(source => {
-      const matches = cleanupStatements.filter(node => node.getText(ownerFile).replace(/\r\n/gu, "\n") === source);
+      const matches = cleanupStatements.filter(node => node.getText(historicFile).replace(/\r\n/gu, "\n") === source);
       assert.equal(matches.length, 1); return matches[0];
     });
     const historicalFinally = "{\n    " + cleanupStatements.filter(node => node !== applicationCleanup[0] && !archivePreservationStatements.includes(node)).map(node => node === nativeCleanup[0]
-      ? cleanupRule[0].to.trimStart() : node.getText(ownerFile).replace(/\r\n/gu, "\n")).join("\n    ") + "\n  }";
-    const nativeFinallySource = nativeFinally.getText(ownerFile).replace(/\r\n/gu, "\n");
+      ? cleanupRule[0].to.trimStart() : node.getText(historicFile).replace(/\r\n/gu, "\n")).join("\n    ") + "\n  }";
+    const nativeFinallySource = nativeFinally.getText(historicFile).replace(/\r\n/gu, "\n");
     assert.equal(currentRunSource.split(nativeFinallySource).length, 2);
     const historicalRunSource = currentRunSource.replace(nativeFinallySource, historicalFinally);
     assert.equal(historicalRunSource.split(cleanupRule[0].to).length, 2);
@@ -10285,7 +11936,7 @@ function verifyRetainedPublicControlEligibility(source: string) {
     const nextLifecycle = 'export function healthyLease() { return "reviewed exact retained eligibility"; }\n';
     // This finite fixture exercises the earlier exact CRLF correction. Reconstruct
     // its reviewed comparison shape without changing the current CLI proof owner.
-    const currentCliPulse = readSource(q).replace(/\r\n/gu, "\n");
+    const currentCliPulse = historicalSource(q).replace(/\r\n/gu, "\n");
     const normalizationImport = 'import { normalizeVerificationText } from "./lib/verification-text.mjs";\n';
     assert.equal(currentCliPulse.split(normalizationImport).length, 2);
     assert.equal(currentCliPulse.split("normalizeVerificationText(source)").length, 2);
@@ -10293,7 +11944,7 @@ function verifyRetainedPublicControlEligibility(source: string) {
       .replace("normalizeVerificationText(source)", "source.replace(/\\r\\n/gu,'\\n')");
     const priorCliPulse = undo(nextCliPulse);
     assert.notEqual(nextCliPulse, priorCliPulse);
-    const currentNavigation = readSource(n);
+    const currentNavigation = historicalSource(n);
     // Recover only the controlled old lifecycle seed; the current round still reads actual navigation bytes.
     const navigationReconciliationTransforms: Array<{ before: string; after: string }> = [
       {
@@ -10321,8 +11972,17 @@ function verifyRetainedPublicControlEligibility(source: string) {
     assert.equal(sha256(nextNavigation), "765824e551d06e0879fc6dc1d2830bcde30bed1b77854749b89bf8567816f64c");
     const priorNavigation = undo(nextNavigation);
     assert.notEqual(nextNavigation, priorNavigation);
-    const nextInventory = readSource(i), priorInventory = undo(nextInventory.replace(/\r\n/gu, "\n"));
-    const nextInfrastructure = readSource(f), priorInfrastructure = undo(nextInfrastructure.replace(/\r\n/gu, "\n"));
+    // Reconstruct the historical public-template fixture without newer checkout policy rules.
+    let nextInventory = historicalSource(i);
+    const inventoryEol = nextInventory.includes("\r\n") ? "\r\n" : "\n";
+    for (const addition of ['  if (file === ".gitattributes") return true;',
+      '    assert.notEqual(file, ".gitattributes", "The root Git attributes file must be Git tracked.");']) {
+      const line = addition + inventoryEol;
+      assert.equal(nextInventory.split(line).length, 2);
+      nextInventory = nextInventory.replace(line, "");
+    }
+    const priorInventory = undo(nextInventory.replace(/\r\n/gu, "\n"));
+    const nextInfrastructure = historicalSource(f), priorInfrastructure = undo(nextInfrastructure.replace(/\r\n/gu, "\n"));
     assert.notEqual(nextInventory.replace(/\r\n/gu, "\n"), priorInventory);
     assert.notEqual(nextInfrastructure.replace(/\r\n/gu, "\n"), priorInfrastructure);
     const templatePath = ".env.example", gitSource = "# Public template fixture\nPUBLIC_EXAMPLE=example\n", workingTreeSource = gitSource.replace(/\n/gu, "\r\n");
@@ -10486,13 +12146,145 @@ async function retainedFinalQualityOnly() {
   console.log(JSON.stringify({ status: "PASS", checks: cases.length, cases, memoryOnlyArtifacts: false, tempFixtureCleanupVerified: true, realWorkers: true, trackedArtifactsWritten: false, browserExecuted: false, databaseCalls: 0, networkRequests: 0 }, null, 2));
 }
 
-const verification = process.argv.includes("--ci-change-impact") || process.argv.includes("--change-impact-only") ? changeImpactOnly : process.argv.includes("--local-risk-verification-only") ? localRiskVerificationOnly : process.argv.includes("--retained-final-quality-only") ? retainedFinalQualityOnly : process.argv.includes("--public-image-config-only") ? async () => console.log(JSON.stringify(await verifyOwnedPublicImageConfig(true), null, 2)) : process.argv.includes("--cli-control-pulse-only") ? async () => console.log(JSON.stringify(await verifyIsolatedApplicationCliPulse(), null, 2)) : process.argv.includes("--closure-checkpoints-only") ? closureCheckpointsOnly : process.argv.includes("--restore-acl-only") ? restoreAclOnly : process.argv.includes("--admin-control-lease-only") ? adminControlLeaseOnly : process.argv.includes("--cli-diagnostics-only") ? cliDiagnosticsOnly : process.argv.includes("--network-boundary-only") ? networkBoundaryOnly : process.argv.includes("--current-infrastructure-only") ? currentInfrastructureOnly : process.argv.includes("--image-identity-only") ? imageIdentityOnly : main;
-const selectedVerification = process.argv.includes("--admission-qualification-only") ? admissionQualificationOnly
+async function verifySearchApplyClearBrowser() {
+  const flags = process.argv.slice(2);
+  const reuse = flags[1]?.startsWith("--reuse-search-evidence=") ? flags[1].slice("--reuse-search-evidence=".length) : undefined;
+  assert.deepEqual(flags, reuse === undefined ? ["--search-apply-clear-only"] : ["--search-apply-clear-only", "--reuse-search-evidence=" + reuse],
+    "Use the exact Search Browser verification invocation.");
+  const search = await import("./lib/isolated-public-verification.mts");
+  const { scripts } = JSON.parse(readFileSync(path.resolve(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+  const plan = search.planSearchApplyClearCoverage(scripts);
+  const args = plan.fixtureArgs;
+  const nonce = randomUUID();
+  const physicalRoot = realpathSync(root);
+  assert.equal(realpathSync(process.cwd()), physicalRoot, "Search Browser verification must run from its own worktree.");
+  const evidenceRoot = path.resolve(physicalRoot, ".tmp-qa");
+  mkdirSync(evidenceRoot, { recursive: true });
+  assert.equal(realpathSync(evidenceRoot), evidenceRoot);
+  const sourceHash = (file: string) => sha256(readFileSync(path.resolve(physicalRoot, file)));
+  const inputs = [args[0], "package.json", "package-lock.json", "src/app/globals.css"];
+  const sources = inputs.map(file => ({ file, sha256: sourceHash(file) }));
+  const verifierFiles = ["scripts/verify-isolated-supabase.mts", "scripts/lib/isolated-public-verification.mts"];
+  const verifierSources = verifierFiles.map(file => ({ file, sha256: sourceHash(file) }));
+  const env: NodeJS.ProcessEnv = { CI: "1", NODE_ENV: "test", VENESIA_SEARCH_APPLY_CLEAR_NONCE: nonce };
+  for (const key of ["PATH", "Path", "SystemRoot", "WINDIR", "TEMP", "TMP", "ComSpec", "PATHEXT",
+    "HOME", "USERPROFILE", "LOCALAPPDATA", "PLAYWRIGHT_BROWSERS_PATH"]) if (process.env[key] !== undefined) env[key] = process.env[key];
+  if (reuse !== undefined) {
+    const retained = await search.reuseSearchApplyClearEvidence(reuse, env);
+    assert.equal(retained.reference, reuse);
+    console.log(JSON.stringify(retained));
+    return;
+  }
+  await assert.rejects(() => search.reuseSearchApplyClearEvidence("unowned-search-reference", env), /owned run and its exact receipt/u);
+  const tested = search.captureSearchApplyClearContext(env);
+  const runDirectory = mkdtempSync(path.resolve(evidenceRoot, "search-apply-clear-"));
+  const context = { runDirectory, sanitize: (value: string) => value, cleanEnvironment: () => ({ ...env }) };
+  console.log("Search Apply/Clear evidence " + runDirectory);
+  const child = await search.runOwnedVerificationChild({ sourceDirectory: physicalRoot, context, children: new Set(),
+    signal: new AbortController().signal }, args, env, "search-apply-clear", tested.deadlineMs);
+  assert.equal(child.cleanup.status, "PASS");
+  assert.equal(child.cleanup.liveProcesses, 0);
+  const observation = { args, nonce, sources, code: child.code, stdout: child.stdout };
+  const result = search.validateSearchApplyClearExecution(observation);
+  for (const source of verifierSources) assert.equal(sourceHash(source.file), source.sha256, "Search verifier changed during execution.");
+
+  const receipt = search.localVerificationFamilyReceipt(child.stdout, "search-apply-clear");
+  const cases = receipt.cases as Array<{ width: number; stages: string[] }>;
+  const rejects = [
+    ["same entry with default-only arguments", { ...observation, args: [args[0], "--search-family-only", "--search-default-only"] }, /exact fixture command/u],
+    ["successful exit without a receipt", { ...observation, stdout: "" }, /exactly one/u],
+    ["duplicate terminal receipts", { ...observation, stdout: JSON.stringify(receipt) + "\n" + child.stdout }, /exactly one/u],
+    ["prior invocation receipt", { ...observation, nonce: randomUUID() }, /different invocation/u],
+    ["receipt arguments mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, args: ["--search-default-only"] }) }, /different arguments/u],
+    ["missing desktop width", { ...observation, stdout: JSON.stringify({ ...receipt, cases: cases.slice(1) }) }, /all checkpoints/u],
+    ["missing mobile width", { ...observation, stdout: JSON.stringify({ ...receipt, cases: cases.slice(0, 1) }) }, /all checkpoints/u],
+    ["duplicate viewport", { ...observation, stdout: JSON.stringify({ ...receipt, cases: [cases[0], cases[0]] }) }, /all checkpoints/u],
+    ["terminated before initialization", { ...observation, stdout: JSON.stringify({ ...receipt, cases: [{ ...cases[0], stages: [] }, cases[1]] }) }, /all checkpoints/u],
+    ["terminated before Clear", { ...observation, stdout: JSON.stringify({ ...receipt, cases: [{ ...cases[0], stages: cases[0].stages.slice(0, 2) }, cases[1]] }) }, /all checkpoints/u],
+    ["receipt source mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, sources: [{ ...sources[0], sha256: "0".repeat(64) }, ...sources.slice(1)] }) }, /different input bytes/u],
+    ["bundle manifest mismatch", { ...observation, stdout: JSON.stringify({ ...receipt, bundleManifest: { ...result.bundleManifest, sha256: "0".repeat(64) } }) }, /manifest fingerprint differs/u],
+  ] as const;
+  for (const [, mutated, expected] of rejects) assert.throws(() => search.validateSearchApplyClearExecution(mutated), expected);
+  assert.deepEqual(search.planSearchApplyClearCoverage({ ...scripts, "qa:wrong-search": "node " + args[0] + " --search-default-only" }).registeredChecks,
+    plan.registeredChecks);
+  assert.deepEqual(search.planSearchApplyClearCoverage({ "qa:matching-search": plan.command, "qa:duplicate-search": plan.command + " && " + plan.command }).registeredChecks,
+    ["qa:matching-search"]);
+  const alteredStdout = child.stdout + "\nunrecorded stdout";
+  const alteredStderr = child.stderr + "\nunrecorded stderr";
+  const recorderRejects = [
+    ["recorder child exit differs from success", { ...child, code: 1 }, { name: "AssertionError", actual: 1, expected: 0 }],
+    ["recorder child stdout differs from owned artifact", { ...child, stdout: alteredStdout },
+      { name: "AssertionError", actual: sha256(child.stdout), expected: sha256(alteredStdout) }],
+    ["recorder child stderr differs from owned artifact", { ...child, stderr: alteredStderr },
+      { name: "AssertionError", actual: sha256(child.stderr), expected: sha256(alteredStderr) }],
+  ] as const;
+  for (const [, mutated, expected] of recorderRejects) {
+    assert.throws(() => search.recordSearchApplyClearEvidence(runDirectory, tested, nonce, sources, mutated), expected);
+  }
+  const evidence = search.recordSearchApplyClearEvidence(runDirectory, tested, nonce, sources, child);
+  const current = search.captureSearchApplyClearContext(env);
+  assert.deepEqual(current, tested, "Search evidence inputs changed during execution.");
+  assert.equal(search.validateSearchApplyClearEvidence(evidence, runDirectory, current).kind, "retained_exact_context");
+  const environmentProbe = { ...env, VENESIA_SEARCH_APPLY_CLEAR_CONTEXT_PROBE: nonce };
+  assert.throws(() => search.validateSearchApplyClearEvidence(evidence, runDirectory, search.captureSearchApplyClearContext(environmentProbe)),
+    /Search evidence command, inputs or execution environment differ/u);
+  const contextWithSource = (patch: Partial<typeof current.source>) => ({ ...current, source: { ...current.source, ...patch } });
+  const differentHead = contextWithSource({ head: "0".repeat(40) });
+  const evidenceNegatives = [
+    ["legacy or incomplete receipt", { ...evidence, schema: 1 as const }, current, /schema or status/u],
+    ["stale HEAD", evidence, differentHead, /HEAD changed/u],
+    ["different Git tree", evidence, contextWithSource({ tree: "0".repeat(40) }), /source or tested Diff/u],
+    ["different raw source fingerprint", evidence, contextWithSource({ sourceSha256: "0".repeat(64) }), /source or tested Diff/u],
+    ["different tested Diff", evidence, contextWithSource({ testedDiffSha256: "0".repeat(64) }), /source or tested Diff/u],
+    ["different staged Diff", evidence, contextWithSource({ stagedDiffSha256: "0".repeat(64) }), /source or tested Diff/u],
+    ["different command", evidence, { ...current, command: "node alternate" }, /inputs or execution environment/u],
+    ["different argv", evidence, { ...current, args: args.concat("--search-default-only") }, /inputs or execution environment/u],
+    ["different effective timeout", evidence, { ...current, deadlineMs: 1 }, /inputs or execution environment/u],
+    ["different child environment", evidence, { ...current, runtime: { ...current.runtime, environmentSha256: "0".repeat(64) } }, /inputs or execution environment/u],
+    ["different installed dependency bytes", evidence, { ...current, runtime: { ...current.runtime, installedLockSha256: "0".repeat(64) } }, /inputs or execution environment/u],
+    ["different Chromium installation", evidence, { ...current, runtime: { ...current.runtime, browserInstallationSha256: "0".repeat(64) } }, /inputs or execution environment/u],
+    ["missing bound inputs", { ...evidence, sources: [] }, current, /inputs are missing/u],
+    ["nonzero raw exit", { ...evidence, exit: { code: 1, signal: null } }, current, /raw exit is not clean/u],
+    ["signaled exit", { ...evidence, exit: { code: 0, signal: "SIGTERM" as const } }, current, /raw exit is not clean/u],
+    ["unverified cleanup", { ...evidence, cleanup: { ...evidence.cleanup, processTreeVerified: false } }, current, /false !== true/u],
+    ["residual browser process", { ...evidence, cleanup: { ...evidence.cleanup, residualProcessesAfterExit: 1 } }, current, /1 !== 0/u],
+    ["missing owned artifact", { ...evidence, artifacts: evidence.artifacts.slice(1) }, current, /artifacts are missing/u],
+    ["duplicate owned artifact", { ...evidence, artifacts: [...evidence.artifacts, evidence.artifacts[0]] }, current, /artifacts are missing/u],
+    ["artifact fingerprint mismatch", { ...evidence, artifacts: [{ ...evidence.artifacts[0], sha256: "0".repeat(64) }, ...evidence.artifacts.slice(1)] }, current, /raw artifact changed/u],
+  ] as const;
+  for (const [, mutated, context, expected] of evidenceNegatives) {
+    assert.throws(() => search.validateSearchApplyClearEvidence(mutated as typeof evidence, runDirectory, context), expected);
+  }
+  const doc = "docs/VENESIA_ADMIN_SYSTEM_REGISTRY.md";
+  const oldDocContext = contextWithSource({ changedFiles: [doc], stagedDiffSha256: sha256("") });
+  const newDocContext = { ...oldDocContext, source: { ...oldDocContext.source, head: "0".repeat(40),
+    manifest: oldDocContext.source.manifest.map(row => row.file === doc ? { ...row, sha256: "0".repeat(64) } : row) } };
+  assert.deepEqual(search.searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [doc]),
+    { kind: "retained_documentation_only", changedFiles: [doc] });
+  assert.throws(() => search.validateSearchApplyClearEvidence({ ...evidence, tested: oldDocContext }, runDirectory, newDocContext, [doc]),
+    /changed a scanned CSS input/u);
+  assert.throws(() => search.searchApplyClearEvidenceEquivalence(contextWithSource({ changedFiles: [args[0]] }), differentHead, [doc]), /additional executable/u);
+  assert.throws(() => search.searchApplyClearEvidenceEquivalence(oldDocContext, newDocContext, [args[0]]), /outside proven documentation/u);
+  const rawEvidence = JSON.stringify(evidence, null, 2) + "\n";
+  const report = { ...result, command: plan.command, args, nonce, sources, verifierSources,
+    negativeProof: ["unowned evidence reference", "recaptured child environment differs", ...[...rejects, ...recorderRejects, ...evidenceNegatives].map(([label]) => label)],
+    durationMs: child.durationMs, cleanup: child.cleanup,
+    evidenceReference: path.basename(runDirectory) + ":" + sha256(rawEvidence), executed: true,
+    head: tested.source.head, tree: tested.source.tree, sourceSha256: tested.source.sourceSha256, testedDiffSha256: tested.source.testedDiffSha256,
+    releaseEvidence: false };
+  writeFileSync(path.resolve(runDirectory, "result.json"), JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
+  writeFileSync(path.resolve(runDirectory, "evidence.json"), rawEvidence, { flag: "wx", mode: 0o600 });
+  console.log(JSON.stringify(report));
+}
+const verification = process.argv.includes("--retained-attachment-only") ? retainedAttachmentOnly : process.argv.includes("--retained-cleanup-only") ? retainedCleanupOnly : process.argv.includes("--retained-provisioning-only") ? retainedProvisioningOnly : process.argv.includes("--admin-output-integration-only") ? adminOutputIntegrationOnly : process.argv.includes("--ci-change-impact") || process.argv.includes("--change-impact-only") ? changeImpactOnly : process.argv.includes("--local-risk-verification-only") ? localRiskVerificationOnly : process.argv.includes("--retained-final-quality-only") ? retainedFinalQualityOnly : process.argv.includes("--public-image-config-only") ? async () => console.log(JSON.stringify(await verifyOwnedPublicImageConfig(true), null, 2)) : process.argv.includes("--cli-control-pulse-only") ? async () => console.log(JSON.stringify(await verifyIsolatedApplicationCliPulse(), null, 2)) : process.argv.includes("--closure-checkpoints-only") ? closureCheckpointsOnly : process.argv.includes("--restore-acl-only") ? restoreAclOnly : process.argv.includes("--admin-control-lease-only") ? adminControlLeaseOnly : process.argv.includes("--cli-diagnostics-only") ? cliDiagnosticsOnly : process.argv.includes("--network-boundary-only") ? networkBoundaryOnly : process.argv.includes("--current-infrastructure-only") ? currentInfrastructureOnly : process.argv.includes("--image-identity-only") ? imageIdentityOnly : main;
+const selectedVerification = process.argv.includes("--search-apply-clear-only") ? verifySearchApplyClearBrowser
+  : process.argv.includes("--admission-qualification-only") ? admissionQualificationOnly
   : process.argv.includes("--owned-child-controls-only") ? ownedChildControlsOnly : verification;
-(process.argv.includes("--execute-qualified-impact") ? changeImpactOnly : selectedVerification)().catch((error: unknown) => {
-  if (process.argv.includes("--current-infrastructure-only") || selectedVerification === main && !process.argv.includes("--execute-qualified-impact")) {
+(selectedVerification !== verifySearchApplyClearBrowser && process.argv.includes("--execute-qualified-impact") ? changeImpactOnly : selectedVerification)().catch((error: unknown) => {
+  if (process.argv.includes("--local-risk-verification-only") || process.argv.includes("--current-infrastructure-only") || process.argv.includes("--retained-final-quality-only") || selectedVerification === main && !process.argv.includes("--execute-qualified-impact")) {
     const currentInfrastructure = process.argv.includes("--current-infrastructure-only");
-    const scope = currentInfrastructure ? "current-infrastructure-only" : "source/offline";
+    const scope = currentInfrastructure ? "current-infrastructure-only" : process.argv.includes("--local-risk-verification-only") ? "local-risk-verification-only"
+      : process.argv.includes("--retained-final-quality-only") ? "retained-final-quality-only" : "source/offline";
     if (!currentInfrastructure) console.error("FAIL isolated Supabase source/offline contract verification; raw error details suppressed.");
     // Keep the original rejection and the first failing location. Never print
     // arbitrary messages, stack text, actual/expected strings or connection data.

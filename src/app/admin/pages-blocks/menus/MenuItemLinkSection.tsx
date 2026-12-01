@@ -55,7 +55,7 @@ export default function MenuItemLinkSection({
       <>
         <AdminFormGrid columns={3}>
           {children}
-          <AdminCard presentation="premium" className="p-3">
+          <AdminCard presentation="field">
             {parentControl}
           </AdminCard>
         </AdminFormGrid>

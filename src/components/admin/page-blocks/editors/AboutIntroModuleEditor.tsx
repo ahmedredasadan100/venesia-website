@@ -16,10 +16,10 @@ import { useState, type ReactNode } from "react";
 import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import AdminMediaImageField from "../../media/AdminMediaImageField";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminCard, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminActionButton, AdminCard, AdminFormControlHeader, AdminFormField, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../../ui";
 import { linkDefaultFromContainer } from "../../../../lib/admin/links/link-defaults";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
-import { ADMIN_FORM, adminChoiceButtonClassName, adminFormLabelClassName, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM, adminChoiceButtonClassName, ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
 import {
   resolvePageBlockTextFormat,
   type AboutIntroBeatConfig,
@@ -306,18 +306,18 @@ export default function AboutIntroModuleEditor({
         <ModuleEditorFieldGrid>
           <ModuleEditorField nature="short-text" span={6}>
           <ModuleEditorVisibilityAlignRow label={fieldLabels.eyebrow} description="نص قصير يقدّم فكرة القسم ويظهر فوق العنوان." icon={<StoryControlIcon icon="text" />} showName="show_eyebrow" boldName="eyebrow_bold" alignmentName="eyebrow_alignment" showDefault={eyebrowFormat.visible} boldDefault={eyebrowFormat.bold} alignmentDefault={eyebrowFormat.alignment}>
-            <input name="eyebrow" aria-label={fieldLabels.eyebrow} defaultValue={config.eyebrow ?? ""} className={fieldClassName("h-11")} />
+            <input name="eyebrow" aria-label={fieldLabels.eyebrow} defaultValue={config.eyebrow ?? ""} className={fieldClassName()} />
           </ModuleEditorVisibilityAlignRow>
           </ModuleEditorField>
           <ModuleEditorField nature="short-text" span={6}>
           <ModuleEditorVisibilityAlignRow label={fieldLabels.title} description="العنوان الرئيسي للقسم ويظهر بحجم أكبر في الصفحة." icon={<StoryControlIcon icon="content" />} showName="show_title" boldName="title_bold" alignmentName="title_alignment" showDefault={titleFormat.visible} boldDefault={titleFormat.bold} alignmentDefault={titleFormat.alignment}>
-            <input name="title" aria-label={fieldLabels.title} defaultValue={config.title ?? ""} className={fieldClassName("h-11")} />
+            <input name="title" aria-label={fieldLabels.title} defaultValue={config.title ?? ""} className={fieldClassName()} />
           </ModuleEditorVisibilityAlignRow>
           </ModuleEditorField>
           {!isHomeStory ? (
             <ModuleEditorField nature="short-text" span={12}>
             <ModuleEditorVisibilityAlignRow label={fieldLabels.subtitle ?? "العنوان الفرعي"} description="نص مكمل يظهر أسفل العنوان الرئيسي." icon={<AdminModuleTabIcon name="content" />} showName="show_subtitle" boldName="subtitle_bold" alignmentName="subtitle_alignment" showDefault={subtitleFormat.visible} boldDefault={subtitleFormat.bold} alignmentDefault={subtitleFormat.alignment}>
-              <input name="subtitle" aria-label={fieldLabels.subtitle ?? "العنوان الفرعي"} defaultValue={config.subtitle ?? ""} className={fieldClassName("h-11")} />
+              <input name="subtitle" aria-label={fieldLabels.subtitle ?? "العنوان الفرعي"} defaultValue={config.subtitle ?? ""} className={fieldClassName()} />
             </ModuleEditorVisibilityAlignRow>
             </ModuleEditorField>
           ) : null}
@@ -430,11 +430,10 @@ name="image_secondary"
               <div data-home-story-button-panel="data" className="h-full">
                 {renderCtaPanel("data", (
                   <AdminFormGrid columns={1}>
-                    <AdminCard presentation="premium" className="p-3">
-                      <label className={adminFormLabelClassName({ textInset: true })}>
-                        <span data-admin-form-label-text>{fieldLabels.buttonLabel}</span>
-                        <input name="button_label" defaultValue={config.button?.label ?? ""} className={fieldClassName("h-11")} />
-                      </label>
+                    <AdminCard presentation="field">
+                      <AdminFormField layout="inline" label={fieldLabels.buttonLabel}>
+                        <input name="button_label" defaultValue={config.button?.label ?? ""} className={fieldClassName()} />
+                      </AdminFormField>
                     </AdminCard>
                     <AdminCard presentation="premium" className="p-3">
                       <AdminLinkField
@@ -459,6 +458,8 @@ name="image_secondary"
                     <div data-home-story-button-card="target" className="min-w-0 h-full">
                       <AdminCard presentation="premium" className="flex h-full flex-col gap-2 p-3">
                         <AdminFormListboxSelect
+                          controlSize="compact"
+                          layout="inline"
                           name="button_open_target"
                           sizing="full"
                           label={<AdminFormControlHeader presentation="leading-icon" title="فتح الرابط" description="حدد كيف يتم فتح الرابط." icon={<StoryControlIcon icon="link" />} />}
@@ -489,28 +490,25 @@ name="image_secondary"
           <ModuleEditorRepeaterGrid>
             {beats.map((beat, index) => (
               <ModuleEditorRepeaterCard key={index} title={`بطاقة ${index + 1}`} description="الرقم / الشارة، العنوان والوصف." icon={<AdminModuleTabIcon name="section" />}>
-                <label className={adminFormLabelClassName({ textInset: true })}>
-                  <span data-admin-form-label-text>الرقم / الشارة</span>
+                <AdminFormField layout="inline" label="الرقم / الشارة">
                   <input
                     name={`beat_${index}_num`}
                     defaultValue={beat.num ?? ""}
                     placeholder={String(index + 1).padStart(2, "0")}
-                    className={fieldClassName("h-11")}
+                    className={fieldClassName()}
                   />
-                </label>
-                <label className={adminFormLabelClassName({ textInset: true })}>
-                  <span data-admin-form-label-text>العنوان</span>
-                  <input name={`beat_${index}_title`} defaultValue={beat.title ?? ""} className={fieldClassName("h-11")} />
-                </label>
-                <label className={adminFormLabelClassName({ textInset: true })}>
-                  <span data-admin-form-label-text>الوصف</span>
+                </AdminFormField>
+                <AdminFormField layout="inline" label="العنوان">
+                  <input name={`beat_${index}_title`} defaultValue={beat.title ?? ""} className={fieldClassName()} />
+                </AdminFormField>
+                <AdminFormField label="الوصف">
                   <textarea
                     name={`beat_${index}_text`}
                     defaultValue={beat.text ?? ""}
                     rows={3}
-                    className={fieldClassName("resize-y leading-7")}
+                    className={fieldClassName("block resize-y leading-7", "default")}
                   />
-                </label>
+                </AdminFormField>
               </ModuleEditorRepeaterCard>
             ))}
           </ModuleEditorRepeaterGrid>

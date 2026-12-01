@@ -254,16 +254,20 @@ export function menuInteractionSuccess<
   mediaSynchronization: MediaReferenceSynchronizationResult | undefined,
   successMessage: string,
   payload?: Payload,
+  cacheRevalidationPending = false,
 ) {
   const resolved = navigationMutationMessage(
     mediaSynchronization,
     successMessage,
+    cacheRevalidationPending,
   );
   const warning = typeof resolved !== "string";
   return {
     ...(payload ?? ({} as Payload)),
     ok: true as const,
-    code: warning ? "saved_with_media_sync_warning" : "saved",
+    code: cacheRevalidationPending
+      ? "committed_cache_revalidation_pending"
+      : warning ? "saved_with_media_sync_warning" : "saved",
     message: warning ? resolved.message : resolved,
     feedbackStatus: warning ? ("warning" as const) : ("success" as const),
   };

@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 /**
  * Browser controller evidence for Topics/Categories/Series data-engine lists.
  *
@@ -1242,7 +1243,7 @@ async function runNavigationEligibilityCases({page,origin,requests,observations,
 async function isolatedFailureContracts(intentPrefetch = false, adjacentPrefetch = false, navigationAdoption = false, eligibilityOnly = false) {
   const root = process.cwd();
   const navigation = navigationAdoption ? await navigationAdoptionPlan(root,eligibilityOnly) : null;
-  const output = navigation ? path.join(root,".tmp-qa/system-wide-admin-navigation",eligibilityOnly?"eligibility-fixture":"controller-fixture",runId) : path.join(root, adjacentPrefetch ? ".tmp-qa/bounded-adjacent-prefetch" : intentPrefetch ? ".tmp-qa/admin-instant-ux-prefetch-strategy-20260913" : ".tmp-qa/admin-query-save-failure-contracts-20260913", process.env.QA_PHASE || (adjacentPrefetch ? "mounted-owner-proof" : intentPrefetch ? "intent-prefetch" : "query-isolated"));
+  const output = allocateEvidenceRun(navigation ? eligibilityOnly ? 'navigation-eligibility-fixture' : 'navigation-controller-fixture' : adjacentPrefetch ? 'bounded-adjacent-prefetch' : intentPrefetch ? 'intent-prefetch' : 'query-isolated', { root }).directory;
   await mkdir(output, { recursive: true });
   const require = createRequire(import.meta.url);
   const entry = String.raw`
@@ -1571,7 +1572,7 @@ createRoot(document.getElementById("root")).render(<Provider><Feedback><Harness/
       }));
     } catch (error) { recordCleanupFailure("server-close", error); }
     try {
-    await writeFile(path.join(output, "evidence.json"), JSON.stringify({ passed, failed, observations, requests, blocked, errors, ...(navigation?{navigationCompleted,navigationCoverage:navigation.coverage,sourceHashes:navigation.sourceHashes}:{}), scope: "Mounted shared controller/EntityList/Pagination with synthetic GET transport; Next navigation isolated, no Auth/DB or live-screen claim" }, null, 2));
+    await writeEvidenceFile(path.join(output, "evidence.json"), JSON.stringify({ passed, failed, observations, requests, blocked, errors, ...(navigation?{navigationCompleted,navigationCoverage:navigation.coverage,sourceHashes:navigation.sourceHashes}:{}), scope: "Mounted shared controller/EntityList/Pagination with synthetic GET transport; Next navigation isolated, no Auth/DB or live-screen claim" }, null, 2));
     } catch (error) {
       recordCleanupFailure("evidence-write", error);
       console.error("Controller fixture cleanup failed while writing evidence.");

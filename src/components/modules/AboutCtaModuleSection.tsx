@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import type { AboutCtaContact, AboutCtaModuleContent } from "./about-cta-mappers";
 import { isContactIconKey, renderContactIcon } from "../page-blocks/contact-icons";
-import { pageBlockCtaFontWeightClass, pageBlockTextAlignClass } from "../../lib/page-blocks/configs";
+import { pageBlockCtaFontWeightClass, pageBlockTextAlignClass, pageBlockTextPlacementClass } from "../../lib/page-blocks/configs";
 
 export type AboutCtaModuleSectionProps = {
   cmsContent: AboutCtaModuleContent | null;
@@ -42,6 +42,10 @@ export default function AboutCtaModuleSection({ cmsContent }: AboutCtaModuleSect
   const eyebrowFormat = content.formatting.eyebrow!;
   const titleFormat = content.formatting.title!;
   const descriptionFormat = content.formatting.description!;
+  const ctaFormat = content.formatting.cta;
+  const ctaPlacement = ctaFormat && ctaFormat.alignment !== "center"
+    ? `flex w-fit ${pageBlockTextPlacementClass(ctaFormat.alignment)}`
+    : "inline-flex";
   const contacts = content.contacts.filter(hasContactCopy);
   const rowPadding = contactRowPadding(contacts.length);
   const imageSrc = content.image?.trim();
@@ -115,10 +119,12 @@ export default function AboutCtaModuleSection({ cmsContent }: AboutCtaModuleSect
                   <p className={`mt-5 text-[15px] leading-8 text-white/60 @xl/slot-module:text-[16px] ${pageBlockTextAlignClass(descriptionFormat.alignment)} ${descriptionFormat.bold ? "font-bold" : "font-normal"}`}>{content.description}</p>
                 ) : null}
 
-                {content.button.label.trim() ? (
+                {ctaFormat?.visible !== false && content.button.label.trim() ? (
                   <Link
                     href={content.button.href || "#"}
-                    className={`mt-7 inline-flex h-12 items-center justify-center rounded-full bg-[#D8B87A] px-8 text-sm ${pageBlockCtaFontWeightClass(content.ctaBold, "font-medium")} text-[#06101C] transition-[background-color,transform,box-shadow] duration-300 hover:-translate-y-px hover:bg-[#cca85a] hover:shadow-[0_10px_32px_rgba(216,184,122,0.18)] active:translate-y-px`}
+                    target={ctaFormat && content.button.target === "_blank" ? "_blank" : undefined}
+                    rel={ctaFormat && content.button.target === "_blank" ? "noreferrer" : undefined}
+                    className={`mt-7 ${ctaPlacement} h-12 items-center justify-center rounded-full bg-[#D8B87A] px-8 text-sm ${pageBlockCtaFontWeightClass(content.ctaBold, "font-medium")} text-[#06101C] transition-[background-color,transform,box-shadow] duration-300 hover:-translate-y-px hover:bg-[#cca85a] hover:shadow-[0_10px_32px_rgba(216,184,122,0.18)] active:translate-y-px`}
                   >
                     {content.button.label}
                   </Link>

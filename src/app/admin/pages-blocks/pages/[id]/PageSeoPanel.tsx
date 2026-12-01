@@ -65,7 +65,17 @@ export default function PageSeoPanel(props: PageSeoPanelProps) {
         channel={`page-seo:${props.pageId}`}
         label="نتيجة حفظ إعدادات السيو"
         feedback={
-          props.error
+          props.notice === "saved_with_media_sync_warning"
+            ? {
+                variant: "warning",
+                title: "تم الحفظ مع تنبيه",
+                message: props.error ?? "تم حفظ إعدادات السيو، لكن تعذر تأكيد مزامنة ارتباطات الميديا.",
+                layout: "inline",
+                dismissible: true,
+                lifecycle: "manual",
+                dismissSearchParams: ["seo_notice", "seo_error"],
+              }
+            : props.error
             ? {
                 variant: "danger",
                 title: "تعذر حفظ السيو",
@@ -73,8 +83,18 @@ export default function PageSeoPanel(props: PageSeoPanelProps) {
                 layout: "inline",
                 dismissible: true,
                 lifecycle: "manual",
-                dismissSearchParams: ["error"],
+                dismissSearchParams: ["seo_error"],
               }
+            : props.notice === "saved_cache_pending"
+              ? {
+                  variant: "warning",
+                  title: "تم الحفظ مع تنبيه",
+                  message: "تم حفظ إعدادات السيو للصفحة، لكن تعذر تحديث العرض فورًا. حدّث الصفحة للتحقق؛ لا يلزم تكرار الحفظ.",
+                  layout: "inline",
+                  dismissible: true,
+                  lifecycle: "manual",
+                  dismissSearchParams: ["seo_notice"],
+                }
             : props.notice === "saved"
               ? {
                   variant: "success",
@@ -83,7 +103,7 @@ export default function PageSeoPanel(props: PageSeoPanelProps) {
                   layout: "inline",
                   dismissible: true,
                   lifecycle: "manual",
-                  dismissSearchParams: ["notice"],
+                  dismissSearchParams: ["seo_notice"],
                 }
               : null
         }

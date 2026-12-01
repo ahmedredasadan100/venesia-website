@@ -1,6 +1,7 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 
 import { useState } from "react";
 
@@ -26,19 +27,16 @@ import {
 } from "../../../lib/media-sidebar-modules/parse-config";
 import type { MediaSidebarWidgetKey } from "../../../lib/media-sidebar-modules/types";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, adminFormFieldClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import type { ModuleAssignmentContext } from "../../../lib/page-blocks/module-assignments-query";
 import ContentDisplaySettings from "../content/editors/ContentDisplaySettings";
 import {
   ADMIN_FORM_STACK_CLASS_NAME,
-  AdminCard,
   AdminFormField,
   AdminFormGrid,
   AdminFormListboxSelect,
 } from "../ui";
 import {
-  ModuleEditorFeedback,
-  ModuleEditorField,
-  ModuleEditorFieldGrid,
   ModuleEditorHeader,
   ModuleEditorIdentitySection,
   ModuleEditorPagesTab,
@@ -60,6 +58,7 @@ type MediaSidebarModuleEditClientProps = {
     slug: string;
     description: string | null;
     status: string;
+    updated_at?: string;
     widget_key: string;
     config: Json;
   };
@@ -144,8 +143,7 @@ export default function MediaSidebarModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-media-sidebar:${block.id}`} redirectAction={updateAction} noValidate={false}>
           <input type="hidden" name="id" value={block.id} />
           <input
             type="hidden"
@@ -157,14 +155,16 @@ export default function MediaSidebarModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
             />
 
             <ModuleEditorTabs
               moduleKind="media-sidebar"
               activePanelContext={
-                <ModuleEditorFeedback
+                <BlockEditorSaveFeedback
                   backHref="/admin/pages-blocks/blocks/media-sidebar"
+                  entityKey={`block-template-media-sidebar:${block.id}`}
+                  savedRevision={block.updated_at}
                   saved={saved}
                 />
               }
@@ -175,132 +175,127 @@ export default function MediaSidebarModuleEditClient({
                   content: (
                     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
                       <ModuleEditorSection title="اختيار المحتوى">
-                        <ModuleEditorFieldGrid>
-                          <ModuleEditorField nature="standard" span={12}>
-                            <AdminFormGrid columns={2}>
-                              {widgetKey !== "sections" ? (
-                                <>
-                                  <AdminCard
-                                    presentation="premium"
-                                    className="h-full p-3"
-                                  >
-                                    <AdminFormListboxSelect presentation="panel"
-                                      name="source_kind"
-                                      label="مصدر المحتوى"
-                                      value={sourceKind}
-                                      onChange={(value) =>
-                                        setSourceKind(value as PublicContentSourceKind)
-                                      }
-                                      options={[
-                                        { value: "categories", label: "التصنيفات" },
-                                        {
-                                          value: "media-center",
-                                          label: "المركز الإعلامي",
-                                        },
-                                      ]}
-                                      sizing="full"
-                                    />
-                                  </AdminCard>
-
-                                  <AdminCard
-                                    presentation="premium"
-                                    className="h-full p-3"
-                                  >
-                                    {sourceKind === "categories" ? (
-                                      <AdminFormListboxSelect presentation="panel"
-                                        name="category_slug"
-                                        label="التصنيف"
-                                        value={categorySlug}
-                                        onChange={setCategorySlug}
-                                        searchable
-                                        required
-                                        options={categories.map((category) => ({
-                                          value: category.slug,
-                                          label: `${"— ".repeat(category.depth)}${category.name}`,
-                                        }))}
-                                        sizing="full"
-                                      />
-                                    ) : (
-                                      <AdminFormListboxSelect presentation="panel"
-                                        name="content_type"
-                                        label="نوع محتوى المركز الإعلامي"
-                                        value={contentType}
-                                        onChange={(value) =>
-                                          setContentType(
-                                            value as MediaSidebarMediaContentType,
-                                          )
-                                        }
-                                        options={[
-                                          {
-                                            value:
-                                              MEDIA_SIDEBAR_ALL_MEDIA_CONTENT_TYPE,
-                                            label: "كل محتوى المركز الإعلامي",
-                                          },
-                                          ...MEDIA_EDITABLE_CONTENT_TYPES.map(
-                                            (value) => ({
-                                              value,
-                                              label: getContentTypeLabel(value),
-                                            }),
-                                          ),
-                                        ]}
-                                        sizing="full"
-                                      />
-                                    )}
-                                  </AdminCard>
-                                </>
-                              ) : null}
-
-                              <AdminCard
-                                presentation="premium"
-                                className="h-full p-3"
-                              >
-                                <AdminFormListboxSelect presentation="panel"
-                                  name="widget_key"
-                                  label="طريقة الاختيار"
-                                  value={widgetKey}
+                        <AdminFormGrid columns={2} fieldContainers>
+                          {widgetKey !== "sections" ? (
+                            <>
+                              <AdminFormListboxSelect
+                                layout="inline"
+                                presentation="panel"
+                                name="source_kind"
+                                label="مصدر المحتوى"
+                                labelClassName={adminFormLabelClassName()}
+                                value={sourceKind}
+                                onChange={(value) =>
+                                  setSourceKind(value as PublicContentSourceKind)
+                                }
+                                options={[
+                                  { value: "categories", label: "التصنيفات" },
+                                  {
+                                    value: "media-center",
+                                    label: "المركز الإعلامي",
+                                  },
+                                ]}
+                                sizing="content"
+                                inlineControlWidth="intrinsic"
+                                controlSize="compact"
+                              />
+                              {sourceKind === "categories" ? (
+                                <AdminFormListboxSelect
+                                  layout="inline"
+                                  presentation="panel"
+                                  name="category_slug"
+                                  label="التصنيف"
+                                  labelClassName={adminFormLabelClassName()}
+                                  value={categorySlug}
+                                  onChange={setCategorySlug}
+                                  searchable
+                                  required
+                                  options={categories.map((category) => ({
+                                    value: category.slug,
+                                    label: `${"— ".repeat(category.depth)}${category.name}`,
+                                  }))}
+                                  sizing="content"
+                                  inlineControlWidth="intrinsic"
+                                  controlSize="compact"
+                                />
+                              ) : (
+                                <AdminFormListboxSelect
+                                  layout="inline"
+                                  presentation="panel"
+                                  name="content_type"
+                                  label="نوع محتوى المركز الإعلامي"
+                                  labelClassName={adminFormLabelClassName()}
+                                  value={contentType}
                                   onChange={(value) =>
-                                    handleWidgetChange(
-                                      readInitialWidgetKey(value),
+                                    setContentType(
+                                      value as MediaSidebarMediaContentType,
                                     )
                                   }
-                                  options={WIDGET_KEYS.map((key) => ({
-                                    value: key,
-                                    label: MEDIA_SIDEBAR_WIDGET_LABELS[key],
-                                  }))}
-                                  sizing="full"
+                                  options={[
+                                    {
+                                      value:
+                                        MEDIA_SIDEBAR_ALL_MEDIA_CONTENT_TYPE,
+                                      label: "كل محتوى المركز الإعلامي",
+                                    },
+                                    ...MEDIA_EDITABLE_CONTENT_TYPES.map(
+                                      (value) => ({
+                                        value,
+                                        label: getContentTypeLabel(value),
+                                      }),
+                                    ),
+                                  ]}
+                                  sizing="content"
+                                  inlineControlWidth="intrinsic"
+                                  controlSize="compact"
                                 />
-                              </AdminCard>
+                              )}
+                            </>
+                          ) : null}
 
-                              {widgetKey !== "sections" ? (
-                                <AdminCard
-                                  presentation="premium"
-                                  className="h-full p-3"
-                                >
-                                  <AdminFormField presentation="panel" label="عدد العناصر" required>
-                                    <input
-                                      name="limit"
-                                      type="number"
-                                      min={1}
-                                      max={60}
-                                      value={limit}
-                                      onChange={(event) => {
-                                        const next = Number(event.target.value);
-                                        setLimit(
-                                          Number.isFinite(next) && next > 0
-                                            ? Math.min(60, next)
-                                            : 1,
-                                        );
-                                      }}
-                                      required
-                                      className={fieldClassName("h-11")}
-                                      dir="ltr"
-                                    />
-                                  </AdminFormField>
-                                </AdminCard>
-                              ) : null}
-                            </AdminFormGrid>
-                          </ModuleEditorField>
-                        </ModuleEditorFieldGrid>
+                          <AdminFormListboxSelect
+                            layout="inline"
+                            presentation="panel"
+                            name="widget_key"
+                            label="طريقة الاختيار"
+                            labelClassName={adminFormLabelClassName()}
+                            value={widgetKey}
+                            onChange={(value) =>
+                              handleWidgetChange(
+                                readInitialWidgetKey(value),
+                              )
+                            }
+                            options={WIDGET_KEYS.map((key) => ({
+                              value: key,
+                              label: MEDIA_SIDEBAR_WIDGET_LABELS[key],
+                            }))}
+                            sizing="content"
+                            inlineControlWidth="intrinsic"
+                            controlSize="compact"
+                          />
+
+                          {widgetKey !== "sections" ? (
+                            <AdminFormField layout="inline-compact-control" presentation="panel" label="عدد العناصر" labelClassName={adminFormLabelClassName()} required>
+                              <input
+                                name="limit"
+                                type="number"
+                                min={1}
+                                max={60}
+                                value={limit}
+                                onChange={(event) => {
+                                  const next = Number(event.target.value);
+                                  setLimit(
+                                    Number.isFinite(next) && next > 0
+                                      ? Math.min(60, next)
+                                      : 1,
+                                  );
+                                }}
+                                required
+                                className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
+                                dir="ltr"
+                              />
+                            </AdminFormField>
+                          ) : null}
+                        </AdminFormGrid>
                       </ModuleEditorSection>
 
                       <fieldset
@@ -310,14 +305,13 @@ export default function MediaSidebarModuleEditClient({
                       >
                         <ModuleEditorSection title="إعدادات العرض">
                           <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-                          <AdminFormGrid columns={3}>
-                            <AdminCard
-                              presentation="premium"
-                              className="h-full p-3"
-                            >
-                              <AdminFormListboxSelect presentation="panel"
+                            <AdminFormGrid columns={3} fieldContainers>
+                              <AdminFormListboxSelect
+                                layout="inline"
+                                presentation="panel"
                                 name="presentation"
                                 label="شكل العرض"
+                                labelClassName={adminFormLabelClassName()}
                                 value={presentation}
                                 onChange={(value) =>
                                   setPresentation(value as MediaSidebarPresentation)
@@ -329,12 +323,12 @@ export default function MediaSidebarModuleEditClient({
                                   }),
                                 )}
                                 sizing="full"
+                                controlSize="compact"
                               />
-                            </AdminCard>
-                          </AdminFormGrid>
+                            </AdminFormGrid>
                             <ContentDisplaySettings
                               columns={3}
-                              presentation="premium"
+                              presentation="field"
                               showTitle={initialContentConfig.display.title}
                               showImage={initialContentConfig.display.image}
                               showCategory={initialContentConfig.display.category}
@@ -365,8 +359,7 @@ export default function MediaSidebarModuleEditClient({
 
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+      </AdminFormRuntime>
     </div>
   );
 }

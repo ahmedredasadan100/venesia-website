@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { ADMIN_FORM_STACK_CLASS_NAME, AdminCheckbox, AdminFormGrid, AdminFormSwitch } from "../ui";
 import { AdminModuleSectionHeader } from "../ui/AdminModuleTabs";
 import { ModuleEditorSection } from "./ModuleEditorPresentation";
-import { adminChoiceButtonClassName } from "../../../lib/admin/admin-ui-styles";
+import { adminChoiceButtonClassName, adminFormHintClassName } from "../../../lib/admin/admin-ui-styles";
 import type { FeedModuleConfig } from "../../../lib/feed-modules/types";
 import type { TopicFilterOptions } from "../../../lib/feed-modules/load-topic-filter-options";
 
@@ -82,30 +82,27 @@ export default function FeedModuleFilterFields({ config, filterOptions }: FeedMo
 
   return (
     <div data-feed-content-scope="" className={ADMIN_FORM_STACK_CLASS_NAME}>
-
       <ModuleEditorSection header={<AdminModuleSectionHeader id="feed-filter-categories" sectionHeading="التصنيفات" icon="section" standalone={false} />}>
-        <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-        <AdminFormGrid columns={4}>
-          {filterOptions.categories.map((category) => (
-            <AdminFormSwitch
-              key={category.id}
-              name="category_slugs"
-              label={category.name}
-              value={category.slug}
-              checked={categorySlugs.includes(category.slug)}
-              onChange={(event) => toggleCategory(category.slug, event.currentTarget.checked)}
-              surface
-            />
-          ))}
-        </AdminFormGrid>
-        {!filterOptions.categories.length ? (
-          <p className="text-xs text-white/45">لا توجد تصنيفات منشورة متاحة.</p>
-        ) : null}
-        </div>
+        {filterOptions.categories.length ? (
+          <AdminFormGrid columns={4} density="compact">
+            {filterOptions.categories.map((category) => (
+              <AdminFormSwitch
+                key={category.id}
+                name="category_slugs"
+                label={category.name}
+                value={category.slug}
+                checked={categorySlugs.includes(category.slug)}
+                onChange={(event) => toggleCategory(category.slug, event.currentTarget.checked)}
+              />
+            ))}
+          </AdminFormGrid>
+        ) : (
+          <p className={adminFormHintClassName()}>لا توجد تصنيفات منشورة متاحة.</p>
+        )}
       </ModuleEditorSection>
 
       <ModuleEditorSection header={<AdminModuleSectionHeader id="feed-filter-series" sectionHeading="السلاسل" icon="section" standalone={false} />}>
-        <AdminFormGrid columns={4}>
+        <AdminFormGrid columns={4} density="compact">
           <label
             className={adminChoiceButtonClassName(seriesSlugs.length === 0, "gap-2 focus-within:ring-2 focus-within:ring-[#D8B87A]/70")}
           >

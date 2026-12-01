@@ -35,7 +35,7 @@ visual proof and exact live routes needing manual review. Code/source guards
 alone are not visual proof. Preserve behavior and reuse valid unaffected evidence;
 this requirement does not add a Full Quality Gate or expand the feature scope.
 
-At batch completion: freeze Final HEAD and the combined scope, then select the
+Before Ready: freeze Final HEAD and the combined scope, then select the
 local release verification under Constitution Section 25.4 and
 `docs/QA_RELEASE_CLOSURE.md` Section 3.3. Proven bounded A (UI/CSS/Presentation)
 and B (Shared Presentation) changes use affected checks, TypeScript, ESLint,
@@ -50,11 +50,17 @@ execution code changes. Documentation-only work retains QA Section 15. Do not
 infer unaffected behavior from a missing import-graph edge. Record impact and
 evidence validity in the existing QA evidence; affected Tests/Guards/Fixtures
 must be maintained and run.
-Then follow authorized Push/PR, full required GitHub CI on Exact HEAD,
-separately authorized Ready and Standard Merge with Expected Head SHA, and
-automatic Production deployment. Do not run a Full Quality Gate after each
+Authorized Push to the candidate branch and Draft PR may start qualification
+after basic checks and review for secrets, temporary files and protected work.
+Complete required GitHub CI on the current candidate before separately authorized
+Ready. Standard Merge requires separate Owner approval and the expected HEAD SHA.
+Automatic Production deployment follows the approved merge to Main. Do not run a Full Quality Gate after each
 small change. ADR-028, the dynamic adoption contract, release authorizations,
 Branch Protection, Post-Merge CI, and deployment policy remain authoritative.
+
+Run the direct checks in the current QA release contract. The retired
+Admission, Qualification DRIFT and approval-fingerprint modes are not
+release prerequisites. Preserve actual contracts, proof scope and cleanup.
 
 ## Local development verification maintenance
 

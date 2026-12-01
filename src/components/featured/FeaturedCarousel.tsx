@@ -18,6 +18,7 @@ import {
   type ResolvedCollectionDisplayTextFormatting,
 } from "../../lib/page-blocks/configs";
 import FeedCarouselDots from "../feed-modules/FeedCarouselDots";
+import FeedCarouselNavigation from "../feed-modules/FeedCarouselNavigation";
 import { FEED_MAX_VISIBLE_DOTS } from "../feed-modules/feed-grouped-list-contract";
 import PublicGoldPill from "../public/PublicGoldPill";
 import FeaturedContentCard from "./FeaturedContentCard";
@@ -179,6 +180,18 @@ export default function FeaturedCarousel({
   const isEditorial = mode === "editorial";
   const isGroup = mode === "group" || mode === "three-cards";
   const [primary, ...secondary] = activeItems;
+  const arrows = canAdvance && navigation.showArrows ? (
+    <div className="contents" data-featured-image-navigation="" dir="rtl">
+      <FeedCarouselNavigation
+        placement="image-edges"
+        onPrevious={goToPrevious}
+        onNext={goToNext}
+        label="التنقل بين المحتوى المميز"
+        previousLabel="المجموعة السابقة"
+        nextLabel="المجموعة التالية"
+      />
+    </div>
+  ) : null;
 
   return (
     <div
@@ -200,12 +213,13 @@ export default function FeaturedCarousel({
         role="group"
         aria-roledescription="slide"
         aria-label={`${isGroup || isEditorial ? "مجموعة" : "عنصر"} ${activeIndex + 1} من ${slides.length}`}
+        data-featured-image-area={isEditorial ? undefined : ""}
         className={
           isEditorial
-            ? "motion-safe:animate-[feedCarouselFade_450ms_ease-out]"
+            ? "relative motion-safe:animate-[feedCarouselFade_450ms_ease-out]"
             : isGroup
-              ? `${featuredGroupGridClass(groupSize)} motion-safe:animate-[feedCarouselFade_450ms_ease-out]`
-              : "motion-safe:animate-[feedCarouselFade_500ms_ease-out]"
+              ? `relative ${featuredGroupGridClass(groupSize)} motion-safe:animate-[feedCarouselFade_450ms_ease-out]`
+              : "relative motion-safe:animate-[feedCarouselFade_500ms_ease-out]"
         }
       >
         {isEditorial ? (
@@ -222,7 +236,7 @@ export default function FeaturedCarousel({
                 ))}
               </div>
             ) : null}
-            <div className="order-1 h-full @2xl/slot-module:col-start-2 @2xl/slot-module:row-start-1">
+            <div className="relative order-1 h-full @2xl/slot-module:col-start-2 @2xl/slot-module:row-start-1" data-featured-image-area="">
               <FeaturedContentCard
                 item={primary}
                 display={display}
@@ -230,6 +244,7 @@ export default function FeaturedCarousel({
                 presentation={presentation}
                 size="large"
               />
+              {arrows}
             </div>
           </div>
         ) : (
@@ -244,34 +259,15 @@ export default function FeaturedCarousel({
             />
           ))
         )}
+        {!isEditorial ? arrows : null}
       </div>
 
-      {canAdvance ? (
+      {canAdvance && navigation.showDots ? (
         <div
           className="mt-3 grid justify-items-center gap-3 [&>div]:mt-0"
           aria-label="التنقل بين المحتوى المميز"
           data-featured-navigation=""
         >
-          {navigation.showArrows ? (
-            <div className="flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={goToPrevious}
-                aria-label="المجموعة السابقة"
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-white transition hover:border-[#D8B87A] hover:text-[#D8B87A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D8B87A]"
-              >
-                →
-              </button>
-              <button
-                type="button"
-                onClick={goToNext}
-                aria-label="المجموعة التالية"
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-white transition hover:border-[#D8B87A] hover:text-[#D8B87A] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D8B87A]"
-              >
-                ←
-              </button>
-            </div>
-          ) : null}
           {navigation.showDots ? (
             <FeedCarouselDots
               count={slides.length}

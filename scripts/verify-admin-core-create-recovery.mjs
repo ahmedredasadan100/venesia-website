@@ -1,8 +1,9 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -14,7 +15,7 @@ import { chromium, expect } from "playwright/test";
 import { captureCommittedCreateReplyLoss, validateOwnedCreateSpecimen, verifyReopenedCreatedCategory } from "./fixtures/admin-core-create-recovery-journeys.mjs";
 
 const targetPath = "/admin/content/categories/new", sourcePath = "scripts/fixtures/admin-core-create-recovery-journeys.mjs";
-const output = ".tmp-qa/core-final-closure"; mkdirSync(output, { recursive: true });
+const output = allocateEvidenceRun("create-recovery-controls").directory;
 const driverSource = readFileSync("scripts/qa-admin-adoption-journeys.mjs", "utf8");
 const driverAst = ts.createSourceFile("driver.mjs", driverSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
 let guardSource;
@@ -228,5 +229,5 @@ const receipt = { status: "pass", sourceSha256: createHash("sha256").update(read
   actualInstalledChromiumControls: actual, reopenedIdentityControls, count: checks.length + actual.length + reopenedIdentityControls.length,
   cleanup: { browserClosed: true, localServersAndSocketsClosed: true, noRequestBodyOrCookieArtifacts: true },
   boundary: "Actual collector and current context guard against loopback HTTP/Chromium controls. Native checkpoints here are controlled ports over fixture counters, not Product DB evidence. Current-build Category Browser/native joined proof remains pending." };
-writeFileSync(output + "/create-recovery-protocol-controls.json", JSON.stringify(receipt, null, 2) + "\n");
+writeEvidenceFile(output + "/create-recovery-protocol-controls.json", JSON.stringify(receipt, null, 2) + "\n");
 console.log(JSON.stringify({ status: receipt.status, count: receipt.count, sourceSha256: receipt.sourceSha256 }));

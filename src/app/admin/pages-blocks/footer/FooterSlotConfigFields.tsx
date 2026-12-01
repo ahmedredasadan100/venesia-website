@@ -111,7 +111,7 @@ export function BlockTypeSelect({
   onChange: (type: FooterBlockType) => void;
 }) {
   return (
-    <AdminFormField label="نوع البلوك">
+    <AdminFormField layout="inline" label="نوع البلوك">
       <AdminListboxSelect
         value={value}
         onChange={(next) => onChange(next as FooterBlockType)}
@@ -148,7 +148,7 @@ function TextSlotFields({
 }) {
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-      <AdminFormField label="العنوان الرئيسي (Title) — اختياري">
+      <AdminFormField layout="inline" label="العنوان الرئيسي (Title) — اختياري">
         <input
           value={config.title}
           onChange={(event) =>
@@ -192,7 +192,7 @@ function TextSlotFields({
         />
         {config.cta.enabled ? (
           <AdminFormGrid columns={2}>
-            <AdminFormField label="تسمية الزر">
+            <AdminFormField layout="inline" label="تسمية الزر">
               <input
                 value={config.cta.label}
                 onChange={(event) =>
@@ -217,7 +217,7 @@ function TextSlotFields({
                 }
               />
             </div>
-            <AdminFormField label="الفتح في">
+            <AdminFormField layout="inline" label="الفتح في">
               <AdminListboxSelect
                 value={config.cta.target}
                 onChange={(value) =>
@@ -265,7 +265,7 @@ function MenuSlotFields({
         </Link>
         .
       </p>
-      <AdminFormField label="مصدر القائمة">
+      <AdminFormField layout="inline" label="مصدر القائمة">
         <AdminListboxSelect
           value={config.source}
           onChange={(value) =>
@@ -284,7 +284,7 @@ function MenuSlotFields({
 
       {config.source === "location" ? (
         <>
-          <AdminFormField label="موقع القائمة">
+          <AdminFormField layout="inline" label="موقع القائمة">
             <AdminListboxSelect
               value={config.location}
               onChange={(value) =>
@@ -299,7 +299,7 @@ function MenuSlotFields({
               ariaLabel="موقع القائمة"
             />
           </AdminFormField>
-          <AdminFormField label="قائمة احتياطية">
+          <AdminFormField layout="inline" label="قائمة احتياطية">
             <AdminListboxSelect
               value={config.fallbackLocation ?? ""}
               onChange={(value) =>
@@ -325,7 +325,7 @@ function MenuSlotFields({
         </>
       ) : (
         <>
-          <AdminFormField label="القائمة">
+          <AdminFormField layout="inline" label="القائمة">
             <AdminListboxSelect
               value={String(config.menuId ?? "")}
               onChange={(value) =>
@@ -362,7 +362,7 @@ function MenuSlotFields({
       )}
 
       <AdminFormGrid columns={2} presentation="aligned-fields">
-        <AdminFormField label="الحد الأقصى للعناصر">
+        <AdminFormField layout="inline" label="الحد الأقصى للعناصر">
           <input
             type="number"
             min={1}
@@ -401,7 +401,7 @@ function ContactSlotFields({
 }) {
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-      <AdminFormField label="مصدر بيانات التواصل">
+      <AdminFormField layout="inline" label="مصدر بيانات التواصل">
         <AdminListboxSelect
           value={config.source}
           onChange={(value) =>
@@ -447,7 +447,7 @@ function MediaSlotFields({
 }) {
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-      <AdminFormField label="مصدر الروابط">
+      <AdminFormField layout="inline" label="مصدر الروابط">
         <AdminListboxSelect
           value={config.source}
           onChange={(value) =>
@@ -495,7 +495,7 @@ function MediaSlotFields({
       ) : null}
 
       {config.source === "menu_id" ? (
-        <AdminFormField label="القائمة">
+        <AdminFormField layout="inline" label="القائمة">
           <AdminListboxSelect
             value={String(config.menuId ?? "")}
             onChange={(value) =>
@@ -523,7 +523,7 @@ function MediaSlotFields({
         />
       ) : null}
 
-      <AdminFormField label="الحد الأقصى للعناصر">
+      <AdminFormField layout="inline" label="الحد الأقصى للعناصر">
         <input
           type="number"
           min={1}

@@ -646,7 +646,7 @@ export const ADMIN_NO_EXPLICIT_CONSUMER_CAPABILITIES = {
 export const ADMIN_DATE_PICKER_OWNER_ADOPTION_DECISION = {
   state: "adopted",
   rationale:
-    "The consumer reaches AdminDatePicker through Form fields or shared Collection filters; native date strings remain unchanged.",
+    "The consumer reaches AdminDatePicker through Form fields or shared Collection filters. Date-only editing uses DD/MM/YYYY and submits the existing YYYY-MM-DD value; local date/time stays native.",
 } as const satisfies AdminConsumerCapabilityOverride;
 
 export const ADMIN_SCROLLBAR_OWNER_ADOPTION_DECISION = {
@@ -856,6 +856,20 @@ export type AdminEntityPreviewCapabilityAdoption = {
 };
 
 export const ADMIN_ENTITY_PREVIEW_CAPABILITY_ADOPTION = [
+  {
+    id: "cta-template-library-preview-public",
+    consumerSourceFile: "src/components/admin/page-blocks/BlockModuleManagerClient.tsx",
+    capability: "entity_preview_public",
+    status: "adopted",
+    capabilityOwner: "shared_capabilities",
+    consumerBoundary: "collection_runtime",
+    sourceFiles: [
+      "src/app/admin/pages-blocks/blocks/cta/page.tsx",
+      "src/components/admin/page-blocks/BlockModuleManagerClient.tsx",
+      "src/lib/admin/interaction-system/entity-preview-capability.ts",
+    ],
+    rationale: "The CTA Library projects an existing visible assignment to a published page in one batched read, then delegates safe destination and current template publication eligibility to the existing Entity Preview owner. Shared Row Actions render the result; missing/hidden/unpublished/unsafe targets stay disabled, and other block libraries gain no preview data or behavior.",
+  },
   {
     id: "topic-article-edit-preview-public",
     consumerSourceFile: "src/components/admin/content/editors/ArticleEditor.tsx",
@@ -2781,7 +2795,7 @@ export const ADMIN_COLLECTION_SURFACE_ADOPTION =
       exceptionRationale:
         "Fixed module-definition cards navigate into specialized builders; they are not an entity collection lifecycle.",
       rationale:
-        "The Page Composition catalog is a bounded module chooser with active, planned, and deprecated definitions.",
+        "The Page Composition catalog remains a bounded navigation chooser, not a Collection or Form lifecycle. Its active cards derive membership and order from the existing REGISTERED_SLOT_MODULE_KINDS; typed local metadata supplies only copy and examples. All nine registered families are reachable, including the previously omitted Media Hub and Media Sidebar. Planned Gallery and FAQ remain non-links because no corresponding Page Module contract is registered; this is blocked activation pending a Product/domain decision, not an inferred retirement. Only Slider is intentionally deprecated by its existing catalog owner. The original Header/Card/status surfaces and native links remain unchanged; source readiness, actual navigation, functional proof and Owner approval are separate.",
     },
     {
       ...ADMIN_FIXED_SURFACE_DEFAULTS,
@@ -3438,7 +3452,10 @@ export const ADMIN_COLLECTION_SURFACE_ADOPTION =
             {},
           ),
           contracts: ADMIN_BLOCK_TEMPLATE_LIBRARY_CONTRACTS,
-          executableBindings: ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+          executableBindings: [
+            ...ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+            { sourceFile: "src/lib/admin/interaction-system/entity-preview-capability.ts", exportNames: ["resolveAdminEntityPreviewActions"] },
+          ],
           dataRegistryEntities: [],
           genuineExceptions: [],
           requiredAdoption: [],
@@ -3451,10 +3468,20 @@ export const ADMIN_COLLECTION_SURFACE_ADOPTION =
             "src/app/admin/pages-blocks/blocks/hero/HeroManagerClient.tsx",
           applicability: adminConsumerCapabilityAudit(
             ADMIN_SWITCH_MODAL_LISTBOX_CONSUMER_CAPABILITIES,
-            {},
+            {
+              media: {
+                state: "adopted",
+                rationale: "The Hero create modal reuses HeroCtaFields, whose manual link branch delegates to AdminLinkField and its canonical Media owner. This records the reachable shared dependency; projects-hub selects project-domain and mounts neither a manual link nor a Media picker. The library table itself gains no Media action, and rendered branch applicability is verified separately.",
+              },
+            },
           ),
           contracts: ADMIN_BLOCK_TEMPLATE_LIBRARY_CONTRACTS,
-          executableBindings: ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+          executableBindings: [
+            ...ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+            { sourceFile: "src/app/admin/pages-blocks/blocks/hero/actions.ts", exportNames: ["getHeroTemplateRows"] },
+            { sourceFile: "src/lib/load-hero-section.ts", exportNames: ["getHeroSectionState"] },
+            { sourceFile: "src/lib/admin/interaction-system/entity-preview-capability.ts", exportNames: ["resolveAdminEntityPreviewActions"] },
+          ],
           dataRegistryEntities: [],
           genuineExceptions: [],
           requiredAdoption: [],
@@ -3471,8 +3498,13 @@ export const ADMIN_COLLECTION_SURFACE_ADOPTION =
               {},
             ),
             contracts: ADMIN_BLOCK_TEMPLATE_LIBRARY_CONTRACTS,
-            executableBindings:
-              ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+            executableBindings: [
+              ...ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+              ...((moduleKind === "featured" || moduleKind === "feed" || moduleKind === "breadcrumb") ? [{
+                sourceFile: "src/lib/admin/interaction-system/entity-preview-capability.ts",
+                exportNames: ["resolveAdminEntityPreviewActions"],
+              }] : []),
+            ],
             dataRegistryEntities: [],
             genuineExceptions: [],
             requiredAdoption: [],
@@ -3494,7 +3526,10 @@ export const ADMIN_COLLECTION_SURFACE_ADOPTION =
             },
           ),
           contracts: ADMIN_BLOCK_TEMPLATE_LIBRARY_CONTRACTS,
-          executableBindings: ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+          executableBindings: [
+            ...ADMIN_BLOCK_TEMPLATE_LIBRARY_EXECUTABLE_BINDINGS,
+            { sourceFile: "src/lib/admin/interaction-system/entity-preview-capability.ts", exportNames: ["resolveAdminEntityPreviewActions"] },
+          ],
           dataRegistryEntities: [],
           genuineExceptions: [
             "Create, duplicate, and delete are not supported by the current Media module domain action contract.",
@@ -3507,7 +3542,7 @@ export const ADMIN_COLLECTION_SURFACE_ADOPTION =
       exceptionRationale:
         "Each template-library consumer proves search, filtering, sorting, selection, publication bulk actions, optional columns, pagination, Row Actions, and shared Runtime adoption independently. Unsupported Media lifecycle commands remain explicit at their two consumers.",
       rationale:
-        "Every registry-derived template library uses bounded-client query contracts, while per-consumer evidence prevents one grouped surface from hiding adoption drift between distinct presentation adapters. The final Owner Review corrects fixed-track presentation at the four existing adapters: both Header and Rows select the canonical horizontalScroll port inside AdminDataGrid's existing accessible scroll container. Columns, query/sort/pagination, visibility preferences, selection, action capabilities and empty states retain their current owners. Shared component reachability alone does not establish responsive geometry, functional parity or Owner visual approval; those remain separately scoped evidence.",
+        "Every registry-derived template library uses bounded-client query contracts, while per-consumer evidence prevents one grouped surface from hiding adoption drift between distinct presentation adapters. The final Owner Review corrects fixed-track presentation at the four existing adapters: both Header and Rows select the canonical horizontalScroll port inside AdminDataGrid's existing accessible scroll container. The subsequent Cards access correction makes that existing opt-in fill the viewport while retaining the declared column minima, removing max-content fractional-track inflation without shrinking tracks, hiding columns or replacing sticky actions; omitted consumers and native semantic tables keep their existing sizing. The Pages-reference Header correction removes conflicting body padding from the canonical Header cell token, so existing Grid and native-table headers share 12px block padding without changing typography, native structure or body defaults. Hero and Cards, followed by the separately requested CTA, Featured, Content and Feed Library adoptions, explicitly use the existing text-only primary Header inset and logical-start sort alignment; Breadcrumb retains its primary-cell ports. Content adopts the existing joined TableRegion and TableFrame toolbar slot around its original DataGrid while Feedback and Pagination retain their outer ownership. Featured and Feed project the existing public Preview capability from each canonical template/assignment/page read: the joined visible assignment supplies a published page route, and resolveAdminEntityPreviewActions at the page and shared Manager boundaries allows the public action only when the page and template are published. The subsequent Hub readiness audit brings Content, Breadcrumb, Media Hub and Media Sidebar onto that same visible-assignment/published-page projection through their existing Library read adapters. Content refresh/readback selects and maps the joined preview data too, preventing a local list refresh from dropping the destination. The Summary and Content clients apply the same template publication policy as the generic Manager; Media lifecycle restrictions remain unchanged. Hero separately removes its local active-path/fallback-to-any selector: its existing getHeroTemplateRows read/readback adapter gathers published page candidates from active page assignments, then delegates the actual visible winning template to the unchanged public getHeroSectionState owner before applying canonical page and template Preview safety. ID/path precedence, assignment priority and Hero visibility remain at that owner. Candidate pages are deduplicated; up to two candidate-page queries and owner reads with concurrency four add bounded request work, not a new cache or persistence layer. Read errors remain visible, and the existing new-tab/noreferrer behavior is preserved. A representative Project Detail route remains unsupported because its specialized domain context is absent from this Library contract. No editor Preview, new route or assignment write is introduced. Their Create modals independently adopt the existing compact input/Listbox ports while retaining their current native fields and domain defaults; Feed includes all five name, slug, feed_type, widget_title and limit controls, with unchanged hidden status/style_preset, bounds and required fields. Columns, query/sort/pagination, visibility preferences, selection, action capabilities and empty states retain their current owners. Shared component reachability alone does not establish responsive geometry, functional parity or Owner visual approval; those remain separately scoped evidence.",
     },
     {
       ...ADMIN_FULL_COLLECTION_SURFACE_DEFAULTS,
@@ -5361,7 +5396,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/breadcrumb/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-breadcrumb-blocks-collection",
     nestedChildren: [],
   }),
@@ -5403,7 +5438,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/cards/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-cards-blocks-collection",
     nestedChildren: [],
   }),
@@ -5446,7 +5481,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/content/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-content-blocks-collection",
     nestedChildren: [],
   }),
@@ -5485,7 +5520,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/cta/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-cta-blocks-collection",
     nestedChildren: [],
   }),
@@ -5527,7 +5562,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/feed/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-feed-blocks-collection",
     nestedChildren: [],
   }),
@@ -5569,7 +5604,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/featured/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-featured-blocks-collection",
     nestedChildren: [],
   }),
@@ -5611,7 +5646,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/hero/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-hero-blocks-collection",
     nestedChildren: [],
   }),
@@ -5650,7 +5685,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     sourceFiles: ["src/app/admin/pages-blocks/blocks/media-hub/[id]/page.tsx"],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-media-hub-blocks-collection",
     nestedChildren: [],
   }),
@@ -5691,7 +5726,7 @@ export const PRODUCT_SURFACE_IDENTITIES = [
     ],
     productSurfaceKind: "builder",
     workflowOwner: "block_template_domain",
-    runtimeOwners: ["feedback_runtime", "confirmation_runtime"],
+    runtimeOwners: ["form_runtime", "feedback_runtime", "confirmation_runtime"],
     nestedParent: "admin-media-sidebar-blocks-collection",
     nestedChildren: [],
   }),

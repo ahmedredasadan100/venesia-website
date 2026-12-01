@@ -204,7 +204,7 @@ export async function runCoreReadonlyHubJourneys(ctx) {
     });
     await run('readonly-hub-block-library-active-and-planned-controls', [], async () => {
       const library = collection.ADMIN_COLLECTION_SURFACE_ADOPTION.surfaces.find(row => row.id === 'block-template-libraries');
-      const linked = library.consumerAdoptionEvidence.filter(row => !['media-hub-template-library', 'media-sidebar-template-library'].includes(row.id));
+      const linked = library.consumerAdoptionEvidence;
       for (const entry of linked) {
         await navigate(routes['blocks-library-hub']); const link = main.locator('a[href="' + entry.route + '"]'); await expect(link).toHaveCount(1);
         await clickLocal(link, entry.route); await expect(main.locator('[data-admin-page-header]')).toBeVisible({ timeout: 60_000 });
@@ -215,7 +215,7 @@ export async function runCoreReadonlyHubJourneys(ctx) {
         await expect(heading.locator('xpath=ancestor::a')).toHaveCount(0);
       }
       return outcome({ consumer: 'blocks-library-hub', activatedLibraries: linked.map(row => row.id), plannedCardsAreNonLinks: true,
-        boundary: 'Planned non-links are observed availability limits. Media module routing and future planned functionality are not inferred.' });
+        boundary: 'Every currently registered library destination is observed. Planned non-links are availability limits; Gallery/FAQ functionality is not inferred.' });
     });
     await run('readonly-hub-tracking-native-aggregate-navigation', [], async () => {
       const native = await checkpoint('tracking', { projectId: Number(fixtures.project.id) }); await navigate(routes['construction-updates-hub']);

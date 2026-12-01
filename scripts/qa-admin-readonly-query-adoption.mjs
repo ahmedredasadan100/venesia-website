@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
@@ -9,7 +10,7 @@ import {chromium,expect} from 'playwright/test';
 
 /** Actual readonly consumers, controller, Query provider and EntityList; only the
  * loopback GET transport and uncalled Server Action boundary are controlled. */
-const root=process.cwd(),output=path.resolve(root,process.env.QA_READONLY_OUTPUT??'.tmp-qa/admin-readonly-query-adoption'),require=createRequire(import.meta.url);
+const root=process.cwd(),output=allocateEvidenceRun('admin-readonly-query-adoption',{root,requested:process.env.QA_READONLY_OUTPUT}).directory,require=createRequire(import.meta.url);
 await mkdir(output,{recursive:true});
 const specs=[
  {entity:'activity_log',route:'/admin/activity-log',file:'src/app/admin/activity-log/ActivityLogClient.tsx',search:'بحث في المستخدم أو الكيان...'},
@@ -81,5 +82,5 @@ try{const context=await browser.newContext({viewport:{width:1440,height:1000}});
  transport='success';held();held=undefined;await expect(notice).toHaveCount(0);await expect(page.locator('[data-entity-row-id="11"]')).toBeVisible();await test(entity+': recovery clears terminal cache error without a duplicate danger toast',async()=>{const recovered=await state();assert.equal(recovered.toasts,0);assert.equal(recovered.confirmation,0);assert.equal(recovered.cache.filter(query=>query.state.error!==null).length,0);assert.equal(requests.length,previousCalls+1);});
  const beforeCache=requests.length;await search.fill('second');await expect(page.locator('[data-entity-row-id="22"]')).toBeVisible();await search.fill('failed-query');await expect(page.locator('[data-entity-row-id="11"]')).toBeVisible();await test(entity+': resolved same-key cache reuse needs no extra GET',()=>assert.equal(requests.length,beforeCache));
  }}await test('No external requests, unexpected mutation boundary or browser errors',()=>{assert.deepEqual(foreign,[]);assert.deepEqual(errors,[]);});
-}finally{if(held){held();held=undefined;}await browser.close();server.closeAllConnections();await new Promise(done=>server.close(done));await writeFile(path.join(output,'evidence.json'),JSON.stringify({status:checks.length===23?'pass':'incomplete',checks:checks.length,cases:checks,sourceHashes,observations,requests,errors,foreign,boundary:'Actual two readonly consumers + shared runtime mounted with controlled GET transport, not authenticated app/native/Production proof.',globalClosed:false},null,2)+'\n');}
+}finally{if(held){held();held=undefined;}await browser.close();server.closeAllConnections();await new Promise(done=>server.close(done));await writeEvidenceFile(path.join(output,'evidence.json'),JSON.stringify({status:checks.length===23?'pass':'incomplete',checks:checks.length,cases:checks,sourceHashes,observations,requests,errors,foreign,boundary:'Actual two readonly consumers + shared runtime mounted with controlled GET transport, not authenticated app/native/Production proof.',globalClosed:false},null,2)+'\n');}
 assert.equal(checks.length,23);console.log(JSON.stringify({status:'pass',checks:checks.length,output,sourceHashes,globalClosed:false}));

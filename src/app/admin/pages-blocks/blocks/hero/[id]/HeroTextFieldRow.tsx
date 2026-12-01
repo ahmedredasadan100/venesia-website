@@ -69,7 +69,7 @@ export default function HeroTextFieldRow({
         value={text}
         onChange={(event) => setText(event.target.value)}
         placeholder={placeholder}
-        className={fieldClassName("h-11 min-w-0")}
+        className={fieldClassName("min-w-0")}
       />
     </HeroVisibilityAlignRow>
   );

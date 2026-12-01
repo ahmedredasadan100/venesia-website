@@ -1,6 +1,7 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, existsSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -197,6 +198,10 @@ export async function runEntitySeoCutoverPostgres(options: { fixtureConfig: stri
   }
   assert.equal(config.disposable, true); assert.equal(config.baselineSha, OLD_SHA);
   assert.ok(relative(resolve(ROOT, ".tmp-qa"), resolve(ROOT, options.output)).startsWith("entity-seo-cutover"));
+  const evidenceFile = resolve(ROOT, options.output);
+  allocateEvidenceRun("entity-seo-cutover", {root: ROOT, requested: dirname(evidenceFile)});
+  let pendingEvidence: unknown;
+  let evidenceComplete = false;
   pg.types.setTypeParser(20, (value: string) => Number(value));
   // Preserve PostgreSQL microseconds like the PostgREST string contract; Date
   // would truncate the revision token and create a false duplicate conflict.
@@ -424,12 +429,16 @@ export async function runEntitySeoCutoverPostgres(options: { fixtureConfig: stri
     const report = { completedAt: new Date().toISOString(), complete: true, baselineSha: OLD_SHA, target: owned ? "127.0.0.1:" + owned.identity.port + "/" + owned.identity.database : "127.0.0.1:55445/entity_seo_rollout", checks, stages,
       sourceEvidence: { old: old.files, adopted: current.files }, infrastructurePorts: old.infrastructurePorts,
       scope: "Native persistence/rollout proof; no HTTP, Browser, authentication, cache, audit delivery or media lease coverage is claimed", projectCoreCodeDeltaVerified: true };
-    writeFileSync(resolve(ROOT, options.output), JSON.stringify(report, null, 2)); console.log(`PASS cutover rehearsal: ${checks.length} checks`); return report;
+    pendingEvidence = report; evidenceComplete = true; return report;
   } catch (error) {
     const value = error as { code?: string; message?: string };
     const report = { completedAt: new Date().toISOString(), complete: false, failedStage: stage, code: value.code ?? "REHEARSAL_ASSERTION", checks, stages, message: value.message?.slice(0, 400) };
-    writeFileSync(resolve(ROOT, options.output), JSON.stringify(report, null, 2)); throw error;
-  } finally { await db.end(); }
+    pendingEvidence = report; throw error;
+  } finally {
+    await db.end();
+    writeEvidenceFile(evidenceFile, JSON.stringify(pendingEvidence, null, 2));
+    if (evidenceComplete) console.log(`PASS cutover rehearsal: ${checks.length} checks`);
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

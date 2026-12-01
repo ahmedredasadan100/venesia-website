@@ -241,7 +241,7 @@ function SurfaceCard({
               <div className={ADMIN_FORM_STACK_CLASS_NAME}>
               <AdminFormGrid columns={1}>
               {surface.fields.map((field) => (
-                <AdminCard key={field.key} presentation="premium" className="p-3">
+                <AdminCard key={field.key} presentation="field">
                   <AdminFormField presentation="panel" hint={field.help} label={(
                   <span className="flex flex-wrap items-center justify-between gap-2">
                     {field.label}

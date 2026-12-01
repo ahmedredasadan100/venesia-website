@@ -1,4 +1,5 @@
 import type { ChangeEventHandler, ReactNode } from "react";
+import { ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES, ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME, adminFormLabelClassName, type AdminFormControlSize } from "../../../lib/admin/admin-ui-styles";
 import AdminCard from "./AdminCard";
 
 export const ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME =
@@ -10,6 +11,10 @@ export type AdminFormSwitchProps = {
   id?: string;
   name?: string;
   label: ReactNode;
+  /** Apply the shared inset to the visible field title. */
+  labelTextInset?: boolean;
+  /** Keep the accessible label when the parent already supplies the visible caption. */
+  showLabel?: boolean;
   icon?: ReactNode;
   defaultChecked?: boolean;
   checked?: boolean;
@@ -17,7 +22,7 @@ export type AdminFormSwitchProps = {
   disabled?: boolean;
   surface?: boolean;
   /** One shared Premium Card for an independent Boolean setting. */
-  presentation?: "default" | "premium" | "premium-inline";
+  presentation?: "default" | "premium" | "premium-inline" | "field";
   /** The containing card owns the surface; keep the native label and control. */
   embedded?: boolean;
   /** Inline settings keep the same native checkbox and label participation. */
@@ -28,12 +33,16 @@ export type AdminFormSwitchProps = {
   className?: string;
   describedBy?: string;
   wrapLabel?: boolean;
+  /** Size the standalone field surface; the native switch track keeps its geometry. */
+  controlSize?: AdminFormControlSize;
 };
 
 export default function AdminFormSwitch({
   id,
   name,
   label,
+  labelTextInset = false,
+  showLabel = true,
   icon,
   defaultChecked = false,
   checked,
@@ -48,6 +57,7 @@ export default function AdminFormSwitch({
   className = "",
   describedBy,
   wrapLabel = false,
+  controlSize,
 }: AdminFormSwitchProps) {
   const switchControl = (
     <span className="relative inline-flex h-5 w-9 shrink-0">
@@ -70,9 +80,16 @@ export default function AdminFormSwitch({
       <span className="absolute start-0.5 top-0.5 size-4 rounded-full bg-white/80 shadow transition peer-checked:translate-x-4 peer-checked:bg-white rtl:peer-checked:-translate-x-4" />
     </span>
   );
+  const fieldCard = presentation === "field";
+  const labelClassName = surface || presentation === "premium" || fieldCard ? "min-w-0 text-start leading-5" : undefined;
+  const title = labelTextInset && showLabel ? (
+    <span className={adminFormLabelClassName({ textInset: true })}>
+      <span data-admin-form-label-text>{label}</span>
+    </span>
+  ) : label;
   const labelContent = (
-    <span className={surface || presentation === "premium" ? "min-w-0 text-start leading-5" : undefined}>
-      {label}
+    <span className={showLabel ? labelClassName : "sr-only"}>
+      {title}
     </span>
   );
 
@@ -89,20 +106,20 @@ export default function AdminFormSwitch({
               {icon}
             </span>
           ) : null}
-          <span className="min-w-0 flex-1 text-start leading-5">{label}</span>
+          <span className={showLabel ? "min-w-0 flex-1 text-start leading-5" : "sr-only"}>{title}</span>
           {switchControl}
         </label>
       </AdminCard>
     );
   }
 
-  if (presentation === "premium") {
+  if (presentation === "premium" || fieldCard) {
     return (
-      <AdminCard presentation="premium" className="h-full p-3">
+      <AdminCard presentation={fieldCard ? "field" : "premium"} className={fieldCard ? "h-full" : "h-full p-3"}>
         <label
           id={id}
           data-admin-form-switch-surface="premium"
-          className={`flex h-full min-w-0 cursor-pointer items-center justify-between gap-2 text-xs leading-5 text-white/70 ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
+          className={`flex h-full min-w-0 cursor-pointer items-center justify-between text-xs leading-5 text-white/70 ${fieldCard ? ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME : "gap-2"} ${fieldCard && controlSize === "compact" ? "min-h-9" : ""} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
         >
           {labelContent}
           {switchControl}
@@ -117,10 +134,10 @@ export default function AdminFormSwitch({
         id={id}
         data-admin-form-switch-surface="embedded"
         data-admin-form-switch-layout={embeddedLayout === "inline" ? embeddedLayout : undefined}
-        className={`${embeddedLayout === "inline" ? "flex min-w-0 cursor-pointer items-center justify-between gap-2" : "flex h-full min-w-0 cursor-pointer flex-col items-start justify-between gap-3"} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
+        className={`${embeddedLayout === "inline" ? `flex min-w-0 cursor-pointer items-center justify-between ${ADMIN_FORM_INLINE_FIELD_COLUMN_GAP_CLASS_NAME}` : "flex h-full min-w-0 cursor-pointer flex-col items-start justify-between gap-3"} ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
       >
         {labelContent}
-        <span className={embeddedLayout === "inline" ? "inline-flex shrink-0 items-center" : "inline-flex min-h-11 items-center"}>{switchControl}</span>
+        <span className={embeddedLayout === "inline" ? `inline-flex ${showLabel ? "min-h-[var(--admin-inline-switch-row-min,0px)] " : ""}shrink-0 items-center` : "inline-flex min-h-11 items-center"}>{switchControl}</span>
       </label>
     );
   }
@@ -129,9 +146,12 @@ export default function AdminFormSwitch({
     <label
       id={id}
       data-admin-form-switch-surface={surface ? "card" : "compact"}
+      data-admin-form-switch-control-size={controlSize}
       className={`${surface ? "grid grid-cols-[minmax(0,1fr)_auto] gap-3" : "inline-flex gap-2"} min-w-0 cursor-pointer items-center text-xs text-white/70 ${surface || wrapLabel ? "leading-5" : "lg:whitespace-nowrap"} ${
         surface
-          ? ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME
+          ? controlSize === "compact"
+            ? `min-h-9 rounded-xl border border-white/10 bg-black/16 ${ADMIN_FORM_FIELD_CARD_PADDING_CLASS_NAMES.self}`
+            : ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME
           : ADMIN_FORM_SWITCH_COMPACT_SURFACE_CLASS_NAME
       } ${disabled ? "cursor-not-allowed opacity-55" : ""} ${className}`.trim()}
     >

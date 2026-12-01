@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import BlockModuleManagerClient from "../../../../../components/admin/page-blocks/BlockModuleManagerClient";
 import { readAdminColumnPreferences } from "../../../../../lib/admin/preferences/admin-column-preferences";
+import { resolveAdminEntityPreviewActions } from "../../../../../lib/admin/interaction-system/entity-preview-capability";
 import { FEATURED_EDITOR_PRESENTATION_VARIANTS, FEATURED_PRESENTATION_LABELS_AR } from "../../../../../lib/featured-modules/contract";
 import { parseFeaturedModuleConfig } from "../../../../../lib/featured-modules/config";
 import { getPageCompositionColumnPreferenceConfig } from "../../../../../lib/page-blocks/admin-collection-columns";
@@ -20,7 +21,7 @@ export default async function FeaturedModulesPage({ searchParams }: PageProps) {
   const query = searchParams ? await searchParams : {};
   const [templatesResult, preference] = await Promise.all([
     getSupabaseAdmin().from("featured_module_templates")
-      .select("id,name,slug,description,status,config,updated_at")
+      .select("id,name,slug,description,status,config,updated_at,page_featured_module_assignments(is_visible,pages(id,path,status))")
       .order("sort_order", { ascending: true }).order("id", { ascending: true }),
     readAdminColumnPreferences(
       getPageCompositionColumnPreferenceConfig("featuredTemplates").viewKey,
@@ -42,6 +43,16 @@ export default async function FeaturedModulesPage({ searchParams }: PageProps) {
             : null,
         ).presentation.variant,
         status: row.status,
+        previewHref: row.page_featured_module_assignments.flatMap((assignment) => {
+          if (!assignment.is_visible || !assignment.pages) return [];
+          return resolveAdminEntityPreviewActions({
+            entityType: "page",
+            entityId: assignment.pages.id,
+            publicationStatus: assignment.pages.status,
+            routes: { publicView: assignment.pages.path },
+            access: { "internal-preview": "hidden", "public-view": "allowed" },
+          });
+        }).find((action) => action.kind === "public-view" && !action.disabled)?.href ?? null,
       }))}
       createAction={createFeaturedModule}
       deleteAction={deleteFeaturedModule}

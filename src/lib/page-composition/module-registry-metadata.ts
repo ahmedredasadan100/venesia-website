@@ -27,6 +27,8 @@ export const MODULE_EDITOR_TAB_LABELS = {
   cta: "الزر والرابط",
 } as const;
 
+export const CONTENT_ITEM_FORMATTING_LABEL_AR = "تنسيق عناصر المحتوى";
+
 export type ModuleEditorSectionMetadata = {
   navigationLabelAr: string;
   sectionHeadingAr: string | null;
@@ -34,6 +36,7 @@ export type ModuleEditorSectionMetadata = {
   icon: ModuleEditorIconToken;
   operationalRole?: "settings" | "visibility";
   sectionChrome?: "implicit";
+  /** Selects the shared geometry for ordinary field cards in this section. */
   /** Explicit reference applicability only; absence is not approval or an exception. */
   composition?: ModuleEditorCompositionApplicability;
 };
@@ -43,16 +46,16 @@ type ModuleEditorSections = Record<string, ModuleEditorSectionMetadata>;
 export type ModuleKindMetadata = {
   kind: PageModuleKind;
   labelAr: string;
-  descriptionAr: string;
+  descriptionAr?: string;
   editorSections: ModuleEditorSections;
 };
 
 export type SlotModuleSlugMetadata = {
   slug: string;
   labelAr: string;
-  descriptionAr: string;
+  descriptionAr?: string;
   editorSections?: ModuleEditorSections;
-  /** Opt in to the saved entity name without changing registry identity or other headers. */
+  /** Historical explicit adoption; every Module Header now prefers its saved entity name. */
   editorTitleSource?: "entity-name";
 };
 
@@ -72,6 +75,22 @@ const PAGES_SECTION: ModuleEditorSectionMetadata = {
   operationalRole: "visibility",
 };
 
+const MEDIA_HUB_LISTING_SETTINGS_LABEL_AR = "إعدادات العرض";
+const MEDIA_HUB_LISTING_SETTINGS_SECTION: ModuleEditorSectionMetadata = {
+  navigationLabelAr: MEDIA_HUB_LISTING_SETTINGS_LABEL_AR,
+  sectionHeadingAr: MEDIA_HUB_LISTING_SETTINGS_LABEL_AR,
+  sectionDescriptionAr: null,
+  icon: "settings",
+};
+
+const MEDIA_HUB_LISTING_FORMATTING_SECTION: ModuleEditorSectionMetadata = {
+  navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
+  sectionHeadingAr: null,
+  sectionDescriptionAr: null,
+  icon: "settings",
+  sectionChrome: "implicit",
+};
+
 const CONTENT_MODULE_SECTIONS: ModuleEditorSections = {
   content: {
     navigationLabelAr: "المحتوى",
@@ -89,36 +108,35 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
   hero: {
     kind: "hero",
     labelAr: "الهيرو",
-    descriptionAr: "شريحة علوية سينمائية — صور، عنوان، وCTA رئيسي للصفحة.",
     editorSections: {
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
         sectionHeadingAr: "محتوى الهيرو",
-        sectionDescriptionAr: "أدر النصوص والعناصر الأساسية الظاهرة داخل الهيرو.",
+        sectionDescriptionAr: null,
         icon: "content",
       },
       order: {
         navigationLabelAr: "الترتيب",
         sectionHeadingAr: "ترتيب عناصر الهيرو",
-        sectionDescriptionAr: "حدّد ترتيب ظهور عناصر الهيرو للصفحات الداخلية.",
+        sectionDescriptionAr: null,
         icon: "plans",
       },
       media: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.images,
         sectionHeadingAr: "صور الهيرو",
-        sectionDescriptionAr: "أدر صور سطح المكتب والهاتف المحمول وتكوين عرضها من مكان واحد.",
+        sectionDescriptionAr: null,
         icon: "media",
       },
       buttons: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.cta,
         sectionHeadingAr: "أزرار الهيرو وروابطها",
-        sectionDescriptionAr: "أدر نصوص أزرار الإجراء ووجهاتها.",
+        sectionDescriptionAr: null,
         icon: "section",
       },
       display: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.visibility,
         sectionHeadingAr: "ربط الهيرو بالصفحات",
-        sectionDescriptionAr: "راجع الصفحات المرتبطة بالهيرو وحدّث التعيينات عند الحاجة.",
+        sectionDescriptionAr: null,
         icon: "settings",
         operationalRole: "visibility",
       },
@@ -156,15 +174,14 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     editorSections: {
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
-        sectionHeadingAr: null,
+        sectionHeadingAr: "نصوص الدعوة للإجراء",
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       images: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.images,
         sectionHeadingAr: "صورة الخلفية",
-        sectionDescriptionAr: "أدر صورة خلفية الدعوة للإجراء.",
+        sectionDescriptionAr: null,
         icon: "media",
       },
       cta: {
@@ -177,7 +194,7 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
       presentation: {
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اختر نمط خلفية الدعوة للإجراء.",
+        sectionDescriptionAr: null,
         icon: "settings",
       },
       meta: SETTINGS_SECTION,
@@ -191,10 +208,9 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     editorSections: {
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
-        sectionHeadingAr: null,
+        sectionHeadingAr: "نصوص قسم البطاقات",
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       cards: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.cards,
@@ -202,12 +218,6 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
         sectionDescriptionAr: null,
         icon: "section",
         sectionChrome: "implicit",
-      },
-      presentation: {
-        navigationLabelAr: "إعدادات العرض",
-        sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اضبط عدد أعمدة البطاقات في العرض العام.",
-        icon: "settings",
       },
       meta: {
         ...SETTINGS_SECTION,
@@ -229,20 +239,19 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
       },
       text: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
-        sectionHeadingAr: null,
+        sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text,
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       presentation: {
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اضبط عدد النتائج ونمط العرض وخيارات التنقل المتاحة.",
+        sectionDescriptionAr: null,
         icon: "settings",
       },
       formatting: {
-        navigationLabelAr: "تنسيق عناصر المحتوى",
-        sectionHeadingAr: "تنسيق عناصر المحتوى",
+        navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
+        sectionHeadingAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
         sectionDescriptionAr: "خصّص ظهور عناصر المحتوى وتنسيقها حسب نوع الموديول.",
         icon: "section",
       },
@@ -256,20 +265,20 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     descriptionAr: "قسم محتوى مميز مستقل يقرأ من المحتوى العام ويُرتّب عبر Page Composition.",
     editorSections: {
       content: {
-        navigationLabelAr: "مصدر المحتوى",
-        sectionHeadingAr: "مصدر المحتوى المميز",
-        sectionDescriptionAr: "حدّد المصدر وطريقة الاختيار دون ربطها بطريقة العرض.",
-        icon: "content",
-      },
-      text: {
-        navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
+        navigationLabelAr: "المصدر والعرض",
         sectionHeadingAr: null,
         sectionDescriptionAr: null,
         icon: "content",
         sectionChrome: "implicit",
       },
+      text: {
+        navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
+        sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text,
+        sectionDescriptionAr: null,
+        icon: "content",
+      },
       presentation: {
-        navigationLabelAr: "تنسيق عناصر المحتوى",
+        navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR,
         sectionHeadingAr: null,
         sectionDescriptionAr: null,
         icon: "media",
@@ -302,6 +311,8 @@ export const MODULE_KIND_METADATA: Record<PageModuleKind, ModuleKindMetadata> = 
     labelAr: "موديولات المركز الإعلامي",
     descriptionAr: "أقسام Hub وإعدادات عرض قوائم المركز الإعلامي باستخدام مالك الموديولات الحالي.",
     editorSections: {
+      "listing-settings": MEDIA_HUB_LISTING_SETTINGS_SECTION,
+      formatting: MEDIA_HUB_LISTING_FORMATTING_SECTION,
       content: {
         navigationLabelAr: "المحتوى",
         sectionHeadingAr: "إعدادات موديول المركز الإعلامي",
@@ -330,9 +341,9 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: MODULE_KIND_METADATA.featured.labelAr,
     descriptionAr: MODULE_KIND_METADATA.featured.descriptionAr,
     editorSections: {
-      content: { ...MODULE_KIND_METADATA.featured.editorSections.content, navigationLabelAr: "مصدر المحتوى" },
-      text: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "content", sectionChrome: "implicit" },
-      presentation: { ...MODULE_KIND_METADATA.featured.editorSections.presentation, navigationLabelAr: "تنسيق عناصر المحتوى" },
+      content: MODULE_KIND_METADATA.featured.editorSections.content,
+      text: MODULE_KIND_METADATA.featured.editorSections.text,
+      presentation: MODULE_KIND_METADATA.featured.editorSections.presentation,
     },
   },
   "media-listing-presentation-news": {
@@ -340,14 +351,8 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: MODULE_KIND_METADATA["media-hub"].labelAr,
     descriptionAr: MODULE_KIND_METADATA["media-hub"].descriptionAr,
     editorSections: {
-      content: {
-        ...MODULE_KIND_METADATA["media-hub"].editorSections.content,
-        navigationLabelAr: "إعدادات القائمة",
-      },
-      presentation: {
-        ...MODULE_KIND_METADATA["media-hub"].editorSections.presentation,
-        navigationLabelAr: "إعدادات العرض",
-      },
+      content: MEDIA_HUB_LISTING_SETTINGS_SECTION,
+      presentation: MEDIA_HUB_LISTING_FORMATTING_SECTION,
     },
   },
   "home-story": {
@@ -416,8 +421,8 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: "مشاريع الرئيسية",
     descriptionAr: "يعرض مشاريع homepage من جدول projects.",
     editorSections: {
-      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "content", sectionChrome: "implicit" },
-      projects: { navigationLabelAr: "إعدادات المشاريع", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: "نصوص قسم المشاريع", sectionDescriptionAr: null, icon: "content" },
+      projects: { navigationLabelAr: "إعدادات المشاريع", sectionHeadingAr: "إعدادات المشاريع", sectionDescriptionAr: null, icon: "settings" },
       cta: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.cta,
         sectionHeadingAr: null,
@@ -485,36 +490,32 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     editorSections: {
       content: {
         navigationLabelAr: "شرائح الهيرو",
-        sectionHeadingAr: "Hero صفحة المشروعات",
-        sectionDescriptionAr:
-          "تحكم في مصدر شرائح المشروعات والبيانات الظاهرة داخل كل شريحة.",
+        sectionHeadingAr: "مصدر شرائح المشروعات",
+        sectionDescriptionAr: null,
         icon: "content",
       },
       buttons: {
         navigationLabelAr: "زر التفاصيل",
         sectionHeadingAr: "زر فتح تفاصيل المشروع",
-        sectionDescriptionAr:
-          "تحكم في نص وتنسيق الزر الذي ينقل من الشريحة إلى صفحة تفاصيل المشروع.",
+        sectionDescriptionAr: null,
         icon: "section",
       },
       order: {
         navigationLabelAr: "ترتيب البيانات",
         sectionHeadingAr: "ترتيب بيانات شريحة المشروع",
-        sectionDescriptionAr:
-          "حدد ترتيب بيانات المشروع الظاهرة داخل شرائح Hero صفحة المشروعات.",
+        sectionDescriptionAr: null,
         icon: "plans",
       },
       details: {
         navigationLabelAr: "Hero التفاصيل",
         sectionHeadingAr: "Hero تفاصيل المشروع",
-        sectionDescriptionAr:
-          "افتح المحرر المستقل أو انتقل مباشرة إلى أحد إجراءات Hero التفاصيل.",
+        sectionDescriptionAr: null,
         icon: "section",
       },
       display: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.visibility,
         sectionHeadingAr: "ظهور Hero صفحة المشروعات",
-        sectionDescriptionAr: "راجع الصفحة المرتبطة بهذا Hero.",
+        sectionDescriptionAr: null,
         icon: "settings",
         operationalRole: "visibility",
       },
@@ -524,11 +525,24 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     slug: "projects-hub-featured",
     labelAr: "المشروعات المميزة",
     descriptionAr: "سكشن المشروعات المميزة على /projects.",
+    editorSections: {
+      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text, sectionDescriptionAr: null, icon: "content" },
+      cards: { navigationLabelAr: "بيانات المشروعات", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "section", sectionChrome: "implicit" },
+      presentation: { navigationLabelAr: "العرض والاختيار", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      pages: PAGES_SECTION,
+    },
   },
   "projects-hub-listing": {
     slug: "projects-hub-listing",
     labelAr: "قائمة المشروعات",
     descriptionAr: "فهرس المشروعات مع الفلاتر على /projects.",
+    editorSections: {
+      content: { navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "content", sectionChrome: "implicit" },
+      filters: { navigationLabelAr: "الفلاتر", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "section", sectionChrome: "implicit" },
+      cards: { navigationLabelAr: "بيانات البطاقات", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "section", sectionChrome: "implicit" },
+      presentation: { navigationLabelAr: "عرض القائمة", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      pages: PAGES_SECTION,
+    },
   },
   "projects-hub-map": {
     slug: "projects-hub-map",
@@ -614,7 +628,10 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     editorSections: {
       ...CONTENT_MODULE_SECTIONS,
       content: {
-        ...CONTENT_MODULE_SECTIONS.content,
+        navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
+        sectionHeadingAr: MODULE_EDITOR_TAB_LABELS.text,
+        sectionDescriptionAr: null,
+        icon: "content",
         composition: {
           functionalScope: "compact-inline-settings",
           role: "reference",
@@ -640,6 +657,19 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
     labelAr: "مقدمة الموضوعات",
     descriptionAr: "تمهيد لصفحة topics.",
   },
+  "track-intro": {
+    slug: "track-intro",
+    labelAr: MODULE_KIND_METADATA.content.labelAr,
+    descriptionAr: MODULE_KIND_METADATA.content.descriptionAr,
+    editorSections: {
+      content: {
+        navigationLabelAr: "المحتوى",
+        sectionHeadingAr: "نصوص مقدمة متابعة المشروع",
+        sectionDescriptionAr: null,
+        icon: "content",
+      },
+    },
+  },
   "topics-listing": {
     slug: "topics-listing",
     labelAr: "قائمة الموضوعات",
@@ -647,14 +677,13 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
       "يعرض الموضوعات التي ترسلها الصفحة ويتحكم في طريقة عرضها فقط.",
     editorSections: {
       content: {
-        navigationLabelAr: "العرض",
-        sectionHeadingAr: null,
+        navigationLabelAr: "إعدادات القائمة",
+        sectionHeadingAr: "إعدادات القائمة",
         sectionDescriptionAr: null,
         icon: "content",
-        sectionChrome: "implicit",
       },
       meta: SETTINGS_SECTION,
-      formatting: { navigationLabelAr: "تنسيق العرض", sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
+      formatting: { navigationLabelAr: CONTENT_ITEM_FORMATTING_LABEL_AR, sectionHeadingAr: null, sectionDescriptionAr: null, icon: "settings", sectionChrome: "implicit" },
       pages: PAGES_SECTION,
     },
   },
@@ -667,20 +696,20 @@ export const SLOT_MODULE_SLUG_METADATA: Record<string, SlotModuleSlugMetadata> =
       content: {
         navigationLabelAr: MODULE_EDITOR_TAB_LABELS.text,
         sectionHeadingAr: "نصوص واجهة البحث",
-        sectionDescriptionAr: "أدر نصوص واجهة البحث وتنسيقها وحالات النتائج.",
+        sectionDescriptionAr: null,
         icon: "content",
       },
       search: {
         navigationLabelAr: "إعدادات البحث",
-        sectionHeadingAr: "إعدادات البحث",
-        sectionDescriptionAr: "حدّد نطاق البحث وأنواع المحتوى والفلاتر المتاحة.",
+        sectionHeadingAr: null,
+        sectionDescriptionAr: null,
         icon: "seo",
         operationalRole: "settings",
       },
       presentation: {
         navigationLabelAr: "إعدادات العرض",
         sectionHeadingAr: "إعدادات العرض",
-        sectionDescriptionAr: "اضبط عدد النتائج وطريقة عرضها وترتيبها.",
+        sectionDescriptionAr: null,
         icon: "settings",
         operationalRole: "settings",
       },
@@ -753,7 +782,7 @@ export function resolveModuleEditorCompositionApplicability(
 export type ResolvedModuleEditorHeaderMetadata = {
   eyebrowAr: string | null;
   titleAr: string;
-  descriptionAr: string;
+  descriptionAr?: string;
 };
 
 export function getModuleEditorHeaderMetadata(
@@ -768,9 +797,7 @@ export function getModuleEditorHeaderMetadata(
 
   return {
     eyebrowAr: null,
-    titleAr: slugMetadata?.editorTitleSource === "entity-name"
-      ? entityName?.trim() || owner.labelAr
-      : slugMetadata?.labelAr ?? entityName ?? owner.labelAr,
+    titleAr: entityName?.trim() || owner.labelAr,
     descriptionAr: owner.descriptionAr,
   };
 }

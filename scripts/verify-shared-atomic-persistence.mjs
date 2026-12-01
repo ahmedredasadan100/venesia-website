@@ -1,12 +1,13 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import pg from "pg";
 import { createSharedAtomicActionHarness } from "./fixtures/shared-atomic-action-harness.mjs";
 
-const out = path.resolve(process.env.SHARED_ATOMIC_PROOF_DIR ?? ".tmp-qa/shared-corrections-adoption/atomic");
-mkdirSync(out, { recursive: true });
+const out = allocateEvidenceRun("shared-atomic-persistence", {requested: process.env.SHARED_ATOMIC_PROOF_DIR}).directory;
+
 const connectionString = process.env.SHARED_ATOMIC_DATABASE_URL;
 const restOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL;
 assert.ok(connectionString && restOrigin, "Explicit isolated DB and REST configuration required");
@@ -21,7 +22,7 @@ const identity = (await query("select current_database() as database,current_use
 assert.equal(identity.database, "shared_atomic_test");
 assert.match(identity.version, /PostgreSQL 17\./);
 assert.equal(identity.role, "supabase_admin");
-writeFileSync(path.join(out,"action-before-write-isolation.json"),JSON.stringify({at:new Date().toISOString(),identity,restOrigin:restUrl.origin,networkGuard:"Every fetch restricted to the exact isolated REST origin; no environment file is loaded."},null,2));
+writeEvidenceFile(path.join(out,"action-before-write-isolation.json"),JSON.stringify({at:new Date().toISOString(),identity,restOrigin:restUrl.origin,networkGuard:"Every fetch restricted to the exact isolated REST origin; no environment file is loaded."},null,2));
 const requests = [], results = [];
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input,init) => {
@@ -35,7 +36,8 @@ const { actions, state } = await createSharedAtomicActionHarness(path.join(out,"
 const filter = process.env.SHARED_ATOMIC_CASE;
 const previousResults = process.env.SHARED_ATOMIC_RESUME
   ? JSON.parse(readFileSync(process.env.SHARED_ATOMIC_RESUME,"utf8")).results : [];
-const record = () => writeFileSync(path.join(out,`persistence${filter ? "-"+filter : ""}.json`),JSON.stringify({at:new Date().toISOString(),identity,results,requests,scope:"Actual signed Admin login/session, Actions, validation, Domain RPC, PostgreSQL and read adapters. Next cache/headers transport and Media lease/sync side-service ports are isolated explicitly. No external Storage claim.",globalClosed:false},null,2));
+const persistenceEvidence = () => JSON.stringify({at:new Date().toISOString(),identity,results,requests,scope:"Actual signed Admin login/session, Actions, validation, Domain RPC, PostgreSQL and read adapters. Next cache/headers transport and Media lease/sync side-service ports are isolated explicitly. No external Storage claim.",globalClosed:false},null,2);
+const record = () => writeFileSync(path.join(out,`persistence-progress${filter ? "-"+filter : ""}.json`),persistenceEvidence());
 async function check(name,run) {
   if (filter && !name.includes(filter)) return;
   const previous=previousResults.find(result=>result.name===name&&result.ok);
@@ -64,7 +66,7 @@ try {
     const value=kind==="feed"?",'latest'":kind==="media-sidebar"?",'latest'":kind==="media-hub"?",'videos'":"";
     await query(`insert into ${table}(id,name,slug,status${extra}) values(101,'Atomic original','atomic-101','unpublished'${value}) on conflict(id) do nothing`);
   }
-  writeFileSync(seedFile,JSON.stringify({actor,fixturePages:[91,92,93],templateId:101,syntheticOnly:true},null,2));
+  writeEvidenceFile(seedFile,JSON.stringify({actor,fixturePages:[91,92,93],templateId:101,syntheticOnly:true},null,2));
   await check("auth-and-acl",async()=>{
     const cookie=state.cookie;state.cookie="invalid";
     await assert.rejects(()=>actions.updateCtaBlock(form(base(101),[91])),/Unauthorized/);
@@ -221,7 +223,10 @@ try {
     const href=await redirectAction(actions.updateCtaBlock,form(base(101,"Final persisted read"),[91]));assert.match(href,/saved=1/);assert.equal((await actions.getSupabaseAdmin().from("cta_block_templates").select("config").eq("id",101).single()).data.config.title,"Persisted title");
     return {afterTriggerReadback:"actual SELECT after UPDATE, rollback on mismatch",retry:href};
   });
-  console.log(`PASS actual persistence proof: ${results.length} cases`);
+
 } finally {
-  record();globalThis.fetch=originalFetch;await client.end();
+  globalThis.fetch=originalFetch;await client.end();record();
+  writeEvidenceFile(path.join(out,`persistence${filter ? "-"+filter : ""}.json`),persistenceEvidence());
 }
+
+console.log(`PASS actual persistence proof: ${results.length} cases`);

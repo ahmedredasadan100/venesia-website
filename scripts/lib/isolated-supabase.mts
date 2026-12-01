@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { closeSync, constants as fsConstants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import net from "node:net";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import { prepareOwnedPublicVerification, registerOwnedAdminMeasurement, runOwned
   verifyOwnedProcessReadiness,
   type PrivatePublicVerificationContext, type PublicFixtureReadiness, type PublicGateRequest } from "./isolated-public-verification.mts";
 import { prepareOwnedAdminMeasurementAccount } from "../fixtures/admin-interaction-fixtures.mts";
+import { runApplicationHandoff } from "./isolated-public-application.mts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const OWNER = "isolated-supabase";
@@ -647,6 +648,12 @@ export type IsolatedSupabaseOptions = {
   failureInjection?: "before-handoff";
   signal?: AbortSignal;
   cleanupOnly?: boolean;
+  /** Explicit Phase B only. Keep Docker resources; release host access, never delete. */
+  provisionRetained?: true;
+  /** Separately authorized cleanup of an exact failed retained run. Receipts are fresh. */
+  retainedCleanup?: RetainedCleanupRequest;
+  /** Attach only the already retained, source-bound successful Phase B environment. */
+  retainedAttachment?: RetainedAttachmentRequest;
   abruptRecovery?: {
     artifactLayout?: "nested-runtime" | "direct-runner-argument";
     baselineTransition?: RecoveryBaselineTransition;
@@ -661,6 +668,40 @@ export type IsolatedSupabaseOptions = {
   };
   handoff?: (handle: OwnedLocalHandle) => Promise<unknown>;
 };
+
+export function assertRetainedProvisioningOptions(options: IsolatedSupabaseOptions): void {
+  requireThat(options.provisionRetained === undefined || options.provisionRetained === true,
+    "INVALID_RETAINED_PROVISIONING_MODE", "preflight");
+  if (!options.provisionRetained) return;
+  requireThat(!options.handoff && !options.cleanupOnly && !options.abruptRecovery && !options.retainedCleanup && !options.retainedAttachment && !options.failureInjection,
+    "RETAINED_PROVISIONING_SCOPE_CONFLICT", "preflight");
+  requireThat((options.pgPort ?? 56065) === 56065 && (options.restPort ?? 56066) === 56066
+    && (options.storagePort ?? 56067) === 56067 && (options.apiPort ?? 56068) === 56068,
+  "RETAINED_PROVISIONING_PORTS", "preflight");
+}
+
+/** Canonical SQL setup and one synthetic account; no public fixture or application execution. */
+export async function runRetainedProvisioningHandoff(handle: OwnedLocalHandle) {
+  assertOwnedLocalHandle(handle);
+  const migrations = await runApplicationHandoff(handle, [], { mode: "measurement-provision" });
+  requireThat(migrations.status === "complete" && migrations.provisioningOnly === true
+    && migrations.planned === 124 && migrations.registered === 124
+    && migrations.registryReadback === "verified_prefix" && migrations.officialCliExecutionProvenanceVerified,
+  "RETAINED_PROVISIONING_MIGRATIONS_INCOMPLETE", "phase-b-provisioning");
+  const before = await handle.query("select id from public.admin_users where username='qa_admin_interaction'");
+  requireThat(before.rows.length === 0, "RETAINED_PROVISIONING_ACCOUNT_NOT_FRESH", "phase-b-provisioning");
+  // The fixture owns password hashing; credentials stay private in its live WeakMap.
+  await prepareOwnedAdminMeasurementAccount(handle);
+  const account = await handle.query("select id, role, is_active, session_version, length(password_hash)>0 as password_present from public.admin_users where username='qa_admin_interaction'");
+  requireThat(account.rows.length === 1 && account.rows[0].role === "admin"
+    && ["string", "number"].includes(typeof account.rows[0].id) && /^[1-9][0-9]*$/.test(String(account.rows[0].id))
+    && account.rows[0].is_active === true && account.rows[0].session_version === 1 && account.rows[0].password_present === true,
+  "RETAINED_PROVISIONING_ACCOUNT_INVALID", "phase-b-provisioning");
+  handle.record("phase-b-provisioning-complete", { migrations: migrations.registered,
+    syntheticAdminId: String(account.rows[0].id), syntheticAdminOnly: true,
+    applicationStarted: false, browserStarted: false, loginExecuted: false, publicReadbackExecuted: false });
+  return { migrations, syntheticAdminId: String(account.rows[0].id) };
+}
 
 type ComposeService = { image: string; labels: Record<string, string>; ports?: Array<{ host_ip?: string; published?: string; target?: number; protocol?: string }>; volumes?: Array<{ type: string; source: string; target: string; read_only?: boolean }>; networks?: Record<string, unknown>; restart?: string; privileged?: boolean; network_mode?: string; env_file?: unknown; build?: unknown; cap_add?: string[]; cap_drop?: string[]; security_opt?: string[]; command?: string[]; user?: string; read_only?: boolean; logging?: { driver?: string } };
 type ComposeConfig = { name: string; services: Record<Service, ComposeService>; volumes: Record<string, { name: string; labels: Record<string, string>; external?: boolean }>; networks: Record<string, { name: string; labels: Record<string, string>; internal?: boolean; driver?: string; external?: boolean }> };
@@ -711,6 +752,257 @@ const VOLUME_FORMAT = '{"id":{{json .Name}},"name":{{json .Name}},"createdAt":{{
 const NETWORK_FORMAT = '{"id":{{json .Id}},"name":{{json .Name}},"createdAt":{{json .Created}},"driver":{{json .Driver}},"scope":{{json .Scope}},"internal":{{json .Internal}},"attachable":{{json .Attachable}},"ingress":{{json .Ingress}},"configOnly":{{json .ConfigOnly}},"configFrom":{{json .ConfigFrom}},"enableIPv4":{{json .EnableIPv4}},"enableIPv6":{{json .EnableIPv6}},"options":{{json .Options}},"ipam":{{json .IPAM}},"labels":{{json .Labels}},"containers":{{json .Containers}}}';
 type Inventory = { containers: JsonObject[]; volumes: JsonObject[]; networks: JsonObject[]; imageIds: string[] };
 type CapturedResource = { identity: OwnedResourceIdentity; service?: Service };
+
+export type RetainedAttachmentRequest = {
+  sourceArtifactDir: string;
+  expectedRunId: string;
+  intentSha256: string;
+  ownedResourcesSha256: string;
+  postCreateBaselineSha256: string;
+  retentionSha256: string;
+  resultSha256: string;
+  hostAccessClosedSha256: string;
+  stagesSha256: string;
+  privateEnvSha256: string;
+  runnerPath: string;
+  runnerSha256: string;
+  /** Order-only witness; accepted only if it reconstructs the immutable B raw digest. */
+  baselineMountOrder?: Array<{ containerId: string; mountSha256: string[] }>;
+};
+
+/** Historical receipts retain a raw digest, not metadata. Bind an order-only
+ * preimage to that digest before applying the existing preservation semantics.
+ * The witness supplies no replacement values and cannot authorize real drift. */
+export function assertRetainedAttachmentBaseline(priorSha256: string, current: Inventory,
+  witness: RetainedAttachmentRequest["baselineMountOrder"], record: (comparison: JsonObject) => void): void {
+  const digest = (value: unknown) => sha256(canonical(value));
+  const preservationDigest = (value: Inventory) => digest({ ...value,
+    containers: value.containers.map(row => JSON.parse(preservationComparisonJson("container", row)) as JsonObject) });
+  const reconstructed: Inventory = { ...current, containers: current.containers.map(row => ({ ...row })) };
+  const orders: JsonObject[] = [];
+  const seen = new Set<string>();
+  let valid = /^[a-f0-9]{64}$/.test(priorSha256) && (witness === undefined || Array.isArray(witness));
+  if (valid && witness !== undefined) for (const entry of witness) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)
+      || canonical(Object.keys(entry).sort()) !== canonical(["containerId", "mountSha256"])
+      || typeof entry.containerId !== "string" || !/^[a-f0-9]{64}$/.test(entry.containerId)
+      || seen.has(entry.containerId) || !Array.isArray(entry.mountSha256)
+      || !entry.mountSha256.every(value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))) { valid = false; break; }
+    seen.add(entry.containerId);
+    const matches = reconstructed.containers.filter(row => row.id === entry.containerId);
+    if (matches.length !== 1 || !Array.isArray(matches[0].mounts)
+      || matches[0].mounts.length !== entry.mountSha256.length) { valid = false; break; }
+    const row = matches[0], mounts = row.mounts as unknown[];
+    const remaining = mounts.map(value => ({ value, sha256: digest(value) }));
+    const reordered: unknown[] = [];
+    for (const hash of entry.mountSha256) {
+      const index = remaining.findIndex(value => value.sha256 === hash);
+      if (index < 0) { valid = false; break; }
+      reordered.push(remaining.splice(index, 1)[0].value);
+    }
+    if (!valid || remaining.length !== 0) { valid = false; break; }
+    row.mounts = reordered;
+    orders.push({ containerId: entry.containerId, field: "mounts",
+      currentElementSha256: mounts.map(digest), priorOrderElementSha256: reordered.map(digest) });
+  }
+  const currentSha256 = digest(current), reconstructedSha256 = valid ? digest(reconstructed) : null;
+  const currentPreservationSha256 = preservationDigest(current);
+  const reconstructedPreservationSha256 = valid ? preservationDigest(reconstructed) : null;
+  const historicalPreimageBound = valid && reconstructedSha256 === priorSha256;
+  const equivalent = historicalPreimageBound && currentPreservationSha256 === reconstructedPreservationSha256;
+  // Publication precedes rejection. Only digests and validated IDs leave memory;
+  // a hash-only historical receipt cannot establish field values for real drift.
+  record({ scope: "foreign-only", contract: "container-mounts-order-only", exact: currentSha256 === priorSha256,
+    priorSha256: /^[a-f0-9]{64}$/.test(priorSha256) ? priorSha256 : null, currentSha256,
+    reconstructedSha256, currentPreservationSha256, reconstructedPreservationSha256,
+    witnessProvided: witness !== undefined, witnessValid: valid, historicalPreimageBound, equivalent,
+    historicalBaselineReplaced: false, rawMetadataRetained: false, orderEvidence: orders,
+    historicalValueDifferencesAvailable: false,
+    reason: !valid ? "invalid-order-witness" : !historicalPreimageBound ? "historical-preimage-mismatch"
+      : equivalent ? "preservation-equivalent" : "preservation-mismatch" });
+  requireThat(equivalent, "PRIOR_BASELINE_CHANGED", "attachment-preflight");
+}
+
+export function assertRetainedAttachmentOptions(options: IsolatedSupabaseOptions): void {
+  if (!options.retainedAttachment) return;
+  requireThat(!options.cleanupOnly && !options.provisionRetained && !options.retainedCleanup
+    && !options.abruptRecovery && !options.failureInjection && typeof options.handoff === "function"
+    && options.pgPort === undefined && options.restPort === undefined && options.storagePort === undefined && options.apiPort === undefined,
+  "RETAINED_ATTACHMENT_SCOPE_CONFLICT", "attachment-preflight");
+}
+
+export function assertRetainedAttachmentEvidence(input: {
+  expectedRunId: string; intent: JsonObject; owned: unknown; baseline: JsonObject;
+  retention: JsonObject; result: JsonObject; bridge: JsonObject; stages: unknown;
+  matchedRunnerCount: number; unreadableNodeCount: number;
+}): asserts input is typeof input & { owned: CapturedResource[]; stages: JsonObject[] } {
+  assertAbruptRecoveryEvidence(input);
+  const { intent, retention, result, bridge } = input;
+  requireThat(intent.phase === "B" && intent.retentionRequested === true && intent.resourceCleanupAuthorized === false
+    && canonical(intent.ports) === canonical([56065, 56066, 56067, 56068])
+    && result.status === "complete" && result.phase === "B" && result.runId === input.expectedRunId
+    && result.releaseCommit === RELEASE_COMMIT && result.retentionRequested === true
+    && result.platformReady === true && result.applicationHandoffRequested === true && result.applicationHandoffComplete === true
+    && result.failureInjection === null && result.failure === null && result.capturedResourcesRetained === 10
+    && result.resourceDeletionAttempted === false && result.qualificationExecuted === false && result.retainedProofsReexecuted === false
+    && canonical(result.cleanup) === canonical({ status: "deferred", authorized: false, ownedResourcesRemoved: 0 }),
+  "INVALID_RETAINED_ATTACHMENT_COMPLETION", "attachment-preflight");
+  requireThat(retention.status === "retained" && retention.phase === "B" && retention.runId === input.expectedRunId
+    && retention.projectName === intent.projectName && canonical(retention.resources) === canonical(input.owned)
+    && retention.originalResourcesUnchanged === true && retention.resourceCleanupAuthorized === false && retention.ownedResourcesRemoved === 0
+    && retention.privateEnvRetained === true && retention.privateEnvFile === "compose.private.env"
+    && /^[a-f0-9]{64}$/.test(String(retention.privateEnvSha256)) && retention.handleExpired === true
+    && canonical(retention.hostPortsReleased) === canonical(intent.ports)
+    && retention.applicationStarted === false && retention.browserStarted === false && retention.publicReadbackExecuted === false,
+  "INVALID_RETAINED_ATTACHMENT_RECEIPT", "attachment-preflight");
+  const closed = object(bridge.cleanup);
+  requireThat(bridge.active === 0 && bridge.localProcesses === 0 && bridge.stopping === true && canonical(bridge.listeners) === "[]"
+    && closed.status === "PASS" && closed.listeners === 0 && closed.pendingListenerCloses === 0
+    && closed.active === 0 && closed.localProcesses === 0 && closed.pendingSocketCloses === 0 && closed.setupTimerActive === false,
+  "RETAINED_ATTACHMENT_BRIDGE_NOT_CLOSED", "attachment-preflight");
+  requireThat(Array.isArray(input.stages) && input.stages.every(row => row !== null && typeof row === "object" && !Array.isArray(row)),
+    "INVALID_RETAINED_ATTACHMENT_STAGES", "attachment-preflight");
+  const stages = input.stages as JsonObject[];
+  requireThat(stages.some(row => row.status === "complete" && row.provisioningOnly === true && row.planned === 124
+    && row.registered === 124 && row.registryReadback === "verified_prefix" && row.officialCliExecutionProvenanceVerified === true
+    && /^[a-f0-9]{64}$/.test(String(row.corpusSha256)))
+    && stages.some(row => row.stage === "phase-b-provisioning-complete" && row.migrations === 124 && row.syntheticAdminId === "2"
+      && row.applicationStarted === false && row.browserStarted === false && row.loginExecuted === false && row.publicReadbackExecuted === false),
+  "RETAINED_ATTACHMENT_APPLICATION_PROOF_MISSING", "attachment-preflight");
+}
+
+/** Read only the generated owner's env format. Returned secrets stay private. */
+export function parseRetainedAttachmentEnvironment(text: string, expected: {
+  projectName: string; runId: string; upstreamRoot: string; transportPath: string;
+}): Record<string, string> {
+  const keys = ["QA_RUN_ID", "PG_PORT", "REST_PORT", "STORAGE_PORT", "API_PORT", "UPSTREAM_ROOT", "POSTGRES_PASSWORD", "JWT_SECRET",
+    "ANON_KEY", "SERVICE_ROLE_KEY", "TRANSPORT_MODULE", "DASHBOARD_USERNAME", "DASHBOARD_PASSWORD", "S3_PROTOCOL_ACCESS_KEY_ID", "S3_PROTOCOL_ACCESS_KEY_SECRET"];
+  requireThat(Buffer.byteLength(text, "utf8") < 16_384 && text.endsWith("\n"), "INVALID_RETAINED_PRIVATE_ENV", "attachment-preflight");
+  const values: Record<string, string> = {};
+  for (const line of text.trimEnd().split(/\r?\n/)) {
+    const match = /^([A-Z][A-Z0-9_]*)='([^'\r\n]*)'$/.exec(line);
+    requireThat(match && keys.includes(match[1]) && !Object.hasOwn(values, match[1]), "INVALID_RETAINED_PRIVATE_ENV", "attachment-preflight");
+    values[match[1]] = match[2];
+  }
+  requireThat(canonical(Object.keys(values).sort()) === canonical([...keys].sort()) && values.QA_RUN_ID === expected.projectName
+    && values.PG_PORT === "56065" && values.REST_PORT === "56066" && values.STORAGE_PORT === "56067" && values.API_PORT === "56068"
+    && normalizeDockerBindSource(values.UPSTREAM_ROOT) === resolve(expected.upstreamRoot)
+    && normalizeDockerBindSource(values.TRANSPORT_MODULE) === resolve(expected.transportPath)
+    && values.DASHBOARD_USERNAME === `qa-${expected.runId}`
+    && /^[a-f0-9]{64}$/.test(values.POSTGRES_PASSWORD) && /^[a-f0-9]{96}$/.test(values.JWT_SECRET)
+    && /^[a-f0-9]{64}$/.test(values.DASHBOARD_PASSWORD) && /^[a-f0-9]{32}$/.test(values.S3_PROTOCOL_ACCESS_KEY_ID)
+    && /^[a-f0-9]{64}$/.test(values.S3_PROTOCOL_ACCESS_KEY_SECRET), "INVALID_RETAINED_PRIVATE_ENV", "attachment-preflight");
+  for (const [name, role] of [["ANON_KEY", "anon"], ["SERVICE_ROLE_KEY", "service_role"]]) {
+    const parts = values[name].split(".");
+    requireThat(parts.length === 3 && parts.every(part => /^[a-zA-Z0-9_-]+$/.test(part))
+      && parts[2] === createHmac("sha256", values.JWT_SECRET).update(`${parts[0]}.${parts[1]}`).digest("base64url"),
+    "INVALID_RETAINED_LOCAL_KEY", "attachment-preflight");
+    let header: JsonObject, payload: JsonObject;
+    try { header = object(JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"))); payload = object(JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"))); }
+    catch { throw new IsolatedSupabaseError("INVALID_RETAINED_LOCAL_KEY", "attachment-preflight"); }
+    requireThat(header.alg === "HS256" && header.typ === "JWT" && payload.role === role && payload.iss === "supabase-demo"
+      && typeof payload.exp === "number" && payload.exp > Math.floor(Date.now() / 1000), "EXPIRED_OR_INVALID_RETAINED_LOCAL_KEY", "attachment-preflight");
+  }
+  return values;
+}
+
+export function assertRetainedAttachmentSqlFacts(input: {
+  registry: Record<string, unknown>[]; corpus: Array<{ file: string; version: string; name: string; sha256: string }>;
+  stages: JsonObject[]; account: Record<string, unknown>[]; roles: Record<string, unknown>[];
+}): void {
+  const completed = input.stages.find(row => row.status === "complete" && row.registered === 124 && row.provisioningOnly === true);
+  requireThat(input.corpus.length === 124 && input.registry.length === 124 && completed
+    && completed.corpusSha256 === sha256(input.corpus.map(row => `${row.version}:${row.sha256}`).join("\n")),
+  "RETAINED_APPLICATION_CORPUS_CHANGED", "attachment-sql-preflight");
+  for (let index = 0; index < input.corpus.length; index++) {
+    const file = input.corpus[index], row = input.registry[index];
+    const recorded = input.stages.filter(entry => entry.stage === "application-cli-registry-entry" && entry.version === file.version).at(-1);
+    requireThat(row.version === file.version && row.name === file.name && Array.isArray(row.statements) && row.statements.length > 0
+      && row.statements.every(statement => typeof statement === "string" && statement.length > 0)
+      && recorded && recorded.sourceSha256 === file.sha256 && recorded.statementCount === row.statements.length && recorded.statementsSha256 === sha256(JSON.stringify(row.statements)),
+    "RETAINED_APPLICATION_LEDGER_CHANGED", "attachment-sql-preflight");
+  }
+  const qa = input.account[0];
+  requireThat(input.account.length === 1 && String(qa?.id) === "2" && qa.username === "qa_admin_interaction"
+    && qa.email === "qa-admin-interaction@example.invalid" && qa.role === "admin" && qa.is_active === true
+    && qa.session_version === 1 && qa.password_present === true, "RETAINED_QA_ACCOUNT_IDENTITY_CHANGED", "attachment-sql-preflight");
+  requireThat(input.roles.length === 5 && ["postgres", "supabase_admin", "anon", "authenticated", "service_role"].every(name => input.roles.some(row => row.rolname === name))
+    && input.roles.filter(row => row.rolname === "anon" || row.rolname === "authenticated").every(row => row.rolsuper === false && row.rolbypassrls === false),
+  "RETAINED_SQL_ROLE_BOUNDARY_CHANGED", "attachment-sql-preflight");
+}
+
+export type RetainedCleanupRequest = {
+  outputDir: string;
+  expectedRunId: string;
+  intentSha256: string;
+  ownedResourcesSha256: string;
+  postCreateBaselineSha256: string;
+  retentionSha256: string;
+  resultSha256: string;
+  failureSha256: string;
+  hostAccessClosedSha256: string;
+  privateEnvSha256: string;
+  cleanupPlanPath: string;
+  cleanupPlanSha256: string;
+  runnerPath: string;
+  runnerSha256: string;
+};
+
+/** A retained failure is not an abrupt-run or failed-mount recovery exception. */
+export function assertRetainedCleanupEvidence(input: {
+  expectedRunId: string; intent: JsonObject; owned: unknown; baseline: JsonObject;
+  retention: JsonObject; result: JsonObject; failure: JsonObject; bridge: JsonObject; plan: JsonObject;
+  matchedRunnerCount: number; unreadableNodeCount: number;
+}): asserts input is typeof input & { owned: CapturedResource[] } {
+  assertAbruptRecoveryEvidence(input);
+  const { intent, retention, result, failure, bridge, plan } = input;
+  requireThat(intent.phase === "B" && intent.retentionRequested === true && intent.resourceCleanupAuthorized === false
+    && canonical(intent.ports) === canonical([56065, 56066, 56067, 56068])
+    && result.status === "needs_attention" && result.phase === "B" && result.runId === input.expectedRunId
+    && result.releaseCommit === RELEASE_COMMIT && result.retentionRequested === true
+    && result.platformReady === true && result.applicationHandoffRequested === true && result.applicationHandoffComplete === false
+    && result.failureInjection === null && result.capturedResourcesRetained === 10 && result.resourceDeletionAttempted === false
+    && result.qualificationExecuted === false && result.retainedProofsReexecuted === false
+    && failure.code === "PREPARATION_PHASE_TIMEOUT" && failure.stage === "preparation" && failure.rawErrorRetained === false
+    && canonical(result.failure) === canonical({ code: failure.code, stage: failure.stage })
+    && canonical(result.cleanup) === canonical({ status: "deferred", authorized: false, ownedResourcesRemoved: 0 }),
+  "UNAPPROVED_RETAINED_CLEANUP_FAILURE", "cleanup-preflight");
+  requireThat(retention.status === "needs_attention" && retention.phase === "B" && retention.runId === input.expectedRunId
+    && retention.projectName === intent.projectName && canonical(retention.resources) === canonical(input.owned)
+    && retention.originalResourcesUnchanged === true && retention.resourceCleanupAuthorized === false && retention.ownedResourcesRemoved === 0
+    && retention.privateEnvRetained === true && retention.privateEnvFile === "compose.private.env"
+    && /^[a-f0-9]{64}$/.test(String(retention.privateEnvSha256))
+    && canonical(retention.hostPortsReleased) === canonical(intent.ports) && retention.handleExpired === true
+    && retention.applicationStarted === false && retention.browserStarted === false && retention.publicReadbackExecuted === false,
+  "INVALID_RETAINED_CLEANUP_RECEIPT", "cleanup-preflight");
+  const closed = object(bridge.cleanup);
+  requireThat(bridge.active === 0 && bridge.localProcesses === 0 && bridge.stopping === true && canonical(bridge.listeners) === "[]"
+    && closed.status === "PASS" && closed.listeners === 0 && closed.pendingListenerCloses === 0
+    && closed.active === 0 && closed.localProcesses === 0 && closed.pendingSocketCloses === 0 && closed.setupTimerActive === false,
+  "RETAINED_BRIDGE_NOT_CLOSED", "cleanup-preflight");
+  requireThat(plan.status === "PLAN_ONLY_OWNER_APPROVAL_REQUIRED" && plan.runId === input.expectedRunId && plan.executed === false
+    && canonical(plan.resources) === canonical(input.owned.map(row => row.identity)),
+  "RETAINED_CLEANUP_PLAN_MISMATCH", "cleanup-preflight");
+}
+
+export function assertRetainedCleanupConsumers(resources: CapturedResource[],
+  networkMembers: Record<string, string[]>, volumeConsumers: Record<string, string[]>): void {
+  const ownedIds = new Set(resources.filter(row => row.identity.kind === "container").map(row => row.identity.id));
+  requireThat(canonical(Object.keys(networkMembers).sort()) === canonical(resources.filter(row => row.identity.kind === "network").map(row => row.identity.id).sort())
+    && canonical(Object.keys(volumeConsumers).sort()) === canonical(resources.filter(row => row.identity.kind === "volume").map(row => row.identity.id).sort()),
+  "INCOMPLETE_RETAINED_CONSUMER_INSPECTION", "cleanup-preflight");
+  requireThat(Object.values(networkMembers).every(ids => ids.every(id => ownedIds.has(id))), "FOREIGN_NETWORK_MEMBER", "cleanup-preflight");
+  requireThat(Object.values(volumeConsumers).every(ids => ids.every(id => ownedIds.has(id))), "FOREIGN_VOLUME_CONSUMER", "cleanup-preflight");
+}
+
+async function inspectRetainedCleanupProcesses(request: Pick<RetainedCleanupRequest, "runnerPath" | "expectedRunId">, artifactDir: string, owned: unknown): Promise<JsonObject> {
+  requireThat(Array.isArray(owned) && owned.length === 10, "INCOMPLETE_RECOVERY_MANIFEST", "cleanup-preflight");
+  const ids = owned.map(row => String(object(object(row).identity).id));
+  const needles = [request.runnerPath, relative(ROOT, request.runnerPath), artifactDir, relative(ROOT, artifactDir), request.expectedRunId, ...ids];
+  const literal = (value: string) => `'${value.replace(/\\/g, "/").toLowerCase().replace(/'/g, "''")}'`;
+  const scan = `$ErrorActionPreference='Stop'; $needles=@(${needles.map(literal).join(",")}); $matched=0; $unreadable=0; foreach($item in @(Get-CimInstance Win32_Process -Filter \"Name = 'node.exe' OR Name = 'supabase.exe' OR Name = 'docker.exe'\")){ if($item.ProcessId -eq ${process.pid}){continue}; if([string]::IsNullOrWhiteSpace($item.CommandLine)){$unreadable++;continue}; $line=$item.CommandLine.Replace('\\','/').ToLowerInvariant(); if(@($needles | Where-Object {$line.Contains($_)}).Count -gt 0){$matched++} }; [Console]::Write((@{matchedRunnerCount=$matched;unreadableNodeCount=$unreadable}|ConvertTo-Json -Compress))`;
+  return object(JSON.parse((await command("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(scan, "utf16le").toString("base64")], "retained-cleanup-process-inspection")).stdout));
+}
 
 /** Only the observed terminal client disconnect plus failed resource inspection admits this recovery form. */
 export function assertTerminalRecoveryFailure(input: {
@@ -813,11 +1105,18 @@ export function assertAbruptRecoveryArtifactLayout(input: {
 }
 
 export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Promise<{ status: "complete"; artifactDir: string }> {
+  assertRetainedAttachmentOptions(options);
+  assertRetainedProvisioningOptions(options);
+  requireThat(!options.retainedCleanup || options.cleanupOnly === true && !options.provisionRetained
+    && !options.abruptRecovery && !options.retainedAttachment && !options.handoff && !options.failureInjection && !options.cliBinary
+    && options.pgPort === undefined && options.restPort === undefined && options.storagePort === undefined && options.apiPort === undefined,
+  "RETAINED_CLEANUP_SCOPE_CONFLICT", "cleanup-preflight");
+  const applicationRequested = Boolean(options.handoff || options.provisionRetained);
   const lockPath = resolve(options.lockPath);
   requireThat(relative(ROOT, lockPath).startsWith(`scripts${sep}fixtures${sep}`), "LOCK_OUTSIDE_FIXTURES", "preflight");
   const lock = readReleaseLock(lockPath);
-  const applicationTool = options.handoff ? selectApplicationMigrationTool(lock) : lock.applicationMigrationTool;
-  if (options.handoff) {
+  const applicationTool = applicationRequested ? selectApplicationMigrationTool(lock) : lock.applicationMigrationTool;
+  if (applicationRequested) {
     requireThat(options.cliBinary && isAbsolute(options.cliBinary), "CLI_BINARY_REQUIRED_FOR_HANDOFF", "preflight");
     const binary = resolve(options.cliBinary);
     requireThat(existsSync(binary) && lstatSync(binary).isFile() && !lstatSync(binary).isSymbolicLink()
@@ -838,6 +1137,67 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
   requireThat(ignored.code === 0, "ARTIFACT_DIRECTORY_NOT_IGNORED", "preflight");
   if (!options.cleanupOnly) mkdirSync(artifactDir, { recursive: true, mode: 0o700 });
   requireThat(realpathSync(artifactDir) === artifactDir, "ARTIFACT_REPARSE_POINT", "preflight");
+  const retainedCleanup = options.retainedCleanup;
+  const retainedAttachment = options.retainedAttachment;
+  const attachmentFiles = new Map<string, string>();
+  const attachmentSource = retainedAttachment ? resolve(retainedAttachment.sourceArtifactDir) : undefined;
+  const readAttachmentBytes = (path: string, expectedHash: string) => {
+    const absolute = resolve(path), rel = relative(qaRoot, absolute);
+    requireThat(isAbsolute(path) && rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
+      && /^[a-f0-9]{64}$/.test(expectedHash) && existsSync(absolute) && lstatSync(absolute).isFile()
+      && !lstatSync(absolute).isSymbolicLink() && realpathSync(absolute) === absolute,
+    "INVALID_RETAINED_ATTACHMENT_SOURCE", "attachment-preflight");
+    const bytes = readFileSync(absolute);
+    requireThat(sha256(bytes) === expectedHash, "RETAINED_ATTACHMENT_SOURCE_HASH_MISMATCH", "attachment-preflight");
+    attachmentFiles.set(absolute, expectedHash);
+    return bytes;
+  };
+  let attachmentIntent: JsonObject | undefined, attachmentManifest: CapturedResource[] | undefined;
+  let attachmentBaseline: JsonObject | undefined, attachmentStages: JsonObject[] = [];
+  let attachmentEnvironment: Record<string, string> | undefined;
+  let attachmentIdentityVerified = false;
+  if (retainedAttachment) {
+    requireThat(process.platform === "win32" && attachmentSource && isAbsolute(retainedAttachment.sourceArtifactDir)
+      && attachmentSource !== artifactDir && existsSync(attachmentSource) && realpathSync(attachmentSource) === attachmentSource
+      && !lstatSync(attachmentSource).isSymbolicLink(), "INVALID_RETAINED_ATTACHMENT_DIRECTORY", "attachment-preflight");
+    const read = (name: string, hash: string) => JSON.parse(readAttachmentBytes(resolve(attachmentSource, name), hash).toString("utf8")) as unknown;
+    attachmentIntent = object(read("intent.json", retainedAttachment.intentSha256));
+    requireThat(attachmentIntent.runId === retainedAttachment.expectedRunId && attachmentIntent.artifacts === attachmentSource
+      && attachmentIntent.lockSha256 === sha256(readFileSync(lockPath)) && attachmentIntent.releaseCommit === RELEASE_COMMIT
+      && attachmentIntent.composeSha256 === lock.compose.sha256 && canonical(attachmentIntent.images) === canonical(lock.images),
+    "UNBOUND_RETAINED_ATTACHMENT_RUN", "attachment-preflight");
+    for (const path of ["scripts/qa-isolated-supabase.mts", "scripts/lib/isolated-public-application.mts", "scripts/lib/isolated-supabase-cli.mts"])
+      requireThat(object(attachmentIntent.sourceHashes)[path] === sha256(readFileSync(resolve(ROOT, path))),
+        "RETAINED_ATTACHMENT_DEPENDENCY_CHANGED", "attachment-preflight");
+    readAttachmentBytes(retainedAttachment.runnerPath, retainedAttachment.runnerSha256);
+    const retention = object(read("retention.json", retainedAttachment.retentionSha256));
+    requireThat(retention.privateEnvSha256 === retainedAttachment.privateEnvSha256, "RETAINED_PRIVATE_ENV_HASH_MISMATCH", "attachment-preflight");
+    const owned = read("owned-resources.json", retainedAttachment.ownedResourcesSha256);
+    const processState = await inspectRetainedCleanupProcesses(retainedAttachment, attachmentSource, owned);
+    const evidence = { expectedRunId: retainedAttachment.expectedRunId, intent: attachmentIntent, owned,
+      baseline: object(read("post-create-baseline.json", retainedAttachment.postCreateBaselineSha256)), retention,
+      result: object(read("result.json", retainedAttachment.resultSha256)), bridge: object(read("host-access-closed.json", retainedAttachment.hostAccessClosedSha256)),
+      stages: read("stages.json", retainedAttachment.stagesSha256), matchedRunnerCount: Number(processState.matchedRunnerCount), unreadableNodeCount: Number(processState.unreadableNodeCount) };
+    assertRetainedAttachmentEvidence(evidence);
+    attachmentManifest = evidence.owned; attachmentBaseline = object(evidence.baseline.operationalInventory); attachmentStages = evidence.stages;
+    attachmentEnvironment = parseRetainedAttachmentEnvironment(readAttachmentBytes(resolve(attachmentSource, "compose.private.env"), retainedAttachment.privateEnvSha256).toString("utf8"),
+      { projectName: String(attachmentIntent.projectName), runId: retainedAttachment.expectedRunId,
+        upstreamRoot: resolve(attachmentSource, "upstream"), transportPath: sourcePath(lock.transport.path) });
+  }
+  const receiptDir = retainedCleanup ? resolve(retainedCleanup.outputDir) : artifactDir;
+  if (retainedCleanup) {
+    requireThat(process.platform === "win32" && isAbsolute(retainedCleanup.outputDir) && receiptDir !== artifactDir
+      && relative(qaRoot, receiptDir) !== "" && !relative(qaRoot, receiptDir).startsWith("..")
+      && !isAbsolute(relative(qaRoot, receiptDir)) && !existsSync(receiptDir), "FRESH_RETAINED_CLEANUP_OUTPUT_REQUIRED", "cleanup-preflight");
+    let outputAncestor = dirname(receiptDir);
+    while (!existsSync(outputAncestor)) outputAncestor = dirname(outputAncestor);
+    requireThat(realpathSync(outputAncestor) === outputAncestor && !lstatSync(outputAncestor).isSymbolicLink(),
+      "ARTIFACT_ANCESTOR_REPARSE_POINT", "cleanup-preflight");
+    requireThat((await command("git", ["check-ignore", "--quiet", "--", receiptDir], "ignored-artifacts", { allowFailure: true })).code === 0,
+      "ARTIFACT_DIRECTORY_NOT_IGNORED", "cleanup-preflight");
+    mkdirSync(receiptDir, { recursive: true, mode: 0o700 });
+    requireThat(realpathSync(receiptDir) === receiptDir, "ARTIFACT_REPARSE_POINT", "cleanup-preflight");
+  }
   requireThat(!options.abruptRecovery || options.cleanupOnly, "RECOVERY_REQUIRES_CLEANUP_ONLY", "cleanup-preflight");
   const recoveryFiles = new Map<string, string>();
   const readRecoveryFile = (name: string, expectedHash: string) => {
@@ -850,7 +1210,8 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     return JSON.parse(bytes.toString("utf8")) as unknown;
   };
   const abruptRecovery = options.abruptRecovery;
-  const priorIntent = options.cleanupOnly ? object(abruptRecovery
+  const priorIntent = options.cleanupOnly ? object(retainedCleanup
+    ? readRecoveryFile("intent.json", retainedCleanup.intentSha256) : abruptRecovery
     ? readRecoveryFile("intent.json", abruptRecovery.intentSha256)
     : JSON.parse(readFileSync(resolve(artifactDir, "intent.json"), "utf8"))) : null;
   let recoveryManifest: CapturedResource[] | undefined;
@@ -858,7 +1219,38 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
   if (priorIntent) {
     requireThat(priorIntent.releaseCommit === RELEASE_COMMIT && priorIntent.composeSha256 === lock.compose.sha256
       && canonical(priorIntent.images) === canonical(lock.images), "UNAPPROVED_FAILED_CREATION_RECOVERY", "cleanup-preflight");
-    if (abruptRecovery) {
+    if (retainedCleanup) {
+      requireThat(priorIntent.runId === retainedCleanup.expectedRunId && priorIntent.artifacts === artifactDir
+        && priorIntent.lockSha256 === sha256(readFileSync(lockPath)), "UNBOUND_RETAINED_CLEANUP_RUN", "cleanup-preflight");
+      const readBoundSource = (path: string, expectedHash: string) => {
+        const absolute = resolve(path), rel = relative(qaRoot, absolute);
+        requireThat(isAbsolute(path) && rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
+          && /^[a-f0-9]{64}$/.test(expectedHash) && existsSync(absolute) && lstatSync(absolute).isFile()
+          && !lstatSync(absolute).isSymbolicLink() && realpathSync(absolute) === absolute,
+        "INVALID_RETAINED_CLEANUP_SOURCE", "cleanup-preflight");
+        const bytes = readFileSync(absolute);
+        requireThat(sha256(bytes) === expectedHash, "RETAINED_CLEANUP_SOURCE_HASH_MISMATCH", "cleanup-preflight");
+        recoveryFiles.set(absolute, expectedHash);
+        return bytes;
+      };
+      readBoundSource(retainedCleanup.runnerPath, retainedCleanup.runnerSha256);
+      const plan = object(JSON.parse(readBoundSource(retainedCleanup.cleanupPlanPath, retainedCleanup.cleanupPlanSha256).toString("utf8")));
+      const retention = object(readRecoveryFile("retention.json", retainedCleanup.retentionSha256));
+      requireThat(retention.privateEnvSha256 === retainedCleanup.privateEnvSha256,
+        "RETAINED_PRIVATE_ENV_HASH_MISMATCH", "cleanup-preflight");
+      readBoundSource(resolve(artifactDir, "compose.private.env"), retainedCleanup.privateEnvSha256);
+      const owned = readRecoveryFile("owned-resources.json", retainedCleanup.ownedResourcesSha256);
+      const processState = await inspectRetainedCleanupProcesses(retainedCleanup, artifactDir, owned);
+      const evidence = { expectedRunId: retainedCleanup.expectedRunId, intent: priorIntent, owned,
+        baseline: object(readRecoveryFile("post-create-baseline.json", retainedCleanup.postCreateBaselineSha256)), retention,
+        result: object(readRecoveryFile("result.json", retainedCleanup.resultSha256)),
+        failure: object(readRecoveryFile("failure.json", retainedCleanup.failureSha256)),
+        bridge: object(readRecoveryFile("host-access-closed.json", retainedCleanup.hostAccessClosedSha256)), plan,
+        matchedRunnerCount: Number(processState.matchedRunnerCount), unreadableNodeCount: Number(processState.unreadableNodeCount) };
+      assertRetainedCleanupEvidence(evidence);
+      recoveryManifest = evidence.owned;
+      recoveryBaseline = object(evidence.baseline.operationalInventory);
+    } else if (abruptRecovery) {
       requireThat(process.platform === "win32" && !options.handoff && !options.failureInjection
         && priorIntent.lockSha256 === sha256(readFileSync(lockPath)) && priorIntent.artifacts === artifactDir,
       "AMBIGUOUS_ABRUPT_RECOVERY", "cleanup-preflight");
@@ -898,11 +1290,11 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
         "UNAPPROVED_FAILED_CREATION_RECOVERY", "cleanup-preflight");
     }
   }
-  const runId = priorIntent ? String(priorIntent.runId) : randomUUID().replace(/-/g, "");
+  const runId = retainedAttachment ? retainedAttachment.expectedRunId : priorIntent ? String(priorIntent.runId) : randomUUID().replace(/-/g, "");
   requireThat(/^[a-f0-9]{32}$/.test(runId) && (!priorIntent || priorIntent.projectName === `venisia-qa-${runId}`), "INVALID_RECOVERY_RUN", "cleanup-preflight");
   const priorPorts = priorIntent ? priorIntent.ports as number[] : undefined;
   const run: RunIdentity = { runId, projectName: `venisia-qa-${runId}`, pgPort: options.pgPort ?? 56065,
-    restPort: options.restPort ?? 56066, storagePort: options.storagePort ?? 56067, apiPort: options.apiPort ?? 56068, upstreamRoot: resolve(artifactDir, "upstream") };
+    restPort: options.restPort ?? 56066, storagePort: options.storagePort ?? 56067, apiPort: options.apiPort ?? 56068, upstreamRoot: resolve(attachmentSource ?? artifactDir, "upstream") };
   if (priorPorts) [run.pgPort, run.restPort, run.storagePort, run.apiPort] = priorPorts;
   const ports = [run.pgPort, run.restPort, run.storagePort, run.apiPort];
   requireThat(ports.every(port => Number.isInteger(port) && port > 1024 && port <= 65535) && new Set(ports).size === 4, "INVALID_PORTS", "preflight");
@@ -924,11 +1316,12 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
   };
   const parse = (value: string) => object(JSON.parse(value));
   const lines = (text: string) => text.trim().split(/\r?\n/).filter(Boolean);
-  const recoveryPrefix = priorIntent ? `cleanup-recovery-${Date.now()}-` : "";
-  const recordFile = (name: string, value: unknown) => writeFileSync(resolve(artifactDir, recoveryPrefix + name), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  let password = randomBytes(32).toString("hex"), secret = randomBytes(48).toString("hex");
-  const anonKey = jwt("anon", secret), serviceKey = jwt("service_role", secret);
-  const privateValues = [password, secret, anonKey, serviceKey];
+  const recoveryPrefix = priorIntent && !retainedCleanup ? `cleanup-recovery-${Date.now()}-` : "";
+  const recordFile = (name: string, value: unknown) => writeFileSync(resolve(receiptDir, recoveryPrefix + name), `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  let password = attachmentEnvironment?.POSTGRES_PASSWORD ?? randomBytes(32).toString("hex"), secret = attachmentEnvironment?.JWT_SECRET ?? randomBytes(48).toString("hex");
+  const anonKey = attachmentEnvironment?.ANON_KEY ?? jwt("anon", secret), serviceKey = attachmentEnvironment?.SERVICE_ROLE_KEY ?? jwt("service_role", secret);
+  const privateValues = [password, secret, anonKey, serviceKey,
+    ...(attachmentEnvironment ? [attachmentEnvironment.DASHBOARD_PASSWORD, attachmentEnvironment.S3_PROTOCOL_ACCESS_KEY_ID, attachmentEnvironment.S3_PROTOCOL_ACCESS_KEY_SECRET] : [])];
   const safeRecord = (stage: string, metadata: Record<string, SafeValue>) => {
     requireThat(/^[a-z0-9_.-]{1,80}$/.test(stage), "UNSAFE_RECEIPT_STAGE", "receipt");
     for (const [key, value] of Object.entries(metadata)) {
@@ -942,12 +1335,14 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     process.stdout.write(`${stage}\n`);
   };
   const events: Array<Record<string, SafeValue>> = [];
-  const privateEnvPath = resolve(artifactDir, recoveryPrefix + "compose.private.env");
-  const originalPrivateEnvPath = resolve(artifactDir, "compose.private.env");
+  const privateEnvPath = resolve(receiptDir, recoveryPrefix + "compose.private.env");
+  const originalPrivateEnvPath = resolve(attachmentSource ?? artifactDir, "compose.private.env");
   let recoveryAuthorized = false;
   let recoveryBaselineState: ReturnType<typeof assertAbruptRecoveryBaseline> | undefined;
   let recoveryCurrentInventorySha256: string | undefined;
+  let retainedCleanupResourcesRemoved = false;
   const removePrivateEnv = () => {
+    requireThat(!retainedCleanup || retainedCleanupResourcesRemoved, "RETAINED_CLEANUP_NOT_COMPLETE", "cleanup");
     requireThat(realpathSync(artifactDir) === artifactDir, "ARTIFACT_REPARSE_POINT", "cleanup");
     for (const path of new Set([privateEnvPath, ...(recoveryAuthorized ? [originalPrivateEnvPath] : [])])) {
       if (!existsSync(path)) continue;
@@ -1104,6 +1499,11 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
             assertOwnedResource(item.identity, expected.identity);
           }
         }
+        if (attachmentManifest) {
+          const expected = attachmentManifest.find(row => row.identity.kind === kind && row.identity.id === id);
+          requireThat(expected && expected.service === item.service, "RETAINED_ATTACHMENT_RESOURCE_SET_CHANGED", "ownership");
+          assertOwnedResource(item.identity, expected.identity);
+        }
         requireThat(!before?.[kind === "container" ? "containers" : kind === "volume" ? "volumes" : "networks"].some(row => row.id === id), "EXISTING_RESOURCE_SELECTED", "ownership");
         const previous = captured.find(row => row.identity.kind === kind && row.identity.id === id);
         if (previous) assertOwnedResource(item.identity, previous.identity); else captured.push(item);
@@ -1114,6 +1514,19 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     const actual = normalizeOwned(item.identity.kind, await inspect(item.identity.kind, item.identity.id));
     assertOwnedResource(actual.identity, item.identity);
     return actual;
+  };
+  const verifyRetainedCleanupConsumers = async () => {
+    const manifest = retainedAttachment ? attachmentManifest : recoveryManifest;
+    requireThat((retainedCleanup || retainedAttachment) && manifest, "MISSING_RETAINED_CLEANUP_CONTRACT", "cleanup-preflight");
+    const networkMembers: Record<string, string[]> = {}, volumeConsumers: Record<string, string[]> = {};
+    for (const item of captured.filter(row => row.identity.kind === "network")) {
+      const network = await inspect("network", item.identity.id);
+      networkMembers[item.identity.id] = Object.keys(object(network.containers ?? {}));
+    }
+    for (const item of captured.filter(row => row.identity.kind === "volume")) {
+      volumeConsumers[item.identity.id] = lines((await dc(["container", "ls", "--all", "--no-trunc", "--filter", `volume=${item.identity.name}`, "--format", "{{.ID}}"], "retained-volume-consumers")).stdout);
+    }
+    assertRetainedCleanupConsumers(manifest, networkMembers, volumeConsumers);
   };
   const serviceResource = (service: Service) => {
     const item = captured.find(row => row.service === service);
@@ -1126,6 +1539,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     return url.toString();
   };
   const connect = async (username: "postgres" | "supabase_admin"): Promise<PgConnection> => {
+    requireThat(!retainedAttachment || attachmentIdentityVerified, "RETAINED_ATTACHMENT_IDENTITY_NOT_VERIFIED", "attachment-preflight");
     await inspectCaptured(serviceResource("db"));
     let client: PgConnection | undefined;
     const bridgeSnapshot = () => { try { return hostBridge?.snapshot() ?? null; } catch { return null; } };
@@ -1209,11 +1623,22 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
   };
   const startService = async (service: Service) => {
     const item = serviceResource(service); await inspectCaptured(item);
-    await dc(["container", "start", item.identity.id], `${service}-start`);
+    if (retainedAttachment) {
+      requireThat(attachmentIdentityVerified, "RETAINED_ATTACHMENT_IDENTITY_NOT_VERIFIED", "attachment-preflight");
+      const state = await inspect("container", item.identity.id);
+      requireThat(state.state === "running" && state.health === "healthy", "RETAINED_SERVICE_NOT_HEALTHY", "attachment-preflight");
+    } else await dc(["container", "start", item.identity.id], `${service}-start`);
     await waitHealthy(service);
     safeRecord(`${service}-healthy`, { containerId: item.identity.id });
   };
   const prepareCompose = async () => {
+    if (retainedCleanup || retainedAttachment) {
+      requireThat(sha256(readFileSync(originalPrivateEnvPath)) === (retainedCleanup ?? retainedAttachment)!.privateEnvSha256,
+        "RETAINED_PRIVATE_ENV_HASH_MISMATCH", "cleanup-preflight");
+      const args = ["compose", "--env-file", originalPrivateEnvPath, "--project-name", run.projectName, "--file", sourcePath(lock.compose.path)];
+      config = validateComposeConfig(JSON.parse((await dc([...args, "config", "--format", "json"], "compose-config")).stdout), lock, run);
+      return args;
+    }
     const environment = { QA_RUN_ID: run.projectName, PG_PORT: String(run.pgPort), REST_PORT: String(run.restPort), STORAGE_PORT: String(run.storagePort), API_PORT: String(run.apiPort),
       UPSTREAM_ROOT: run.upstreamRoot.replace(/\\/g, "/"), POSTGRES_PASSWORD: password, JWT_SECRET: secret, ANON_KEY: anonKey, SERVICE_ROLE_KEY: serviceKey,
       TRANSPORT_MODULE: sourcePath(lock.transport.path).replace(/\\/g, "/"), DASHBOARD_USERNAME: `qa-${runId}`, DASHBOARD_PASSWORD: randomBytes(32).toString("hex"),
@@ -1229,7 +1654,10 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     lockSha256: sha256(readFileSync(lockPath)), composeSha256: lock.compose.sha256, images: lock.images,
     sourceHashes: Object.fromEntries(["scripts/lib/isolated-supabase.mts", "scripts/qa-isolated-supabase.mts", "scripts/lib/isolated-public-application.mts", "scripts/lib/isolated-supabase-cli.mts"].map(path => [path, sha256(readFileSync(resolve(ROOT, path)))])),
     ports, artifacts: artifactDir, cleanupOnly: Boolean(priorIntent), priorIntentSha256: priorIntent ? sha256(readFileSync(resolve(artifactDir, "intent.json"))) : null,
-    failureInjection: options.failureInjection ?? null, applicationHandoffRequested: !priorIntent && Boolean(options.handoff),
+    failureInjection: options.failureInjection ?? null, applicationHandoffRequested: !priorIntent && applicationRequested,
+    ...(options.provisionRetained ? { phase: "B", retentionRequested: true, resourceCleanupAuthorized: false } : {}),
+    ...(retainedAttachment ? { phase: "C", retentionRequested: true, resourceCleanupAuthorized: false,
+      attachedPhaseBArtifactDir: attachmentSource, phaseBIntentSha256: retainedAttachment.intentSha256 } : {}),
     ...(abruptRecovery?.terminalFailure ? { terminalFailureRecovery: abruptRecovery.terminalFailure } : {}) });
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
@@ -1243,7 +1671,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
         signal: lifetimeAbort.signal });
       preparation!.enter("preflight");
     }
-    if (priorIntent) {
+    if (priorIntent || retainedAttachment) {
       // Reserving every original listener rejects a live host runner and stops
       // another owner from acquiring those ports during cleanup verification.
       for (const port of ports) {
@@ -1270,6 +1698,12 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     }
     requireThat(stable, "ENGINE_IDENTITY_NOT_STABLE", currentStage);
     before = await inventory();
+    if (retainedAttachment) {
+      for (const key of ["containers", "volumes", "networks"] as const) before[key] = before[key].filter(row => object(row.labels ?? {})[LABEL_RUN] !== run.projectName);
+      requireThat(attachmentBaseline, "MISSING_RETAINED_ATTACHMENT_BASELINE", "attachment-preflight");
+      assertRetainedAttachmentBaseline(String(attachmentBaseline.sha256), before, retainedAttachment.baselineMountOrder,
+        comparison => recordFile("prior-baseline-comparison.json", comparison));
+    }
     if (priorIntent) {
       for (const key of ["containers", "volumes", "networks"] as const) before[key] = before[key].filter(row => object(row.labels ?? {})[LABEL_RUN] !== run.projectName);
       const priorBaseline = recoveryBaseline ?? object(JSON.parse(readFileSync(resolve(artifactDir, "inventory-before.json"), "utf8")));
@@ -1302,6 +1736,15 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
       }
       for (const [path, expectedHash] of recoveryFiles) requireThat(sha256(readFileSync(path)) === expectedHash,
         "RECOVERY_EVIDENCE_CHANGED", "cleanup-preflight");
+      if (retainedCleanup) {
+        for (const item of captured) await inspectCaptured(item);
+        await verifyRetainedCleanupConsumers();
+        const processState = await inspectRetainedCleanupProcesses(retainedCleanup, artifactDir, recoveryManifest);
+        requireThat(processState.matchedRunnerCount === 0 && processState.unreadableNodeCount === 0,
+          "LIVE_OR_AMBIGUOUS_RECOVERY_RUNNER", "cleanup-preflight");
+        recordFile("retained-cleanup-preflight.json", { runId, resources: captured, processState,
+          consumerChecksComplete: true, hostPortsReserved: ports, priorEvidencePreserved: true, privateEnvHashVerified: true });
+      }
       created = true;
       recoveryAuthorized = true;
       if (recoveryCurrentInventorySha256) recordFile("recovery-baseline-transition.json", { ...recoveryBaselineState,
@@ -1314,7 +1757,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
         exactOperationalBaseline: Boolean(recoveryBaseline) && !recoveryBaselineState?.baselineChangedBeforeRecovery,
         currentOperationalBaselinePinned: Boolean(recoveryCurrentInventorySha256), originalHostListenersAbsent: true });
     } else {
-    for (const port of ports) {
+    if (!retainedAttachment) for (const port of ports) {
       await new Promise<void>((done, reject) => {
         const server = net.createServer();
         server.once("error", () => reject(new IsolatedSupabaseError("PORT_UNAVAILABLE", "preflight")));
@@ -1323,6 +1766,11 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     }
     currentStage = "upstream-provenance"; preparation?.enter(currentStage);
     for (const file of lock.files) {
+      if (retainedAttachment) {
+        const path = resolve(run.upstreamRoot, file.path);
+        readAttachmentBytes(path, file.sha256);
+        continue;
+      }
       let bytes: Buffer | undefined;
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
@@ -1360,6 +1808,32 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     const composeArgs = await prepareCompose();
     requireThat(config, "MISSING_COMPOSE_CONTRACT", currentStage);
     safeRecord("compose-validated", { services: SERVICES.length, volumes: Object.keys(config.volumes).length, internalNetwork: true });
+    if (retainedAttachment) {
+      currentStage = "attachment-identity"; preparation?.enter(currentStage);
+      await discoverOwned();
+      requireThat(attachmentManifest && captured.length === 10 && captured.length === attachmentManifest.length,
+        "RETAINED_ATTACHMENT_RESOURCE_SET_CHANGED", currentStage);
+      for (const item of captured) await inspectCaptured(item);
+      await verifyRetainedCleanupConsumers();
+      const ownedNetwork = captured.find(row => row.identity.kind === "network")!;
+      for (const item of captured.filter(row => row.identity.kind === "container")) {
+        const row = await inspect("container", item.identity.id);
+        requireThat(row.state === "running" && row.health === "healthy", "RETAINED_SERVICE_NOT_HEALTHY", currentStage);
+        const networks = object(row.networks);
+        requireThat(Object.keys(networks).length === 1 && object(Object.values(networks)[0]).NetworkID === ownedNetwork.identity.id,
+          "NETWORK_IDENTITY_MISMATCH", currentStage);
+      }
+      for (const [path, digest] of attachmentFiles) requireThat(sha256(readFileSync(path)) === digest, "RETAINED_ATTACHMENT_SOURCE_CHANGED", currentStage);
+      const processState = await inspectRetainedCleanupProcesses(retainedAttachment, attachmentSource!, attachmentManifest);
+      requireThat(processState.matchedRunnerCount === 0 && processState.unreadableNodeCount === 0,
+        "LIVE_OR_AMBIGUOUS_RECOVERY_RUNNER", currentStage);
+      attachmentIdentityVerified = true; created = true;
+      recordFile("owned-resources.json", captured);
+      recordFile("attachment-identity.json", { runId, resources: captured, allTenPhaseBIdentitiesExact: true,
+        processState, networkAndVolumeConsumersVerified: true, hostPortsReserved: ports, sourceEvidencePreserved: true,
+        resourcesCreated: 0, resourcesStarted: 0, sqlExecuted: false, historicalHandleReused: false });
+      safeRecord("attachment-identity-verified", { resources: captured.length, historicalHandleReused: false, sqlExecuted: false });
+    } else {
     currentStage = "owned-create"; preparation?.enter(currentStage);
     created = true;
     await dc([...composeArgs, "create", "--no-build", "--pull", "never"], "compose-create", { timeout: 120_000 });
@@ -1390,6 +1864,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
       originalUserResourcesExact: true, servicesStarted: false, cleanupRequiresExactOperationalIdentity: true });
     before = operationalBaseline;
     safeRecord("post-create-baseline", { bridgeEpochTransition: transition, originalUserResourcesExact: true, servicesStarted: false });
+    }
     currentStage = "network-denial-preflight"; preparation?.enter(currentStage);
     await startService("qa-transport");
     const transportPreflight = serviceResource("qa-transport"); await inspectCaptured(transportPreflight);
@@ -1401,10 +1876,11 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     for (const item of captured.filter(row => row.identity.kind === "container")) await inspectCaptured(item);
     recordFile("network-denial-before-bootstrap.json", { routeProof, containers: SERVICES.length,
       everyContainerAttachedOnlyToOwnedInternalNetwork: true, extraCapabilities: false, dockerPortPublishing: false,
-      officialDatabaseStarted: false, storageStarted: false });
+      officialDatabaseStarted: Boolean(retainedAttachment), storageStarted: Boolean(retainedAttachment) });
     safeRecord("network-denial-before-bootstrap", { externalRouteAbsent: true, reservedDestinationDenied: true, containers: SERVICES.length });
     currentStage = "postgres-platform"; preparation?.enter(currentStage);
     await startService("db");
+    if (retainedAttachment) await releaseRecoveryPorts();
     try {
       hostBridge = await startHostAccessBridge({ dockerBinary, dockerHost, env: cleanChildEnvironment(),
         signal: preparation?.signal ?? lifetimeAbort.signal,
@@ -1463,6 +1939,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
     requireThat(Array.isArray(expected) && expected.length > 0 && expected.every(row => Number.isInteger(row.id) && typeof row.name === "string" && typeof row.hash === "string"), "STORAGE_CHAIN_UNPROVEN", currentStage);
     const history = await readonly("select id, name, hash from storage.migrations order by id");
     requireThat(canonical(history.rows) === canonical(expected), "STORAGE_MIGRATION_CHAIN_MISMATCH", currentStage);
+    if (retainedAttachment) requireThat(expected.length === 70, "RETAINED_STORAGE_CHAIN_CHANGED", "attachment-sql-preflight");
     const catalog = await readonly("select c.relname as name, pg_get_userbyid(c.relowner) as owner, c.relrowsecurity as rls, has_table_privilege('postgres',c.oid,'SELECT') as postgres_select, has_table_privilege('postgres',c.oid,'INSERT') as postgres_insert, has_table_privilege('postgres',c.oid,'UPDATE') as postgres_update, has_table_privilege('anon',c.oid,'SELECT') as anon_select, has_table_privilege('authenticated',c.oid,'SELECT') as authenticated_select from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='storage' and c.relname in ('buckets','objects','migrations') order by c.relname");
     requireThat(catalog.rows.length === 3 && catalog.rows.every(row => row.owner === "supabase_storage_admin"), "STORAGE_OWNERSHIP_MISMATCH", currentStage);
     const buckets = catalog.rows.find(row => row.name === "buckets"), objects = catalog.rows.find(row => row.name === "objects"), migrations = catalog.rows.find(row => row.name === "migrations");
@@ -1520,8 +1997,27 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
       proofScope: "Shared internal Docker network, transport routes and fixed destination denial; no real Production probe" });
     safeRecord("network-contract-verified", { apiStatus: apiResponse.status, containers: containers.length, externalRouteAbsent: true, reservedDestinationDenied: true });
     safeRecord("platform-ready", { restStatus: response.status, apiStatus: apiResponse.status, postgresRoleVerified: true, storageVerified: true, networkContractVerified: true });
+    if (retainedAttachment) {
+      currentStage = "attachment-sql-preflight"; preparation?.enter(currentStage);
+      const migrationRoot = resolve(ROOT, "sql/migrations");
+      const corpus = readdirSync(migrationRoot).filter(file => file.endsWith(".sql")).sort().map(file => {
+        const match = /^(\d{14})_([a-z0-9_]+)\.sql$/.exec(file);
+        requireThat(match, "NONCANONICAL_MIGRATION_FILENAME", currentStage);
+        return { file, version: match[1], name: match[2], sha256: sha256(readFileSync(resolve(migrationRoot, file), "utf8").replace(/\r\n?/g, "\n")) };
+      });
+      const registry = await readonly("select version, name, statements from supabase_migrations.schema_migrations order by version");
+      const account = await readonly("select id::text as id, username, email, role, is_active, session_version, (password_hash is not null and length(password_hash)>0) as password_present from public.admin_users where id=2");
+      const roles = await readonly("select rolname, rolsuper, rolbypassrls from pg_roles where rolname in ('postgres','supabase_admin','anon','authenticated','service_role') order by rolname");
+      assertRetainedAttachmentSqlFacts({ registry: registry.rows, corpus, stages: attachmentStages, account: account.rows, roles: roles.rows });
+      recordFile("attachment-sql-preflight.json", { runId, status: "PASS", applicationMigrations: registry.rows.length,
+        corpusSha256: sha256(corpus.map(row => `${row.version}:${row.sha256}`).join("\n")),
+        phaseBOfficialLedgerProvenanceExact: true, storageMigrations: history.rows.length, storageOwnershipAndAclVerified: true,
+        syntheticAdmin: { id: "2", username: "qa_admin_interaction", active: true, role: "admin" }, roles: roles.rows,
+        sqlReadOnly: true, accountCredentialsRotated: false, migrationExecutionAttempted: false });
+      safeRecord("attachment-sql-preflight-verified", { applicationMigrations: 124, storageMigrations: 70, syntheticAdminId: "2", writesExecuted: false });
+    }
     if (options.failureInjection === "before-handoff") fail("INJECTED_BEFORE_HANDOFF", "failure-injection");
-    if (options.handoff) {
+    if (applicationRequested) {
       currentStage = "application-handoff"; preparation?.enter(currentStage);
       appConnection = await connect("postgres");
       const boundConnection = appConnection;
@@ -1586,6 +2082,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
       let acceptedAdminFixtureHash: string | undefined;
       let acceptedAdminFixtureFile: OwnedAdminFixtureFile | undefined;
       handle = Object.freeze({ identity: Object.freeze({ runId, projectName: run.projectName, database: "postgres" as const, host: "127.0.0.1" as const, port: run.pgPort, databaseContainerId: serviceResource("db").identity.id }),
+        ...(retainedAttachment ? { toJSON: () => fail("LIVE_HANDLE_SERIALIZATION_FORBIDDEN", "attachment-handoff") } : {}),
         query: async (sql: string, params?: unknown[]): Promise<QueryResult> => {
           requireThat(!controlMaintenance, "CONTROL_CONNECTION_MAINTENANCE", "application-query");
           if (preparation?.active && applicationLease.ageMs() >= 240_000) await renewPreparationControl();
@@ -1619,10 +2116,12 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
           } finally { controlMaintenance = false; }
         },
         generateDatabaseTypes: () => {
+          requireThat(!options.provisionRetained, "PHASE_C_NOT_AUTHORIZED", "phase-b-provisioning");
           requireThat(!cliJob, "CLI_CONTROL_BUSY", "application-cli");
           return generateOwnedDatabaseTypes(cliContext);
         },
         callDataApiRpc: async (name: string, args: Record<string, unknown>): Promise<Response> => {
+          requireThat(!options.provisionRetained, "PHASE_C_NOT_AUTHORIZED", "phase-b-provisioning");
           await publicContext.assertOwned();
           requireThat(typeof name === "string" && /^[a-z][a-z0-9_]*$/u.test(name)
             && args !== null && typeof args === "object" && !Array.isArray(args),
@@ -1637,6 +2136,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
           return response;
         },
         readDataApi: async (path: string, headers?: HeadersInit, method: "GET" | "HEAD" = "GET"): Promise<Response> => {
+          requireThat(!options.provisionRetained, "PHASE_C_NOT_AUTHORIZED", "phase-b-provisioning");
           await publicContext.assertOwned();
           requireThat(method === "GET" || method === "HEAD", "INVALID_DATA_API_METHOD", "data-api-read");
           const origin = "http://127.0.0.1:" + run.apiPort;
@@ -1691,6 +2191,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
           }
         },
         pushApplicationMigrations: async (request: { mode: "dry-run" | "apply"; stage: ApplicationMigrationStage }) => {
+          requireThat(!retainedAttachment, "RETAINED_ATTACHMENT_MIGRATIONS_FORBIDDEN", "application-cli");
           assertOwnedLocalHandle(handle);
           requireThat(!cliJob && !controlMaintenance && controlQueries === 0 && pendingScopedConnections === 0
             && scopedConnections.size === 0 && !publicJob, "CLI_CONTROL_NOT_IDLE", "application-cli");
@@ -1724,20 +2225,23 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
           finally { if (cliJob === job) { cliJob = undefined; cliJobAbort = undefined; controlMaintenance = false; } }
         },
         runEntitySeoBackfill: async (request: { mode: "dry-run" | "apply" | "verify"; entities?: readonly ("topics" | "projects" | "pages")[] }) => {
+          requireThat(!retainedAttachment, "RETAINED_ATTACHMENT_BACKFILL_FORBIDDEN", "application-cli");
           assertOwnedLocalHandle(handle);
           requireThat(!cliJob, "CLI_CONTROL_BUSY", "application-cli");
           return runOwnedEntitySeoBackfill(cliContext, request);
         },
         preparePublicVerification: async () => {
+          requireThat(!options.provisionRetained, "PHASE_C_NOT_AUTHORIZED", "phase-b-provisioning");
           assertOwnedLocalHandle(handle);
           return runPreparationPhase("public-fixture", () => prepareOwnedPublicVerification(publicContext, handle!));
         },
         prepareAdminInteractions: async (request?: { study: "heavy-editor-performance" | "media-upload-limit" }) => {
+          requireThat(!options.provisionRetained, "PHASE_C_NOT_AUTHORIZED", "phase-b-provisioning");
           assertOwnedLocalHandle(handle);
           return runPreparationPhase("admin-fixture", async () => {
           requireThat(!request || request.study === "heavy-editor-performance" || request.study === "media-upload-limit", "ADMIN_FIXTURE_STUDY_INVALID", "admin-measurement");
           requireThat(!publicJob, "ADMIN_FIXTURE_DURING_JOB", "admin-measurement");
-          const credentials=await prepareOwnedAdminMeasurementAccount(handle!);
+          const credentials=await prepareOwnedAdminMeasurementAccount(handle!, retainedAttachment ? { retainedQaAdminId: 2 } : undefined);
           if (!privateValues.includes(credentials.secret)) {
             privateValues.push(credentials.secret, credentials.password);
             registerOwnedAdminMeasurement(publicContext, credentials);
@@ -1762,6 +2266,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
           });
         },
         runPublicVerification: async (request: PublicGateRequest) => {
+          requireThat(!options.provisionRetained, "PHASE_C_NOT_AUTHORIZED", "phase-b-provisioning");
           assertOwnedLocalHandle(handle);
           preparation?.pause();
           requireThat(!publicJob, "PUBLIC_JOB_ALREADY_STARTED", "public-verification");
@@ -1811,7 +2316,8 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
       activeHandles.add(handle);
       const boundHandle = handle;
       const handoffJob = Promise.resolve().then(() => {
-        preparation!.check(); preparation!.signal.throwIfAborted(); return options.handoff!(boundHandle);
+        preparation!.check(); preparation!.signal.throwIfAborted();
+        return options.provisionRetained ? runRetainedProvisioningHandoff(boundHandle) : options.handoff!(boundHandle);
       }); preparationJobs.add(handoffJob);
       try { await applicationClient.run(() => preparation!.run(() => handoffJob)); }
       finally { void handoffJob.finally(() => preparationJobs.delete(handoffJob)).catch(() => undefined); }
@@ -1858,6 +2364,65 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
           pendingOwnedJobs: preparationJobs.size, handleInvalidated: !handle || !activeHandles.has(handle) });
       } finally { if (drainTimer) clearTimeout(drainTimer); }
     }
+    if (options.provisionRetained || options.retainedAttachment) {
+      // Phase B retains Docker state on both success and failure. Host clients
+      // and the live handle above are closed; no implicit resume authority.
+      try {
+        await releaseRecoveryPorts();
+        if (created) {
+          await discoverOwned();
+          for (const item of captured) await inspectCaptured(item);
+        }
+        const retainedStates = [];
+        for (const item of captured.filter(row => row.identity.kind === "container")) {
+          const state = await inspect("container", item.identity.id);
+          retainedStates.push({ id: item.identity.id, service: item.service, state: state.state, health: state.health });
+        }
+        const retainedPrivateEnvPath = retainedAttachment ? originalPrivateEnvPath : privateEnvPath;
+        const privateEnvRetained = existsSync(retainedPrivateEnvPath);
+        if (privateEnvRetained) requireThat(lstatSync(retainedPrivateEnvPath).isFile() && !lstatSync(retainedPrivateEnvPath).isSymbolicLink()
+          && realpathSync(retainedPrivateEnvPath) === retainedPrivateEnvPath, "PRIVATE_ENV_REPARSE_POINT", "retention");
+        if (retainedAttachment) for (const [path, digest] of attachmentFiles)
+          requireThat(sha256(readFileSync(path)) === digest, "RETAINED_ATTACHMENT_SOURCE_CHANGED", "retention");
+        if (!primaryFailure && !cleanupFailure) {
+          requireThat(privateEnvRetained && created && captured.filter(row => row.identity.kind === "container").length === 6
+            && captured.filter(row => row.identity.kind === "volume").length === 3
+            && captured.filter(row => row.identity.kind === "network").length === 1
+            && retainedStates.every(row => row.state === "running" && row.health === "healthy")
+            && events.some(event => event.stage === (retainedAttachment ? "attachment-sql-preflight-verified" : "phase-b-provisioning-complete")),
+          "RETAINED_PROVISIONING_NOT_COMPLETE", "retention");
+        }
+        if (before) {
+          const after = await inventory(); assertOriginalsUnchanged(after);
+          recordFile("inventory-retained.json", inventoryReceipt(after));
+        }
+        const releasedPorts: number[] = [];
+        for (const port of ports) {
+          await new Promise<void>((done, reject) => {
+            const server = net.createServer();
+            server.once("error", () => reject(new IsolatedSupabaseError("OWNED_PORT_NOT_RELEASED", "retention")));
+            server.listen({ host: "127.0.0.1", port, exclusive: true }, () => server.close(error => error ? reject(error) : done()));
+          });
+          releasedPorts.push(port);
+        }
+        recordFile("retention.json", { status: primaryFailure || cleanupFailure ? "needs_attention" : "retained",
+          phase: retainedAttachment ? "C" : "B", runId, projectName: run.projectName, resources: captured, states: retainedStates,
+          originalResourcesUnchanged: Boolean(before), resourceCleanupAuthorized: false, ownedResourcesRemoved: 0,
+          privateEnvRetained, privateEnvFile: "compose.private.env",
+          privateEnvSha256: privateEnvRetained ? sha256(readFileSync(retainedPrivateEnvPath)) : null,
+          hostPortsReleased: releasedPorts, handleExpired: !handle || !activeHandles.has(handle),
+          ...(retainedAttachment ? { applicationEvidence: "handoff-owned", attachedPhaseBArtifactDir: attachmentSource }
+            : { applicationStarted: false, browserStarted: false, publicReadbackExecuted: false }),
+          nextPhase: "Separate authority and owner-controlled identity validation required; no serialized live handle." });
+      } catch (error) {
+        cleanupFailure ??= asSafeError(error, "retention");
+        recordFile("retention.json", { status: "blocked", code: cleanupFailure.code, stage: cleanupFailure.stage,
+          capturedResources: captured, resourceCleanupAuthorized: false, ownedResourcesRemoved: 0,
+          remainingResourcesUnverified: true, privateEnvRetained: existsSync(retainedAttachment ? originalPrivateEnvPath : privateEnvPath) });
+      } finally {
+        await releaseRecoveryPorts();
+      }
+    } else {
     try {
       assertRecoveryCleanupAuthorized(Boolean(priorIntent), recoveryAuthorized);
       if (created) {
@@ -1873,8 +2438,15 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
         }
         await discoverOwned();
         for (const item of captured) await inspectCaptured(item);
+        if (options.retainedCleanup) {
+          await verifyRetainedCleanupConsumers();
+          const processState = await inspectRetainedCleanupProcesses(options.retainedCleanup, artifactDir, recoveryManifest);
+          requireThat(processState.matchedRunnerCount === 0 && processState.unreadableNodeCount === 0,
+            "LIVE_OR_AMBIGUOUS_RECOVERY_RUNNER", "cleanup");
+        }
         for (const item of captured.filter(row => row.identity.kind === "container").reverse()) {
           await inspectCaptured(item);
+          if (options.retainedCleanup) await verifyRetainedCleanupConsumers();
           await dc(["container", "rm", "--force", item.identity.id], "owned-container-remove");
         }
         for (const item of captured.filter(row => row.identity.kind === "network")) {
@@ -1890,6 +2462,7 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
           await dc(["volume", "rm", item.identity.id], "owned-volume-remove");
         }
         for (const kind of ["container", "volume", "network"] as const) requireThat((await list(kind, true)).length === 0, "OWNED_RESOURCE_REMAINS", "cleanup");
+        if (options.retainedCleanup) retainedCleanupResourcesRemoved = true;
       }
       removePrivateEnv();
       if (before) {
@@ -1922,21 +2495,28 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
       cleanupFailure = asSafeError(error, "cleanup");
       recordFile("cleanup.json", { status: "blocked", code: cleanupFailure.code, stage: cleanupFailure.stage, complete: false });
     } finally {
-      // A resource-inspection or Docker failure must not retain generated
-      // connection secrets in the artifact directory.
+      // Ordinary runs remove generated secrets on every exit. A retained-run
+      // cleanup preserves its original private state until all ten resources
+      // have been verified absent; an ownership failure never deletes it.
       try {
-        try { removePrivateEnv(); } finally { await releaseRecoveryPorts(); }
+        try { if (!options.retainedCleanup || retainedCleanupResourcesRemoved) removePrivateEnv(); } finally { await releaseRecoveryPorts(); }
       } catch {
         cleanupFailure ??= new IsolatedSupabaseError("PRIVATE_ENV_REMOVAL_FAILED", "cleanup");
         recordFile("cleanup.json", { status: "blocked", code: cleanupFailure.code, stage: cleanupFailure.stage, complete: false });
       }
     }
+    }
     password = ""; secret = "";
     recordFile("result.json", { status: primaryFailure || cleanupFailure ? "needs_attention" : "complete",
-      platformReady: events.some(event => event.stage === "platform-ready"), applicationHandoffRequested: Boolean(options.handoff),
+      platformReady: events.some(event => event.stage === "platform-ready"), applicationHandoffRequested: applicationRequested,
       applicationHandoffComplete: events.some(event => event.stage === "application-handoff-complete"), failureInjection: options.failureInjection ?? null,
       failure: primaryFailure ? { code: primaryFailure.code, stage: primaryFailure.stage } : null,
-      cleanup: cleanupFailure ? { status: "blocked", code: cleanupFailure.code } : { status: "complete" },
+      cleanup: cleanupFailure ? { status: "blocked", code: cleanupFailure.code }
+        : options.provisionRetained || options.retainedAttachment ? { status: "deferred", authorized: false, ownedResourcesRemoved: 0 } : { status: "complete" },
+      ...(options.provisionRetained ? { phase: "B", retentionRequested: true, capturedResourcesRetained: captured.length,
+        resourceDeletionAttempted: false, qualificationExecuted: false, globalClosed: false } : {}),
+      ...(retainedAttachment ? { phase: "C", retentionRequested: true, capturedResourcesRetained: captured.length,
+        resourceDeletionAttempted: false, attachedPhaseBArtifactDir: attachmentSource, globalClosed: false } : {}),
       releaseCommit: RELEASE_COMMIT, runId, retainedProofsReexecuted: false });
     process.removeListener("SIGINT", interrupt);
     process.removeListener("SIGTERM", interrupt);
@@ -1944,5 +2524,5 @@ export async function runIsolatedSupabase(options: IsolatedSupabaseOptions): Pro
   }
   if (cleanupFailure) throw cleanupFailure;
   if (primaryFailure) throw primaryFailure;
-  return { status: "complete", artifactDir };
+  return { status: "complete", artifactDir: receiptDir };
 }

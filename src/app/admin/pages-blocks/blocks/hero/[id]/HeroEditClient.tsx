@@ -13,6 +13,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import AdminFormRuntime from "../../../../../../components/admin/ui/AdminFormRuntime";
 import { BlockEditorSaveFeedback } from "../../../../../../components/admin/page-blocks/BlockEditorContextHeader";
 import AdminImagePathListField from "../../../../../../components/admin/page-blocks/AdminImagePathListField";
+import ProjectsHubHeroModuleEditor from "../../../../../../components/admin/page-blocks/editors/ProjectsHubHeroModuleEditor";
+import { asProjectsHubHeroConfig } from "../../../../../../lib/page-blocks/projects-hub-config";
 import {
   ModuleEditorHeader,
   ModuleEditorFeedbackSlot,
@@ -26,10 +28,12 @@ import { legacyHrefFromConfig } from "../../../../../../lib/admin/links/serializ
 import {
   HERO_IMAGE_COMPOSITION_OPTIONS_AR,
   PROJECT_DETAIL_HERO_ELEMENT_KEYS,
+  PROJECTS_HUB_HERO_ELEMENT_KEYS,
   resolveHeroContentControlsForVariant,
   resolveHeroImageCompositionPreset,
 } from "../../../../../../lib/hero/hero-content-controls";
 import { fieldClassName } from "../../../../../../lib/page-blocks/admin-utils";
+import { ADMIN_FORM_IDENTITY_COLUMN_WIDTHS } from "../../../../../../lib/admin/admin-ui-styles";
 import type { ModuleAssignmentContext } from "../../../../../../lib/page-blocks/module-assignments-query";
 import { resolveSafeInternalPath } from "../../../../../../lib/security/safe-internal-path";
 import { updateHeroTemplateDetails } from "../actions";
@@ -479,15 +483,17 @@ export default function HeroEditClient({
     "secondaryCtaHref",
   );
   const [guidanceVariant, setGuidanceVariant] = useState(hero.variant);
-  const controls = resolveHeroContentControlsForVariant(config, hero.variant);
+  const controls = resolveHeroContentControlsForVariant(config, guidanceVariant);
+  const projectsHubConfig = asProjectsHubHeroConfig(config);
   const imageComposition = resolveHeroImageCompositionPreset(
     config.imageComposition ??
       config.image_composition ??
       config.imagePositionClassName ??
       config.image_position_class,
   );
-  const isStandardInternal = hero.variant === "internal-page";
-  const isProjectDetail = hero.variant === "project-detail";
+  const isStandardInternal = guidanceVariant === "internal-page";
+  const isProjectDetail = guidanceVariant === "project-detail";
+  const isProjectsHub = guidanceVariant === "projects-hub";
   const previewPath = heroMeasurementPath(assignmentContext);
 
   const heroIdentityRow = (
@@ -501,11 +507,16 @@ export default function HeroEditClient({
         name={hero.name}
         nameLabel="اسم الهيرو"
         status={hero.status}
-        inputClassName={fieldClassName("h-11")}
+        inputClassName={fieldClassName()}
+        fieldRows="inline"
       >
         <AdminFormListboxSelect
+          layout="inline"
           name="variant"
           label="نمط العرض"
+          sizing="full"
+          inlineControlWidth={ADMIN_FORM_IDENTITY_COLUMN_WIDTHS.nameSelectionStatus[1]}
+          controlSize="compact"
           presentation="panel"
           defaultValue={hero.variant}
           onChange={setGuidanceVariant}
@@ -515,7 +526,9 @@ export default function HeroEditClient({
     </>
   );
 
-  const contentTab = isProjectDetail ? (
+  const contentTab = isProjectsHub ? (
+    <ProjectsHubHeroModuleEditor config={projectsHubConfig} />
+  ) : isProjectDetail ? (
     <div className="space-y-5">
       <AdminFormGrid columns={2}>
         <HeroVisibilityAlignRow
@@ -630,9 +643,12 @@ export default function HeroEditClient({
   const orderTab = (
     <div>
         <HeroElementOrderEditor
+          key={isProjectsHub ? "projects-hub" : isProjectDetail ? "project-detail" : "manual"}
           defaultOrder={controls.heroElementOrder}
           allowedKeys={
-            isProjectDetail ? PROJECT_DETAIL_HERO_ELEMENT_KEYS : undefined
+            isProjectsHub
+              ? PROJECTS_HUB_HERO_ELEMENT_KEYS
+              : isProjectDetail ? PROJECT_DETAIL_HERO_ELEMENT_KEYS : undefined
           }
         />
     </div>
@@ -651,6 +667,9 @@ export default function HeroEditClient({
         <div className={ADMIN_FORM_STACK_CLASS_NAME}>
         <input type="hidden" name="id" value={hero.id} />
         <input type="hidden" name="slug" value={hero.slug} />
+        {isProjectsHub ? (
+          <input type="hidden" name="hero_variant" value="projects-hub" />
+        ) : null}
         <input
           type="hidden"
           name="style_preset"
@@ -660,6 +679,7 @@ export default function HeroEditClient({
 
         <ModuleEditorTabs
           moduleKind="hero"
+          moduleSlug={isProjectsHub ? "projects-hub-hero" : undefined}
           nowrap
           initialTabId={initialTabId}
           activePanelContext={
@@ -702,6 +722,14 @@ export default function HeroEditClient({
                         }}
                       />
                     </HeroVisibilityAlignRow>
+                  ) : isProjectsHub ? (
+                    <HeroCtaFields
+                      linkSource="project-domain"
+                      primaryLabel={projectsHubConfig.primaryCtaLabel}
+                      showDefault={controls.showCta}
+                      boldDefault={controls.ctaBold}
+                      alignmentDefault={controls.ctaAlignment}
+                    />
                   ) : (
                     <HeroCtaFields
                       primaryLabel={String(config.primaryCtaLabel ?? "")}
@@ -723,10 +751,12 @@ export default function HeroEditClient({
                 <div className="space-y-4" data-hero-media-sections="">
                   <div data-hero-image-composition="">
                     <AdminFormGrid columns={2}>
-                      <AdminCard presentation="premium" className="h-full p-3">
+                      <AdminCard presentation="field" className="self-start">
                         <AdminFormListboxSelect
+                          layout="inline"
                           name="image_composition"
                           sizing="full"
+                          controlSize="compact"
                           label="تكوين الصورة"
                           presentation="panel"
                           defaultValue={imageComposition}
@@ -736,7 +766,7 @@ export default function HeroEditClient({
                       <HeroRenderedAreaCard previewPath={previewPath} />
                     </AdminFormGrid>
                   </div>
-                  {!isProjectDetail ? (
+                  {!isProjectDetail && !isProjectsHub ? (
                     <div data-hero-media-section="desktop">
                       <AdminCard presentation="premium" className="p-3">
                         <AdminImagePathListField
@@ -754,7 +784,7 @@ export default function HeroEditClient({
                       </AdminCard>
                     </div>
                   ) : null}
-                  {!isProjectDetail ? (
+                  {!isProjectDetail && !isProjectsHub ? (
                     <div data-hero-media-section="mobile">
                       <AdminCard presentation="premium" className="p-3">
                         <AdminImagePathListField

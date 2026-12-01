@@ -8,8 +8,9 @@ import type {
   FeedPresentationVariants,
   TopicsFeedType,
 } from "../../../lib/feed-modules/types";
-import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
-import { AdminCard, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect } from "../ui";
+import { ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, adminFormFieldClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { MODULE_EDITOR_TERMINOLOGY } from "../../../lib/page-blocks/module-editor-presentation-contract";
+import { AdminCard, AdminFormControlHeader, AdminFormField, AdminFormGrid, AdminFormListboxSelect } from "../ui";
 import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import AdminFormSwitch from "../ui/AdminFormSwitch";
 
@@ -51,37 +52,38 @@ function NumberField({
   name,
   label,
   defaultValue,
-  description,
   min = 1,
   max,
 }: {
   name: string;
   label: string;
   defaultValue: number;
-  description?: string;
   min?: number;
   max?: number;
 }) {
   return (
-    <AdminCard presentation="premium" className="h-full p-3">
-      <label className="flex h-full min-w-0 flex-col gap-3">
-        <AdminFormControlHeader
-          title={label}
-          description={description ? <span id={`${name}-description`}>{description}</span> : undefined}
-          icon={<AdminModuleTabIcon name="specifications" />}
-          presentation="leading-icon"
-        />
+    <AdminCard presentation="field" contentAlignment="center">
+      <AdminFormField
+        layout="inline-compact-control"
+        labelClassName={adminFormLabelClassName()}
+        label={
+          <AdminFormControlHeader
+            title={label}
+            icon={<AdminModuleTabIcon name="specifications" />}
+            presentation="compact-inline"
+          />
+        }
+      >
         <input
           name={name}
           aria-label={label}
-          aria-describedby={description ? `${name}-description` : undefined}
           type="number"
           min={min}
           max={max}
           defaultValue={defaultValue}
-          className={fieldClassName("mt-auto")}
+          className={adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")}
         />
-      </label>
+      </AdminFormField>
     </AdminCard>
   );
 }
@@ -96,12 +98,15 @@ function DensityField({
   value: FeedPresentationDensity;
 }) {
   return (
-    <AdminCard presentation="premium" className="h-full p-3">
+    <AdminCard presentation="field" contentAlignment="center">
       <AdminFormListboxSelect
-        sizing="full"
+        sizing="content"
+        inlineControlWidth="intrinsic"
+        controlSize="compact"
+        labelClassName={adminFormLabelClassName()}
+        layout="inline"
         name={name}
-        label={<AdminFormControlHeader title={label} icon={<AdminModuleTabIcon name="overview" />} presentation="leading-icon" />}
-        className="flex h-full flex-col justify-between"
+        label={<AdminFormControlHeader title={label} icon={<AdminModuleTabIcon name="overview" />} presentation="compact-inline" />}
         defaultValue={String(value)}
         options={DENSITY_OPTIONS}
       />
@@ -113,28 +118,25 @@ function SwitchField({
   name,
   label,
   defaultChecked,
-  description,
 }: {
   name: string;
   label: string;
   defaultChecked: boolean;
-  description?: string;
 }) {
   return (
-    <AdminCard presentation="premium" className="h-full p-3">
+    <AdminCard presentation="field" contentAlignment="center">
       <AdminFormSwitch
         embedded
+        embeddedLayout="inline"
         name={name}
         label={
           <AdminFormControlHeader
-            presentation="leading-icon"
+            presentation="compact-inline"
             icon={<AdminModuleTabIcon name="settings" />}
-            description={description ? <span id={`${name}-description`} aria-hidden="true">{description}</span> : undefined}
             title={label}
           />
         }
         defaultChecked={defaultChecked}
-        describedBy={description ? `${name}-description` : undefined}
         uncheckedValue="false"
         value="true"
       />
@@ -157,19 +159,16 @@ function ListSettings({
         <NumberField
           name={`${feedType}_list_items_per_group`}
           label="عدد العناصر في المجموعة"
-          description="عدد العناصر التي تظهر معًا داخل مجموعة القائمة."
           defaultValue={list.itemsPerGroup}
         />
         <SwitchField
           name={`${feedType}_list_show_dots`}
           label="إظهار مؤشرات التنقل"
-          description="عرض نقاط التنقل بين مجموعات القائمة."
           defaultChecked={list.showDots}
         />
         <NumberField
           name={`${feedType}_list_interval_seconds`}
           label="مدة الانتقال بالثواني"
-          description="الفاصل الزمني بين مجموعات القائمة بالثواني."
           defaultValue={list.intervalSeconds}
           min={3}
           max={60}
@@ -190,12 +189,15 @@ function LatestFields({
   return (
     <VariantPanel feedType="latest" activeFeedType={activeFeedType}>
       <>
-        <AdminCard presentation="premium" className="h-full p-3">
+        <AdminCard presentation="field" contentAlignment="center">
           <AdminFormListboxSelect
-            sizing="full"
+            sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
+            labelClassName={adminFormLabelClassName()}
+            layout="inline"
             name="latest_layout"
-            label={<AdminFormControlHeader title="النمط" description="اختر طريقة عرض عناصر المحتوى." icon={<AdminModuleTabIcon name="section" />} presentation="leading-icon" />}
-            className="flex h-full flex-col justify-between"
+            label={<AdminFormControlHeader title={MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr} icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
             onChange={(value) => setLayout(value as FeedPresentationLayout)}
             options={ALL_LAYOUT_OPTIONS}
@@ -209,8 +211,8 @@ function LatestFields({
           />
         </div>
         <div className={layout === "slider" ? "contents" : "hidden"}>
-          <SwitchField name="latest_show_arrows" label="إظهار الأسهم" description="عرض أزرار التنقل بين الشرائح." defaultChecked={config.showArrows} />
-          <SwitchField name="latest_show_dots" label="إظهار النقاط" description="عرض نقاط التنقل بين شرائح المحتوى." defaultChecked={config.showDots} />
+          <SwitchField name="latest_show_arrows" label="إظهار الأسهم" defaultChecked={config.showArrows} />
+          <SwitchField name="latest_show_dots" label="إظهار النقاط" defaultChecked={config.showDots} />
         </div>
       </>
       <ListSettings feedType="latest" list={config.list} visible={layout === "list"} />
@@ -231,12 +233,15 @@ function StaticFields({
   return (
     <VariantPanel feedType={feedType} activeFeedType={activeFeedType}>
       <>
-        <AdminCard presentation="premium" className="h-full p-3">
+        <AdminCard presentation="field" contentAlignment="center">
           <AdminFormListboxSelect
-            sizing="full"
+            sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
+            labelClassName={adminFormLabelClassName()}
+            layout="inline"
             name={`${feedType}_layout`}
-            label={<AdminFormControlHeader title="النمط" description="اختر طريقة عرض عناصر المحتوى." icon={<AdminModuleTabIcon name="section" />} presentation="leading-icon" />}
-            className="flex h-full flex-col justify-between"
+            label={<AdminFormControlHeader title={MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr} icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
             onChange={(value) => setLayout(value as "list" | "grid")}
             options={STATIC_LAYOUT_OPTIONS}
@@ -266,12 +271,15 @@ function SeriesFields({
   return (
     <VariantPanel feedType="series" activeFeedType={activeFeedType}>
       <>
-        <AdminCard presentation="premium" className="h-full p-3">
+        <AdminCard presentation="field" contentAlignment="center">
           <AdminFormListboxSelect
-            sizing="full"
+            sizing="content"
+            inlineControlWidth="intrinsic"
+            controlSize="compact"
+            labelClassName={adminFormLabelClassName()}
+            layout="inline"
             name="series_layout"
-            label={<AdminFormControlHeader title="النمط" description="اختر طريقة عرض عناصر المحتوى." icon={<AdminModuleTabIcon name="section" />} presentation="leading-icon" />}
-            className="flex h-full flex-col justify-between"
+            label={<AdminFormControlHeader title={MODULE_EDITOR_TERMINOLOGY.displayLayout.labelAr} icon={<AdminModuleTabIcon name="section" />} presentation="compact-inline" />}
             value={layout}
             onChange={(value) => setLayout(value as FeedPresentationLayout)}
             options={ALL_LAYOUT_OPTIONS}
@@ -305,11 +313,10 @@ export default function FeedPresentationVariantFields({
       data-feed-presentation-controls=""
       data-feed-presentation-active-type={activeFeedType}
     >
-      <AdminFormGrid columns={3}>
+      <AdminFormGrid columns={3} presentation="equal-height-columns" density="sections">
         <NumberField
           name="limit"
-          label="عدد العناصر المعروضة"
-          description="إجمالي العناصر المسترجعة للعرض."
+          label={MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr}
           defaultValue={limit}
           max={maxLimit}
         />

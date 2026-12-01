@@ -4,8 +4,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { createJiti } from "jiti";
+import { createRemainingContentOwnerHarness } from "./fixtures/remaining-content-owner-harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) =>
@@ -42,12 +45,11 @@ function check(label: string, condition: unknown) {
   console.log(`PASS ${label}`);
 }
 
-const topicsEditor = read(
-  "src/components/admin/page-blocks/editors/TopicsListingModuleEditor.tsx",
-);
-const collectionEditor = read(
-  "src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx",
-);
+const topicsEditorFile = "src/components/admin/page-blocks/editors/TopicsListingModuleEditor.tsx";
+const collectionEditorFile = "src/components/admin/page-blocks/editors/CollectionModuleEditor.tsx";
+const fieldStylesFile = "src/lib/admin/admin-ui-styles.ts";
+const topicsEditor = read(topicsEditorFile);
+const collectionEditor = read(collectionEditorFile);
 const editorClient = read(
   "src/components/admin/page-blocks/ContentModuleEditClient.tsx",
 );
@@ -393,23 +395,78 @@ check(
     !collectionEditor.includes('name="content_type"') &&
     !topicsEditor.includes('value: "topics"'),
 );
+function createCollectionEditorHarness(
+  sourceOverrides = new Map<string, string>(),
+  pathname = "/admin/pages-blocks/blocks/content/174",
+) {
+  const additionalPorts = new Map<string, unknown>([
+    ["next/navigation", {
+      usePathname: () => pathname,
+      useRouter: () => ({}),
+      useSearchParams: () => new URLSearchParams(),
+    }],
+    ["next/link", {
+      __esModule: true,
+      default: ({ href, children }: { href: string; children: ReactNode }) => createElement("a", { href }, children),
+    }],
+    ["next/image", {
+      __esModule: true,
+      default: ({ src, alt }: { src: string; alt: string }) => createElement("img", { src, alt }),
+    }],
+  ]);
+  return createRemainingContentOwnerHarness(ROOT, { sourceOverrides, additionalPorts });
+}
+
+function createTopicsRenderer(sourceOverrides = new Map<string, string>()) {
+  const harness = createCollectionEditorHarness(sourceOverrides);
+  const { default: Editor } = harness.load(resolve(ROOT, topicsEditorFile)) as typeof import("../src/components/admin/page-blocks/editors/TopicsListingModuleEditor");
+  return (presentation: "grid" | "list", section: "all" | "configuration" | "display") => {
+    const config = asTopicsListingConfig({
+      presentation,
+      itemsPerRow: 3,
+      itemLimit: 9,
+      collection: { type: "category", categorySlug: "retired-category" },
+      display: { title: false, image: true, details: { visible: false, text: "نص محفوظ", bold: true, alignment: "left" } },
+    });
+    return renderToStaticMarkup(createElement(Editor, { config, categoryOptions: [], section }));
+  };
+}
+
+const renderTopics = createTopicsRenderer();
+const listingConfiguration = renderTopics("list", "configuration");
+const gridConfiguration = renderTopics("grid", "configuration");
+const listingFormatting = renderTopics("list", "display");
+const completeListing = renderTopics("list", "all");
+const namedSelects = (html: string) => [...html.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/gu)];
+const renderedSelection = (html: string) => namedSelects(html).map(([, attributes, options]) => [
+  attributes.match(/\bname="([^"]+)"/u)?.[1],
+  options.match(/<option\b[^>]*\bvalue="([^"]*)"[^>]*\bselected=""[^>]*>/u)?.[1],
+]);
 check(
-  "Collection editor uses unified shared sections and four-column controls without a visual opt-in",
+  "The shared full-width configuration grid renders three Topics List tracks and four Grid tracks with the same native values",
   !collectionEditor.includes("surfacePresentation") &&
     !topicsEditor.includes("surfacePresentation") &&
     collectionEditor.includes("<ModuleEditorSection") &&
     collectionEditor.includes("<AdminCard") &&
     collectionEditor.includes("<AdminModuleSectionHeader") &&
     collectionEditor.includes("className={ADMIN_FORM_STACK_CLASS_NAME}") &&
-    collectionEditor.includes("<AdminFormGrid columns={4}") &&
     !collectionEditor.includes("MODULE_EDITOR_CONTROL_CARD_CLASS_NAME") &&
     !collectionEditor.includes("ModuleEditorFieldGrid") &&
     !collectionEditor.includes("data-collection-editor-layer") &&
-    !collectionEditor.includes("eyebrow="),
+    !collectionEditor.includes("eyebrow=") &&
+    /<div data-admin-form-grid="plain" class="[^"]*xl:grid-cols-3\b/u.test(listingConfiguration) &&
+    /<div data-admin-form-grid="plain" class="[^"]*xl:grid-cols-4\b/u.test(gridConfiguration) &&
+    listingConfiguration.includes('<input type="hidden" name="items_per_row" value="3"/>') &&
+    !gridConfiguration.includes('<input type="hidden" name="items_per_row"') &&
+    JSON.stringify(renderedSelection(listingConfiguration)) === JSON.stringify([["collection", "category:retired-category"], ["presentation", "list"], ["item_limit", "9"]]) &&
+    JSON.stringify(renderedSelection(gridConfiguration)) === JSON.stringify([["collection", "category:retired-category"], ["presentation", "grid"], ["items_per_row", "3"], ["item_limit", "9"]]) &&
+    [listingConfiguration, gridConfiguration].every(html => namedSelects(html).every(([, attributes]) =>
+      attributes.includes('required=""') && attributes.includes('data-admin-form-listbox-source=""'))),
 );
 check(
   "Collection is presented as Category without redundant helper copy",
-  collectionEditor.includes("label={selection.label}") &&
+  collectionEditor.includes('label={fieldLabel(selection.label, "categories")}') &&
+    listingConfiguration.includes(">التصنيف</span>") &&
     topicsEditor.includes('label: "التصنيف"') &&
     !collectionEditor.includes('label="المجموعة"') &&
     !topicsEditor.includes('label: "المجموعة"') &&
@@ -418,6 +475,129 @@ check(
     ) &&
     !collectionEditor.includes("hint={collection.hint}"),
 );
+const renderedFieldCards = (html: string) => html.match(/<section\b[^>]*class="[^"]*\bself-start px-3 py-1\.5\b[^"]*"/gu)?.length ?? 0;
+function hasTopicsCompactConfiguration(html: string, count: number) {
+  const listboxes = html.match(/<button\b[^>]*\brole="combobox"[^>]*>/gu) ?? [];
+  return renderedFieldCards(html) === count &&
+    (html.match(/data-admin-form-listbox-layout="inline"/gu)?.length ?? 0) === count &&
+    listboxes.length === count &&
+    listboxes.every(button => /class="[^"]*\bh-9\b[^"]*\bw-fit\b/u.test(button) && button.includes("focus-visible:outline-solid"));
+}
+function hasIntrinsicListboxRows(html: string, count: number) {
+  const rows = html.match(/<div\b[^>]*\bdata-admin-form-listbox-layout="inline"[^>]*>/gu) ?? [];
+  return rows.length === count && rows.every(row =>
+    row.includes("flex-[var(--admin-inline-label-flex,1_1_5rem)]") &&
+    row.includes("flex-[var(--admin-inline-control-flex,1_1_7rem)]") &&
+    row.includes("[--admin-inline-label-flex:1_1_auto]") &&
+    row.includes("[--admin-inline-control-flex:0_1_auto]"));
+}
+function hasTopicsCompactFormatting(html: string) {
+  return renderedFieldCards(html) === 7 &&
+    (html.match(/data-admin-form-switch-surface="embedded" data-admin-form-switch-layout="inline"/gu)?.length ?? 0) === 7 &&
+    (html.match(/data-module-editor-control-mode="visibility-only"/gu)?.length ?? 0) === 1 &&
+    html.includes('<input type="hidden" name="show_title_on_page" value="false"/>') &&
+    html.includes('<input type="hidden" name="show_image_on_page" value="true"/>') &&
+    html.includes('<input type="hidden" name="show_details" value="false"/>') &&
+    /<input[^>]*\brequired=""[^>]*\bname="details_text" value="نص محفوظ"/u.test(html);
+}
+check("Topics inherits compact field cards, controls, and formatting from the shared Collection owners",
+  hasTopicsCompactConfiguration(listingConfiguration, 3) &&
+  hasTopicsCompactConfiguration(gridConfiguration, 4) &&
+  hasTopicsCompactFormatting(listingFormatting) &&
+  renderedFieldCards(completeListing) === 10 &&
+  !listingConfiguration.includes('data-collection-display-settings=""') &&
+  completeListing.includes('data-collection-display-settings=""'));
+for (const mutant of [
+  collectionEditor.replace('layout: "inline"', 'layout: "stack"'),
+  collectionEditor.replace('controlSize: "compact"', 'controlSize: "default"'),
+  collectionEditor.replace('sizing: "content"', 'sizing: "full"'),
+]) {
+  assert.notEqual(mutant, collectionEditor);
+  assert.ok(!hasTopicsCompactConfiguration(createTopicsRenderer(new Map([[collectionEditorFile, mutant]]))("list", "configuration"), 3));
+}
+check(
+  "Topics List and Grid render intrinsic label and control widths through the shared Listbox row",
+  hasIntrinsicListboxRows(listingConfiguration, 3) &&
+    hasIntrinsicListboxRows(gridConfiguration, 4),
+);
+const fieldStyles = read(fieldStylesFile);
+for (const [file, original, mutant] of [
+  [collectionEditorFile, collectionEditor, collectionEditor.replace(/^\s*inlineControlWidth: "intrinsic",\r?\n/mu, "")],
+  [fieldStylesFile, fieldStyles, fieldStyles.replace("flex-[var(--admin-inline-label-flex,1_1_5rem)]", "flex-[1_1_5rem]")],
+  [fieldStylesFile, fieldStyles, fieldStyles.replace("[--admin-inline-control-flex:0_1_auto]", "[--admin-inline-control-flex:1_1_7rem]")],
+]) {
+  assert.notEqual(mutant, original);
+  assert.ok(!hasIntrinsicListboxRows(createTopicsRenderer(new Map([[file, mutant]]))("list", "configuration"), 3));
+}
+check("Topics rejects loss of intrinsic Listbox adoption or shared row width wiring", true);
+const mediaHubHarness = createCollectionEditorHarness(undefined, "/admin/pages-blocks/blocks/media-hub/13");
+const { default: Feedback } = mediaHubHarness.load(
+  resolve(ROOT, "src/components/admin/AdminFeedbackProvider.tsx"),
+) as typeof import("../src/components/admin/AdminFeedbackProvider");
+const { default: MediaHubEditor } = mediaHubHarness.load(
+  resolve(ROOT, "src/components/admin/page-blocks/MediaHubModuleEditClient.tsx"),
+) as typeof import("../src/components/admin/page-blocks/MediaHubModuleEditClient");
+const mediaGalleryListing = renderToStaticMarkup(createElement(Feedback, null, createElement(MediaHubEditor, {
+  block: {
+    id: 13,
+    slug: "media-listing-presentation-gallery",
+    section_key: "gallery",
+    name: "معرض الصور",
+    description: null,
+    status: "unpublished",
+    config: { placement: "listing", type: "gallery", listing: { presentation: "list", itemsPerRow: 3, itemLimit: 6 } },
+  },
+  assignmentContext: { pages: [], assignments: [] },
+  updateAction: () => undefined,
+})));
+check(
+  "Media Hub Gallery List inherits the same intrinsic Listbox rows with its existing four-track grid and native values",
+  hasIntrinsicListboxRows(mediaGalleryListing, 3) &&
+    /<div data-admin-form-grid="plain" class="[^"]*xl:grid-cols-4\b/u.test(mediaGalleryListing) &&
+    mediaGalleryListing.includes('<input type="hidden" name="items_per_row" value="3"/>') &&
+    JSON.stringify(renderedSelection(mediaGalleryListing).filter(([name]) =>
+      name === "content_type" || name === "presentation" || name === "item_limit")) ===
+    JSON.stringify([["content_type", "gallery"], ["presentation", "list"], ["item_limit", "6"]]),
+);
+check(
+  "Topics and Media Listing inherit the canonical total item count label without changing their native selections",
+  [listingConfiguration, gridConfiguration, mediaGalleryListing].every(html =>
+    html.includes(">عدد العناصر</span>") && !html.includes("عدد العناصر التي يتم عرضها") && !html.includes(">العناصر المعروضة</span>")) &&
+    collectionEditor.includes("display.itemLimit.label ?? MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr") &&
+    !topicsEditor.includes('label: "العناصر المعروضة"'),
+);
+const premiumFormatting = collectionEditor.replaceAll("<ModuleEditorVisibilityAlignRow", '<ModuleEditorVisibilityAlignRow cardPresentation="premium"');
+assert.notEqual(premiumFormatting, collectionEditor);
+assert.ok(!hasTopicsCompactFormatting(createTopicsRenderer(new Map([[collectionEditorFile, premiumFormatting]]))("list", "display")));
+function hasTopicsCanonicalInlineListboxes(source: string) {
+  const tree = ts.createSourceFile("collection.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const listboxes: ts.JsxOpeningLikeElement[] = [];
+  function visit(node: ts.Node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(tree) === "AdminFormListboxSelect") listboxes.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  const attribute = (node: ts.JsxOpeningLikeElement, name: string) => node.attributes.properties.find((property): property is ts.JsxAttribute => ts.isJsxAttribute(property) && property.name.getText(tree) === name);
+  const itemLimit = listboxes.find(node => attribute(node, "name")?.initializer?.getText(tree) === '"item_limit"');
+  if (!itemLimit) return false;
+  const sharedProps = source.match(/const listboxPresentation = \{([\s\S]*?)\} as const;/u)?.[1] ?? "";
+  return /\blayout: "inline"/u.test(sharedProps) && !/\b(?:className|inlineWrap):/u.test(sharedProps) &&
+    listboxes.every(node => node.attributes.properties.some(property =>
+      ts.isJsxSpreadAttribute(property) && property.expression.getText(tree) === "listboxPresentation") &&
+      ["className", "labelClassName", "inlineWrap", "layout", "inlineControlWidth"].every(name => !attribute(node, name)));
+}
+assert.ok(hasTopicsCanonicalInlineListboxes(collectionEditor));
+for (const mutant of [
+  collectionEditor.replace('layout: "inline"', 'layout: "stack"'),
+  collectionEditor.replace('name="item_limit"', 'name="item_limit" labelClassName="flex-1"'),
+  collectionEditor.replace('name="presentation"', 'name="presentation" className="flex flex-col"'),
+  collectionEditor.replace('name="item_limit"', 'name="item_limit" inlineControlWidth="intrinsic"'),
+  collectionEditor.replace('layout: "inline",', 'layout: "inline", className: "flex flex-col",'),
+]) {
+  assert.notEqual(mutant, collectionEditor);
+  assert.ok(!hasTopicsCanonicalInlineListboxes(mutant));
+}
+check("All Collection listboxes including the item limit delegate inline alignment and wrapping to the shared owner", true);
 check(
   "Collection options adopt the shared Admin category-tree depth contract",
   collectionEditor.includes("depth?: number;"),

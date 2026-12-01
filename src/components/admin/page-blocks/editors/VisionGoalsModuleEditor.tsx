@@ -14,7 +14,7 @@ import {
 import AdminRichTextEditor from "../../AdminRichTextEditor";
 import { plainTextToMarkdown } from "../../../../lib/rich-text/html-utils";
 import AdminMediaImageField from "../../media/AdminMediaImageField";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader } from "../../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader, AdminFormField } from "../../ui";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import {
   resolvePageBlockTextFormat,
@@ -112,32 +112,29 @@ export default function VisionGoalsModuleEditor({ config, section = "all" }: Vis
 
       {showVision ? (
       <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-        <AdminCard presentation="premium" className="p-3">
-        <label className={adminFormLabelClassName({ textInset: true })}>
-          <AdminFormControlHeader title="عنوان عمود رؤيتنا" />
+        <AdminCard presentation="field">
+        <AdminFormField layout="inline" label={<AdminFormControlHeader title="عنوان عمود رؤيتنا" />} labelClassName={adminFormLabelClassName()}>
           <input name="vision_title" defaultValue={config.vision?.title ?? ""} className={fieldClassName()} />
-        </label>
+        </AdminFormField>
         </AdminCard>
         <ModuleEditorRepeaterGrid>
           {visionItems.map((item, index) => (
             <ModuleEditorRepeaterCard key={`vision-${index}`} title={`بند ${index + 1}`}>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>العنوان</span>
+              <AdminFormField layout="inline" label="العنوان">
                 <input
                   name={`vision_item_${index}_title`}
                   defaultValue={item.title ?? ""}
                   className={fieldClassName()}
                 />
-              </label>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>الوصف المختصر</span>
+              </AdminFormField>
+              <AdminFormField label="الوصف المختصر">
                 <textarea
                   name={`vision_item_${index}_text`}
                   defaultValue={item.text ?? ""}
                   rows={3}
-                  className={fieldClassName("resize-y leading-7")}
+                  className={fieldClassName("block resize-y leading-7", "default")}
                 />
-              </label>
+              </AdminFormField>
             </ModuleEditorRepeaterCard>
           ))}
         </ModuleEditorRepeaterGrid>
@@ -146,32 +143,29 @@ export default function VisionGoalsModuleEditor({ config, section = "all" }: Vis
 
       {showGoals ? (
       <div className={ADMIN_FORM_STACK_CLASS_NAME}>
-        <AdminCard presentation="premium" className="p-3">
-        <label className={adminFormLabelClassName({ textInset: true })}>
-          <AdminFormControlHeader title="عنوان عمود أهدافنا" />
+        <AdminCard presentation="field">
+        <AdminFormField layout="inline" label={<AdminFormControlHeader title="عنوان عمود أهدافنا" />} labelClassName={adminFormLabelClassName()}>
           <input name="goals_title" defaultValue={config.goals?.title ?? ""} className={fieldClassName()} />
-        </label>
+        </AdminFormField>
         </AdminCard>
         <ModuleEditorRepeaterGrid>
           {goalsItems.map((item, index) => (
             <ModuleEditorRepeaterCard key={`goals-${index}`} title={`بند ${index + 1}`}>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>العنوان</span>
+              <AdminFormField layout="inline" label="العنوان">
                 <input
                   name={`goals_item_${index}_title`}
                   defaultValue={item.title ?? ""}
                   className={fieldClassName()}
                 />
-              </label>
-              <label className={adminFormLabelClassName({ textInset: true })}>
-                <span data-admin-form-label-text>الوصف المختصر</span>
+              </AdminFormField>
+              <AdminFormField label="الوصف المختصر">
                 <textarea
                   name={`goals_item_${index}_text`}
                   defaultValue={item.text ?? ""}
                   rows={3}
-                  className={fieldClassName("resize-y leading-7")}
+                  className={fieldClassName("block resize-y leading-7", "default")}
                 />
-              </label>
+              </AdminFormField>
             </ModuleEditorRepeaterCard>
           ))}
         </ModuleEditorRepeaterGrid>

@@ -29,6 +29,7 @@ for (const id of nativeConsumers) {
     const source = read(file);
     const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     let forms = 0;
+    let runtimeForms = 0;
     function visit(node: ts.Node) {
       if (ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === "form") {
         forms++;
@@ -40,11 +41,25 @@ for (const id of nativeConsumers) {
         assert.ok(node.openingElement.attributes.properties.some(prop => ts.isJsxAttribute(prop) && prop.name.getText(ast) === "action"), `${file}: retain native Action ownership`);
         protectedForms++;
       }
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === "AdminFormRuntime") {
+        runtimeForms++;
+        const action = node.openingElement.attributes.properties.find(prop => ts.isJsxAttribute(prop) &&
+          ["action", "redirectAction"].includes(prop.name.getText(ast)));
+        assert.ok(action && ts.isJsxAttribute(action) && action.initializer && ts.isJsxExpression(action.initializer),
+          `${file}: Runtime must retain the native Action`);
+        assert.ok(node.children.every(child => !ts.isJsxElement(child) || child.openingElement.tagName.getText(ast) !== "AdminFormPendingFields"),
+          `${file}: Runtime already owns whole-form pending fields`);
+        protectedForms++;
+      }
       ts.forEachChild(node, visit);
     }
     visit(ast);
-    assert.ok(forms, `${file}: form-level adoption required`);
-    assert.match(source, /import\s*\{\s*AdminFormPendingFields\s*\}\s*from\s*["'][^"']*\/ui\/AdminFormRuntime["']/);
+    assert.ok(forms + runtimeForms, `${file}: form-level adoption required`);
+    if (forms) assert.match(source, /import\s*\{\s*AdminFormPendingFields\s*\}\s*from\s*["'][^"']*\/ui\/AdminFormRuntime["']/);
+    if (runtimeForms) assert.ok(ast.statements.some(node => ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text.endsWith("/ui/AdminFormRuntime") &&
+      node.importClause?.name?.text === "AdminFormRuntime"),
+    `${file}: import the current Runtime owner`);
   }
 }
 for (const [id, file, pending] of [
@@ -66,6 +81,7 @@ for (const file of ["src/app/admin/content/topics/new/page.tsx", "src/app/admin/
 }
 const runtime = read("src/components/admin/ui/AdminFormRuntime.tsx");
 assert.ok(runtime.includes("useFormStatus()"));
+assert.match(runtime, /<form\b[\s\S]*?action=\{formAction\}[\s\S]*?>\s*<fieldset\s+disabled=\{pending\}\s+data-admin-form-fields=""/u);
 assert.ok(runtime.includes("disabled={pending} inert={pending}"));
 assert.ok(runtime.includes('form.addEventListener("submit", blockDuplicate, true)'));
 assert.ok(runtime.includes('form.removeEventListener("submit", blockDuplicate, true)'));

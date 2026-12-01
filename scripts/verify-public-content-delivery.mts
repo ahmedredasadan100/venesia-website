@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path, { dirname, extname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 import { createJiti } from "jiti";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
+import type { CtaBlockConfig } from "../src/lib/page-blocks/index.ts";
+import type { TopicsInsightCtaContent } from "../src/components/topics/topics-cms-mappers.ts";
 
 type CommonJsModule = { exports: Record<string, unknown> };
 type CommonJsFactory = (
@@ -75,7 +79,7 @@ type PublicFeedSeries = {
   representative: Record<string, unknown> | null;
 };
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = realpathSync.native(resolve(dirname(fileURLToPath(import.meta.url)), ".."));
 const nativeRequire = createRequire(import.meta.url);
 const read = (filename: string) =>
   readFileSync(resolve(ROOT, filename), "utf8").replace(/^\uFEFF/u, "");
@@ -90,10 +94,34 @@ function check(label: string, condition: unknown) {
 function loadTranspiledModule(
   filename: string,
   overrides: Record<string, unknown> = {},
-  fetchImplementation: typeof fetch = globalThis.fetch,
+  { fetchImplementation = globalThis.fetch, requiredExport, requiredOverride }: {
+    fetchImplementation?: typeof fetch;
+    requiredExport?: string;
+    requiredOverride?: { specifier: string; exports: CommonJsModule["exports"] };
+  } = {},
 ) {
-  const absoluteFilename = resolve(ROOT, filename);
-  const compiled = ts.transpileModule(read(filename), {
+  if (requiredOverride) {
+    const { specifier, exports } = requiredOverride;
+    assert.ok(
+      Object.hasOwn(overrides, specifier) && overrides[specifier] === exports,
+      `Delivery fixture source ${filename} requires the exact dependency binding ${specifier}`,
+    );
+  }
+  let absoluteFilename = resolve(ROOT, filename);
+  if (requiredExport) {
+    assert.ok(
+      lstatSync(absoluteFilename, { throwIfNoEntry: false })?.isFile(),
+      `Delivery fixture source is missing or is not a regular file: ${filename}`,
+    );
+    absoluteFilename = realpathSync.native(absoluteFilename);
+    assert.equal(
+      relative(ROOT, absoluteFilename).split(path.sep).join("/"),
+      filename,
+      `Delivery fixture source is not the physical worktree file: ${filename}`,
+    );
+  }
+  const source = readFileSync(absoluteFilename, "utf8").replace(/^\uFEFF/u, "");
+  const compiled = ts.transpileModule(source, {
     compilerOptions: {
       esModuleInterop: true,
       jsx: ts.JsxEmit.ReactJSX,
@@ -119,6 +147,13 @@ function loadTranspiledModule(
     dirname(absoluteFilename),
     fetchImplementation,
   );
+  if (requiredExport) {
+    assert.ok(
+      Object.hasOwn(targetModule.exports, requiredExport) &&
+        typeof targetModule.exports[requiredExport] === "function",
+      `Delivery fixture source ${filename} is missing required function export ${requiredExport}`,
+    );
+  }
   return targetModule.exports;
 }
 
@@ -468,8 +503,101 @@ const owner = loadTranspiledModule(
     "../public-content-path": publicContentPath,
     "./contract": publicContract,
   },
-  (input, init) => metaFetchImplementation(input, init),
+  { fetchImplementation: (input, init) => metaFetchImplementation(input, init) },
 );
+
+const listingConfigs = await jiti.import<Record<string, unknown>>(
+  "../src/lib/page-blocks/configs.ts",
+);
+const PaginationProbe = () => null;
+const searchPlatformConfig = await jiti.import<Record<string, unknown>>(
+  "../src/lib/page-blocks/search-platform-config.ts",
+);
+const sidebarFeedPanel: typeof import("../src/components/sidebar-feeds/SidebarFeedPanel.tsx") = loadTranspiledModule(
+  "src/components/sidebar-feeds/SidebarFeedPanel.tsx",
+  { "../../lib/page-blocks/configs": listingConfigs },
+  { requiredExport: "SidebarFeedPanel" },
+) as typeof import("../src/components/sidebar-feeds/SidebarFeedPanel.tsx");
+const sidebarChild = createElement("span", { "data-delivery-fixture-item": "" }, "Scoped feed item");
+assert.match(renderToStaticMarkup(sidebarFeedPanel.SidebarFeedPanel({
+  title: "Scoped feed title", eyebrow: "Scoped feed description", children: sidebarChild,
+})), /^<section[^>]*><p[^>]*>Scoped feed description<\/p><h3[^>]*>Scoped feed title<\/h3><div[^>]*><span data-delivery-fixture-item="">Scoped feed item<\/span>/u);
+assert.match(renderToStaticMarkup(sidebarFeedPanel.SidebarFeedPanel({
+  title: "Scoped feed title", eyebrow: "Scoped feed description", children: sidebarChild,
+  presentation: "separated", contentPresentation: "independent", headingLevel: "h2",
+})), /<header[^>]*data-sidebar-feed-introduction=""[^>]*><h2[^>]*>.*?Scoped feed title.*?<\/h2><p[^>]*>Scoped feed description<\/p><\/header><div[^>]*data-sidebar-feed-items=""[^>]*><span data-delivery-fixture-item="">Scoped feed item<\/span>/u);
+assert.match(renderToStaticMarkup(sidebarFeedPanel.SidebarFeedPanel({
+  title: "Hidden feed title", eyebrow: "Hidden feed description", children: sidebarChild,
+  presentation: "separated", formatting: { showTitle: false, showEyebrow: false },
+})), /^<section[^>]*><div[^>]*data-sidebar-feed-items=""[^>]*><span data-delivery-fixture-item="">Scoped feed item<\/span><\/div><\/section>$/u);
+console.log("PASS SidebarFeedPanel actual owner preserves default, separated and hidden introduction branches");
+
+const ctaMapperFile = "src/components/topics/topics-cms-mappers.ts";
+const ctaTree = ts.createSourceFile(ctaMapperFile, read(ctaMapperFile), ts.ScriptTarget.Latest, true);
+const ctaContract = ctaTree.statements.find((node): node is ts.TypeAliasDeclaration =>
+  ts.isTypeAliasDeclaration(node) && node.name.text === "TopicsInsightCtaContent"
+  && ts.getModifiers(node)?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword) === true);
+assert.ok(ctaContract && ts.isIntersectionTypeNode(ctaContract.type));
+const ctaBase = ctaContract.type.types[0];
+assert.ok(ts.isTypeReferenceNode(ctaBase));
+assert.equal(ctaBase.typeName.getText(ctaTree), "CtaBlockConfig");
+assert.ok(ctaTree.statements.some(node => ts.isImportDeclaration(node)
+  && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "../../lib/page-blocks"
+  && node.importClause?.isTypeOnly && node.importClause.namedBindings
+  && ts.isNamedImports(node.importClause.namedBindings)
+  && node.importClause.namedBindings.elements.some(binding => binding.name.text === "CtaBlockConfig" && !binding.propertyName)));
+
+type InheritedCtaPorts = Omit<CtaBlockConfig, "eyebrow" | "title" | "description">;
+function verifyInheritedCtaPorts(
+  mapped: Pick<TopicsInsightCtaContent, keyof InheritedCtaPorts>,
+  config: InheritedCtaPorts,
+) {
+  const retained: InheritedCtaPorts = mapped;
+  const canonical: Pick<TopicsInsightCtaContent, keyof InheritedCtaPorts> = config;
+  const keys = Object.keys(canonical) as Array<keyof InheritedCtaPorts>;
+  assert.deepEqual(keys.map(key => retained[key]), keys.map(key => canonical[key]),
+    "Mapped Topics CTA must preserve saved values for its inherited configuration ports");
+}
+
+const ctaMapper = loadTranspiledModule(
+  ctaMapperFile, {}, { requiredExport: "mapTopicsInsightCtaBlock" },
+) as typeof import("../src/components/topics/topics-cms-mappers.ts");
+const savedCtaPorts = {
+  showHighlight: false, highlightAlignment: "left", titleBold: false, ctaAlignment: "center",
+  backgroundImage: "/images/scoped-feed-cta.png", backgroundStyle: "dark",
+  primaryCta: { label: "Contact", href: "/contact", target: "_blank" },
+  secondaryCta: { label: "Read more", href: "/about", target: "_self" },
+} satisfies InheritedCtaPorts;
+const mappedCta = ctaMapper.mapTopicsInsightCtaBlock({
+  template: { config: savedCtaPorts },
+} as Parameters<typeof ctaMapper.mapTopicsInsightCtaBlock>[0]);
+verifyInheritedCtaPorts(mappedCta, savedCtaPorts);
+assert.equal(mappedCta.buttonHref, savedCtaPorts.primaryCta.href);
+console.log("PASS Topics CTA exact exported type preserves inherited configuration through its real mapper");
+
+const searchRenderer = loadTranspiledModule(
+  "src/components/search-platform/SearchPlatformModule.tsx",
+  {
+    "next/image": "img",
+    "next/link": "a",
+    "../../lib/admin/content/content-types": contentTypes,
+    "../../lib/content/public-content-read": publicContract,
+    "../../lib/content/public-content-read/owner": owner,
+    "../../lib/page-blocks/search-platform-config": searchPlatformConfig,
+    "../../lib/page-blocks/configs": listingConfigs,
+    "../Pagination": PaginationProbe,
+    "../public/PublicContentSearchInput": () => null,
+    "../sidebar-feeds/SidebarFeedPanel": sidebarFeedPanel,
+  },
+  {
+    requiredExport: "default",
+    requiredOverride: {
+      specifier: "../sidebar-feeds/SidebarFeedPanel",
+      exports: sidebarFeedPanel,
+    },
+  },
+).default as (props: Record<string, unknown>) => Promise<unknown>;
+console.log("READY Public Content Delivery SearchPlatformModule and SidebarFeedPanel");
 
 const loadPublicContentCollection = owner.loadPublicContentCollection as (
   input: Record<string, unknown>,
@@ -702,6 +830,64 @@ check("fulfilled cache callback writes exactly once", cacheWrites === 1);
 check("valid cached data remains reusable", (await directlyCached()) === "recovered");
 check("valid cache hit avoids a third source call", directCacheAttempts === 2 && cacheHits === 1);
 
+// Exercise the actual server read owner: provider syntax is private, while the
+// client-safe intent normalization and every query operation remain unchanged.
+const searchColumns = [
+  "title", "excerpt", "seo_description", "slug", "category", "category_slug",
+  "series", "series_slug", "date_label", "media_project",
+];
+const providerSearchCases = [
+  { label: "undefined", search: undefined, escaped: "" },
+  { label: "null", search: null, escaped: "" },
+  { label: "empty", search: "", escaped: "" },
+  { label: "invisible-only", search: " \t\u200B\u200C\u200D\uFEFF\n ", escaped: "" },
+  { label: "Arabic whitespace", search: "  فينيسيا \n الجديدة  ", escaped: "فينيسيا الجديدة" },
+  { label: "compatibility normalization", search: "ＡＢＣ １２３", escaped: "ABC 123" },
+  { label: "combining normalization", search: "e\u0301", escaped: "é" },
+  { label: "quotes and backslash", search: 'a"b\\c', escaped: 'a\\"b\\\\c' },
+  { label: "literal wildcards", search: "100%_*", escaped: "100\\%\\_\\*" },
+  { label: "quoted predicate punctuation", search: "a,b.(c)", escaped: "a,b.(c)" },
+  { label: "maximum normalized length", search: "س".repeat(125), escaped: "س".repeat(120) },
+];
+for (const { label, search, escaped } of providerSearchCases) {
+  resetScenario();
+  const expectedOperations: QueryOperation[] = [
+    { method: "select", args: [owner.PUBLIC_CONTENT_COLLECTION_SELECT, { count: "exact" }] },
+    { method: "in", args: ["content_type", ["article", "news"]] },
+    { method: "eq", args: ["status", "published"] },
+    { method: "is", args: ["deleted_at", null] },
+    { method: "not", args: ["slug", "like", "e2e-test%"] },
+    { method: "in", args: ["id", [101, 102]] },
+    { method: "eq", args: ["series_slug", "series-a"] },
+    { method: "in", args: ["series_slug", ["series-a", "series-b"]] },
+    { method: "eq", args: ["is_popular", true] },
+    { method: "neq", args: ["id", 202] },
+    { method: "or", args: ["category_slug.eq.category-a,series_slug.eq.series-a"] },
+    ...(escaped ? [{ method: "or", args: [searchColumns.map(column => `${column}.ilike."%${escaped}%"`).join(",")] }] : []),
+    { method: "order", args: ["published_at", { ascending: true }] },
+    { method: "order", args: ["id", { ascending: true }] },
+    { method: "range", args: [0, 5] },
+  ];
+  replaceQueryPlan([{
+    label: `private provider search ${label}`,
+    table: "topics",
+    result: success([], { count: 0 }),
+    inspect: operations => assert.deepEqual(operations, expectedOperations, `Actual query preserves eligibility, filters, search grammar, sort and range for ${label}`),
+  }]);
+  const result = await loadPublicContentCollection({
+    contentTypes: ["article", "news"], search, includeIds: [101, 102],
+    seriesSlug: "series-a", seriesSlugs: ["series-a", "series-b"],
+    popularOnly: true, excludeIds: [202], sort: "oldest", pageSize: 6,
+    relatedTo: { categorySlug: "category-a", seriesSlug: "series-a" },
+  });
+  assert.deepEqual(result, { featured: null, items: [], totalCount: 0, page: 1, pageSize: 6, totalPages: 1, startIndex: 0, endIndex: 0 });
+  assertPlanConsumed(`private provider search ${label}`);
+  check(`private provider search ${label} preserves actual query and empty output`, queryLog.length === 1 && cacheWrites === (escaped ? 0 : 1));
+}
+for (const privateName of ["PUBLIC_CONTENT_SEARCH_FIELDS", "escapePublicContentSearchTerm", "buildPublicContentSearchOrFilter", "applyPublicContentTextSearch"]) {
+  check(`${privateName} is absent from public intent and server API exports`, !Object.hasOwn(publicContract, privateName) && !Object.hasOwn(owner, privateName));
+}
+
 resetScenario();
 replaceQueryPlan([
   {
@@ -721,6 +907,7 @@ check(
     collectionData.items[0]?.slug === "p1-ghi-fixture" &&
     collectionData.totalCount === 1,
 );
+check("collection preserves authored legacy date labels", collectionData.items[0]?.date === "10 سبتمبر 2026");
 assertPlanConsumed("collection Data");
 const collectionReadsAfterData = queryLog.length;
 await loadPublicContentCollection({
@@ -1265,7 +1452,7 @@ replaceQueryPlan([
   {
     label: "detail recovery",
     table: "topics",
-    result: success(topicRow({ id: 105, slug: "detail-recovery" })),
+    result: success(topicRow({ id: 105, slug: "detail-recovery", date_label: "2026-11-08" })),
   },
 ]);
 const recoveredDetail = await loadPublicContentDetail(
@@ -1276,6 +1463,10 @@ check(
   "request after detail failure reaches source and succeeds",
   recoveredDetail?.slug === "detail-recovery" && queryLog.length === 2,
 );
+check(
+  "public detail formats a date-only label and preserves the publication timestamp",
+  recoveredDetail?.date === "08/11/2026" && recoveredDetail.publishedAt === "2026-09-10T12:00:00.000Z",
+);
 check("recovered detail success is cached", cacheWrites === 1);
 await loadPublicContentDetail("article", "detail-recovery");
 check(
@@ -1283,6 +1474,17 @@ check(
   queryLog.length === 2 && cacheHits === 1,
 );
 assertPlanConsumed("detail recovery");
+
+resetScenario();
+replaceQueryPlan([{
+  label: "detail invalid ISO-shaped authored date label",
+  table: "topics",
+  result: success(topicRow({ id: 106, slug: "invalid-date-label", date_label: "2026-02-29" })),
+}]);
+const invalidDateLabelDetail = await loadPublicContentDetail("article", "invalid-date-label");
+check("public detail preserves ISO-shaped authored text when the calendar date is invalid",
+  invalidDateLabelDetail?.date === "2026-02-29" && invalidDateLabelDetail.publishedAt === "2026-09-10T12:00:00.000Z");
+assertPlanConsumed("detail invalid ISO-shaped authored date label");
 
 async function verifyFilterOptionFailure(
   failedTable: "topic_categories" | "topic_series",
@@ -1500,6 +1702,113 @@ check(
   feedCategories.length === 1 && feedCategories[0]?.count === 260,
 );
 assertPlanConsumed("Feed parent grouped exact count");
+
+for (const allEmpty of [false, true]) {
+  resetScenario();
+  replaceQueryPlan([
+    {
+      label: "Feed visible taxonomy before result limit",
+      table: "topic_categories",
+      result: success([
+        { id: 311, name: "Empty", slug: "feed-empty", parent_id: null, sort_order: 1, is_active: true, status: "published" },
+        { id: 312, name: "Visible", slug: "feed-visible", parent_id: null, sort_order: 2, is_active: true, status: "published" },
+        { id: 313, name: "Later", slug: "feed-later", parent_id: null, sort_order: 3, is_active: true, status: "published" },
+      ]),
+    },
+    {
+      label: "Feed visible taxonomy selected Series",
+      table: "topic_series",
+      result: success([{ category_id: 311 }, { category_id: 312 }, { category_id: 313 }]),
+    },
+    {
+      label: "Feed exact scoped counts include categories beyond display limit",
+      table: "rpc:public_feed_category_counts",
+      inspect: (operations) => {
+        assert.deepEqual(operations[0]?.args[0], {
+          p_categories: [
+            { id: 311, slugs: ["feed-empty"] },
+            { id: 312, slugs: ["feed-visible"] },
+            { id: 313, slugs: ["feed-later"] },
+          ],
+          p_series_slugs: ["series-a"],
+        });
+      },
+      result: success([
+        { category_id: 311, article_count: 0 },
+        { category_id: 312, article_count: allEmpty ? 0 : 4 },
+        { category_id: 313, article_count: allEmpty ? 0 : 2 },
+      ]),
+    },
+  ]);
+  const visibleFeedCategories = await loadPublicContentFeedCategories({
+    limit: 1,
+    categorySlugs: ["feed-empty", "feed-visible", "feed-later"],
+    seriesSlugs: ["series-a"],
+  });
+  assert.deepEqual(visibleFeedCategories.map((category) => [category.slug, category.count]),
+    allEmpty ? [] : [["feed-visible", 4]],
+    "Category Feed hides scoped zero counts before the display limit without changing taxonomy data");
+  assertPlanConsumed(`Feed visible taxonomy allEmpty=${allEmpty}`);
+}
+
+for (const { size, positiveIndex, batchSizes } of [
+  { size: 60, positiveIndex: 59, batchSizes: [60] },
+  { size: 61, positiveIndex: 60, batchSizes: [60, 1] },
+  { size: 121, positiveIndex: 60, batchSizes: [60, 60] },
+  { size: 121, positiveIndex: 120, batchSizes: [60, 60, 1] },
+]) {
+  resetScenario();
+  const categoryRows = Array.from({ length: size }, (_, index) => ({
+    id: 1000 + index, name: `Category ${index + 1}`, slug: `feed-boundary-${index + 1}`,
+    parent_id: null, sort_order: index, is_active: true, status: "published",
+  }));
+  const steps: QueryPlanStep[] = [{
+    label: `Feed category boundary hierarchy ${size}`,
+    table: "topic_categories", result: success(categoryRows),
+  }];
+  for (const [batchIndex, batchSize] of batchSizes.entries()) {
+    const offset = batchIndex * 60;
+    const batch = categoryRows.slice(offset, offset + batchSize);
+    steps.push({
+      label: `Feed bounded exact count ${size}:${offset}`,
+      table: "rpc:public_feed_category_counts",
+      inspect: (operations) => {
+        assert.deepEqual(operations[0]?.args[0], {
+          p_categories: batch.map((category) => ({ id: category.id, slugs: [category.slug] })),
+          p_series_slugs: [],
+        });
+        assert.ok(batch.length <= 60, "Existing grouped-count RPC bound is preserved");
+      },
+      result: success(batch.map((category) => ({
+        category_id: category.id, article_count: category.id === 1000 + positiveIndex ? 3 : 0,
+      }))),
+    });
+  }
+  replaceQueryPlan(steps);
+  const visible = await loadPublicContentFeedCategories({ limit: 1, categorySlugs: [], seriesSlugs: [] });
+  assert.deepEqual(visible.map((category) => [category.id, category.count]), [[1000 + positiveIndex, 3]]);
+  assertPlanConsumed(`Feed categories ${size} preserve RPC60 with ${batchSizes.join("+")} and stop after sufficient eligible results`);
+}
+
+for (const invalidSecondBatch of [false, true]) {
+  resetScenario();
+  const categoryRows = Array.from({ length: 61 }, (_, index) => ({
+    id: 2000 + index, name: `Category ${index + 1}`, slug: `feed-failure-${index + 1}`,
+    parent_id: null, sort_order: index, is_active: true, status: "published",
+  }));
+  replaceQueryPlan([
+    { label: "Feed multi-batch failure hierarchy", table: "topic_categories", result: success(categoryRows) },
+    { label: "Feed successful empty first count batch", table: "rpc:public_feed_category_counts",
+      result: success(categoryRows.slice(0, 60).map((category) => ({ category_id: category.id, article_count: 0 }))) },
+    { label: "Feed failing second count batch", table: "rpc:public_feed_category_counts",
+      result: invalidSecondBatch ? success([{ category_id: 999999, article_count: 3 }]) : failure("Second grouped count unavailable") },
+  ]);
+  const readCategories = () => loadPublicContentFeedCategories({ limit: 1, categorySlugs: [], seriesSlugs: [] });
+  if (invalidSecondBatch) await expectContractFailure("Feed later count batch rejects an unrequested category identity", readCategories);
+  else await expectQueryFailure("Feed later count batch failure", readCategories);
+  check("Feed later count batch never caches partial results or false Empty", cacheWrites === 1);
+  assertPlanConsumed(`Feed later count batch invalid=${invalidSecondBatch}`);
+}
 
 resetScenario();
 replaceQueryPlan([
@@ -2513,13 +2822,9 @@ check(
     !mediaDetailArticleSource.includes("renderArticleMarkdownHtml("),
 );
 
-const listingConfigs = await jiti.import<Record<string, unknown>>(
-  "../src/lib/page-blocks/configs.ts",
-);
 const paginationModel = await jiti.import<
   typeof import("../src/components/pagination-model.ts")
 >("../src/components/pagination-model.ts");
-const PaginationProbe = () => null;
 const listingReadInputs: Array<Record<string, unknown>> = [];
 const listingRenderer = loadTranspiledModule(
   "src/components/topics/TopicsListingContent.tsx",
@@ -2603,23 +2908,6 @@ check(
     emptyListingPagination[0]?.props.totalPages === 1,
 );
 
-const searchPlatformConfig = await jiti.import<Record<string, unknown>>(
-  "../src/lib/page-blocks/search-platform-config.ts",
-);
-const searchRenderer = loadTranspiledModule(
-  "src/components/search-platform/SearchPlatformModule.tsx",
-  {
-    "next/image": "img",
-    "next/link": "a",
-    "../../lib/admin/content/content-types": contentTypes,
-    "../../lib/content/public-content-read": publicContract,
-    "../../lib/content/public-content-read/owner": owner,
-    "../../lib/page-blocks/search-platform-config": searchPlatformConfig,
-    "../../lib/page-blocks/configs": listingConfigs,
-    "../Pagination": PaginationProbe,
-    "../public/PublicContentSearchInput": () => null,
-  },
-).default as (props: Record<string, unknown>) => Promise<unknown>;
 for (const hasReadError of [false, true]) {
   resetScenario();
   replaceQueryPlan([{

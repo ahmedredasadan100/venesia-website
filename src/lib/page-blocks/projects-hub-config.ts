@@ -11,7 +11,9 @@ import {
 } from "./configs";
 import {
   normalizeHeroElementOrder,
+  parseHeroContentControlsFormData,
   PROJECT_HERO_ACTION_KEYS,
+  PROJECTS_HUB_HERO_ELEMENT_KEYS,
   resolveHeroContentControls,
   type HeroContentControls,
   type HeroElementKey,
@@ -24,13 +26,7 @@ export type ProjectsHubHeroProjectType = (typeof PROJECTS_HUB_HERO_PROJECT_TYPES
 /** The module adopts the platform variant; visual selection is renderer-owned. */
 export const PROJECTS_HUB_HERO_VARIANTS = ["projects-hub"] as const;
 export type ProjectsHubHeroVariant = (typeof PROJECTS_HUB_HERO_VARIANTS)[number];
-export const PROJECTS_HUB_HERO_ELEMENT_KEYS = [
-  "eyebrow",
-  "title",
-  "subtitle",
-  "description",
-  "cta",
-] as const satisfies readonly HeroElementKey[];
+export { PROJECTS_HUB_HERO_ELEMENT_KEYS } from "../hero/hero-content-controls";
 
 export function normalizeProjectsHubHeroElementOrder(raw: unknown): HeroElementKey[] {
   return normalizeHeroElementOrder(raw, PROJECTS_HUB_HERO_ELEMENT_KEYS);
@@ -312,6 +308,41 @@ export function asProjectsHubHeroConfig(raw: unknown): ProjectsHubHeroModuleConf
     heroElementOrder: normalizeProjectsHubHeroElementOrder(
       config.heroElementOrder ?? config.hero_element_order,
     ),
+  };
+}
+
+/** One submitted Projects-source contract for Content-backed and Hero Templates. */
+export function parseProjectsHubHeroFormData(formData: FormData): ProjectsHubHeroModuleConfig {
+  const text = (name: string) => String(formData.get(name) ?? "").trim();
+  const selectionMode = text("selection_mode") as ProjectsHubHeroSelectionMode;
+  if (!PROJECTS_HUB_HERO_SELECTION_MODES.includes(selectionMode)) {
+    throw new Error("طريقة اختيار شرائح الهيرو غير مدعومة.");
+  }
+  const projectType = text("project_type");
+  if (!(PROJECTS_HUB_HERO_PROJECT_TYPES as readonly string[]).includes(projectType)) {
+    throw new Error("نوع مشروعات الهيرو غير مدعوم.");
+  }
+  const variant = text("hero_variant");
+  if (!(PROJECTS_HUB_HERO_VARIANTS as readonly string[]).includes(variant)) {
+    throw new Error("نسخة عرض الهيرو غير مدعومة.");
+  }
+  const limit = Number(text("limit") || 6);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 12) {
+    throw new Error("عدد شرائح الهيرو يجب أن يكون بين 1 و12.");
+  }
+  const autoplayMs = assertAutoplayMs(Number(text("autoplay_ms") || 6000));
+  const emptyRaw = text("empty_state");
+  const emptyState = emptyRaw ? assertSafePlainText(emptyRaw, "نص الحالة الفارغة", 400) : null;
+  const controls = parseHeroContentControlsFormData(formData, { allowedElementKeys: PROJECTS_HUB_HERO_ELEMENT_KEYS });
+  return {
+    selectionMode,
+    projectType: projectType as ProjectsHubHeroModuleConfig["projectType"],
+    variant: variant as ProjectsHubHeroModuleConfig["variant"],
+    limit,
+    autoplayMs,
+    emptyState,
+    primaryCtaLabel: assertSafePlainText(text("primary_cta_label") || "استكشف المشروع", "نص زر الإجراء", 100),
+    ...controls,
   };
 }
 

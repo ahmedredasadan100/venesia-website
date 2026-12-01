@@ -15,6 +15,7 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useClientMounted } from "../../../hooks/use-client-mounted";
+import { formatAdminDateOnly } from "../../../lib/content-dates";
 import {
   ADMIN_CINEMATIC_GOLD_V1, resolveAdminCollectionPresentation,
   type AdminCollectionPresentation,
@@ -96,12 +97,16 @@ function optionsForFilter(filter: AdminEntityFilterDef) {
   ];
 }
 
+function isDateFilter(filter: AdminEntityFilterDef) {
+  return filter.type === "date" || filter.type === "date_range";
+}
+
 function optionLabel(filter: AdminEntityFilterDef, value: string) {
   return (
     filter.getAppliedLabel?.(value) ??
     filter.getDisplayValue?.(value) ??
     optionsForFilter(filter).find((option) => option.value === value)?.label ??
-    value
+    (isDateFilter(filter) ? formatAdminDateOnly(value) : value)
   );
 }
 
@@ -210,7 +215,7 @@ function AdminFilterField({
         ),
       )
     : allOptions;
-  const isDate = filter.type === "date" || filter.type === "date_range";
+  const isDate = isDateFilter(filter);
   const premium = presentation?.variant === "premium";
   const cinematic = collectionPresentation === "cinematic";
   const fullWidth = presentation?.fullWidthFilterIds?.includes(filter.id) ?? false;
@@ -322,11 +327,13 @@ export default function AdminEntityListFilters({
   const searchAnchorRef = useRef<HTMLDivElement>(null);
   const suggestionsLayerRef = useRef<HTMLDivElement>(null);
   const filterTriggerRef = useRef<HTMLButtonElement>(null);
+  const filterFieldsRef = useRef<HTMLDivElement>(null);
   const suggestionsListId = useId();
   const [draftSearch, setDraftSearch] = useState(search.value);
   const [lastExternalSearch, setLastExternalSearch] = useState(search.value);
   const [filterModalOpen, setFilterModalOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<AdminEntityFilterValues>({ ...values });
+  const [dateDraftRevision, setDateDraftRevision] = useState(0);
   const [suggestions, setSuggestions] = useState<readonly AdminEntitySearchSuggestion[]>([]);
   const [suggestionsQuery, setSuggestionsQuery] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -482,6 +489,7 @@ export default function AdminEntityListFilters({
   }
 
   function clearDraftFilters() {
+    if (filters.some(isDateFilter)) setDateDraftRevision((revision) => revision + 1);
     setDraftFilters(
       Object.fromEntries(
         filters.map((filter) => [
@@ -494,6 +502,11 @@ export default function AdminEntityListFilters({
 
   function applyDraftFilters() {
     if (invalidDateRange) return;
+    const invalidDate = filterFieldsRef.current?.querySelector<HTMLInputElement>("[data-admin-date-editor]:invalid");
+    if (invalidDate) {
+      invalidDate.reportValidity();
+      return;
+    }
     const patch: Record<string, string | null> = {};
     filters.forEach((filter) => {
       const value = activeFilterValue(filter, draftFilters);
@@ -765,10 +778,10 @@ export default function AdminEntityListFilters({
           </div>
         }
       >
-        <div className={filterPanelPresentation?.variant === "premium" ? "grid gap-2 md:grid-cols-2" : "grid gap-3 md:grid-cols-2"} data-admin-filter-modal-fields="" data-admin-filter-panel-presentation={filterPanelPresentation?.variant}>
+        <div ref={filterFieldsRef} className={filterPanelPresentation?.variant === "premium" ? "grid gap-2 md:grid-cols-2" : "grid gap-3 md:grid-cols-2"} data-admin-filter-modal-fields="" data-admin-filter-panel-presentation={filterPanelPresentation?.variant}>
           {filters.map((filter) => (
             <AdminFilterField
-              key={filter.id}
+              key={isDateFilter(filter) ? `${filter.id}:${dateDraftRevision}` : filter.id}
               filter={filter}
               presentation={filterPanelPresentation}
               collectionPresentation={presentation}

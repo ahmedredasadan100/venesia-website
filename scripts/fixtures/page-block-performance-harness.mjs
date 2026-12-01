@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from '../lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -5,7 +6,9 @@ import path from "node:path";
 import ts from "typescript";
 
 /** Actual hook and shared QueryProvider; only authenticated action transport is deferred. */
-export async function verifyPageAssignmentQueryRuntime(root, out) {
+export async function verifyPageAssignmentQueryRuntime(root, requestedOutput) {
+  const out = allocateEvidenceRun("page-assignment-query", { root, requested: requestedOutput }).directory;
+  let terminalResult;
   const { mkdir, writeFile, readFile } = await import("node:fs/promises");
   const { createServer } = await import("node:http");
   const { chromium } = await import("playwright");
@@ -251,12 +254,13 @@ export const assignMediaHubModule=assignPageBlock;
     const files = ["src/app/admin/pages-blocks/pages/[id]/page-blocks/use-page-blocks-assign-modal.ts", "src/components/admin/entity-list/AdminEntityListQueryProvider.tsx", "src/lib/admin/entity-list/data-engine/query-keys.ts"];
     const hashes = Object.fromEntries(await Promise.all(files.map(async file => [file, createHash("sha256").update(await readFile(path.join(root, file))).digest("hex")])));
     const result = { status: "pass", assertions, sourceHashes: hashes, scope: "Actual mounted hook/shared QueryProvider; deferred action transport only. No DB or authenticated production proof." };
-    await writeFile(path.join(out, "result.json"), JSON.stringify(result, null, 2));
-    return result;
+    terminalResult = result;
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
   }
+  writeEvidenceFile(path.join(out, "result.json"), JSON.stringify(terminalResult, null, 2));
+  return terminalResult;
 }
 
 /** Current read/revalidation owners; isolated transport and cache only. No DB/Auth/UI proof. */

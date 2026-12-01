@@ -1,7 +1,7 @@
 "use client";
 import { TRACKING_MEDIA_SLOT } from "../../../../lib/projects/tracking/contract";
 
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import AdminDatePicker from "../../ui/AdminDatePicker";
 
 import {
@@ -53,6 +53,7 @@ export function TrackingProfileFormModal({
   profile: TrackingStageMetrics["profile"];
 }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
 
   return (
     <VenesiaModal
@@ -79,8 +80,9 @@ export function TrackingProfileFormModal({
           <>
             <input type="hidden" name="project_id" value={projectId} />
             <AdminFormGrid>
-              <AdminFormField label="تاريخ استلام المشروع">
+              <AdminFormField label="تاريخ استلام المشروع" htmlFor={`${dateFieldId}-project-receipt`}>
                 <AdminDatePicker
+                  id={`${dateFieldId}-project-receipt`}
                   name="project_receipt_date"
                   type="date"
                   defaultValue={profile?.project_receipt_date ?? ""}
@@ -89,8 +91,9 @@ export function TrackingProfileFormModal({
                 />
                 <AdminFormError name="project_receipt_date" />
               </AdminFormField>
-              <AdminFormField label="تاريخ استلام الرخصة">
+              <AdminFormField label="تاريخ استلام الرخصة" htmlFor={`${dateFieldId}-license-receipt`}>
                 <AdminDatePicker
+                  id={`${dateFieldId}-license-receipt`}
                   name="license_receipt_date"
                   type="date"
                   defaultValue={profile?.license_receipt_date ?? ""}
@@ -100,7 +103,7 @@ export function TrackingProfileFormModal({
                 <AdminFormError name="license_receipt_date" />
               </AdminFormField>
             </AdminFormGrid>
-            <AdminFormField label="المقاول المنفذ">
+            <AdminFormField layout="inline" label="المقاول المنفذ">
               <input
                 name="contractor_name"
                 defaultValue={profile?.contractor_name ?? ""}
@@ -124,6 +127,7 @@ export function TrackingStageFormModal({
   stage,
 }: ModalBase & { projectId: number; stage?: TrackingStageRow }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
   const mode = stage ? ("edit" as const) : ("create" as const);
   return (
     <VenesiaModal
@@ -150,78 +154,94 @@ export function TrackingStageFormModal({
         onClose={onClose}
         onSuccess={onClose}
       >
-        {({ pending, requestClose }) => (
-          <>
-            <input type="hidden" name="project_id" value={projectId} />
-            {stage ? <input type="hidden" name="stage_id" value={stage.id} /> : null}
-            <AdminFormField label="اسم المرحلة" required>
-              <input
-                name="name"
-                defaultValue={stage?.name ?? ""}
-                required
+        {({ pending, requestClose }) => {
+          const startDateField = (
+            <AdminFormField label="تاريخ البداية" htmlFor={`${dateFieldId}-start-date`}>
+              <AdminDatePicker
+                id={`${dateFieldId}-start-date`}
+                name="start_date"
+                type="date"
+                defaultValue={stage?.start_date ?? ""}
                 disabled={pending}
                 className={field}
               />
-              <AdminFormError name="name" />
             </AdminFormField>
-            <AdminFormField label="الوصف">
-              <textarea
-                name="description"
-                defaultValue={stage?.description ?? ""}
-                rows={3}
-                disabled={pending}
-                className={`${field} resize-y`}
-              />
-              <AdminFormError name="description" />
-            </AdminFormField>
-            <AdminFormGrid>
-              <AdminFormField label="تاريخ البداية">
-                <AdminDatePicker
-                  name="start_date"
-                  type="date"
-                  defaultValue={stage?.start_date ?? ""}
+          );
+          const plannedDurationField = (
+            <AdminFormField label="المدة المخططة">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  name="planned_duration_value"
+                  type="number"
+                  min={1}
+                  defaultValue={stage?.planned_duration_value ?? ""}
                   disabled={pending}
                   className={field}
                 />
+                <AdminFormListboxSelect
+                  name="planned_duration_unit"
+                  focusTargetId="planned_duration_unit"
+                  options={[
+                    { value: "day", label: "يوم" },
+                    { value: "week", label: "أسبوع" },
+                    { value: "month", label: "شهر" },
+                  ]}
+                  defaultValue={stage?.planned_duration_unit ?? ""}
+                  placeholder="الوحدة"
+                  disabled={pending}
+                />
+              </div>
+              <AdminFormError name="planned_duration_value" />
+            </AdminFormField>
+          );
+          return (
+            <>
+              <input type="hidden" name="project_id" value={projectId} />
+              {stage ? <input type="hidden" name="stage_id" value={stage.id} /> : null}
+              <AdminFormField layout="inline" label="اسم المرحلة" required>
+                <input
+                  name="name"
+                  defaultValue={stage?.name ?? ""}
+                  required
+                  disabled={pending}
+                  className={field}
+                />
+                <AdminFormError name="name" />
               </AdminFormField>
-              <AdminFormField label="المدة المخططة">
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    name="planned_duration_value"
-                    type="number"
-                    min={1}
-                    defaultValue={stage?.planned_duration_value ?? ""}
-                    disabled={pending}
-                    className={field}
-                  />
-                  <AdminFormListboxSelect
-                    name="planned_duration_unit"
-                    focusTargetId="planned_duration_unit"
-                    options={[
-                      { value: "day", label: "يوم" },
-                      { value: "week", label: "أسبوع" },
-                      { value: "month", label: "شهر" },
-                    ]}
-                    defaultValue={stage?.planned_duration_unit ?? ""}
-                    placeholder="الوحدة"
-                    disabled={pending}
-                  />
-                </div>
-                <AdminFormError name="planned_duration_value" />
+              <AdminFormField label="الوصف">
+                <textarea
+                  name="description"
+                  defaultValue={stage?.description ?? ""}
+                  rows={3}
+                  disabled={pending}
+                  className={`${field} resize-y`}
+                />
+                <AdminFormError name="description" />
               </AdminFormField>
-            </AdminFormGrid>
-            <div className={`${ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME} flex items-center`}>
-              <AdminFormSwitch
-                name="is_visible"
-                label="مرئية في صفحة المتابعة"
-                surface={false}
-                defaultChecked={stage?.is_visible ?? true}
-                disabled={pending}
-              />
-            </div>
-            <ModalActions pending={pending} requestClose={requestClose} />
-          </>
-        )}
+              {stage ? (
+                <AdminFormGrid>
+                  {startDateField}
+                  {plannedDurationField}
+                </AdminFormGrid>
+              ) : (
+                <AdminFormGrid columns={12}>
+                  <AdminFormGridItem span={4}>{startDateField}</AdminFormGridItem>
+                  <AdminFormGridItem span={8}>{plannedDurationField}</AdminFormGridItem>
+                </AdminFormGrid>
+              )}
+              <div className={`${ADMIN_FORM_SWITCH_SURFACE_CLASS_NAME} flex items-center`}>
+                <AdminFormSwitch
+                  name="is_visible"
+                  label="مرئية في صفحة المتابعة"
+                  surface={false}
+                  defaultChecked={stage?.is_visible ?? true}
+                  disabled={pending}
+                />
+              </div>
+              <ModalActions pending={pending} requestClose={requestClose} />
+            </>
+          );
+        }}
       </AdminFormRuntime>
     </VenesiaModal>
   );
@@ -239,6 +259,7 @@ export function TrackingItemFormModal({
   item?: TrackingItemRow;
 }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
   const mode = item ? ("edit" as const) : ("create" as const);
   return (
     <VenesiaModal
@@ -270,7 +291,7 @@ export function TrackingItemFormModal({
             <input type="hidden" name="project_id" value={projectId} />
             <input type="hidden" name="stage_id" value={stageId} />
             {item ? <input type="hidden" name="item_id" value={item.id} /> : null}
-            <AdminFormField label="اسم البند" required>
+            <AdminFormField layout="inline" label="اسم البند" required>
               <input
                 name="name"
                 defaultValue={item?.name ?? ""}
@@ -289,7 +310,7 @@ export function TrackingItemFormModal({
                 className={`${field} resize-y`}
               />
             </AdminFormField>
-            <AdminFormGrid columns={12}>
+            <AdminFormGrid fieldRows="inline" columns={12}>
               <AdminFormGridItem span={4}>
                 <AdminFormListboxSelect
                   name="status"
@@ -306,8 +327,9 @@ export function TrackingItemFormModal({
                 />
               </AdminFormGridItem>
               <AdminFormGridItem span={4}>
-                <AdminFormField label="تاريخ البداية">
+                <AdminFormField label="تاريخ البداية" htmlFor={`${dateFieldId}-start-date`}>
                   <AdminDatePicker
+                    id={`${dateFieldId}-start-date`}
                     name="start_date"
                     type="date"
                     defaultValue={item?.start_date ?? ""}
@@ -317,8 +339,9 @@ export function TrackingItemFormModal({
                 </AdminFormField>
               </AdminFormGridItem>
               <AdminFormGridItem span={4}>
-                <AdminFormField label="تاريخ الإكمال">
+                <AdminFormField label="تاريخ الإكمال" htmlFor={`${dateFieldId}-completion-date`}>
                   <AdminDatePicker
+                    id={`${dateFieldId}-completion-date`}
                     name="completion_date"
                     type="date"
                     defaultValue={item?.completion_date ?? ""}
@@ -358,6 +381,7 @@ export function TrackingUpdateFormModal({
   update?: TrackingUpdateRow;
 }) {
   const runtimeRef = useRef<AdminFormRuntimeHandle>(null);
+  const dateFieldId = useId();
   const mode = update ? ("edit" as const) : ("create" as const);
   return (
     <VenesiaModal
@@ -385,7 +409,7 @@ export function TrackingUpdateFormModal({
             <input type="hidden" name="project_id" value={projectId} />
             <input type="hidden" name="item_id" value={itemId} />
             {update ? <input type="hidden" name="update_id" value={update.id} /> : null}
-            <AdminFormGrid columns={12} presentation="aligned-fields">
+            <AdminFormGrid fieldRows="inline" columns={12} presentation="aligned-fields">
               <AdminFormGridItem span={6}>
                 <AdminFormField label="عنوان التحديث" required>
                   <input
@@ -399,8 +423,9 @@ export function TrackingUpdateFormModal({
                 </AdminFormField>
               </AdminFormGridItem>
               <AdminFormGridItem span={3}>
-                <AdminFormField label="تاريخ التحديث" required>
+                <AdminFormField label="تاريخ التحديث" htmlFor={`${dateFieldId}-occurred-on`} required>
                   <AdminDatePicker
+                    id={`${dateFieldId}-occurred-on`}
                     name="occurred_on"
                     type="date"
                     defaultValue={

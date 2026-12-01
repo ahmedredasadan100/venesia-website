@@ -2,6 +2,7 @@
 
 import { requireAdminSession } from "../../../../../lib/admin/auth/require-admin-session";
 import { getSupabaseAdmin } from "../../../../../lib/supabase-admin";
+import { runBoundedPublicCacheRevalidation } from "../../../../../lib/cache/revalidate-public-cache-tags";
 import { auditMenuAction, getBoolean, getMenuIdFromItem, getNumber, menuInteractionFailure, menuInteractionSuccess, revalidateNavigation } from "./helpers";
 
 export async function toggleMenuItemVisibility(formData: FormData) {
@@ -15,6 +16,7 @@ export async function toggleMenuItemVisibility(formData: FormData) {
   if (error) return menuInteractionFailure("menu_item_visibility_failed", error.message);
 
   await auditMenuAction("menu_item", "update", { entityId: id, metadata: { menu_id: menuId, is_visible: isVisible } });
-  const mediaSynchronization = await revalidateNavigation();
-  return menuInteractionSuccess(mediaSynchronization, "تم تغيير حالة العنصر.");
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation().then(() => undefined));
+  if (!cacheRevalidation.ok) console.error("Menu item visibility updated; cache revalidation failed", cacheRevalidation.error);
+  return menuInteractionSuccess(undefined, "تم تغيير حالة العنصر.", undefined, !cacheRevalidation.ok);
 }

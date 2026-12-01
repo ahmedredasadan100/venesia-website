@@ -6,6 +6,7 @@ import {
   ModuleEditorVisibilityAlignRow,
 } from "../ModuleEditorPresentation";
 import { AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
+import { adminFormTextareaClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
 import {
   resolvePageBlockTextFormat,
@@ -17,6 +18,7 @@ import { MODULE_EDITOR_TERMINOLOGY } from "../../../../lib/page-blocks/module-ed
 type GenericContentModuleEditorProps = {
   config: ContentBlockConfig;
   introPresentation?: boolean;
+  compactTextCards?: boolean;
 };
 
 function formatDefaults(
@@ -33,6 +35,7 @@ function formatDefaults(
 export default function GenericContentModuleEditor({
   config,
   introPresentation = false,
+  compactTextCards = false,
 }: GenericContentModuleEditorProps) {
   const fields = [
     { field: "eyebrow" as const, label: MODULE_EDITOR_TERMINOLOGY.eyebrow.labelAr, name: "eyebrow", value: config.eyebrow ?? "" },
@@ -42,7 +45,7 @@ export default function GenericContentModuleEditor({
   const descriptionFormat = formatDefaults(config, "description");
 
   return (
-      <ModuleEditorFieldGrid>
+      <ModuleEditorFieldGrid presentation={compactTextCards ? "plain" : "aligned-fields"}>
         {fields.map((item) => {
           const format = formatDefaults(config, item.field, item.bold);
           return (
@@ -56,13 +59,13 @@ export default function GenericContentModuleEditor({
               showDefault={format.visible}
               boldDefault={format.bold}
               alignmentDefault={format.alignment}
-              className="h-full"
+              className={compactTextCards ? undefined : "h-full"}
             >
               <input
                 name={item.name}
                 defaultValue={item.value}
                 aria-label={item.label}
-                className={fieldClassName("h-11")}
+                className={fieldClassName()}
               />
             </ModuleEditorVisibilityAlignRow>
             </ModuleEditorField>
@@ -78,14 +81,14 @@ export default function GenericContentModuleEditor({
           showDefault={descriptionFormat.visible}
           boldDefault={descriptionFormat.bold}
           alignmentDefault={descriptionFormat.alignment}
-          className="h-full"
+          className={compactTextCards ? undefined : "h-full"}
         >
           {introPresentation ? (
             <input
               name="body"
               defaultValue={config.body ?? ""}
               aria-label="الوصف"
-              className={fieldClassName("h-11")}
+              className={fieldClassName()}
             />
           ) : (
             <textarea
@@ -93,7 +96,9 @@ export default function GenericContentModuleEditor({
               defaultValue={config.body ?? ""}
               aria-label="الوصف"
               rows={2}
-              className={fieldClassName("h-[72px] resize-none overflow-hidden leading-6")}
+              className={compactTextCards
+                ? adminFormTextareaClassName("block field-sizing-fixed resize-y overflow-auto", "compact")
+                : fieldClassName("h-[72px] resize-none overflow-hidden leading-6", "default")}
             />
           )}
         </ModuleEditorVisibilityAlignRow>

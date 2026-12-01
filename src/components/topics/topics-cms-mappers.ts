@@ -1,7 +1,7 @@
 import type { CtaBlockConfig } from "../../lib/page-blocks";
 import type { ResolvedPageBlock } from "../../lib/page-blocks/types";
 
-export type TopicsInsightCtaContent = {
+export type TopicsInsightCtaContent = CtaBlockConfig & {
   eyebrow: string;
   title: string;
   description: string;
@@ -16,7 +16,7 @@ export function mapTopicsInsightCtaBlock(
   const config = block.template.config as CtaBlockConfig;
 
   return {
-    ...(config.ctaBold === undefined ? {} : { ctaBold: config.ctaBold }),
+    ...config,
     eyebrow: config.eyebrow ?? "",
     title: config.title ?? "",
     description: config.description ?? "",

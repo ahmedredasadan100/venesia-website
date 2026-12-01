@@ -1,11 +1,11 @@
 "use client";
 
-import { AdminFormPendingFields } from "../ui/AdminFormRuntime";
+import { useSearchParams } from "next/navigation";
+import AdminFormRuntime from "../ui/AdminFormRuntime";
 
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormGrid, AdminFormListboxSelect, AdminLinkField } from "../ui";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminFormListboxSelect, AdminLinkField } from "../ui";
 import { AdminModuleTabIcon } from "../ui/AdminModuleTabs";
 import {
-  ModuleEditorFeedback,
   ModuleEditorField,
   ModuleEditorFieldGrid,
   ModuleEditorHeader,
@@ -15,8 +15,10 @@ import {
   ModuleEditorTabs,
   ModuleEditorVisibilityAlignRow,
 } from "./ModuleEditorPresentation";
+import { BlockEditorSaveFeedback } from "./BlockEditorContextHeader";
 import AdminCardsItemsField from "./editors/AdminCardsItemsField";
 import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
 import { linkDefaultFromContainer } from "../../../lib/admin/links/link-defaults";
 import {
   resolvePageBlockTextFormat,
@@ -34,6 +36,7 @@ type CardsModuleEditClientProps = {
     variant: string;
     style_preset: string | null;
     status: string;
+    updated_at?: string;
   };
   config: CardsBlockConfig;
   assignmentContext: ModuleAssignmentContext;
@@ -50,6 +53,8 @@ function renderCardHref(item: CardsBlockItem, index: number) {
       showAnchor
       presentation="inline"
       actionPresentation="bare"
+      controlSize="compact"
+      anchorLayout="inline"
     />
   );
 }
@@ -61,6 +66,7 @@ export default function CardsModuleEditClient({
   saved,
   updateAction,
 }: CardsModuleEditClientProps) {
+  const searchParams = useSearchParams();
   const eyebrowFormat = resolvePageBlockTextFormat(config, "eyebrow");
   const titleFormat = resolvePageBlockTextFormat(config, "title", { bold: true });
   const descriptionFormat = resolvePageBlockTextFormat(config, "description");
@@ -75,8 +81,7 @@ export default function CardsModuleEditClient({
         saved={saved}
       />
 
-      <form action={updateAction}>
-        <AdminFormPendingFields>
+      <AdminFormRuntime key={block.id} savedRevision={block.updated_at} mode="edit" entityKey={`block-template-cards:${block.id}`} redirectAction={updateAction}>
           <input type="hidden" name="id" value={block.id} />
           <input type="hidden" name="slug" value={block.slug} />
           <input type="hidden" name="variant" value={block.variant ?? "glass"} />
@@ -86,17 +91,19 @@ export default function CardsModuleEditClient({
             <ModuleEditorIdentitySection
               name={block.name}
               status={block.status}
-              inputClassName={fieldClassName("h-11")}
+              inputClassName={fieldClassName()}
+              fieldRows="inline"
             />
 
             <ModuleEditorTabs
               moduleKind="cards"
-              activePanelContext={<ModuleEditorFeedback backHref="/admin/pages-blocks/blocks/cards" saved={saved} />}
+              initialTabId={searchParams.get("tab") === "presentation" ? "cards" : undefined}
+              activePanelContext={<BlockEditorSaveFeedback backHref="/admin/pages-blocks/blocks/cards" entityKey={`block-template-cards:${block.id}`} savedRevision={block.updated_at} saved={saved} />}
               tabs={[
                 {
                   id: "content",
                   content: (
-                    <ModuleEditorFieldGrid>
+                    <ModuleEditorFieldGrid presentation="plain">
                       <ModuleEditorField nature="short-text" span={6}>
                         <ModuleEditorVisibilityAlignRow
                           icon={<AdminModuleTabIcon name="content" />}
@@ -141,7 +148,7 @@ export default function CardsModuleEditClient({
                             aria-label={MODULE_EDITOR_TERMINOLOGY.shortDescription.labelAr}
                             defaultValue={config.description ?? ""}
                             rows={2}
-                            className={fieldClassName("h-[72px] resize-none overflow-hidden leading-6")}
+                            className={fieldClassName("h-[72px] resize-none overflow-hidden leading-6", "default")}
                           />
                         </ModuleEditorVisibilityAlignRow>
                       </ModuleEditorField>
@@ -150,27 +157,31 @@ export default function CardsModuleEditClient({
                 },
                 {
                   id: "cards",
-                  content: <AdminCardsItemsField items={config.items ?? []} minItems={1} showIcon renderHref={renderCardHref} />,
-                },
-                {
-                  id: "presentation",
-                  sectionHeaderPresentation: "control",
+                  contentSurface: "neutral",
                   content: (
-                    <AdminFormGrid columns={2}>
-                      <AdminCard presentation="premium" className="p-3">
-                        <AdminFormListboxSelect presentation="panel"
+                    <AdminCardsItemsField
+                      items={config.items ?? []}
+                      minItems={1}
+                      showIcon
+                      renderHref={renderCardHref}
+                      toolbarActions={
+                        <AdminFormListboxSelect
                           name="columns"
                           label="عدد الأعمدة"
+                          labelClassName={adminFormLabelClassName()}
+                          layout="inline"
+                          controlSize="compact"
+                          inlineControlWidth="intrinsic"
                           defaultValue={String(config.columns ?? 3)}
                           options={[
                             { value: "2", label: "2" },
                             { value: "3", label: "3" },
                             { value: "4", label: "4" },
                           ]}
-                          sizing="full"
+                          sizing="content"
                         />
-                      </AdminCard>
-                    </AdminFormGrid>
+                      }
+                    />
                   ),
                 },
                 {
@@ -188,8 +199,7 @@ export default function CardsModuleEditClient({
 
             <ModuleEditorSaveArea />
           </div>
-        </AdminFormPendingFields>
-      </form>
+      </AdminFormRuntime>
     </div>
   );
 }

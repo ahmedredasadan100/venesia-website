@@ -349,7 +349,7 @@ assert.ok(!assignmentContract.includes("components/"));
 assert.ok(!positionInventory.includes("components/"));
 
 await verifyPageBlockReadAndRevalidationContract(root);
-const assignmentQuery = await verifyPageAssignmentQueryRuntime(root, resolve(root, ".tmp-qa/page-composition-assignment-query"));
+const assignmentQuery = await verifyPageAssignmentQueryRuntime(root);
 console.log(`PASS Page Assignment mounted Query Runtime: ${assignmentQuery.assertions.length} invariants.`);
 console.log("PASS Page Block read/revalidation contract: summary-only picker payload, preserved SEO content, batched detached/assigned page invalidation, failure propagation, and every module save adopter.");
 

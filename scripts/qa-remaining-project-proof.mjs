@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -6,30 +7,53 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { PROJECT_FORM_JOURNEY_ENTRY, verifyProjectFormJourney } from "./fixtures/project-form-journey.mjs";
 
-import { TRACKING_FORM_SETTLEMENT_ENTRY, verifyTrackingFormSettlement } from "./fixtures/tracking-form-settlement.mjs";
+import { TRACKING_FORM_SETTLEMENT_ENTRY, verifyTrackingDateJourney, verifyTrackingFormSettlement } from "./fixtures/tracking-form-settlement.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
 const journeyOnly = process.argv.includes("--journey-only");
-const out = path.join(root, journeyOnly ? ".tmp-qa/remaining-system-proof/projects-journey" : ".tmp-qa/remaining-system-proof/projects-browser");
+const trackingDateOnly = process.argv.includes("--tracking-date-only");
+const out = allocateEvidenceRun(trackingDateOnly ? 'tracking-date' : journeyOnly ? 'projects-journey' : 'projects-browser', { root }).directory;
+if (trackingDateOnly) console.log("Tracking date proof " + out);
 const widthArgument = process.argv.find(argument => argument.startsWith("--width="));
-const widths = widthArgument ? [Number(widthArgument.slice("--width=".length))] : [1280, 390];
-assert.ok(widths.every(width => width === 1280 || width === 390), "Supported proof viewports are 1280 and 390 pixels");
+const defaultWidths = trackingDateOnly ? [1440, 900, 390] : [1280, 390];
+const widths = widthArgument ? [Number(widthArgument.slice("--width=".length))] : defaultWidths;
+assert.ok(widths.every(width => defaultWidths.includes(width)), "Unsupported proof viewport");
 await mkdir(out, { recursive: true });
 await writeFile(path.join(out, "entry.tsx"), journeyOnly ? PROJECT_FORM_JOURNEY_ENTRY : String.raw`
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import AdminFeedbackProvider from '@src/components/admin/AdminFeedbackProvider';
 import Location from '@src/app/admin/projects/locations/ProjectLocationFormModal';
-import {TrackingStageFormModal} from '@src/components/admin/projects/tracking/TrackingForms';
+import {TrackingItemFormModal, TrackingStageFormModal} from '@src/components/admin/projects/tracking/TrackingForms';
 import Project from '@src/app/admin/projects/ProjectEditForm';
 import {createEmptyProjectEntry} from '@src/lib/admin/projects/project-entry-contract';
 import {QueryClient,QueryClientProvider,useQuery} from '@tanstack/react-query';
 window.refetches=0; window.calls=0; window.saved=0; window.proofClosed=0; window.payloads=[];
-window.action=async(previous,data)=>{window.calls++;window.payloads.push([...data.entries()]);return new Promise(resolve=>window.finish=()=>resolve({status:'warning',mode:'create',revision:previous.revision+1,title:'تم الحفظ — يلزم التحقق من النتيجة',message:'حدّث القائمة للتحقق ولا تعِد العملية.',code:'saved_requires_reconciliation_reload'}));};
 const root=createRoot(document.getElementById('root'));
-function Fixture({kind}) {const [open,setOpen]=useState(true);useQuery({queryKey:['admin-entity-list','project_tracking_stages','query','fixture'],initialData:{rows:[]},staleTime:Infinity,enabled:kind==='tracking',queryFn:async()=>{window.saved++;return {rows:[]};}});const props={open,onClose:()=>{window.proofClosed++;setOpen(false);},onSaved:()=>{window.saved++;}};return <>{kind==='project'?<Project bundle={createEmptyProjectEntry('residential')}/>:kind==='location'?<Location {...props} mode="create" level="governorate" parentOptions={[]}/>:<TrackingStageFormModal {...props} projectId={1}/>}</>;}
-const client=new QueryClient();window.mount=kind=>{window.refetches=0;window.calls=0;window.saved=0;window.proofClosed=0;window.payloads=[];window.proofNavigations=[];if(kind.startsWith('tracking-settlement'))window.action=async(previous,data)=>{window.calls++;window.payloads.push([...data.entries()]);return new Promise(resolve=>window.finish=()=>resolve({status:'success',mode:'edit',revision:previous.revision+1,title:'Saved',result:{id:3}}));};root.render(<QueryClientProvider client={client}><AdminFeedbackProvider>{kind.startsWith('tracking-settlement')?<TrackingSettlementFixture client={client}/>:<Fixture key={kind} kind={kind}/>}</AdminFeedbackProvider></QueryClientProvider>);};
+function Fixture({kind, stored}) {
+  const [open,setOpen]=useState(true);
+  useQuery({queryKey:['admin-entity-list','project_tracking_stages','query','fixture'],initialData:{rows:[]},staleTime:Infinity,enabled:kind==='tracking',queryFn:async()=>{window.saved++;return {rows:[]};}});
+  const props={open,onClose:()=>{window.proofClosed++;setOpen(false);},onSaved:()=>{window.saved++;}};
+  if(kind==='project') return <Project bundle={createEmptyProjectEntry('residential')}/>;
+  if(kind==='location') return <Location {...props} mode="create" level="governorate" parentOptions={[]}/>;
+  if(kind==='tracking-date-item') return <TrackingItemFormModal {...props} projectId={1} stageId={2} item={stored}/>;
+  return <TrackingStageFormModal {...props} projectId={1} stage={stored}/>;
+}
+const client=new QueryClient();
+let fixtureMount=0;
+window.mount=(kind, stored)=>{
+  window.refetches=0;window.calls=0;window.saved=0;window.proofClosed=0;window.payloads=[];window.proofNavigations=[];
+  const settlement=kind.startsWith('tracking-settlement');
+  window.action=async(previous,data)=>{
+    window.calls++;window.payloads.push([...data.entries()]);
+    return new Promise(resolve=>window.finish=()=>{
+      const state={mode:stored||settlement?'edit':'create',revision:previous.revision+1};
+      resolve(settlement?{...state,status:'success',title:'Saved',result:{id:3}}:{...state,status:'warning',title:'تم الحفظ — يلزم التحقق من النتيجة',message:'حدّث القائمة للتحقق ولا تعِد العملية.',code:'saved_requires_reconciliation_reload'});
+    });
+  };
+  root.render(<QueryClientProvider client={client}><AdminFeedbackProvider>{settlement?<TrackingSettlementFixture client={client}/>:<Fixture key={++fixtureMount} kind={kind} stored={stored}/>}</AdminFeedbackProvider></QueryClientProvider>);
+};
 ` + TRACKING_FORM_SETTLEMENT_ENTRY);
 await writeFile(path.join(out, "navigation.ts"), `export { unstable_rethrow } from 'next/dist/client/components/unstable-rethrow.browser'; const router={push(href){window.proofNavigations.push(href);history.pushState({},'',href);},replace(href){window.proofNavigations.push(href);history.replaceState({},'',href);},refresh(){}};export const useRouter=()=>router;export const usePathname=()=>'/fixture';export const useSearchParams=()=>new URLSearchParams();`);
 await writeFile(path.join(out, "link.tsx"), `import React from 'react';export default function Link({href,children,prefetch,...props}){return <a href={href} {...props}>{children}</a>;}`);
@@ -51,16 +75,23 @@ const compiler = webpack({ mode: "development", target: "web", context: root, en
 });
 await new Promise((resolve, reject) => compiler.run((error, stats) => compiler.close(closeError => error || closeError || stats?.hasErrors() ? reject(error ?? closeError ?? new Error(JSON.stringify(stats.toJson({ all: false, errors: true }).errors))) : resolve())));
 const bundle = await readFile(path.join(out, "fixture.js"));
-const server = createServer((request, response) => { if (request.url === "/fixture.js") { response.setHeader("content-type", "application/javascript"); response.end(bundle); return; } response.setHeader("content-type", "text/html"); response.end('<!doctype html><html dir="rtl"><meta charset="utf-8"><style>body{font-family:Arial;background:#111;color:white}input,button{margin:8px;padding:8px}[role=dialog]{position:fixed;inset:10%;background:#222;overflow:auto}</style><div id="root"></div><script src="/fixture.js"></script></html>'); });
+const cssPath = path.join(root, "src/app/globals.css");
+const css = trackingDateOnly ? (await require("postcss")([require("@tailwindcss/postcss")({ base: root })])
+  .process(await readFile(cssPath, "utf8"), { from: cssPath })).css
+  : "body{font-family:Arial;background:#111;color:white}input,button{margin:8px;padding:8px}[role=dialog]{position:fixed;inset:10%;background:#222;overflow:auto}";
+const server = createServer((request, response) => { if (request.url === "/fixture.js") { response.setHeader("content-type", "application/javascript"); response.end(bundle); return; } response.setHeader("content-type", "text/html"); response.end('<!doctype html><html dir="rtl"' + (trackingDateOnly ? ' lang="ar"' : '') + '><meta charset="utf-8"><style>' + css + '</style><div id="root"></div><script src="/fixture.js"></script></html>'); });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
 const results = [];
 try {
   browser = await chromium.launch({ headless: true });
-  for (const { width, kind } of widths.flatMap(width => (journeyOnly ? ["project-journey-residential", "project-journey-commercial"] : ["location", "tracking", "project", "tracking-settlement", "tracking-settlement-reject"]).map(kind => ({ width, kind })))) {
+  const kinds = trackingDateOnly ? ["tracking-date-stage", "tracking-date-item", "tracking-settlement", "tracking-settlement-reject"]
+    : journeyOnly ? ["project-journey-residential", "project-journey-commercial"] : ["location", "tracking", "project", "tracking-settlement", "tracking-settlement-reject"];
+  for (const { width, kind } of widths.flatMap(width => kinds.map(kind => ({ width, kind })))) {
     const viewport = { width, height: 900 };
-    const context = await browser.newContext({ viewport });
+    const locale = trackingDateOnly ? { 1440: "en-US", 900: "de-DE", 390: "ar-EG" }[width] : undefined;
+    const context = await browser.newContext({ viewport, locale });
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     const errors = [];
@@ -68,6 +99,31 @@ try {
     await page.goto(origin);
     await page.waitForFunction(() => typeof window.mount === "function").catch(error => { throw new Error(`${error.message}; browser errors: ${JSON.stringify(errors)}`); });
     await page.evaluate(kind => window.mount(kind), kind);
+    if (kind.startsWith("tracking-date-")) {
+      await page.evaluate(() => {
+        window.pickerCalls = [];
+        window.nativePickerReturns = [];
+        const showPicker = HTMLInputElement.prototype.showPicker;
+        HTMLInputElement.prototype.showPicker = function () {
+          window.pickerCalls.push(this);
+          if (window.openNativePicker) {
+            showPicker.call(this);
+            window.nativePickerReturns.push(this);
+          }
+        };
+      });
+      const proof = await verifyTrackingDateJourney(page, { kind, width, out });
+      assert.deepEqual(
+        [proof.submitted.start_date, proof.edited.start_date, proof.reloaded],
+        ["2026-02-26", "2026-11-08", "08/11/2026"],
+        "The Tracking journey receipt must preserve native Create/Edit payloads and the reopened display date",
+      );
+      assert.deepEqual(errors, []);
+      results.push({ kind, viewport, locale, status: "PASS", ...proof });
+      console.log(`PASS ${kind} (${width}px, ${locale}, RTL): Create and Edit date-only display, validation, submission and readback`);
+      await context.close();
+      continue;
+    }
     if (kind.startsWith("tracking-settlement")) {
       const proof = await verifyTrackingFormSettlement(page, { rejectRefetch: kind.endsWith("-reject") });
       assert.deepEqual(errors, []);
@@ -117,8 +173,13 @@ try {
     console.log(`PASS ${kind} (${width}px): committed warning without result completes once through existing Form owner`);
     await context.close();
   }
+  if (trackingDateOnly) for (const width of widths) {
+    const [stage, item] = results.filter(row => row.viewport.width === width && row.kind.startsWith("tracking-date-"));
+    assert.deepEqual(stage.dates[0].presentation, item.dates[0].presentation, "Create Start Date presentation must match at " + width);
+    assert.deepEqual(item.dates[0].presentation, item.dates[1].presentation, "Item date controls must match at " + width);
+  }
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));
-  await writeFile(path.join(out, widthArgument ? `results-${widths[0]}.json` : "results.json"), JSON.stringify({ results, limits: "Mounted real components; deferred Action and Next navigation ports isolated. Separate verifier proves actual Actions/SQL. No authenticated HTTP, full page, live DB or production claim." }, null, 2));
+  await writeEvidenceFile(path.join(out, widthArgument ? `results-${widths[0]}.json` : "results.json"), JSON.stringify({ results, limits: "Mounted real components; deferred Action and Next navigation ports isolated. Calendar trigger invokes the browser API; calendar selection is delivered through native input/change events. Separate verifier proves actual Actions/SQL. No authenticated HTTP, full page, live DB or production claim." }, null, 2));
 }

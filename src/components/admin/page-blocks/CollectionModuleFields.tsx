@@ -13,10 +13,12 @@ import type {
   CollectionViewCapabilities,
 } from "../../../lib/collection-modules/collection-view";
 import { getCollectionViewVariantCapabilities } from "../../../lib/collection-modules/collection-view";
-import { fieldClassName } from "../../../lib/page-blocks/admin-utils";
+import { ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, adminFormFieldClassName, adminFormLabelClassName } from "../../../lib/admin/admin-ui-styles";
+import { MODULE_EDITOR_TERMINOLOGY } from "../../../lib/page-blocks/module-editor-presentation-contract";
 import {
   AdminCard,
   AdminFormControlHeader,
+  AdminFormField,
   AdminFormListboxSelect,
 } from "../ui";
 import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../ui/AdminModuleTabs";
@@ -56,8 +58,11 @@ const LAYOUT_SUMMARIES: Record<CollectionLayout, string> = {
 
 export function CollectionItemLimitField({ value }: { value: number }) {
   const control = (
-      <label className="flex min-w-0 flex-col gap-3">
-        <AdminFormControlHeader title="عدد العناصر المعروضة" presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />
+      <AdminFormField
+        layout="inline"
+        labelClassName={adminFormLabelClassName()}
+        label={<AdminFormControlHeader title={MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr} presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />}
+      >
         <span className="flex min-w-0 items-center gap-1.5 text-sm text-[#E6C98D]">
           <input
             name="item_limit"
@@ -66,20 +71,20 @@ export function CollectionItemLimitField({ value }: { value: number }) {
             max={60}
             defaultValue={value}
             required
-            aria-label="عدد العناصر المعروضة"
-            className={fieldClassName("[color-scheme:dark]")}
+            aria-label={MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr}
+            className={adminFormFieldClassName(`${ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME} [color-scheme:dark]`, "compact")}
             dir="ltr"
           />
           <span>عنصر</span>
         </span>
-      </label>
+      </AdminFormField>
   );
   return (
     <ModuleEditorField
       nature="standard"
       span={3}
     >
-      <AdminCard presentation="premium" className="h-full p-3">{control}</AdminCard>
+      <AdminCard presentation="field" className="h-full">{control}</AdminCard>
     </ModuleEditorField>
   );
 }
@@ -93,8 +98,11 @@ export function CollectionContentHierarchyFields({
   mode: CollectionContentHierarchyMode;
 }) {
   const control = (
-          <label className="flex min-w-0 flex-col gap-3">
-            <AdminFormControlHeader title="عدد العناصر الثانوية" presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />
+          <AdminFormField
+            layout="inline"
+            labelClassName={adminFormLabelClassName()}
+            label={<AdminFormControlHeader title="عدد العناصر الثانوية" presentation="compact-inline" icon={<AdminModuleTabIcon name="specifications" />} />}
+          >
             <span className="flex min-w-0 items-center gap-1.5 text-sm text-[#E6C98D]">
               <input
                 name="secondary_item_count"
@@ -104,12 +112,12 @@ export function CollectionContentHierarchyFields({
                 defaultValue={value.secondaryItemCount}
                 required
                 aria-label="عدد العناصر الثانوية"
-                className={fieldClassName("[color-scheme:dark]")}
+                className={adminFormFieldClassName(`${ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME} [color-scheme:dark]`, "compact")}
                 dir="ltr"
               />
               <span>عنصر</span>
             </span>
-          </label>
+          </AdminFormField>
   );
   return (
     <>
@@ -120,7 +128,7 @@ export function CollectionContentHierarchyFields({
           nature="standard"
           span={3}
         >
-          <AdminCard presentation="premium" className="h-full p-3">{control}</AdminCard>
+          <AdminCard presentation="field" className="h-full">{control}</AdminCard>
         </ModuleEditorField>
       ) : (
         <input
@@ -144,6 +152,7 @@ function CollectionLayoutField({
 }) {
   const control = (
         <AdminFormListboxSelect
+          layout="inline"
           name="collection_layout"
           label={<AdminFormControlHeader title="طريقة العرض" presentation="compact-inline" icon={<AdminModuleTabIcon name="section" />} />}
           value={activeLayout}
@@ -152,12 +161,15 @@ function CollectionLayoutField({
             value: layout,
             label: LAYOUT_LABELS[layout],
           }))}
-          sizing="full"
+          sizing="content"
+          inlineControlWidth="intrinsic"
+          controlSize="compact"
+          labelClassName={adminFormLabelClassName()}
         />
   );
   return (
     <ModuleEditorField nature="standard" span={4}>
-      <AdminCard presentation="premium" className="h-full p-3">{control}</AdminCard>
+      <AdminCard presentation="field" className="h-full">{control}</AdminCard>
     </ModuleEditorField>
   );
 }
@@ -183,13 +195,17 @@ function CollectionViewVariantFields({
           nature="standard"
           span={3}
         >
-          <AdminCard presentation="premium" className="h-full p-3">
+          <AdminCard presentation="field" className="h-full">
             <AdminFormListboxSelect
+              layout="inline"
               name="items_per_row"
               label={<AdminFormControlHeader title="عدد العناصر في الصف" presentation="compact-inline" icon={<AdminModuleTabIcon name="overview" />} />}
               defaultValue={String(value.itemsPerRow)}
               options={capabilities.itemsPerRow.map((count) => ({ value: String(count), label: String(count) }))}
-              sizing="full"
+              sizing="content"
+              inlineControlWidth="intrinsic"
+              controlSize="compact"
+              labelClassName={adminFormLabelClassName()}
             />
           </AdminCard>
         </ModuleEditorField>
@@ -202,13 +218,17 @@ function CollectionViewVariantFields({
           nature="standard"
           span={3}
         >
-          <AdminCard presentation="premium" className="h-full p-3">
+          <AdminCard presentation="field" className="h-full">
             <AdminFormListboxSelect
+              layout="inline"
               name="collection_card_variant"
               label={<AdminFormControlHeader title="شكل الكروت" presentation="compact-inline" icon={<AdminModuleTabIcon name="section" />} />}
               defaultValue={value.cardVariant}
               options={capabilities.cardVariants.map((variant) => ({ value: variant, label: CARD_VARIANT_LABELS[variant] }))}
-              sizing="full"
+              sizing="content"
+              inlineControlWidth="intrinsic"
+              controlSize="compact"
+              labelClassName={adminFormLabelClassName()}
             />
           </AdminCard>
         </ModuleEditorField>

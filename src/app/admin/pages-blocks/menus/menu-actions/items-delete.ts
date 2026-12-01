@@ -2,6 +2,7 @@
 
 import { requireAdminSession } from "../../../../../lib/admin/auth/require-admin-session";
 import { getSupabaseAdmin } from "../../../../../lib/supabase-admin";
+import { runBoundedPublicCacheRevalidation } from "../../../../../lib/cache/revalidate-public-cache-tags";
 import {
   collectMenuItemDescendantIds,
   getNumber,
@@ -48,6 +49,7 @@ export async function deleteMenuItem(formData: FormData) {
   }
 
   const mediaSynchronization = await synchronizeDeletedMenuItemReferences(affectedIds);
-  await revalidateNavigation(mediaSynchronization);
-  return menuInteractionSuccess(mediaSynchronization, "تم حذف العنصر.");
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation(mediaSynchronization).then(() => undefined));
+  if (!cacheRevalidation.ok) console.error("Menu item deleted; cache revalidation failed", cacheRevalidation.error);
+  return menuInteractionSuccess(mediaSynchronization, "تم حذف العنصر.", undefined, !cacheRevalidation.ok);
 }

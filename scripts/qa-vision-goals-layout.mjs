@@ -1,3 +1,4 @@
+import { captureEvidenceScreenshot, allocateEvidenceRun } from './lib/verification-evidence.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -9,6 +10,7 @@ import { chromium } from 'playwright';
 import { expect } from 'playwright/test';
 
 const root = process.cwd(), require = createRequire(import.meta.url);
+const out = allocateEvidenceRun('vision-goals-layout', { root }).directory;
 const jiti = createJiti(import.meta.url, { fsCache: false, moduleCache: false });
 const { cleanText } = await jiti.import('../src/lib/page-blocks/admin-utils.ts');
 const { plainTextToMarkdown } = await jiti.import('../src/lib/rich-text/html-utils.ts');
@@ -50,7 +52,7 @@ const mediaStub = dataModule(`import React from '${require.resolve('react').repl
 const webpack = require('next/dist/compiled/webpack/webpack').webpack;
 let bundle;
 const compiler = webpack({ mode: 'development', target: 'web', context: root, entry: dataModule(source),
-  output: { path: path.join(root, '.tmp-qa/about17'), filename: 'fixture.js' }, devtool: false,
+  output: { path: out, filename: 'fixture.js' }, devtool: false,
   resolve: { extensions: ['.tsx', '.ts', '.jsx', '.js'], alias: { 'server-only': false } },
   plugins: [new webpack.NormalModuleReplacementPlugin(/AdminMediaImageField$/, mediaStub),
     new webpack.NormalModuleReplacementPlugin(/lib\/admin\/links\/actions$/, dataModule(`export const browseAdminLinksAjax=reject,browseTopicCategoriesPickerAjax=reject,browseMenusPickerAjax=reject,browseMenuItemsPickerAjax=reject,resolveAdminLinkAjax=reject;function reject(){throw Error('Unrelated network transport is outside this test')}`)),
@@ -201,14 +203,14 @@ try {
     await page.setViewportSize({width,height:1100});await page.goto(url+'?mode=editor');await ready();await expect(intro).toBeVisible();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await intro.focus();await expect(intro).toBeFocused();assert.equal(await intro.getAttribute('dir'),'rtl');
-    if(width!==768)await page.locator('[data-module-editor-field-nature="long-content"]').screenshot({path:'.tmp-qa/about17/rich-editor-'+width+'.png'});
+    if(width!==768)await captureEvidenceScreenshot(page.locator('[data-module-editor-field-nature="long-content"]'), {path:path.join(out,'rich-editor-'+width+'.png')});
     await page.evaluate(c=>window.mount('public',c),saved);await ready();
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await expect(page.locator('section img')).toHaveJSProperty('naturalWidth',800);
     const copy=page.locator('.slot-editorial-copy');await expect(copy.locator(':scope > h2')).toHaveText(initial.title);
     await expect(copy.locator('.rich-text-content strong')).toHaveText('عريضة');await expect(copy.locator('.rich-text-content u')).toHaveText('خط');
     assert.equal(await copy.evaluate(e=>getComputedStyle(e).direction),'rtl');
-    if(width!==768)await page.locator('section').screenshot({path:'.tmp-qa/about17/rich-public-'+width+'.png'});
+    if(width!==768)await captureEvidenceScreenshot(page.locator('section'), {path:path.join(out,'rich-public-'+width+'.png')});
     console.log('Formatted Content 17 Desktop/Mobile/RTL PASS '+width);
   }
   for(const config of [
@@ -242,5 +244,6 @@ try {
     console.log('Existing '+mode+' consumer save/reload/public preservation PASS');
   }
   assert.equal(saves,15);assert.deepEqual(errors,[]);
-  console.log('Rich text adoption PASS: actual controls, serializers and renderers; isolated memory transport; no DB writes.');
+
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
+console.log('Rich text adoption PASS: actual controls, serializers and renderers; isolated memory transport; no DB writes.');

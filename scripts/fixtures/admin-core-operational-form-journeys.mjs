@@ -77,6 +77,7 @@ export async function runCoreOperationalFormJourneys(ctx) {
   async function equal(values) {
     for (const [name, value] of Object.entries(values)) await expect(input(name)).toHaveValue(String(value));
   }
+  const dateEditor = name => form().locator(`[data-admin-date-control]:has(input[name="${name}"]) [data-admin-date-editor]`);
   async function trackingDates(recipe, surface, values) {
     const fields = coreTrackingDateFields(recipe.kind), observations = [];
     const unrelated = Object.fromEntries(Object.entries(values).filter(([name]) => !fields.includes(name)));
@@ -84,19 +85,37 @@ export async function runCoreOperationalFormJourneys(ctx) {
     const beforeUnrelated = await privateUnrelated();
     for (const name of fields) {
       const date = input(name), seed = name === "completion_date" ? "2026-01-06" : "2026-01-04";
+      const editor = dateEditor(name);
       await expect(date).toHaveAttribute("data-admin-date-picker", ""); await expect(date).toHaveAttribute("type", "date"); await expect(date).toBeEnabled();
-      await date.fill(seed); await date.focus(); await expect(date).toBeFocused();
+      await expect(editor).toBeVisible(); await expect(editor).toHaveAttribute("type", "text");
+      await date.fill(seed); await expect(editor).toHaveValue(expectedTrackingDateDisplay(seed)); await date.focus(); await expect(date).toBeFocused();
       await date.press("ArrowUp"); await expect(date).not.toHaveValue(seed); const changed = await date.inputValue(); assert.match(changed, /^\d{4}-\d{2}-\d{2}$/u);
+      await expect(editor).toHaveValue(expectedTrackingDateDisplay(changed));
       await date.press("ArrowDown"); await expect(date).toHaveValue(seed);
-      await date.fill(""); await expect(date).toHaveValue("");
+      await date.fill(""); await expect(date).toHaveValue(""); await expect(editor).toHaveValue("");
       const required = await date.evaluate(node => node.required), clearValidity = await date.evaluate(node => ({ valid: node.validity.valid, valueMissing: node.validity.valueMissing, badInput: node.validity.badInput }));
       assert.equal(required, name === "occurred_on"); assert.deepEqual(clearValidity, {valid: !required, valueMissing: required, badInput: false});
+      await editor.focus(); await expect(editor).toBeFocused();
+      await editor.pressSequentially("08/11/2026"); await expect(date).toHaveValue("2026-11-08");
+      const typed = await editor.inputValue();
+      const submitted = await date.evaluate(node => new FormData(node.form).get(node.name));
+      assert.equal(typed,"08/11/2026"); assert.equal(submitted,"2026-11-08");
+      await editor.press("ControlOrMeta+A"); await editor.press("Delete"); await expect(date).toHaveValue(""); await expect(editor).toHaveValue("");
+      const cleared = await editor.inputValue();
       await equal(unrelated); assert.deepEqual(await privateUnrelated(), beforeUnrelated, "Date interaction changed unrelated draft fields.");
-      const value = values[name]; assert.equal(typeof value, "string"); if (value) await date.fill(value); await expect(date).toHaveValue(value);
-      observations.push({field:name,type:"date",focused:true,seed,keyboardChanged:changed,keyboardRestored:seed,clearedValue:"",clearMethod:"native-fill-empty",clearValidity,required,finalValue:value,unrelatedFieldsPreserved:true});
+      const value = values[name]; assert.equal(typeof value, "string"); if (value) await editor.fill(expectedTrackingDateDisplay(value)); await expect(date).toHaveValue(value);
+      observations.push({field:name,type:"date",focused:true,seed,keyboardChanged:changed,keyboardRestored:seed,clearedValue:"",clearMethod:"native-fill-empty",clearValidity,required,finalValue:value,unrelatedFieldsPreserved:true,display:{typed,submitted,cleared}});
     }
     await equal(values); assert.deepEqual(await privateUnrelated(), beforeUnrelated, "Date repair changed unrelated draft fields.");
     const result = {caseId:"core-operational-"+recipe.kind+"-"+surface,surface,fields:observations,reloaded:false}; dateEvidence.push(result); return result;
+  }
+  async function trackingDateReload(proof) {
+    for (const field of proof.fields) {
+      const editor = dateEditor(field.field);
+      await expect(editor).toBeVisible();
+      await expect(editor).toHaveValue(expectedTrackingDateDisplay(field.finalValue));
+      field.display.reloaded = await editor.inputValue();
+    }
   }
   function bindTrackingDates(proof) {
     const matches = permissionEvidence.filter(row => row.caseId === proof.caseId); assert.equal(matches.length, 1);
@@ -247,7 +266,7 @@ export async function runCoreOperationalFormJourneys(ctx) {
       await rejectField("project_receipt_date", "10000-01-01", values);
       await restoreDraft(recipe, "tracking-profile", values);
       await permissionIntent(recipe, "tracking-profile", async () => {
-        await accepted(); await openCreate(path, "تعديل بيانات الملف"); await equal(values); dates.reloaded = true; await closeUnchanged();
+        await accepted(); await openCreate(path, "تعديل بيانات الملف"); await equal(values); await trackingDateReload(dates); dates.reloaded = true; await closeUnchanged();
         return { nativeWrites: [audit("project_tracking_profiles", projectId, "project_tracking_profile", "project_children.update", null, { ...values, license_receipt_date: null })] };
       });
       return complete(recipe, [projectId], Object.keys(values), { rejection: "native_date_value_rejected_by_existing_server_contract" });
@@ -274,7 +293,7 @@ export async function runCoreOperationalFormJourneys(ctx) {
       await dirtyCancel(values); await rejectField(config.labelField, "", values, config.error);
       await restoreDraft(recipe, kind + "-create", values,createMedia?()=>assertCoreTrackingMediaUI(form(),createMedia):null,createMedia?async()=>{createMedia=await authorCoreTrackingMedia({page,origin,form:form(),phase:'create'});}:null);
       const id = await permissionIntent(recipe, kind + "-create", async () => {
-        await accepted(); const createdId = await openEdit(config.path, createdLabel); await equal(values); createDates.reloaded = true; if(createMedia){await assertCoreTrackingMediaUI(form(),createMedia);createMedia.reloaded=true;}
+        await accepted(); const createdId = await openEdit(config.path, createdLabel); await equal(values); await trackingDateReload(createDates); createDates.reloaded = true; if(createMedia){await assertCoreTrackingMediaUI(form(),createMedia);createMedia.reloaded=true;}
         const descriptor = audit(config.table, createdId, config.entity, "project_children.create", createdLabel, {});
         return { value: createdId, nativeWrites: [{ ...descriptor, expected: nativeValues(values),...(createMedia?{expectedTrackingMedia:createMedia.expectedMedia,auditMetadata:{media_count:createMedia.expectedMedia.length}}:{}) }] };
       });
@@ -287,7 +306,7 @@ export async function runCoreOperationalFormJourneys(ctx) {
       const expected = nativeValues(values);
       await restoreDraft(recipe, kind + "-edit", values,editMedia?()=>assertCoreTrackingMediaUI(form(),editMedia):null,editMedia?async()=>{editMedia=await authorCoreTrackingMedia({page,origin,form:form(),phase:'edit',prior:createMedia});}:null);
       await permissionIntent(recipe, kind + "-edit", async () => {
-        await accepted(); assert.equal(await openEdit(config.path, editedLabel), id); await equal(values); editDates.reloaded = true; if(editMedia){await assertCoreTrackingMediaUI(form(),editMedia);editMedia.reloaded=true;} await closeUnchanged();
+        await accepted(); assert.equal(await openEdit(config.path, editedLabel), id); await equal(values); await trackingDateReload(editDates); editDates.reloaded = true; if(editMedia){await assertCoreTrackingMediaUI(form(),editMedia);editMedia.reloaded=true;} await closeUnchanged();
         return { nativeWrites: [audit(config.table, id, config.entity, "project_children.update", editedLabel, expected,editMedia?{expectedTrackingMedia:editMedia.expectedMedia,auditMetadata:{media_count:editMedia.expectedMedia.length}}:{})] };
       });
       return complete(recipe, [id], Object.keys(expected), { ...(kind === "update" ? {mediaEvidence:[createMedia,editMedia],mediaBoundary:"Actual local Catalog images and externally addressed video metadata only; native child identity/order/removal joined to original accepted saves. No Storage writes or external video availability claim."} : {}) });
@@ -423,6 +442,10 @@ export function coreTrackingDateFields(kind) {
   assert.ok(fields, "Unknown Tracking date recipe."); return [...fields];
 }
 
+function expectedTrackingDateDisplay(value) {
+  return value ? `${value.slice(8,10)}/${value.slice(5,7)}/${value.slice(0,4)}` : "";
+}
+
 /** Pure receipt join: actual seven accepted saves plus exact child observations; no new runtime or inferred axis credit. */
 export function assertCoreTrackingDateReceipts({browser,native,ownedRunId,sourceSha256,actorId,fixtures,formManifest,collectionManifest}) {
   assert.equal(browser.status,"pass"); assert.equal(browser.driverCompleted,true); assert.equal(browser.inventoryOnly,false); assert.equal(browser.scope,"core-closure"); assert.equal(browser.cohort,"domain-forms"); assert.ok(browser.journeySelection==null||["domain-forms-final-six-followup","domain-forms-update-followup"].includes(validateCoreJourneySelection({scope:browser.scope,cohort:browser.cohort,selection:browser.journeySelection}))); assert.deepEqual(browser.errors,[]);
@@ -453,6 +476,7 @@ export function assertCoreTrackingDateReceipts({browser,native,ownedRunId,source
         assert.equal(field.type,"date");assert.equal(field.focused,true);assert.equal(field.seed,field.field==="completion_date"?"2026-01-06":"2026-01-04");assert.match(field.keyboardChanged,/^\d{4}-\d{2}-\d{2}$/u);assert.notEqual(field.keyboardChanged,field.seed);assert.equal(field.keyboardRestored,field.seed);assert.equal(field.clearedValue,"");assert.equal(field.unrelatedFieldsPreserved,true);
         const required=field.field==="occurred_on";assert.equal(field.required,required);assert.equal(field.clearMethod,"native-fill-empty");assert.deepEqual(field.clearValidity,{valid:!required,valueMissing:required,badInput:false});
         const expected=kind==="profile"?(field.field==="project_receipt_date"?"2026-01-02":""):kind==="update"?(proof.surface==="update-create"?"2026-01-04":"2026-01-05"):field.field==="completion_date"||proof.surface.endsWith("-edit")?"":"2026-01-02";
+        assert.deepEqual(field.display,{typed:"08/11/2026",submitted:"2026-11-08",cleared:"",reloaded:expectedTrackingDateDisplay(expected)});
         assert.equal(field.finalValue,expected);const key=required?"occurred_at":field.field;assert.ok(Object.hasOwn(write.actual,key));
         if(required){assert.equal(typeof write.actual[key],"string");assert.ok(Number.isFinite(Date.parse(write.actual[key])));assert.equal(Date.parse(write.actual[key]),Date.parse(expected+"T12:00:00Z"));}else assert.equal(write.actual[key],expected||null);
       }
@@ -463,7 +487,7 @@ export function assertCoreTrackingDateReceipts({browser,native,ownedRunId,source
   assert.equal(new Set(used).size,used.length);const nativeTracking=allRecords.filter(row=>row.kind==="form-save-native"&&row.formConsumer===consumer);assert.deepEqual(nativeTracking.map(row=>row.id),used,"No missing, duplicate, foreign or orphan Tracking save receipt.");
   const formCells=browser.requiredCases.filter(row=>row.key===`form:${consumer}:capability:date_picker`);assert.equal(formCells.length,1);
   const aliases=["stage","item","update"].filter(kind=>recipeKinds.includes(kind)).map(kind=>{const id="project-tracking-"+({stage:"stages",item:"items",update:"updates"}[kind]),matches=declarations.filter(row=>row.id===id);assert.equal(matches.length,1);assert.ok(matches[0].executableBindings.some(row=>row.sourceFile==="src/components/admin/projects/tracking/TrackingCollections.tsx"&&row.exportNames.includes("Tracking"+({stage:"Stages",item:"Items",update:"Updates"}[kind])+"Collection")));const cells=browser.requiredCases.filter(row=>row.key===`collection:${id}:capability:date_picker`);assert.equal(cells.length,1);return {candidateRequiredCase:cells[0].key,childFormConsumer:consumer,childSurfaces:[kind+"-create",kind+"-edit"],nativeIds:qualified.filter(row=>row.surface.startsWith(kind+"-")).map(row=>row.nativeId)};});
-  return {status:"pass",recipeKinds,completeTrackingFamily:recipeKinds.length===4,familyAxisQualified:false,qualified,aliases,candidateRequiredCases:[...(recipeKinds.length===4?[formCells[0].key]:[]),...aliases.map(row=>row.candidateRequiredCase)],automaticCoverage:[],globalClosed:false,boundary:"Focused native date keyboard/change/clear and exact saved scalar or Tracking instant only; aliases bind their actual child Form, no full capability-axis or calendar-popup claim."};
+  return {status:"pass",recipeKinds,completeTrackingFamily:recipeKinds.length===4,familyAxisQualified:false,qualified,aliases,candidateRequiredCases:[...(recipeKinds.length===4?[formCells[0].key]:[]),...aliases.map(row=>row.candidateRequiredCase)],automaticCoverage:[],globalClosed:false,boundary:"Focused native date keyboard/change/clear, visible DD/MM/YYYY editing and reload, exact ISO form projection and saved scalar or Tracking instant; aliases bind their actual child Form, no full capability-axis or calendar-popup claim."};
 }
 
 /** Exact existing owned rows; only the missing mounted Boolean edit is submitted. */

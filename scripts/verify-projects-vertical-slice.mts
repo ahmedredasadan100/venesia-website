@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import ts from "typescript";
 
 const root = process.cwd();
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
@@ -145,11 +146,31 @@ assert.match(
   /HERO_TEMPLATE_VARIANTS[\s\S]*"project-detail"/,
   "Project Detail must be authored by the existing Hero Template pipeline",
 );
-assert.match(
-  heroPresentationOwner,
-  /HERO_DOMAIN_BACKED_TEMPLATE_VARIANTS\s*=\s*\[\s*"project-detail",?\s*\]/,
-  "Project Detail Hero must declare domain-backed content without moving Project data",
-);
+function assertDomainBackedHeroVariants(source: string) {
+  const declarations = [...source.matchAll(/export const HERO_DOMAIN_BACKED_TEMPLATE_VARIANTS\s*=\s*\[([\s\S]*?)\]\s*as const/gu)];
+  assert.equal(declarations.length, 1, "One canonical domain-backed Hero variant registry is required");
+  const values = declarations[0][1].split(",").map(value => value.trim()).filter(Boolean);
+  assert.deepEqual(values, ['"project-detail"', '"projects-hub"'], "Project Detail and Projects Hub retain domain-owned content without copied Project data or extra variants");
+  const singleton = source.match(/export function isSingletonHeroTemplateVariant\([\s\S]*?\)\s*:\s*value is HeroSingletonTemplateVariant\s*\{([^}]+)\}/u);
+  assert.ok(singleton, "The existing singleton policy remains separate from domain-backed classification");
+  assert.equal(singleton[1].trim(), 'return value === "project-detail";', "Projects Hub must not inherit Project Detail singleton lifecycle restrictions");
+}
+assertDomainBackedHeroVariants(heroPresentationOwner);
+const domainRegistry = heroPresentationOwner.match(/export const HERO_DOMAIN_BACKED_TEMPLATE_VARIANTS\s*=\s*\[([\s\S]*?)\]\s*as const/u);
+assert.ok(domainRegistry);
+for (const [name, body] of [
+  ["missing Project Detail", '"projects-hub",'],
+  ["missing Projects Hub", '"project-detail",'],
+  ["duplicate Projects Hub", '"project-detail", "projects-hub", "projects-hub",'],
+  ["unsupported domain variant", '"project-detail", "projects-hub", "internal-page",'],
+] as const) {
+  const mutant = heroPresentationOwner.replace(domainRegistry[0], domainRegistry[0].replace(domainRegistry[1], body));
+  assert.notEqual(mutant, heroPresentationOwner, name + " mutation is effective");
+  assert.throws(() => assertDomainBackedHeroVariants(mutant), { name: "AssertionError" }, name);
+}
+const singletonLeak = heroPresentationOwner.replace('return value === "project-detail";', 'return value === "project-detail" || value === "projects-hub";');
+assert.notEqual(singletonLeak, heroPresentationOwner);
+assert.throws(() => assertDomainBackedHeroVariants(singletonLeak), { name: "AssertionError" }, "Domain-backed source cannot silently change singleton policy");
 assert.match(
   heroLoader,
   /getDomainBackedHeroTemplateState/,
@@ -193,11 +214,57 @@ assert.match(
   commercialProjectRenderer,
   /projectDetailsMainClassName\(showProjectHero\)/,
 );
-assert.match(
-  heroAdminEditor,
-  /const contentTab = isProjectDetail \?[\s\S]*showName="show_eyebrow"/,
-  "the existing Hero Admin screen must expose Project Detail presentation controls",
-);
+function assertProjectDetailEditorControls(source: string) {
+  const tree = ts.createSourceFile("HeroEditClient.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const declarations: ts.VariableDeclaration[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === "contentTab") declarations.push(node);
+    node.forEachChild(visit);
+  };
+  visit(tree);
+  assert.equal(declarations.length, 1, "The existing Hero Admin screen retains one contentTab owner");
+  const unwrap = (node: ts.Expression): ts.Expression => ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+  const contentTab = declarations[0].initializer && unwrap(declarations[0].initializer);
+  assert.ok(contentTab && ts.isConditionalExpression(contentTab));
+  assert.equal(contentTab.condition.getText(tree), "isProjectsHub");
+  const hub = unwrap(contentTab.whenTrue), detail = unwrap(contentTab.whenFalse);
+  const attribute = (node: ts.JsxSelfClosingElement, name: string) => {
+    const value = node.attributes.properties.find((prop): prop is ts.JsxAttribute => ts.isJsxAttribute(prop) && prop.name.getText(tree) === name)?.initializer;
+    return value && ts.isStringLiteral(value) ? value.text : value && ts.isJsxExpression(value) ? value.expression?.getText(tree) : undefined;
+  };
+  assert.ok(ts.isJsxSelfClosingElement(hub));
+  assert.equal(hub.tagName.getText(tree), "ProjectsHubHeroModuleEditor");
+  assert.equal(attribute(hub, "config"), "projectsHubConfig");
+  assert.ok(ts.isConditionalExpression(detail), "Projects Hub delegation remains separate from Project Detail controls");
+  assert.equal(detail.condition.getText(tree), "isProjectDetail");
+  const rows: ts.JsxSelfClosingElement[] = [];
+  const visitRows = (node: ts.Node) => {
+    if (ts.isJsxSelfClosingElement(node)) {
+      assert.notEqual(node.tagName.getText(tree), "HeroTextFieldRow", "Project Detail does not copy domain content into authored text fields");
+      if (node.tagName.getText(tree) === "HeroVisibilityAlignRow") rows.push(node);
+    }
+    node.forEachChild(visitRows);
+  };
+  visitRows(detail.whenTrue);
+  const controls = rows.map(node => ["showName", "alignmentName", "boldName", "showDefault"].map(name => attribute(node, name)));
+  assert.deepEqual(controls, [
+    ["show_eyebrow", "eyebrow_alignment", "eyebrow_bold", "controls.showEyebrow"],
+    ["show_title", "title_alignment", "title_bold", "controls.showTitle"],
+    ["show_subtitle", "subtitle_alignment", "subtitle_bold", "controls.showSubtitle"],
+    ["show_description", "description_alignment", "description_bold", "controls.showDescription"],
+  ], "Project Detail preserves all four domain presentation bindings, native fields, defaults, and order");
+}
+assertProjectDetailEditorControls(heroAdminEditor);
+for (const [name, mutant] of [
+  ["lost Project Detail branch", heroAdminEditor.replace(") : isProjectDetail ? (", ") : false ? (")],
+  ["lost Projects Hub delegation", heroAdminEditor.replace("config={projectsHubConfig}", "config={config}")],
+  ["lost Project Detail visibility binding", heroAdminEditor.replace('showName="show_eyebrow"', 'showName="missing_eyebrow"')],
+  ["changed Project Detail visibility default", heroAdminEditor.replace("showDefault={controls.showEyebrow}", "showDefault={false}")],
+  ["parallel authored Project Detail content", heroAdminEditor.replace("<HeroVisibilityAlignRow", "<HeroTextFieldRow")],
+] as const) {
+  assert.notEqual(mutant, heroAdminEditor, name + " mutation is effective");
+  assert.throws(() => assertProjectDetailEditorControls(mutant), { name: "AssertionError" }, name);
+}
 assert.match(
   heroAdminActions,
   /isDomainBackedHeroTemplateVariant\(variant\)[\s\S]*imageComposition: base\.imageComposition/,

@@ -35,7 +35,9 @@ import {
 } from "../../../../../lib/page-blocks/sync-module-page-assignments";
 import {
   buildPageBlockTextFormattingPatch,
+  getCtaBlockDefaultAlignment,
   type CtaBlockConfig,
+  type CtaBlockTemplateContext,
 } from "../../../../../lib/page-blocks/configs";
 import { linkFieldFromFormData, hasSavedLinkField } from "../../../../../lib/admin/links/block-save";
 
@@ -49,14 +51,17 @@ function buildCtaLink(formData: FormData, prefix: string, labelField: string) {
   };
 }
 
-function buildCtaConfig(formData: FormData): CtaBlockConfig {
+function buildCtaConfig(
+  formData: FormData,
+  template: CtaBlockTemplateContext = { slug: cleanText(formData.get("slug")) },
+): CtaBlockConfig {
   return {
     ...buildPageBlockTextFormattingPatch(formData, [
       { field: "eyebrow", defaults: { bold: true } },
       { field: "title", defaults: { bold: true } },
       { field: "highlight", defaults: { bold: true } },
       { field: "description" },
-      { field: "cta", bold: formData.has("cta_bold") },
+      { field: "cta", bold: formData.has("cta_bold"), defaults: { alignment: getCtaBlockDefaultAlignment(template) } },
     ]),
     eyebrow: cleanText(formData.get("eyebrow")),
     title: cleanText(formData.get("title")),
@@ -145,7 +150,7 @@ export async function createCtaBlock(
       variant: cleanText(formData.get("variant")) || "band",
       style_preset: cleanText(formData.get("style_preset")) || "premium-dark",
       status: parseFormStatus(formData),
-      config: buildCtaConfig(formData),
+      config: buildCtaConfig(formData, { slug }),
     };
     const provisionalIdentity = `create:${crypto.randomUUID()}`;
     const coordinated = await coordinateMediaReferenceEntityMutation({
@@ -212,7 +217,7 @@ export async function updateCtaBlock(formData: FormData) {
     variant: cleanText(formData.get("variant")) || "band",
     style_preset: cleanText(formData.get("style_preset")) || "premium-dark",
     status: parseFormStatus(formData),
-    config: buildCtaConfig(formData),
+    config: buildCtaConfig(formData, { slug }),
     updated_at: new Date().toISOString(),
   };
   const coordinated = await coordinateMediaReferenceEntityMutation({

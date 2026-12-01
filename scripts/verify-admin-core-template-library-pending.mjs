@@ -1,6 +1,7 @@
+import { allocateEvidenceRun } from "./lib/verification-evidence.mjs";
 import{createJiti}from'jiti';import{buildCoreTemplateLibraryPlan,coreTemplateDeletePendingBoundary}from'./fixtures/admin-core-template-library-journeys.mjs';
 import assert from 'node:assert/strict';import{createHash}from'node:crypto';import{createServer}from'node:http';import{createRequire}from'node:module';import fs from'node:fs';import path from'node:path';import vm from'node:vm';import ts from'typescript';import{chromium,expect}from'playwright/test';
-const root=process.cwd(),out=path.resolve('.tmp-qa/core-template-library-pending',String(process.pid));fs.mkdirSync(out,{recursive:true});const require=createRequire(import.meta.url);
+const root=process.cwd(),out=allocateEvidenceRun('core-template-library-pending',{root}).directory;const require=createRequire(import.meta.url);
 const ownerPath='src/app/admin/pages-blocks/blocks/content/ContentBlocksTableClient.tsx',helperPath='scripts/fixtures/admin-core-template-library-journeys.mjs',ownerSource=fs.readFileSync(path.resolve(ownerPath),'utf8'),helperSource=fs.readFileSync(path.resolve(helperPath),'utf8'),ownerAst=ts.createSourceFile(ownerPath,ownerSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),helperAst=ts.createSourceFile(helperPath,helperSource,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
 function findFunction(ast,name){let result;function visit(n){if(ts.isFunctionDeclaration(n)&&n.name?.text===name)result=n;ts.forEachChild(n,visit);}visit(ast);assert.ok(result);return result;}
 const mutation=findFunction(ownerAst,'runRowMutation').getText(ownerAst);assert.match(mutation,/if \(mutationAction === "delete"\) cache\.removeRows\(new Set\(\[row\.id\]\)\)/u);

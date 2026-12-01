@@ -3,6 +3,18 @@
 **Status:** Canonical verification and delivery contract
 **Applies to:** Codex, Cursor, Claude, developers, and reviewers
 
+## QA/Release authority
+
+The Project Owner records the final QA/Release decision after an evidence-backed technical review. The Owner may perform the review or delegate it. No separate external reviewer or account is required. Use the existing review record with the exact source identity, affected owners and contracts, retained results, disposition of coverage changes, and the Owner decision. A technical observation alone does not approve a release. Failed, blocked, and unresolved required checks keep their original status. Ready and Merge require separate authorization.
+
+## Impact-based verification qualification
+
+The existing change-impact owner first plans the execution envelope from an explicit Git ancestor and the tracked delta. The preview invocation is `npm run verify:isolated-supabase -- --change-impact-only --plan-only --impact-baseline=<sha>`. Its output includes the candidate HEAD, tracked cleanliness, selected commands, and planning time. Preview results authorize no execution or release.
+
+The direct execution entry is `npm run --silent verify:isolated-supabase -- --change-impact-only --run-direct --impact-baseline=<sha>`. It requires a clean tracked checkout, checks the candidate identity around each command, and reports completed commands and durations against that SHA. A bounded profile covers a `README.md` modification or literal spacing or radius changes in the Featured, Feed, and Hero editors. The editor profiles run owner and consumer checks and retain the baseline and Public checks. Material product changes, shared owners, toolchain and QA files, unknown paths, additions or deletions, and empty deltas select the complete gate. Required CI remains in force while direct and indirect coverage is qualified for release.
+
+Count repeated literal command leaves as review candidates. Deduplicate only when actual invocation, configuration, fixtures, runtime, and evidence obligations match. Measure planning separately from executable qualification. Use the same candidate and required scope for before/after runtime comparisons.
+
 ## 1. Testing philosophy
 
 Tests prove architecture and behavior, not only syntax.
@@ -104,12 +116,14 @@ controls; name, age, size, or an import edge alone never justifies retirement.
 
 Constitution Section 25.4 and ADR-028 define the Owner-approved sequence:
 
-`Local Implementation -> Impact-Based Targeted QA -> Owner Visual Approval -> Local Commits -> Risk-Selected Batch Local Verification -> Push -> PR -> Required GitHub CI -> Ready -> Standard Merge -> Automatic Production`
+`Local Implementation -> Basic Checks and Owner Work Protection -> Local Commit -> Authorized Push and Draft PR -> Qualification and Required GitHub CI -> Authorized Ready -> Separately Approved Standard Merge -> Automatic Production`
 
 Development Verification and Batch Release Verification are distinct. A small
 change does not trigger the full release suite. Vercel Preview is not required
 for Local development or Owner Visual Approval. Existing CI and branch
 protection remain mandatory at release; this policy changes no platform setting.
+
+An authorized Draft PR starts qualification. Before uploading, check the outgoing commits for secrets, temporary files and protected local work, run the basic checks applicable to the change, and verify the branch and Draft PR cannot trigger a Production deployment or mutation. Admission, approved fingerprints and Full Local Gate are not upload prerequisites. Record failing and pending checks on the Draft PR. Ready requires complete candidate-bound qualification, current required GitHub CI and applicable Owner approvals. Standard Merge requires separate Owner authorization. Only the approved merge triggers automatic Production deployment.
 
 ## 3.1 Architecture review sequence
 
@@ -134,7 +148,7 @@ For each bounded change:
 3. Run targeted TypeScript, lint, and guards according to impact. Use existing supported commands; do not invent a parallel QA system or narrow a check so that affected shared consumers escape coverage.
 4. Prove changed behavior, save/reload parity, and failure paths where relevant. For UI changes, select proof by impact on Desktop, Mobile, RTL, and relevant keyboard/focus behavior; reuse valid unaffected evidence under Section 3.4.
 5. Correct actual defects and rerun only affected checks. Apply Section 3.1 where architecture is in scope.
-6. Obtain Owner Visual Approval of appearance and function on Local, then create the authorized local commit after targeted checks pass.
+6. Create the authorized local commit after basic checks and protection of local work. Obtain applicable Owner Visual Approval of appearance and function on Local before Ready.
 
 Local Product Review follows Source Proof and targeted verification, without
 waiting for remote CI. Local commits retain their evidence and approval; they
@@ -463,9 +477,9 @@ Documentation-only work uses the applicable consistency checks in Section 15.
 At completion of the group of changes:
 
 1. Freeze the committed Final HEAD and inventory the combined release scope, including QA fixes already in the branch.
-2. Complete the risk-selected local release profile under Constitution Section 25.4 and Section 3.3.1 below. Bounded A/B do not automatically require Full Local Gate; C/D require Full Local Gate plus affected specialized proof, and unresolved/unbounded E requires Full Local Gate. Use existing commands and owners. Include Final Build, Product Surface, Platform Contracts, Public E2E, and cleanup for A/B Product batches; when the selected gate already runs a required step, do not run it again. `package.json` and the existing CI contract remain the executable authorities.
-3. Prove cleanup of owned fixtures/processes, preservation of original resources, and environment integrity; retain evidence under Section 8.
-4. Perform authorized Push, prove branch alignment, and create the authorized PR with the evidence.
+2. After basic checks and outgoing-commit review, perform authorized Push, prove branch alignment, and create the Draft PR with the available evidence and open failures.
+3. Complete the risk-selected local release profile before Ready under Constitution Section 25.4 and Section 3.3.1 below. Bounded A/B do not automatically require Full Local Gate; C/D require Full Local Gate plus affected specialized proof, and unresolved/unbounded E requires Full Local Gate. Use existing commands and owners. Include Final Build, Product Surface, Platform Contracts, Public E2E, and cleanup for A/B Product batches; when the selected gate already runs a required step, do not run it again. `package.json` and the existing CI contract remain the executable authorities.
+4. Prove cleanup of owned fixtures/processes, preservation of original resources, and environment integrity; retain evidence under Section 8.
 5. Require complete existing GitHub CI, including Admin Runtime verification, on Exact HEAD before Ready. Required checks, Branch Protection, Post-Merge CI, and Vercel deployment policy remain unchanged; do not skip or weaken a required check to obtain PASS.
 6. Obtain separate Ready and Standard Merge authorizations. Standard Merge Commit retains Expected Head SHA protection. The existing integration deploys Production automatically after merge; Section 12 governs Production closure.
 
@@ -508,6 +522,10 @@ expand verification or block the unsupported claim, never prove exclusion.
 The existing focused contract guard is
 `node --experimental-strip-types scripts/verify-isolated-supabase.mts --local-risk-verification-only`.
 
+For an authorized committed E candidate, invoke the existing Full Local Gate with
+`npm run qa:isolated-supabase -- --full-local-gate --baseline-head=<strict-ancestor-sha> --output <fresh-owned-output>`.
+The owner requires a clean tracked candidate and live Admission on that exact HEAD before allocating its isolated database. The same invocation passes that live receipt to Public and Admin verification.
+
 For a bounded A/B plan, the same selector removes an additional named check only
 when another selected command literally invokes that exact registered npm check
 and contains its complete ordered leaf argv chain. Both executions would use
@@ -538,53 +556,27 @@ check the existing typed batch record against current bytes. A valid record can
 return `PASS_SOURCE_CONSISTENCY` (exit 0) only with positive affected-verification
 bindings and maintained obligations; malformed/unsafe input is blocked (exit 1),
 and drift remains exit 2. This manual mode has `checksExecuted=0` and
-`releaseEvidence=false`. Run it as part of the existing reviewed impact workflow
-before an authorized push. It cannot authorize a gate, mutate a contract or
+`releaseEvidence=false`. Run it when applicable during technical qualification
+before Ready. It cannot authorize a gate, mutate a contract or
 substitute for execution. No mandatory local pre-push hook is installed.
 
-The existing `quality-gate` job also invokes the same owner with
-`npm run --silent verify:isolated-supabase -- --ci-change-impact` immediately
-after `npm ci`, before Browser installation. This automatic mode checks actual
-snapshot/delta bindings, current contract projection and applicable changed
-assertion/vector correspondence. It reads immutable event Git objects from
-`GITHUB_EVENT_PATH`: PR base/head and the actual head or merge checkout, or push
-before/after. The checkout must equal `GITHUB_SHA`, history must exist locally,
-and the baseline must be an ancestor. Optional `merge_commit_sha` is advisory
-metadata: a supplied non-null value must still be a nonzero lowercase 40-hex
-SHA, but its existence or equality cannot select or authorize the checkout.
-The retained diagnostic CI event proved that this field can differ from the
-actual checkout while that checkout, base/head objects and both ancestry checks
-are valid. Every merge checkout therefore requires exactly two ordered local
-Git parents equal to the immutable event base and head, regardless of whether
-advisory metadata is present, absent, null, locally available or outdated. An
-exact event-head checkout retains the same HEAD/GITHUB_SHA identity and baseline
-ancestry requirements. This independent identity proof does not infer a
-baseline/ref. Missing/zero/foreign/non-ancestor authoritative objects, malformed
-advisory values, unsupported events and changed tracked checkout bytes fail
-closed; there is no
-fetch, guessed baseline, shell interpolation of event values, or borrowed local
-approval record. Use the existing full-history checkout without persisted Git
-credentials. The source step blanks all three existing Supabase environment
-values before Node starts and executes no selected Product candidate command,
-Browser or database fixture lifecycle. When changed predicates or typed inputs
-need execution correspondence, the existing admission owner first runs the
-three registered affected-control profiles (Form, Page Block and isolated
-verification controls) with one fresh invocation nonce. Their source, installed
-dependency and runtime closure, original assertion/loader observations, raw
-exits and owned-process cleanup must qualify before source consistency can
-pass. A live invocation seal is required; saved JSON cannot grant admission.
-Unknown projection, stale inputs, lost predicates and incomplete evidence block
-the source step. The top-level report remains source consistency, not Product
-Behavioral PASS or release evidence. Preserve its sanitized JSON together with
-the referenced admission and affected-control artifacts after success or
-failure; missing evidence fails. This does not change canonical commands or
-authorize a parallel verification workflow.
+The existing `quality-gate` job runs `--ci-change-impact` to bind the committed
+checkout to the immutable GitHub event before installing Chromium. The receipt
+records the PR head, actual test checkout, Git tree and baseline. A merge checkout
+must have exactly the ordered base and PR head parents. The checkout must equal
+`GITHUB_SHA` and descend from the base. Missing, stale, or inconsistent identities
+and a dirty tracked checkout fail closed. The receipt records zero executed
+checks, excludes secrets and is retained even when the step fails.
 
-CI admission failure also retains a bounded `ciBinding` diagnostic from the
-original in-memory event: canonical SHA bindings, the original commit lookup
-exit/identity, local object types, parents and ancestry query outcomes. It
-excludes event text, arbitrary values, environment contents and Git stderr.
-These probes preserve the failed exit and never fetch or authorize execution.
+The required job then runs the complete canonical `npm run ci:check`. The
+Form save-cache browser check, executable governance and verification
+infrastructure run through that command chain. Specialized jobs retain their
+existing independent gates. Wide or unresolved impact requires this full route.
+Historical fingerprints and assertion relocation neither authorize this run
+nor block it. A failed required check prevents release qualification.
+
+The retained targeted inspection and qualification commands below are diagnostic
+or limited to their explicitly documented proof workflows.
 
 Automatic `PASS_AUTOMATIC_SOURCE_PROTECTION` means syntactic source protection
 correspondence only. `ownerReviewSatisfied=false`, `behavioralPass=false` and
@@ -669,16 +661,14 @@ fragments, packages or runtime changes reject qualification; a success marker or
 caller-supplied hash cannot replace it. This is a bounded current-owner effect
 contract, not a resolver for arbitrary generated code. Executable Governance
 retains its separately reviewed closure.
-Qualification must match the release environment before Push. The primary
+Qualification must match the release environment before Ready. The primary
 quality-gate job pins Node `22.23.4` before `npm ci`; the existing Infrastructure
 guard rejects a floating, changed, conditional or bypassed runtime setup. A
 qualification from another Linux distribution or a Windows-mounted dependency
 tree does not qualify the fresh GNU/Linux installation. Runtime or installed-lock
 drift requires actual execution of the affected canonical leaves and retained
 source, input and cleanup receipts before renewing their paired context binding.
-Keep the installed lock bound to its raw bytes; do not normalize it or approve an
-observed fingerprint merely because CI rejected it. Unknown, retired or mixed
-contexts remain blocked before dependent verification work.
+Keep the installed lock bound to its raw bytes. Review the two exact effect fingerprints together for each runtime context using the existing evidence record. The Project Owner approves the pair after the required leaf executions, effect review, and coverage dispositions. Use one pair per reviewed context in the existing verifier. Unknown, retired or mixed pairs remain blocked before dependent verification work. A new pair does not clear coverage DRIFT.
 This does not qualify their named composite commands, Database effects or
 Browser behavior. QA/fixture changes automatically nominate these
 existing quality owners even without an import-graph edge; unresolved fixture
@@ -695,6 +685,9 @@ Loss of AST-observed assertion count blocks source coherence; this bounded
 protection does not claim to detect every semantic assertion weakening or prove
 equivalent protection. Contract-specific relevance and Owner review remain
 required. No mandatory machine hook, new workflow or parallel registry is added.
+
+Retained Section evidence may follow an evolved consumer compiler when the receipt binds the actual current compiler and callback, the emitted Section matches each source candidate, and the original predicates and rejection vectors still execute. Read-only source assertions preceding the delegate are permitted when the original inputs and execution order remain bound. The proof retains the reachable component and style contracts and eager module effects. A changed reachable dependency requires behavioral equivalence evidence. Group the dependency's original and current contract projections across applicable consumers and qualify the shared owner once for that pair. Reuse requires the same protected behavior, effective inputs, and rejection cases in each consuming scope. A local success marker, a fresh fingerprint alone, or matching source does not qualify a changed behavior.
+If equivalence cannot be established, restore the original positive and rejection obligations as executable checks at their canonical owner. Run them through the existing required command. Preserve the original input cases, owner bindings, and observable assertions; a replacement count alone does not establish coverage. Evidence-output relocation must preserve the original containment and link protections.
 
 This leaf mounts the actual Form Runtime, Entity List controller and QueryClient
 with controlled action results and an in-memory source. It covers confirmed

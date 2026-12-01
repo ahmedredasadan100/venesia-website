@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +11,7 @@ const root=path.resolve(import.meta.dirname,'..'),checks=[],check=(name,task)=>{
 function declaration(file,name){const source=read(file),ast=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS),nodes=ast.statements.filter(node=>ts.isFunctionDeclaration(node)&&node.name?.text===name);assert.equal(nodes.length,1);return nodes[0].getText(ast).replace(/^export /u,'');}
 const {retainedTrackingMediaCases,assertHistoricalCoreCaseIdentity}=new Function('assert','createHash',declaration('scripts/qa-admin-adoption-journeys.mjs','retainedTrackingMediaCases')+'\n'+declaration('scripts/qa-admin-adoption-journeys.mjs','assertHistoricalCoreCaseIdentity')+';return {retainedTrackingMediaCases,assertHistoricalCoreCaseIdentity};')(assert,createHash);
 const requestedOutput=process.env.CORE_TRACKING_MEDIA_OUTPUT,qaRoot=path.join(root,'.tmp-qa');
-const output=requestedOutput===undefined?path.join(qaRoot,'core-final-closure/tracking-media-applicability-controls'):path.resolve(root,requestedOutput);
+const output=requestedOutput===undefined?allocateEvidenceRun('tracking-media-applicability-controls',{root}).directory:path.resolve(root,requestedOutput);
 if(requestedOutput!==undefined){
  const relative=path.relative(qaRoot,output);
  assert.ok(requestedOutput.trim()&&relative&&!path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep),'Fresh Tracking Media QA output must remain strictly inside the repository .tmp-qa tree.');
@@ -21,8 +22,8 @@ if(requestedOutput!==undefined){
   catch(error){if(error.code!=='ENOENT')throw error;}
  }
  fs.mkdirSync(path.dirname(output),{recursive:true});
- fs.mkdirSync(output); // Exclusive target creation preserves every previous receipt.
-}else fs.mkdirSync(output,{recursive:true});
+ allocateEvidenceRun("tracking-media-applicability-controls",{root,requested:output}); // Exclusive target creation preserves every previous receipt.
+}
 const result=spawnSync(process.execPath,['scripts/qa-admin-adoption-journeys.mjs','--core-closure','--inventory-only'],{cwd:root,encoding:'utf8',timeout:120000,maxBuffer:4000000,windowsHide:true,env:{...process.env,QA_ADMIN_OUTPUT:path.join(output,'inventory'),QA_ADMIN_USERNAME:'',QA_ADMIN_PASSWORD:''}});assert.ifError(result.error);assert.equal(result.status,0,result.stderr||result.stdout);
 const inventory=JSON.parse(fs.readFileSync(path.join(output,'inventory/admin-adoption-browser.json'),'utf8'));assert.equal(inventory.inventoryOnly,true);assert.equal(inventory.driverCompleted,false);assert.deepEqual(inventory.evidence,[]);assert.equal(inventory.globalClosed,false);const requiredCases=inventory.requiredCases;
 const accountingSource=ts.transpile(declaration('scripts/verify-admin-adoption-readback-isolated.mts','assertCoreHistoricalCoverageAccounting'),{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None});const accountingJoin=new Function('assert',accountingSource+';return assertCoreHistoricalCoverageAccounting;')(assert);
@@ -44,6 +45,24 @@ function assertCurrentApplicabilityAccounting(receipt){
 }
 const currentAccounting=assertCurrentApplicabilityAccounting(inventory);
 check('canonical-inventory-retains-exact-historical-identities-with-current-applicability',()=>assertCurrentApplicabilityAccounting(inventory));
+check('post-historical-lifecycle-capability-preview-remain-distinct-open-obligations',()=>{
+ for(const key of ['form:block-template-cards-editor:cards:template-edit:save_reload','form:block-template-create-modals:capability:media','preview:cta-template-library-preview-public']){
+  assert.ok(currentAccounting.postHistoricalAdditionCases.includes(key));
+  const row=requiredCases.find(cell=>cell.key===key);assert.ok(row);assert.equal(row.status,'open');assert.equal(row.evidence,null);
+  const missing=structuredClone(inventory);missing.requiredCases=missing.requiredCases.filter(cell=>cell.key!==key);assert.throws(()=>accountingJoin(missing,inventory));assert.throws(()=>assertCurrentApplicabilityAccounting(missing));
+  const changed=structuredClone(inventory);changed.requiredCases.find(cell=>cell.key===key).scenario='borrowed_behavior';assert.throws(()=>accountingJoin(changed,inventory));assert.throws(()=>assertCurrentApplicabilityAccounting(changed));
+ }
+});
+check('reviewed-runtime-adoption-retains-seven-historical-identities-with-current-descriptors',()=>{
+ for(const family of ['cta','cards','breadcrumb','feed','featured','media-sidebar','media-hub']){
+  const key='form:block-template-'+family+'-editor:capability:form_runtime',row=requiredCases.find(cell=>cell.key===key);
+  assert.ok(row);assert.equal(currentAccounting.postHistoricalAdditionCases.includes(key),false);assert.equal(row.declaration,'adopted');assert.equal(row.scenario,'complete_applicable_capability_behavior');assert.equal(row.status,'open');assert.equal(row.evidence,null);
+  const changed=structuredClone(inventory);changed.requiredCases.find(cell=>cell.key===key).declaration='approved_exception';assert.throws(()=>accountingJoin(changed,inventory));assert.throws(()=>assertCurrentApplicabilityAccounting(changed));
+ }
+});
+check('unknown-post-historical-obligation-cannot-be-excluded-from-frozen-history',()=>{
+ const changed=structuredClone(inventory);changed.requiredCases.push({key:'preview:unreviewed-addition',boundary:'preview',consumer:'unreviewed-addition',scenario:'actual_destination',status:'open',evidence:null});assert.throws(()=>assertCurrentApplicabilityAccounting(changed));assert.throws(()=>accountingJoin(changed,inventory));
+});
 for(const[name,mutate]of Object.entries({
  'old-applicable-count':r=>r.coverageAccounting.currentApplicableCases+=1,
  'old-pending-count':r=>r.coverageAccounting.retainedNotApplicableCases-=1,
@@ -84,4 +103,4 @@ for(const id of ['media-hub-template-library','media-sidebar-template-library'])
  check('Reject premature Media Confirmation absence promotion '+id,()=>{const rows=structuredClone(requiredCases);rows.find(row=>row.consumer===id&&row.axis==='confirmation').disposition='PROVEN_NOT_APPLICABLE';assert.throws(()=>assertHistoricalCoreCaseIdentity(rows));});
  check('Reject Media Confirmation borrowed behavior credit '+id,()=>{const receipt=structuredClone(inventory);receipt.requiredCases.find(row=>row.consumer===id&&row.axis==='confirmation').status='behavior_verified';assert.throws(()=>accountingJoin(receipt,inventory));});
 }
-const summary={status:'pass',checks:checks.length,names:checks,...currentAccounting,actualMountedProof:false,automaticCoverage:[],globalClosed:false};fs.writeFileSync(path.join(output,'controls.json'),JSON.stringify(summary,null,2)+'\n');console.log(JSON.stringify(summary));
+const summary={status:'pass',checks:checks.length,names:checks,...currentAccounting,actualMountedProof:false,automaticCoverage:[],globalClosed:false};writeEvidenceFile(path.join(output,'controls.json'),JSON.stringify(summary,null,2)+'\n');console.log(JSON.stringify(summary));

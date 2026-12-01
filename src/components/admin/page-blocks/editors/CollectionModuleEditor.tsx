@@ -6,10 +6,11 @@ import {
   ModuleEditorSection,
   ModuleEditorVisibilityAlignRow,
 } from "../ModuleEditorPresentation";
-import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormGrid, AdminFormListboxSelect } from "../../ui";
-import { AdminModuleSectionHeader, AdminModuleTabIcon } from "../../ui/AdminModuleTabs";
-import { ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME } from "../../../../lib/admin/admin-ui-styles";
+import { ADMIN_FORM_STACK_CLASS_NAME, AdminCard, AdminFormControlHeader, AdminFormGrid, AdminFormListboxSelect } from "../../ui";
+import { AdminModuleSectionHeader, AdminModuleTabIcon, type AdminModuleTabIconName } from "../../ui/AdminModuleTabs";
+import { ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME, adminFormLabelClassName } from "../../../../lib/admin/admin-ui-styles";
 import { fieldClassName } from "../../../../lib/page-blocks/admin-utils";
+import { MODULE_EDITOR_TERMINOLOGY } from "../../../../lib/page-blocks/module-editor-presentation-contract";
 import {
   resolveCollectionDisplayTextFormatting,
   type CollectionDisplayOverrides,
@@ -42,6 +43,8 @@ export type CollectionModuleEditorProps<
 > = {
   /** Configuration-only composition delegates its header to the parent tab and display fields to a sibling panel. */
   section?: "all" | "configuration";
+  /** Preserve the section's grid tracks when the selected presentation hides the row-count field. */
+  columnsWithoutItemsPerRow?: 3 | 4;
   selection: CollectionSelectionField<Collection>;
   presentation: {
     value: Presentation;
@@ -54,6 +57,7 @@ export type CollectionModuleEditorProps<
       supportedPresentations: readonly Presentation[];
     };
     itemLimit: {
+      label?: string;
       value: ItemLimit;
       options: readonly CollectionEditorNumberOption<ItemLimit>[];
     };
@@ -145,7 +149,7 @@ export function CollectionModuleDisplayFormattingFields({
           defaultValue={display.details.text}
           placeholder="اقرأ المزيد"
           required
-          className={fieldClassName("h-10")}
+          className={fieldClassName()}
         />
       </ModuleEditorVisibilityAlignRow>
     </>
@@ -182,6 +186,7 @@ export default function CollectionModuleEditor<
   presentation,
   display,
   section = "all",
+  columnsWithoutItemsPerRow = 3,
 }: CollectionModuleEditorProps<
   Collection,
   Presentation,
@@ -194,46 +199,56 @@ export default function CollectionModuleEditor<
     useState<ItemsPerRow>(display.itemsPerRow.value);
   const supportsItemsPerRow =
     display.itemsPerRow.supportedPresentations.includes(activePresentation);
+  const listboxPresentation = {
+    layout: "inline",
+    inlineControlWidth: "intrinsic",
+    controlSize: "compact",
+    sizing: "content",
+    labelClassName: `${adminFormLabelClassName()} [&>[data-admin-form-label-text]]:flex [&>[data-admin-form-label-text]]:items-center [&>[data-admin-form-label-text]]:gap-1`,
+  } as const;
+  const fieldLabel = (label: string, icon: AdminModuleTabIconName) => (
+    <AdminFormControlHeader title={label} icon={<AdminModuleTabIcon name={icon} />} presentation="compact-inline" />
+  );
 
   return (
     <div className={ADMIN_FORM_STACK_CLASS_NAME} data-collection-module-editor="">
       <ModuleEditorSection surface={section === "all" ? "panel" : "neutral"} header={section === "all" ? <AdminModuleSectionHeader id="collection-configuration" sectionHeading="إعدادات القائمة" icon="section" sectionHeaderPresentation="premium" sectionHeaderClassName={ADMIN_PREMIUM_HEADER_CHARCOAL_SURFACE_CLASS_NAME} /> : undefined}>
 
 
-        <AdminFormGrid columns={4}>
-          <AdminCard className="h-full p-3">
+        <AdminFormGrid columns={supportsItemsPerRow ? 4 : columnsWithoutItemsPerRow}>
+          <AdminCard presentation="field" className="self-start">
             <AdminFormListboxSelect
               presentation="panel"
               name={selection.name}
-              label={selection.label}
+              label={fieldLabel(selection.label, "categories")}
               defaultValue={selection.value}
               options={selection.options}
               required
-              sizing="full"
+              {...listboxPresentation}
             />
           </AdminCard>
 
-          <AdminCard className="h-full p-3">
+          <AdminCard presentation="field" className="self-start">
             <AdminFormListboxSelect
               presentation="panel"
               name="presentation"
-              label="طريقة العرض"
+              label={fieldLabel("طريقة العرض", "overview")}
               value={activePresentation}
               onChange={(value) =>
                 setActivePresentation(value as Presentation)
               }
               options={presentation.options}
               required
-              sizing="full"
+              {...listboxPresentation}
             />
           </AdminCard>
 
           {supportsItemsPerRow ? (
-            <AdminCard className="h-full p-3">
+            <AdminCard presentation="field" className="self-start">
               <AdminFormListboxSelect
               presentation="panel"
                 name="items_per_row"
-                label="عدد العناصر في الصف"
+                label={fieldLabel("عدد العناصر في الصف", "section")}
                 value={String(itemsPerRow)}
                 onChange={(value) =>
                   setItemsPerRow(Number(value) as ItemsPerRow)
@@ -243,25 +258,25 @@ export default function CollectionModuleEditor<
                   label: option.label,
                 }))}
                 required
-                sizing="full"
+                {...listboxPresentation}
               />
             </AdminCard>
           ) : (
             <input type="hidden" name="items_per_row" value={itemsPerRow} />
           )}
 
-          <AdminCard className="h-full p-3">
+          <AdminCard presentation="field" className="self-start">
             <AdminFormListboxSelect
               presentation="panel"
               name="item_limit"
-              label="عدد العناصر التي يتم عرضها"
+              label={fieldLabel(display.itemLimit.label ?? MODULE_EDITOR_TERMINOLOGY.itemCount.labelAr, "specifications")}
               defaultValue={String(display.itemLimit.value)}
               options={display.itemLimit.options.map((option) => ({
                 value: String(option.value),
                 label: option.label,
               }))}
               required
-              sizing="full"
+              {...listboxPresentation}
             />
           </AdminCard>
         </AdminFormGrid>

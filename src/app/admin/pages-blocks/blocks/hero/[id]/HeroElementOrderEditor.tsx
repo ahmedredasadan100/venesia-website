@@ -2,13 +2,9 @@
 
 import { useState } from "react";
 
-import {
-  ModuleEditorRepeaterCard,
-  ModuleEditorRepeaterGrid,
-} from "../../../../../../components/admin/page-blocks/ModuleEditorPresentation";
-import { AdminActionButton, AdminFormSwitch } from "../../../../../../components/admin/ui";
+import { ModuleEditorRepeaterGrid } from "../../../../../../components/admin/page-blocks/ModuleEditorPresentation";
+import { AdminActionButton, AdminCard, AdminFormControlHeader, AdminFormSwitch } from "../../../../../../components/admin/ui";
 import { AdminModuleTabIcon } from "../../../../../../components/admin/ui/AdminModuleTabs";
-import { adminFormHintClassName } from "../../../../../../lib/admin/admin-ui-styles";
 import {
   DEFAULT_HERO_ELEMENT_ORDER,
   HERO_ELEMENT_LABELS_AR,
@@ -73,25 +69,27 @@ function ProjectHeroActionOrderEditor({
                 className="min-w-0"
                 data-project-hero-action-card={key}
               >
-                <ModuleEditorRepeaterCard
-                  title={label}
-                  icon={<AdminModuleTabIcon name="section" />}
-                  actions={
-                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-white/[0.045] font-en text-[10px] font-semibold text-[#D8B87A]/70">
-                      {index + 1}
-                    </span>
-                  }
-                >
-                  <AdminFormSwitch
-                    name={PROJECT_HERO_ACTION_VISIBILITY_FIELDS[key]}
-                    label="الظهور"
-                    value="true"
-                    uncheckedValue="false"
-                    defaultChecked={visibility[key]}
-                    embedded
-                  />
+                <AdminCard presentation="field" className="self-start">
+                  <header className="flex min-w-0 items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <AdminFormControlHeader
+                        title={<span role="heading" aria-level={3}>{label}</span>}
+                        icon={<AdminModuleTabIcon name="section" />}
+                        presentation="compact-inline"
+                      />
+                      <AdminFormSwitch
+                        name={PROJECT_HERO_ACTION_VISIBILITY_FIELDS[key]}
+                        label={`إظهار ${label}`}
+                        showLabel={false}
+                        value="true"
+                        uncheckedValue="false"
+                        defaultChecked={visibility[key]}
+                        embedded
+                        embeddedLayout="inline"
+                      />
+                    </div>
                   <div
-                    className="flex justify-end gap-1"
+                    className="flex shrink-0 justify-end gap-1"
                     role="group"
                     aria-label={`ترتيب ${label}`}
                   >
@@ -112,7 +110,8 @@ function ProjectHeroActionOrderEditor({
                       ↓
                     </AdminActionButton>
                   </div>
-                </ModuleEditorRepeaterCard>
+                  </header>
+                </AdminCard>
               </article>
             );
           })}
@@ -151,18 +150,17 @@ export default function HeroElementOrderEditor({
 
   return (
     <div data-hero-element-order-editor="" className="space-y-5">
-      <p className={adminFormHintClassName({ textInset: true })}>
-        حرّك العناصر بالأسهم. العنصر المخفي يحتفظ بمكانه في الترتيب.
-      </p>
       <input type="hidden" name="hero_element_order" value={JSON.stringify(order)} />
       <ul className="space-y-3">
         {order.map((key, index) => (
           <li key={key} className="min-w-0">
-            <ModuleEditorRepeaterCard
-              title={HERO_ELEMENT_LABELS_AR[key]}
-              icon={<AdminModuleTabIcon name="section" />}
-              actions={<span className="font-en text-xs text-white/55">{index + 1}</span>}
-            >
+            <AdminCard presentation="field" className="self-start">
+              <header className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <AdminFormControlHeader
+                  title={<span role="heading" aria-level={3}>{HERO_ELEMENT_LABELS_AR[key]}</span>}
+                  icon={<AdminModuleTabIcon name="section" />}
+                  presentation="compact-inline"
+                />
               <div className="flex justify-end gap-2" role="group" aria-label={`ترتيب ${HERO_ELEMENT_LABELS_AR[key]}`}>
                 <AdminActionButton size="icon" disabled={index === 0} onClick={() => move(index, -1)}
                   title={index === 0 ? "العنصر في أول الترتيب" : "تحريك لأعلى"}
@@ -175,7 +173,8 @@ export default function HeroElementOrderEditor({
                   ↓
                 </AdminActionButton>
               </div>
-            </ModuleEditorRepeaterCard>
+              </header>
+            </AdminCard>
           </li>
         ))}
       </ul>

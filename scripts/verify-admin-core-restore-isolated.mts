@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import { assertOwnedLocalHandle, type OwnedLocalHandle } from "./lib/isolated-supabase.mts";
 import { verifyOwnedApplicationRestore } from "./lib/isolated-application-restore-verification.mts";
 
 /** Continue the existing strict restore proof with an actual Browser command receipt. */
 export async function verifyCoreBrowserCommandRestore(handle: OwnedLocalHandle, artifactDir: string) {
   assertOwnedLocalHandle(handle);
+  const output = allocateEvidenceRun("core-browser-command-restore", { requested: join(artifactDir, "core-browser-command-restore") }).directory;
   const browser = JSON.parse(readFileSync(join(artifactDir, "admin-adoption-browser.json"), "utf8"));
   const journey = browser.evidence.find((row: {id:string;status:string}) => row.id === "topics-native-commit-deferred-cache-failure-authenticated-recovery" && row.status === "pass");
   assert.ok(journey, "Restore extension requires the real authenticated deferred-recovery journey.");
@@ -19,7 +21,7 @@ export async function verifyCoreBrowserCommandRestore(handle: OwnedLocalHandle, 
   const command = original.command as { id:string;actorId:number;intent:{action:string;ids:number[]};result:Record<string,unknown> };
   assert.equal(command.id, detail.commandId); assert.equal(Number(command.actorId), Number(original.actor_admin_user_id)); assert.equal(command.result.commandId, command.id); assert.ok(["feature","unfeature"].includes(command.intent.action));
   assert.deepEqual(command.intent.ids.map(Number), [Number(detail.topicId)]); assert.equal(command.result.ok,true);
-  const strictRestore = await verifyOwnedApplicationRestore(handle,join(artifactDir,"core-strict-restore"));
+  const strictRestore = await verifyOwnedApplicationRestore(handle,join(output,"core-strict-restore"));
   assert.deepEqual(await receipts(),before,"Atomic Browser command receipt must survive the real dump/loss/restore intact.");
   // The existing restore owner's independent mutation smoke test runs first.
   // Replay must preserve that current state, rather than reapply the old intent.
@@ -40,5 +42,5 @@ export async function verifyCoreBrowserCommandRestore(handle: OwnedLocalHandle, 
   assert.equal((await handle.query("select count(*)::int count from public.admin_audit_logs")).rows[0].count,countBefore,"Restored replay must not append an extra audit.");
   const report={status:"pass",strictRestore,commandId:command.id,topicId:detail.topicId,originalAuditId:original.id,immutableReceiptRestored:true,replayedOriginalResult:true,domainStateAndRevisionUnchanged:true,noExtraAudit:true,
     scope:"Actual authenticated command survives strict isolated public/registry restore; no hosted Auth, Storage bytes, role memberships, PITR or retention claim."};
-  writeFileSync(join(artifactDir,"core-browser-command-restore.json"),JSON.stringify(report,null,2)+"\n");return report;
+  writeEvidenceFile(join(output,"core-browser-command-restore.json"),JSON.stringify(report,null,2)+"\n");return report;
 }

@@ -5,6 +5,7 @@ import { coordinateMediaReferenceDomainMutation } from "../../../../../lib/admin
 import { buildMediaReferenceWriteScope } from "../../../../../lib/admin/media-catalog/reference-providers";
 import { synchronizeMediaReferenceWriteScopesAfterDomainMutation } from "../../../../../lib/admin/media-catalog/synchronization";
 import { getSupabaseAdmin } from "../../../../../lib/supabase-admin";
+import { runBoundedPublicCacheRevalidation } from "../../../../../lib/cache/revalidate-public-cache-tags";
 import {
   backToMenu,
   getMenuIdFromItem,
@@ -68,11 +69,13 @@ export async function duplicateMenu(formData: FormData) {
           ),
       });
 
-    await revalidateNavigation(coordinated.mediaSynchronization);
+    const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation(coordinated.mediaSynchronization).then(() => undefined));
+    if (!cacheRevalidation.ok) console.error("Menu duplicated; cache revalidation failed", cacheRevalidation.error);
     return menuInteractionSuccess(
       coordinated.mediaSynchronization,
       "تم نسخ القائمة كمسودة مخفية.",
       { menuId: coordinated.value.menuId },
+      !cacheRevalidation.ok,
     );
   } catch (error) {
     return menuInteractionFailure(
@@ -119,9 +122,10 @@ export async function duplicateMenuItem(formData: FormData) {
     }
   })();
 
-  await revalidateNavigation(coordinated.mediaSynchronization);
+  const cacheRevalidation = await runBoundedPublicCacheRevalidation(() => revalidateNavigation(coordinated.mediaSynchronization).then(() => undefined));
+  if (!cacheRevalidation.ok) console.error("Menu item duplicated; cache revalidation failed", cacheRevalidation.error);
   backToMenu(
     menuId,
-    navigationMutationMessage(coordinated.mediaSynchronization, "تم نسخ العنصر كمسودة مخفية."),
+    navigationMutationMessage(coordinated.mediaSynchronization, "تم نسخ العنصر كمسودة مخفية.", !cacheRevalidation.ok),
   );
 }

@@ -139,7 +139,7 @@ export default function AdminUserFormModal({
               <input type="hidden" name="id" value={user.id} />
             ) : null}
 
-            <AdminFormGrid columns={1}>
+            <AdminFormGrid fieldRows="inline" columns={1}>
               <AdminFormField label="اسم المستخدم" required>
                 <input
                   name="username"

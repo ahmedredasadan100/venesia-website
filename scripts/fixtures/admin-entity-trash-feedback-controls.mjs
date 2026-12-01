@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from '../lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +11,8 @@ import { chromium, expect } from "playwright/test";
 export async function verifyAdminEntityTrashFeedback({ ownerFile = "src/components/admin/entity-list/AdminEntityTrashHeader.tsx" } = {}) {
 const root = process.cwd();
 const owner = "src/components/admin/entity-list/AdminEntityTrashHeader.tsx";
-const out = path.resolve(".tmp-qa/admin-entity-trash-feedback");
+const out = allocateEvidenceRun("admin-entity-trash-feedback").directory;
+let terminalReport;
 fs.mkdirSync(out, { recursive: true });
 const read = (file) => fs.readFileSync(path.resolve(root, file), "utf8");
 const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -223,12 +225,13 @@ try {
   assert.deepEqual(errors, []);
   await context.close();
   const report = { status: "pass", classification: "PRODUCT_REGRESSION", controls: checks.length, checks, sourceBindings, baseline: { placement: "inline", reproducedConsumers: consumerSpecs.map((row) => row.consumer), failureObservable: false }, candidate: { placement: "global", consumers: consumerSpecs.map((row) => row.consumer), realCssTopmostDismissControl: true }, scope: "Mounted actual current consumer TrashHeader JSX and mapper adapters with installed shared Surface, EntityList, Confirmation and Feedback owners. Controlled in-memory Action ports, no authenticated application or native database proof.", automaticCoverage: [], globalClosed: false };
-  fs.writeFileSync(path.join(out, "result.json"), JSON.stringify(report, null, 2));
-  return report;
+  terminalReport = report;
 } finally {
   if (browser) await browser.close();
   await new Promise((resolve) => server.close(resolve));
 }
+writeEvidenceFile(path.join(out, "result.json"), JSON.stringify(terminalReport, null, 2));
+return terminalReport;
 
 
 }

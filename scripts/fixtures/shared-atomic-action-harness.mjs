@@ -1,3 +1,4 @@
+import { allocateEvidenceRun } from '../lib/verification-evidence.mjs';
 import { mkdir, writeFile } from "node:fs/promises";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import path from "node:path";
@@ -5,7 +6,8 @@ import { createRequire } from "node:module";
 import ts from "typescript";
 
 /** Real Actions, Auth, Domain and Supabase SDK; only named side-service ports are isolated. */
-export async function createSharedAtomicActionHarness(out) {
+export async function createSharedAtomicActionHarness(requestedOutput) {
+  const out = allocateEvidenceRun("shared-atomic-action-harness", { requested: requestedOutput }).directory;
   await mkdir(out, { recursive: true });
   const state = {
     cookie: "", cacheCalls: [], cacheFailures: 0, auditContextFailure: false,

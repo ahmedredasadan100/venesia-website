@@ -57,6 +57,8 @@ const state = {
   audits: [] as Row[],
   cache: [] as { kind: string; args: unknown[] }[],
   authCalls: 0, denyAuth: false, failWrite: false, failReadTable: "",
+  cacheFailure: "none" as "none" | "once" | "always", cacheAttempts: 0,
+  mediaWarning: false, postCommitReadFailure: false, postCommitScoreMismatch: false,
 };
 const assignmentTables = new Set([
   "page_content_block_assignments", "page_cta_block_assignments", "page_cards_block_assignments",
@@ -100,11 +102,18 @@ class Query implements PromiseLike<Result> {
         return { data: structuredClone(this.singular ? state.page : null), error: null };
       }
       state.reads.push(this.table);
+      if (this.table === "pages" && state.writes.length && state.postCommitReadFailure) {
+        return { data: null, error: { message: "isolated_post_commit_read_rejected" } };
+      }
       if (this.table === state.failReadTable) return { data: null, error: { message: "isolated_read_rejected" } };
       const rows = this.table === "pages" ? state.page ? [state.page] : []
         : this.table === "content_block_templates" ? [availableTemplate] : [];
       const selected = rows.filter((row) => Object.entries(this.filters).every(([key, value]) => row[key] === value));
-      return { data: structuredClone(this.singular ? selected[0] ?? null : selected), error: null };
+      const data = structuredClone(this.singular ? selected[0] ?? null : selected);
+      if (this.table === "pages" && state.writes.length && state.postCommitScoreMismatch && data && !Array.isArray(data)) {
+        data.seo_score_input_hash = "isolated_mismatched_score";
+      }
+      return { data, error: null };
     }).then(fulfilled, rejected);
   }
 }
@@ -140,7 +149,13 @@ port("src/lib/admin/audit-log", { async recordCmsAdminAudit(value: Row) { state.
 const boundedCacheOwner = load<typeof import("../src/lib/cache/revalidate-public-cache-tags.ts")>("src/lib/cache/revalidate-public-cache-tags.ts");
 port("src/lib/cache/revalidate-public-cache-tags", {
   runBoundedPublicCacheRevalidation: boundedCacheOwner.runBoundedPublicCacheRevalidation,
-  revalidatePublicCacheTags: (...args: unknown[]) => cacheCall("public", ...args),
+  revalidatePublicCacheTags: (...args: unknown[]) => {
+    state.cacheAttempts++;
+    cacheCall("public", ...args);
+    if (state.cacheFailure === "always" || state.cacheFailure === "once" && state.cacheAttempts === 1) {
+      throw new Error("isolated_cache_delivery_failed");
+    }
+  },
   revalidatePageCompositionCache: (...args: unknown[]) => cacheCall("composition", ...args),
   revalidateBlockModuleCache: (...args: unknown[]) => cacheCall("module", ...args),
 });
@@ -181,7 +196,21 @@ function reset() {
   state.page = structuredClone(initialHome);
   state.reads.length = state.writes.length = state.audits.length = state.cache.length = 0;
   state.authCalls = 0; state.denyAuth = state.failWrite = false; state.failReadTable = "";
+  state.cacheFailure = "none"; state.cacheAttempts = 0;
+  state.mediaWarning = state.postCommitReadFailure = state.postCommitScoreMismatch = false;
 }
+const mediaContract = load<typeof import("../src/lib/admin/media-catalog/reference-sync-contract.ts")>("src/lib/admin/media-catalog/reference-sync-contract.ts");
+port("src/lib/admin/media-catalog/domain-write-coordination", {
+  async coordinateMediaReferenceEntityMutation(input: Parameters<typeof import("../src/lib/admin/media-catalog/domain-write-coordination.ts").coordinateMediaReferenceEntityMutation>[0]) {
+    const value = await input.mutate();
+    const mediaSynchronization = state.mediaWarning ? mediaContract.buildMediaReferenceSynchronizationWarning({
+      domainKey: "pages", entityIdentity: String(initialHome.id),
+      failureReason: "isolated_media_sync_pending", uncertainties: ["isolated_media_sync_pending"],
+    }) : { status: "synced", code: "media_reference_sync_succeeded", domainKey: "pages", entityIdentity: String(initialHome.id),
+      failureReason: null, requiresReconciliation: false, mediaSynchronizationState: "synced", uncertainties: [] };
+    return { value, mediaSynchronization, lease: null };
+  },
+});
 const detail = load<typeof import("../src/app/admin/pages-blocks/pages/[id]/page.tsx")>("src/app/admin/pages-blocks/pages/[id]/page.tsx");
 const assignment = load<typeof import("../src/lib/page-blocks/admin-queries.ts")>("src/lib/page-blocks/admin-queries.ts");
 const assignmentActions = load<typeof import("../src/app/admin/pages-blocks/pages/page-actions/assignment-create.ts")>("src/app/admin/pages-blocks/pages/page-actions/assignment-create.ts");
@@ -209,6 +238,34 @@ function seoForm(title = "Explicit Home SEO edit") {
 async function expectRedirect(action: () => Promise<unknown>, queryKey: string) {
   await assert.rejects(action, (error: unknown) => error instanceof RedirectSignal
     && new URL(error.href, "http://isolated.invalid").searchParams.has(queryKey));
+}
+async function redirectParams(action: () => Promise<unknown>) {
+  let params: URLSearchParams | undefined;
+  await assert.rejects(action, (error: unknown) => {
+    if (!(error instanceof RedirectSignal)) return false;
+    params = new URL(error.href, "http://isolated.invalid").searchParams;
+    return true;
+  });
+  assert.ok(params);
+  return params;
+}
+const seoPanelFile = "src/app/admin/pages-blocks/pages/[id]/PageSeoPanel.tsx";
+const seoPanelSource = readFileSync(path.join(root, seoPanelFile), "utf8");
+type FeedbackProjection = { variant: string; title: string; message: string; dismissSearchParams: string[] } | null;
+function pageSeoFeedback(source: string, props: { notice?: string; error?: string }): FeedbackProjection {
+  const tree = ts.createSourceFile(seoPanelFile, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const expressions: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(tree) === "AdminFeedbackRegion") {
+      const feedback = node.attributes.properties.find((item): item is ts.JsxAttribute => ts.isJsxAttribute(item) && item.name.getText(tree) === "feedback");
+      assert.ok(feedback?.initializer && ts.isJsxExpression(feedback.initializer) && feedback.initializer.expression);
+      expressions.push(feedback.initializer.expression.getText(tree));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.equal(expressions.length, 1, "Exactly one canonical Page SEO feedback expression");
+  return new Function("props", `return (${expressions[0]});`)(props) as FeedbackProjection;
 }
 
 const originalFetch = globalThis.fetch;
@@ -263,6 +320,63 @@ try {
     assert.equal(element.props.seo.seoTitle, "Explicit Home SEO edit");
     assert.deepEqual(element.props.assignments, []);
     assert.ok(state.cache.some((entry) => entry.kind === "path" && entry.args[0] === "/"));
+  });
+  for (const cacheFailure of ["always", "once", "none"] as const) {
+    for (const mediaWarning of [false, true]) {
+      await check(`Page SEO confirmed save preserves warning truth: cache=${cacheFailure}, media=${mediaWarning}`, async () => {
+        state.cacheFailure = cacheFailure; state.mediaWarning = mediaWarning;
+        const form = seoForm(), nativeBefore = [...form.entries()];
+        const params = await redirectParams(() => edit.savePageSeoAction(form));
+        const exhausted = cacheFailure === "always";
+        assert.equal(params.get("seo_notice"), mediaWarning ? "saved_with_media_sync_warning" : exhausted ? "saved_cache_pending" : "saved");
+        assert.equal(params.has("seo_error"), mediaWarning, "Media warning message transport remains available without a failed-save classification");
+        if (mediaWarning) assert.match(params.get("seo_error")!, /isolated_media_sync_pending/);
+        if (mediaWarning && exhausted) assert.match(params.get("seo_error")!, /كاش|القراءات المخبأة|تحديث العرض/);
+        assert.equal(state.writes.length, 1, "Cache retry never repeats the acknowledged mutation");
+        assert.equal(state.cacheAttempts, cacheFailure === "none" ? 1 : 2);
+        assert.equal(state.audits.length, 1);
+        assert.equal(state.page?.seo_title, "Explicit Home SEO edit");
+        assert.equal(state.page?.status, "unpublished");
+        assert.deepEqual([...form.entries()], nativeBefore);
+        const feedback = pageSeoFeedback(seoPanelSource, { notice: params.get("seo_notice")!, error: params.get("seo_error") ?? undefined });
+        assert.equal(feedback?.variant, mediaWarning || exhausted ? "warning" : "success");
+        const readback = await detail.default({ params: { id: String(initialHome.id) }, searchParams: Object.fromEntries(params) });
+        assert.equal(readback.props.seo.notice, params.get("seo_notice"));
+        assert.equal(readback.props.seo.error, params.get("seo_error"));
+      });
+    }
+  }
+  for (const failure of ["postCommitReadFailure", "postCommitScoreMismatch"] as const) {
+    await check(`Page SEO ${failure} remains rejected after one acknowledged update`, async () => {
+      state[failure] = true;
+      const params = await redirectParams(() => edit.savePageSeoAction(seoForm()));
+      assert.ok(params.has("seo_error")); assert.equal(params.has("seo_notice"), false);
+      assert.equal(state.writes.length, 1); assert.equal(state.cacheAttempts, 0); assert.deepEqual(state.audits, []);
+      assert.equal(pageSeoFeedback(seoPanelSource, { error: params.get("seo_error")! })?.variant, "danger");
+    });
+  }
+  await check("Page SEO feedback preserves idle/error/success and rejects false committed warning classifications", () => {
+    assert.equal(pageSeoFeedback(seoPanelSource, {}), null);
+    assert.equal(pageSeoFeedback(seoPanelSource, { notice: "unknown" }), null);
+    const error = pageSeoFeedback(seoPanelSource, { error: "validation_rejected" });
+    assert.equal(error?.variant, "danger"); assert.equal(error?.message, "validation_rejected");
+    assert.deepEqual(error?.dismissSearchParams, ["seo_error"]);
+    assert.equal(pageSeoFeedback(seoPanelSource, { notice: "saved" })?.variant, "success");
+    assert.deepEqual(pageSeoFeedback(seoPanelSource, { notice: "saved" })?.dismissSearchParams, ["seo_notice"]);
+    const validateWarnings = (source: string) => {
+      for (const notice of ["saved_cache_pending", "saved_with_media_sync_warning"]) {
+        const feedback = pageSeoFeedback(source, { notice, ...(notice.includes("media") ? { error: "media_warning" } : {}) });
+        assert.equal(feedback?.variant, "warning");
+        assert.ok(feedback.dismissSearchParams.includes("seo_notice"));
+        if (notice.includes("media")) assert.ok(feedback.dismissSearchParams.includes("seo_error"));
+      }
+    };
+    validateWarnings(seoPanelSource);
+    for (const variant of ["success", "danger"]) {
+      const mutant = seoPanelSource.replaceAll('variant: "warning"', `variant: "${variant}"`);
+      assert.notEqual(mutant, seoPanelSource, "Warning mutation must reach the actual consumer");
+      assert.throws(() => validateWarnings(mutant));
+    }
   });
   await check("assignment picker validates session and kind before its one catalog read", async () => {
     state.denyAuth = true;
@@ -329,7 +443,7 @@ try {
     assertNoMutation();
   });
   console.log(JSON.stringify({ passed: checks.length, failed: 0, actualSourceModules: sourceFiles.size,
-    scope: "Current Home Admin read/edit/publication owners with isolated in-memory ports; no Product changes, DB, network, login or Browser proof." }));
+    scope: "Current Home Admin read/edit/publication and Page SEO committed-warning owners with isolated in-memory ports; no DB, network, login or Browser proof." }));
 } finally {
   globalThis.fetch = originalFetch;
 }

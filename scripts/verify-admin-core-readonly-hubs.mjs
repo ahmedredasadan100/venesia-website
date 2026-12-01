@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {createJiti} from 'jiti';
@@ -17,6 +18,63 @@ const integrations=await jiti.import('../src/lib/admin/integrations/integrations
 const base={collectionAdoption:collection.ADMIN_COLLECTION_SURFACE_ADOPTION,formManifest:forms.ADMIN_FORM_SYSTEM_ADOPTION_MANIFEST,
  reportDefinitions:reports.ADMIN_REPORT_DEFINITIONS,integrationDefinitions:integrations.INTEGRATION_DEFINITIONS};
 const checks=[];async function test(name,body){await body();checks.push({name,status:'pass'});}
+async function verifyBlocksLibraryHub() {
+ const file='src/app/admin/pages-blocks/blocks/page.tsx',source=readFileSync(file,'utf8');
+ const registry=await jiti.import('../src/lib/page-composition/slot-module-registry.ts'),deprecated=await jiti.import('../src/lib/page-blocks/deprecated-block-modules.ts');
+ const styles=await jiti.import('../src/lib/admin/admin-ui-styles.ts');
+ const ui={AdminCard:await jiti.import('../src/components/admin/ui/AdminCard.tsx',{default:true}),AdminActionButton:await jiti.import('../src/components/admin/ui/AdminActionButton.tsx',{default:true}),AdminPageContextHeader:await jiti.import('../src/components/admin/ui/AdminPageContextHeader.tsx',{default:true}),AdminStatusPill:await jiti.import('../src/components/admin/ui/AdminStatusPill.tsx',{default:true})};
+ const ast=text=>ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ function execute(candidate=source,{kinds=registry.REGISTERED_SLOT_MODULE_KINDS,owners=ui}={}) {
+  const ports=new Map([['react/jsx-runtime',require('react/jsx-runtime')],['next/link',{__esModule:true,default:({href,children,...props})=>React.createElement('a',{href,...props},children)}],['../../../../lib/page-blocks/deprecated-block-modules',deprecated],['../../../../lib/page-composition/slot-module-registry',{...registry,REGISTERED_SLOT_MODULE_KINDS:kinds}],['../../../../components/admin/ui',owners]]);
+  const result={exports:{}};
+  new Function('require','module','exports',ts.transpileModule(candidate+'\nexport {modules as verificationCatalog,ModuleCard as verificationCard};',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText)(name=>{assert.ok(ports.has(name),'Hub source must use an audited local owner: '+name);return ports.get(name);},result,result.exports);
+  return result.exports;
+ }
+ function elements(markup,tag) { const tree=ast(markup),nodes=[];function visit(node){if((ts.isJsxOpeningElement(node)||ts.isJsxSelfClosingElement(node))&&node.tagName.getText(tree)===tag)nodes.push(node);ts.forEachChild(node,visit);}visit(tree);return{tree,nodes}; }
+ function attribute(node,name,tree){const prop=node.attributes.properties.find(prop=>ts.isJsxAttribute(prop)&&prop.name.getText(tree)===name);return prop?.initializer&&ts.isStringLiteral(prop.initializer)?prop.initializer.text:undefined;}
+ function inspect(output) {
+  const entries=output.verificationCatalog,active=entries.filter(row=>row.status==='active');
+  assert.deepEqual(active.map(row=>row.key),[...registry.REGISTERED_SLOT_MODULE_KINDS],'Hub active inventory must match the current canonical ordered registry exactly');
+  assert.equal(new Set(entries.map(row=>row.key)).size,entries.length,'All active/planned/deprecated identities are unique');
+  const libraries=collection.ADMIN_COLLECTION_SURFACE_ADOPTION.surfaces.find(row=>row.id==='block-template-libraries').consumerAdoptionEvidence;
+  for(const entry of active){const expected=libraries.filter(row=>row.id===entry.key+'-template-library');assert.equal(expected.length,1);assert.equal(entry.href,expected[0].route);assert.ok(entry.href.startsWith('/admin/pages-blocks/blocks/')&&!entry.href.includes('#'));assert.ok(existsSync(resolve('src/app',entry.href.slice(1),'page.tsx')),'Every active destination has a real local route');}
+  assert.deepEqual(entries.filter(row=>row.status==='planned').map(row=>row.key),['gallery','faq']);
+  assert.deepEqual(entries.filter(row=>row.status==='deprecated').map(row=>row.key),[...deprecated.DEPRECATED_BLOCK_MODULE_KEYS]);
+  const html=renderToStaticMarkup(React.createElement(output.default)),anchors=elements(html,'a');
+  const actualLinks=anchors.nodes.map(node=>attribute(node,'href',anchors.tree));
+  assert.deepEqual(actualLinks,['/admin/pages-blocks/pages',...active.map(row=>row.href)]);
+  assert.equal(elements(html,'h1').nodes.length,1);assert.equal(elements(html,'h2').nodes.length,entries.length);
+  assert.ok(html.includes('dir="rtl"')&&html.includes('data-admin-page-header'));
+  assert.equal(elements(html,'form').nodes.length,0,'The navigation Hub owns no mutation form');
+  for(const entry of entries){const card=renderToStaticMarkup(React.createElement(output.verificationCard,{module:entry})),links=elements(card,'a');assert.equal(links.nodes.length,entry.status==='active'?1:0);assert.ok(card.includes(entry.titleAr));assert.ok(card.includes(entry.status==='active'?'نشط':entry.status==='planned'?'قريبًا':'متوقف'));assert.equal(card.includes('hover:-translate-y-0.5'),entry.status==='active','Only active canonical cards are interactive');}
+  return{entries,html};
+ }
+ const tree=ast(source),binding=tree.statements.find(node=>ts.isImportDeclaration(node)&&node.moduleSpecifier.text==='../../../../lib/page-composition/slot-module-registry');
+ assert.ok(binding?.importClause?.namedBindings&&ts.isNamedImports(binding.importClause.namedBindings)&&binding.importClause.namedBindings.elements.some(node=>node.name.text==='REGISTERED_SLOT_MODULE_KINDS'&&!node.propertyName),'Hub directly adopts the existing canonical registry');
+ const original=execute();let result;
+ await test('blocks-hub-actual-SSR-canonical-inventory-routes-status-and-native-nonmutation',()=>{result=inspect(original);});
+ const baselineArg=process.argv.find(value=>value.startsWith('--baseline-file='));
+ assert.ok(baselineArg,'Hub preservation requires the captured dirty task baseline, never HEAD');
+ const before=execute(readFileSync(resolve(baselineArg.slice(16)),'utf8')).verificationCatalog;
+ await test('blocks-hub-preserves-existing-copy-and-planned-deprecated-dispositions',()=>{for(const row of before)assert.deepEqual(result.entries.find(current=>current.key===row.key),row);});
+ for(const [name,mutate]of Object.entries({
+  'omitted-registered-kind':()=>execute(source,{kinds:registry.REGISTERED_SLOT_MODULE_KINDS.slice(0,-1)}),
+  'duplicated-registered-kind':()=>execute(source,{kinds:[...registry.REGISTERED_SLOT_MODULE_KINDS,registry.REGISTERED_SLOT_MODULE_KINDS[0]]}),
+  'planned-activation':()=>{const output=execute();output.verificationCatalog.find(row=>row.key==='gallery').status='active';return output;},
+  'deprecated-activation':()=>{const output=execute();output.verificationCatalog.find(row=>row.status==='deprecated').status='active';return output;},
+  'placeholder-active-route':()=>{const output=execute();output.verificationCatalog.find(row=>row.status==='active').href='#';return output;},
+  'foreign-active-route':()=>{const output=execute();output.verificationCatalog.find(row=>row.status==='active').href='https://example.invalid';return output;},
+  'missing-active-route':()=>{const output=execute();output.verificationCatalog.find(row=>row.status==='active').href='/admin/pages-blocks/blocks/missing';return output;},
+  'unknown-active-kind':()=>{const output=execute();output.verificationCatalog.push({...output.verificationCatalog[0],key:'unknown'});return output;},
+ }))await test('blocks-hub-rejects-'+name,()=>assert.throws(()=>inspect(mutate()),assert.AssertionError));
+ for(const [name,from,to]of [['planned-link-bypass','module.status === "active"','module.status !== "deprecated"'],['inactive-link-bypass','return isActive ? (','return true ? (']])await test('blocks-hub-rejects-'+name,()=>{const candidate=source.replace(from,to);assert.notEqual(candidate,source);assert.throws(()=>inspect(execute(candidate)));});
+ await test('blocks-hub-rejects-local-card-owner',()=>{const candidate=source.replaceAll(/<(\/?)AdminCard\b/gu,'<$1section');assert.notEqual(candidate,source);assert.equal(ast(candidate).parseDiagnostics.length,0);assert.throws(()=>inspect(execute(candidate)),assert.AssertionError);});
+ const cardFile='src/components/admin/ui/AdminCard.tsx',cardSource=readFileSync(cardFile,'utf8'),cardModule={exports:{}};
+ new Function('require','module','exports',ts.transpileModule(cardSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText)(name=>{if(name==='react/jsx-runtime')return require(name);assert.equal(name,'../../../lib/admin/admin-ui-styles');return{...styles,ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME:styles.ADMIN_CARD_PREMIUM_SURFACE_CLASS_NAME+' hub-owner-propagation-proof'};},cardModule,cardModule.exports);
+ await test('blocks-hub-receives-existing-shared-Card-owner-change-with-identical-destinations',()=>{const changed=inspect(execute(source,{owners:{...ui,AdminCard:cardModule.exports.default}}));assert.equal((changed.html.match(/hub-owner-propagation-proof/g)||[]).length,result.entries.length);assert.deepEqual(changed.entries,result.entries);});
+ console.log(JSON.stringify({status:'pass',cases:checks.length,activeKinds:registry.REGISTERED_SLOT_MODULE_KINDS,planned:['gallery','faq'],deprecated:deprecated.DEPRECATED_BLOCK_MODULE_KEYS,sourceSha256:createHash('sha256').update(source).digest('hex'),boundary:'Actual current Hub and shared UI SSR with local read-only source/manifest ports. No Browser, database, hosted write, Gallery lifecycle or qualification claim.'},null,2));
+}
+if(process.argv.includes('--blocks-library-hub')){const previousFetch=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('Hub verification forbids network');};try{await verifyBlocksLibraryHub();}finally{globalThis.fetch=previousFetch;}process.exit(0);}
 async function verifyReadonlyDestinationHeaderContract() {
  const {chromium,expect: browserExpect}=require('playwright/test');
  const shell=readFileSync('src/components/admin/AdminShell.tsx','utf8');

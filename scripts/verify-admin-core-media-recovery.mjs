@@ -1,6 +1,7 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import ts from "typescript";
 import {pathToFileURL} from "node:url";
@@ -184,4 +185,5 @@ await check('actual-media-group-dispatch-never-calls-retained-callbacks', async 
 });
 const paths = [path, "scripts/fixtures/admin-core-media-recovery-journeys.mjs", "scripts/verify-admin-core-media-recovery.mjs"];
 const receipt = { status: "pass", count: checks.length, checks, sourceSha256: Object.fromEntries(paths.map(path => [path, createHash("sha256").update(readFileSync(path)).digest("hex")])), scope: "Actual producer control flow with scoped controlled SQL ports, PostgreSQL regex semantics, and actual Browser helper proof assertions. Native live locking, Storage deletion and Product Browser remain pending.", automaticCoverage: [], globalClosed: false };
-writeFileSync(".tmp-qa/core-final-closure/media-recovery-controls.json", JSON.stringify(receipt, null, 2) + "\n"); console.log(JSON.stringify(receipt));
+const evidenceRun = allocateEvidenceRun("media-recovery-controls");
+writeEvidenceFile(evidenceRun.directory + "/media-recovery-controls.json", JSON.stringify(receipt, null, 2) + "\n"); console.log(JSON.stringify(receipt));

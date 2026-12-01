@@ -1,3 +1,4 @@
+import { allocateEvidenceRun, writeEvidenceFile } from './lib/verification-evidence.mjs';
 import assert from "node:assert/strict";
 import { readFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -800,7 +801,7 @@ export async function verifyFeaturedPremiumOffline() {
   }
   const beforeSource = Buffer.from(baseline.content, "base64").toString("utf8");
   assert.equal(createHash("sha256").update(beforeSource).digest("hex").toUpperCase(), baseline.hash.toUpperCase());
-  const outputArg = process.argv.find(value => value.startsWith("--output-dir=")), outputDir = path.resolve(fixtureRoot, outputArg?.slice(13) ?? ".tmp-qa/featured-editor-preservation/current");
+  const outputArg = process.argv.find(value => value.startsWith("--output-dir=")), outputDir = allocateEvidenceRun('featured-editor-preservation', { root: fixtureRoot, requested: outputArg?.slice(13) }).directory;
   assert.ok(outputDir.startsWith(path.join(fixtureRoot, ".tmp-qa") + path.sep)); await mkdir(outputDir, { recursive: true });
   type Config = import("../src/lib/featured-modules/contract").FeaturedModuleConfig;
   type Harness = { load: (file: string, roots?: string[]) => Record<string, unknown>; files: Set<string>; state: { writes: number } };
@@ -827,7 +828,8 @@ export async function verifyFeaturedPremiumOffline() {
       const Feedback = harness.load(path.join(fixtureRoot, "src/components/admin/AdminFeedbackProvider.tsx")).default as import("react").ElementType;
       return renderToStaticMarkup(React.createElement(Feedback, null, React.createElement(Editor, { block: { id: 3, name: "Featured isolated", slug, description: "Retained internal note", status: "unpublished" }, config, editorOptions: options, assignmentContext: assignments, updateAction: noAction })));
     };
-    const native = (fields: FeaturedNativeControl[]) => fields.map(({ visible, ...field }) => { void visible; return field; }).sort((a, b) => a.name.localeCompare(b.name) || a.type.localeCompare(b.type) || a.value.localeCompare(b.value));
+    const orderedNative = (fields: FeaturedNativeControl[]) => fields.map(({ visible, ...field }) => { void visible; return field; });
+    const native = (fields: FeaturedNativeControl[]) => orderedNative(fields).sort((a, b) => a.name.localeCompare(b.name) || a.type.localeCompare(b.type) || a.value.localeCompare(b.value));
     const dataFor = (fields: FeaturedNativeControl[]) => { const data = new FormData(); for (const field of fields) if (field.submitted) data.append(field.name, field.value); return data; };
     const cases: Record<string, unknown>[] = [], negatives: string[] = [];
     const sources: Config["source"][] = [{ kind: "categories", categorySlug: "reference-category" }, ...contentTypes.map(contentType => ({ kind: "media-center" as const, contentType }))];
@@ -839,6 +841,8 @@ export async function verifyFeaturedPremiumOffline() {
       const requiredFields = ["id", "name", "slug", "description", "status", "source_kind", "selection_mode", "item_limit", "presentation_variant", "items_per_view", "show_navigation_arrows", "show_navigation_dots", "navigation_autoplay", "eyebrow", "title", "presentation_description", "cta_text", ...["eyebrow", "title", "description", "cta"].flatMap(field => ["show_" + field, field + "_bold", field + "_alignment"]), ...Object.keys(config.display).map(field => "show_" + field + "_on_page"), ...["title", ...formattingFields].flatMap(field => ["display_" + field + "_bold", "display_" + field + "_alignment"])];
       assert.ok(requiredFields.every(name => current.some(field => field.name === name)), "Every canonical config capability has its real native control");
       assert.deepEqual(native(current), native(original), "Every native field/value/enabled/submitted/limit/option preserved: " + JSON.stringify({ source, variant, mode }));
+      assert.deepEqual(orderedNative(current), orderedNative(original), "Actual native DOM order remains identical, including repeated manual IDs and hidden inactive values");
+      assert.deepEqual([...dataFor(current)], [...dataFor(original)], "Ordered successful FormData entries remain identical");
       const profile = contract.featuredPresentationProfile(variant);
       assert.equal(current.some(field => field.name === "category_slug"), source.kind === "categories"); assert.equal(current.some(field => field.name === "content_type"), source.kind === "media-center");
       assert.equal(current.filter(field => field.name === "manual_topic_ids").length, mode === "manual" ? 4 : 0);
@@ -848,7 +852,7 @@ export async function verifyFeaturedPremiumOffline() {
       const data = dataFor(current), expected = owner.buildFeaturedModuleConfig(dataFor(original)), saved = owner.buildFeaturedModuleConfig(data);
       assert.deepEqual(saved, expected, "Canonical saved shape unchanged"); assert.deepEqual(owner.buildFeaturedModuleConfig(dataFor(featuredNativeControls(render(after, saved, slug)))), saved, "Canonical save/reload/save stable");
       assert.ok(current.filter(field => ["title", "presentation_description", "cta_text", "display_title_alignment"].includes(field.name)).every(field => field.enabled && field.submitted), "Inactive display/text values still participate");
-      cases.push({ source, variant, mode, before: original, after: current, nativeParity: true, canonicalParity: true, reloadParity: true, conditional: { manualMounted: mode === "manual", sourceField: source.kind === "categories" ? "category_slug" : "content_type", countMode: profile.itemsPerView.mode, navigationMounted: profile.supportsNavigation }, boundary: "Actual React SSR and serializer/remount; event transitions and computed visibility require Browser" });
+      cases.push({ source, variant, mode, before: original, after: current, nativeParity: true, orderedNativeParity: true, orderedFormDataParity: true, canonicalParity: true, reloadParity: true, conditional: { manualMounted: mode === "manual", sourceField: source.kind === "categories" ? "category_slug" : "content_type", countMode: profile.itemsPerView.mode, navigationMounted: profile.supportsNavigation }, boundary: "Actual React SSR and serializer/remount; event transitions and computed visibility require Browser" });
       if (!representativeData && mode === "manual") { representativeData = data; representativeConfig = saved; }
     }
     assert.ok(representativeData && representativeConfig);
@@ -875,8 +879,8 @@ export async function verifyFeaturedPremiumOffline() {
     let bound = false; const visit = (node: ts.Node) => { if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(route) === "FeaturedModuleEditClient") bound = node.attributes.properties.some(attribute => ts.isJsxAttribute(attribute) && ts.isIdentifier(attribute.name) && attribute.name.text === "updateAction" && attribute.initializer && ts.isJsxExpression(attribute.initializer) && attribute.initializer.expression?.getText(route) === "updateFeaturedModule"); ts.forEachChild(node, visit); }; visit(route); assert.ok(bound, "Real route binds actual tested save action");
     const files = new Set([...after.files, ...actionHarness.files, editorFile, routeFile, "scripts/qa-featured-editor-preservation.mts", "package.json", "package-lock.json"]);
     const sourceHashes = Object.fromEntries(await Promise.all([...files].sort().map(async file => [file, createHash("sha256").update(await readFile(path.join(fixtureRoot, file))).digest("hex")])));
-    const receipt = { status: "PASS", reference: { rule: "ADMIN_UI_RULES §11.a-d", sources: ["src/components/admin/page-blocks/FeedPresentationVariantFields.tsx", "src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx"], applicability: "Source/choice/count/conditional navigation and formatted display composition; Featured owns its own profiles and does not adopt Feed independent variant storage or Search fields" }, baseline: { file: baselineOrigin, editorHash: baseline.hash }, sourceHashes, cases, negatives, savePath: { routeFile, action: "updateFeaturedModule", executedActualAction: true, parser: "buildFeaturedModuleConfig", assignments: "real parsePageIdsFromForm; external transactional write replaced by bounded in-memory port", successfulWrites: writeCount, failureRetainsSavedRow: true }, acceptance: { functional: "PASS", architecture: "consumer-only presentation; domain owners unchanged", technicalVisual: "pending Browser", ownerApproval: "pending" }, boundary: { network: false, database: false, browser: false, realAuth: false, publicRendering: false } };
-    await writeFile(path.join(outputDir, "featured-capability-preservation.json"), JSON.stringify(receipt, null, 2) + "\n");
+    const receipt = { status: "PASS", reference: { rule: "ADMIN_UI_RULES §11.a-d", sources: ["src/components/admin/page-blocks/FeedPresentationVariantFields.tsx", "src/components/admin/page-blocks/editors/SearchPlatformModuleEditor.tsx"], applicability: "Source/choice/count/conditional navigation and formatted display composition; Featured owns its own profiles and does not adopt Feed independent variant storage or Search fields" }, baseline: { file: baselineOrigin, editorHash: baseline.hash }, sourceHashes, cases, negatives, savePath: { routeFile, action: "updateFeaturedModule", executedActualAction: true, parser: "buildFeaturedModuleConfig", assignments: "real parsePageIdsFromForm; external transactional write replaced by bounded in-memory port", successfulWrites: writeCount, failureRetainsSavedRow: true }, acceptance: { functional: "PASS", architecture: "Featured entry adopts canonical form/presentation owners; this matrix preserves domain config/action contracts through isolated ports", technicalVisual: "pending Browser", ownerApproval: "pending" }, boundary: { network: false, database: false, browser: false, realAuth: false, publicRendering: false } };
+    await writeEvidenceFile(path.join(outputDir, "featured-capability-preservation.json"), JSON.stringify(receipt, null, 2) + "\n");
     console.log("Featured Premium preservation PASS: " + cases.length + " real source/variant/selection states; native/parser/remount parity; actual action success/failure and assignments. Browser/Owner pending.");
   } finally { globalThis.fetch = previousFetch; }
 }

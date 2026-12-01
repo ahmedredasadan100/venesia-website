@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
-import { access, lstat, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { lstat, readFile, realpath } from 'node:fs/promises';
+import { allocateEvidenceRun, writeEvidenceFile as writeFile, captureEvidenceScreenshot } from './lib/verification-evidence.mjs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { expect } from 'playwright/test';
@@ -17,11 +18,12 @@ function selectAdminFormLayoutProfile(args, environment) {
 }
 
 async function prepareAdminFormLayoutProfileOutput(workspaceRoot) {
-    const canonicalRoot = await realpath(workspaceRoot), evidenceRoot = path.join(workspaceRoot, '.tmp-qa');
-    await mkdir(evidenceRoot, { recursive: true });
+    const { directory } = allocateEvidenceRun('admin-form-layout-taxonomy-current', { root: workspaceRoot });
+    const evidenceRoot = path.dirname(directory);
     assert(!(await lstat(evidenceRoot)).isSymbolicLink(), 'Registered layout evidence cannot follow a symlink or junction');
-    assert.equal(await realpath(evidenceRoot), path.join(canonicalRoot, '.tmp-qa'), 'Registered layout evidence must remain inside the canonical workspace');
-    return mkdtemp(path.join(evidenceRoot, 'admin-form-layout-taxonomy-current-'));
+    assert.equal(await realpath(directory), path.join(await realpath(workspaceRoot), '.tmp-qa', path.basename(directory)),
+        'Registered layout output must remain inside the canonical workspace');
+    return directory;
 }
 
 const selectedProfile = selectAdminFormLayoutProfile(process.argv.slice(2), process.env);
@@ -42,7 +44,8 @@ const settingsFamilyScope = process.env.ADMIN_FORM_LAYOUT_SCOPE === 'settings-fa
 const metaManagerScope = process.env.ADMIN_FORM_LAYOUT_SCOPE === 'meta-manager';
 let metaParserProof = null;
 const settingsLayoutRefinement = settingsFamilyScope && ['general-security-password','general-security-final'].includes(process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE);
-assert(!process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE || settingsLayoutRefinement,'The optional refinement filter belongs only to the affected General and Security layouts');
+const settingsInlineFields = settingsFamilyScope && process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE === 'canonical-inline-fields';
+assert(!process.env.ADMIN_FORM_LAYOUT_SETTINGS_REFINE || settingsLayoutRefinement || settingsInlineFields,'The optional refinement filter belongs to the affected settings layouts');
 const settingsBefore = settingsFamilyScope && recoveryPhase === 'consistency-before';
 let settingsProgress = null;
 const settingsEvidenceRoot = path.join(root,'.tmp-qa/admin-development-batch-01/settings-family-adoption-20261025');
@@ -54,10 +57,16 @@ const finalVisualScope = process.env.ADMIN_FORM_LAYOUT_SCOPE === 'final-visual';
 const correctedLayout = recoveryPhase !== 'layout-before';
 const boundedImages = !['before', 'after', 'owner-before'].includes(recoveryPhase);
 const requestedOutput = process.env.ADMIN_FORM_LAYOUT_OUTPUT;
-const out = requestedOutput ? path.resolve(root, requestedOutput) : path.join(root, leanPixelScope ? '.tmp-qa/content25-pixel-refinement' : recoveryPhase ? `.tmp-qa/admin-ui-recovery/${recoveryPhase}` : '.tmp-qa/admin-form-layout/browser');
-assert(!requestedOutput || ((taxonomyConsistencyOnly || settingsFamilyScope || metaManagerScope) && out.startsWith(path.join(root, '.tmp-qa') + path.sep)), 'A bounded family output override must remain within the workspace .tmp-qa evidence tree');
+assert(!requestedOutput || taxonomyConsistencyOnly || settingsFamilyScope || metaManagerScope, 'A bounded family output override belongs to its registered scope');
 assert(!metaManagerScope || requestedOutput,'MetaManager requires a fresh bounded evidence output');
-if(settingsFamilyScope||metaManagerScope){try{await access(path.join(out,'receipt.json'));throw Error('Preserve the existing bounded attempt; choose a fresh output directory');}catch(error){if(error.code!=='ENOENT')throw error;}}
+const out = selectedProfile ? requestedOutput : allocateEvidenceRun('admin-form-layout', { root, requested: requestedOutput }).directory;
+let terminalReceipt;
+const terminalMessages = [];
+const stageLayoutReceipt = (file, data) => {
+    assert.equal(file, path.join(out, 'receipt.json'));
+    assert.equal(terminalReceipt, undefined, 'One final layout receipt is allowed per execution');
+    terminalReceipt = { file, data };
+};
 const settingsReadSources = new Map();
 async function fixtureSource(file) {
     const relative=path.relative(root,file),snapshot=path.join(settingsEvidenceRoot,'before',relative);
@@ -69,8 +78,7 @@ taxonomySourceFiles.push('src/components/admin/ui/AdminSlugField.tsx','src/lib/a
 const fingerprintTaxonomySources=async()=>Object.fromEntries(await Promise.all(taxonomySourceFiles.map(async file=>[file,createHash('sha256').update(await readFile(path.join(root,file))).digest('hex')])));
 const taxonomySourceHashes=consistencyScope?await fingerprintTaxonomySources():null;
 const taxonomyPresentationReference = new Map();
-await mkdir(out, { recursive: true });
-if (!leanPixelScope) await writeFile(path.join(out, 'receipt.json'), JSON.stringify({ status: 'RUNNING', phase: recoveryPhase ?? 'regression', ...(selectedProfile ? { executionProfile: selectedProfile.name } : {}) }));
+if (!leanPixelScope) await writeFile(path.join(out, 'run-started.json'), JSON.stringify({ status: 'RUNNING', phase: recoveryPhase ?? 'regression', ...(selectedProfile ? { executionProfile: selectedProfile.name } : {}) }));
 await writeGeneratedFile(path.join(out, 'loader.cjs'), `module.exports=s=>require('typescript').transpileModule(s,{compilerOptions:{jsx:4,target:9,module:99}}).outputText;`);
 await writeGeneratedFile(path.join(out, 'navigation.js'), `export {unstable_rethrow} from 'next/dist/client/components/unstable-rethrow.browser';const record=(method,href)=>(window.fixtureNavigation??=[]).push({method,href});export const useRouter=()=>({push(href){record('push',href)},replace(href){record('replace',href)},refresh(){},prefetch(){}});export const useSearchParams=()=>new URLSearchParams(location.search);export const usePathname=()=>'/admin/fixture';`);
 await writeGeneratedFile(path.join(out, 'actions.js'), `const row={id:'pages:42',resourceId:42,resourceType:'pages',title:'من نحن',slug:'about',publicPath:'/about'};export const browseAdminLinksAjax=async()=>({ok:true,results:[row]});export const browseTopicCategoriesPickerAjax=async()=>({ok:true,items:[]});export const browseMenusPickerAjax=async()=>({ok:true,menus:[]});export const browseMenuItemsPickerAjax=async()=>({ok:true,items:[]});export const resolveAdminLinkAjax=async v=>({ok:true,display:{kind:v.link_kind,kindLabel:v.link_kind==='external'?'خارجي':'صفحة',title:v.link_kind==='external'?v.href:'من نحن',publicPath:(v.href||'/about')+(v.anchor?'#'+v.anchor:''),target:v.target||'_self'}});export const updateHeroTemplateDetails=async()=>{throw Error('No persistence transport permitted')};`);
@@ -155,11 +163,12 @@ const compiler = webpack({
     module:{rules:[{test:/\.module\.css$/,type:'javascript/auto'},...(leanPixelScope?[]:[{test:/\.[jt]sx?$/,exclude:/node_modules/,use:path.join(out,'loader.cjs')}])]},devtool:false
 });
 let inMemoryBundle;
-if(leanPixelScope)compiler.hooks.shouldEmit.tap('AdminFormFixtureMemory',()=>false);
+compiler.hooks.shouldEmit.tap('AdminFormFixtureMemory',()=>false);
 await new Promise((resolve,reject)=>compiler.run((error,stats)=>{
-    if(leanPixelScope&&stats&&!stats.hasErrors())inMemoryBundle=Buffer.from(stats.compilation.assets['bundle.js'].source());
+    if(stats&&!stats.hasErrors())inMemoryBundle=Buffer.from(stats.compilation.assets['bundle.js'].source());
     compiler.close(closeError=>error||closeError||stats.hasErrors()?reject(error||closeError||Error(stats.toString({all:false,errors:true}))):resolve());
 }));
+if(!leanPixelScope)await writeFile(path.join(out,'bundle.js'),inMemoryBundle);
 const binary = await require('sharp')({ create: { width: 400, height: 600, channels: 3, background: '#8d7044' } }).png().toBuffer();
 async function inspectLinkIcons(fields) {
     const evidence = await fields.evaluateAll(elements => elements.filter(element => element.getBoundingClientRect().width > 0).map(element => ({
@@ -311,7 +320,7 @@ async function exerciseConsistency(page) {
         await expect(form.getByText('فشل حفظ تجريبي',{exact:true})).toBeVisible();
         await expect(form.locator('[name="name"]')).toHaveValue('اسم محفوظ بعد رفض محلي');await expect(toggle).not.toBeChecked();
         const after=await form.locator('[data-admin-form-switch-surface]').boundingBox();assert.equal(after.height,before.height,'Error must not stretch natural publication switch');
-        await form.screenshot({path:path.join(out,'consistency-'+kind+'-error-1440.png')});
+        await captureEvidenceScreenshot(form,{path:path.join(out,'consistency-'+kind+'-error-1440.png')});
     }
     return {featured:'Keyboard Bold/Alignment/Visibility; canonical buildFeaturedModuleConfig serialization and remount',button:'Keyboard picker trap/focus return, target/alignment/icon visibility/position, link anchor, FormData/remount, clear-link state',topics:'Edit content type lock, category/series dependent filtering and stale-series reset; rejected save retains fields; create disabled series and automatic slug',taxonomy:'Keyboard publication switch and rejected-save field preservation; error geometry retains natural toggle height',boundary:'Isolated in-memory/localStorage save transports only; no native Server Actions, database, publishing or production mutations'};
 }
@@ -327,9 +336,9 @@ async function captureTaxonomyCreate(page) {
             const form=page.locator('[data-family="consistency-'+kind+'"]');
             const row=await form.evaluate(f=>{const rect=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height};};const grid=f.querySelector('[data-admin-form-grid]');return {overflow:f.scrollWidth>f.clientWidth+1,grid:rect(grid),children:[...grid.children].map(e=>({box:rect(e),label:rect(e.children[0]),control:rect(e.querySelector('input:not([type="hidden"]),[role="combobox"],[data-admin-form-switch-surface]'))})),toggle:rect(f.querySelector('[data-admin-form-switch-surface]'))};});
             assert.equal(row.overflow,false,JSON.stringify({kind,width,row}));assert(row.toggle.h<60);
-            if(width>=1280)assert(row.children.slice(0,3).every(f=>Math.abs(f.control.y-row.children[0].control.y)<2),JSON.stringify({kind,width,row}));
+            if(width>=1280)assert(row.children.every(f=>Math.abs(f.box.y-row.children[0].box.y)<2&&Math.abs(f.box.w-row.children[0].box.w)<2),JSON.stringify({kind,width,row}));
             rows.push({kind,width,...row,panel:await inspectTaxonomyPanel(form.locator('form'),kind,'create',width)});
-            if([1440,390].includes(width))await form.screenshot({path:path.join(out,'consistency-'+kind+'-create-'+width+'.png')});
+            if([1440,390].includes(width))await captureEvidenceScreenshot(form,{path:path.join(out,'consistency-'+kind+'-create-'+width+'.png')});
         }
     }
     const form=page.locator('[data-family="consistency-series"]');
@@ -359,6 +368,69 @@ async function scrollTaxonomyFixture(page, target) {
         if(host)host.scrollTo(0,top);else scrollTo(0,top);
     },target);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+}
+
+async function inspectCanonicalInlineFieldRows(scope, names, excluded = []) {
+    const evidence = await scope.evaluate((root, { names, excluded }) => {
+        const rowFor = name => {
+            const native = [...root.querySelectorAll('[name]')].find(node => node.name === name);
+            return native?.closest('[data-admin-form-field]') ?? native?.closest('label') ?? null;
+        };
+        const box = node => {
+            const { x, y, width, height, right, bottom } = node.getBoundingClientRect();
+            return { x, y, width, height, right, bottom };
+        };
+        const observe = name => {
+            const row = rowFor(name);
+            if (!row) return null;
+            const style = getComputedStyle(row);
+            const label = row.querySelector(':scope > [data-admin-form-field-label]');
+            const slot = row.querySelector(':scope > [data-admin-form-field-control]');
+            return {
+                name, display: style.display, wrap: style.flexWrap, align: style.alignItems,
+                direction: style.direction, gap: style.columnGap, box: box(row),
+                gapSetting: style.getPropertyValue('--admin-inline-field-gap').trim(), classes: row.className,
+                overflow: row.scrollWidth > row.clientWidth + 1,
+                label: label && { ...box(label), basis: getComputedStyle(label).flexBasis },
+                control: slot && { ...box(slot), basis: getComputedStyle(slot).flexBasis },
+            };
+        };
+        const documentStyle = root.ownerDocument.documentElement.style;
+        const previous = documentStyle.getPropertyValue('--admin-inline-field-gap');
+        const previousPriority = documentStyle.getPropertyPriority('--admin-inline-field-gap');
+        const orderedPayload = () => [...new FormData(root)].map(([name, value]) => [name, typeof value === 'string' ? value : value.name]);
+        const nativeBefore = JSON.stringify(orderedPayload());
+        const before = names.map(observe), untouched = excluded.map(observe);
+        try {
+            documentStyle.setProperty('--admin-inline-field-gap', '16px');
+            return { before, after: names.map(observe), untouched, afterUntouched: excluded.map(observe), nativePayloadPreserved: nativeBefore === JSON.stringify(orderedPayload()) };
+        } finally {
+            if (previous) documentStyle.setProperty('--admin-inline-field-gap', previous, previousPriority);
+            else documentStyle.removeProperty('--admin-inline-field-gap');
+        }
+    }, { names, excluded });
+    for (const [index, row] of evidence.before.entries()) {
+        assert(row?.label && row.control, names[index] + ' uses the canonical label and control slots');
+        assert.deepEqual([row.display, row.wrap, row.align, row.direction, row.gap], ['flex','wrap','center','rtl','12px'], JSON.stringify(row));
+        assert.equal(row.overflow, false, row.name + ' stays within the field row');
+        for (const box of [row.label, row.control]) {
+            assert(box.width > 0 && box.x >= row.box.x - 1 && box.right <= row.box.right + 1, row.name + ' slots fit within the original card');
+        }
+        const required = Number.parseFloat(row.label.basis) + Number.parseFloat(row.control.basis) + Number.parseFloat(row.gap);
+        assert(Number.isFinite(required), row.name + ' inherits the shared field basis');
+        if (row.box.width >= required + 1) {
+            assert(row.control.right <= row.label.x + 1, row.name + ' follows the title in RTL: ' + JSON.stringify(row));
+            assert(Math.abs(row.label.y + row.label.height / 2 - row.control.y - row.control.height / 2) <= 1, row.name + ' uses vertically centered slots: ' + JSON.stringify(row));
+        } else {
+            assert(row.control.y >= row.label.bottom - 1, row.name + ' wraps below the title when its column is narrow');
+        }
+        assert.equal(evidence.after[index]?.gap, '16px', row.name + ' follows a single shared owner change without altering its JSX');
+    }
+    for (const row of evidence.untouched) assert(row, 'The excluded control remains mounted');
+    const withoutSetting = row => ({ ...row, gapSetting: undefined });
+    assert.deepEqual(evidence.afterUntouched.map(withoutSetting), evidence.untouched.map(withoutSetting), 'Specialized controls keep their original geometry when the canonical gap changes');
+    assert.equal(evidence.nativePayloadPreserved, true, 'The presentation change does not change ordered native FormData');
+    return evidence;
 }
 
 async function measureTaxonomySpacing(form, actionSelector = '[data-admin-form-action="save"]') {
@@ -400,7 +472,7 @@ async function captureTaxonomySpacing(page, before = false) {
         await scrollTaxonomyFixture(page,0);
         const normal=await measureTaxonomySpacing(form),reference=taxonomyPresentationReference.get(width>=768?'desktop':'mobile'),expected=reference.spacing.preActionsGap;
         const prefix='taxonomy-spacing-'+kind+'-'+mode+'-'+width;
-        await form.screenshot({path:path.join(out,prefix+'-normal.png')});
+        await captureEvidenceScreenshot(form,{path:path.join(out,prefix+'-normal.png')});
         if(before){assert([...normal.sectionGaps,normal.preActionsGap].every(gap=>Math.abs(gap)<0.5),'The BEFORE receipt must reproduce the proven zero-gap defect');}
         else assertTaxonomySpacing(normal,expected,kind);
         let negatives;
@@ -418,7 +490,7 @@ async function captureTaxonomySpacing(page, before = false) {
         const stickyHeight=Math.max(210,Math.ceil(normal.form.h-70));
         await page.setViewportSize({width,height:stickyHeight});await scrollTaxonomyFixture(page,0);
         let sticky=await measureTaxonomySpacing(form);
-        await writeFile(path.join(out,'spacing-current-case.json'),JSON.stringify({kind,mode,width,normal,sticky},null,2));
+        await writeFile(path.join(out,'spacing-case-'+kind+'-'+mode+'-'+width+'.json'),JSON.stringify({kind,mode,width,normal,sticky},null,2));
         assert.equal(sticky.sticky.position,'sticky');assert.equal(sticky.sticky.bottom,'20px');
         const isPinned=row=>Math.abs(row.sticky.viewportBottomGap-20)<1&&Math.abs(row.actions.y-(normal.actions.y-row.scrollY))>0.5;
         const initialSticky=sticky;
@@ -428,13 +500,13 @@ async function captureTaxonomySpacing(page, before = false) {
             assert(sticky.visible.every(button=>button.visible&&button.hit),'Both native actions remain visible and hit-testable while sticky');}
         assert.deepEqual(sticky.native,normal.native,'Viewport and sticky movement preserve actual native field values and flags');
         assert.deepEqual(sticky.sectionGaps,normal.sectionGaps,'Sticky Actions preserve the normal section cadence');
-        await page.screenshot({path:path.join(out,prefix+'-sticky.png')});
+        await captureEvidenceScreenshot(page,{path:path.join(out,prefix+'-sticky.png')});
         await scrollTaxonomyFixture(page,'end');
         const bottom=await measureTaxonomySpacing(form);
         if(!before){assert.equal(bottom.previousMarginEnd,reference.spacing.previousMarginEnd,'Sticky keeps the exact reference space reserved in normal flow');
             assert.deepEqual(bottom.sectionGaps,normal.sectionGaps);assert(bottom.preActionsGap>0,'The final Section remains visibly separated from Actions at the bottom-sticky boundary');}
         assert(bottom.visible.every(button=>button.visible&&button.hit),'Both native actions remain reachable after scrolling to the last Section');
-        await page.screenshot({path:path.join(out,prefix+'-bottom.png')});
+        await captureEvidenceScreenshot(page,{path:path.join(out,prefix+'-bottom.png')});
         cases.push({kind,mode,width,status:before?'KNOWN_REGRESSION':'PASS',expectedReferenceGap:expected,normal,initialSticky,sticky,bottom,negatives,screenshots:['normal','sticky','bottom'].map(state=>prefix+'-'+state+'.png')});
     }
     return cases;
@@ -453,14 +525,14 @@ async function captureTaxonomyReference(page) {
         assert(title,'Actual Topic title label is required as the presentation reference');assert.equal(title.paint.size,'12px');assert.equal(title.paint.inset,'12px');assert.equal(title.gap,'8px');assert.equal(title.required.length,1);
         assert.equal(spacing.stack.tag,'DIV');assert.equal(spacing.stack.insidePendingFields,true);assert.equal(spacing.stack.runtimeToken,false);assert.equal(spacing.preActionsGap,20,'The actual ContentEditorShell reference must prove its current 20px cadence');
         const reference={width,paint,spacing,referenceOwner:'Actual ContentEditorShell and ContentBasicDataPanel; single Basic tab, isolated save transport; no authenticated live-route proof',label:title.paint,required:title.required[0],hints:{standalone:hint,label:labelHint},hintBoundary:'Canonical shared helper probes in standalone and canonical label contexts; actual Topic basic-data Panel has no equivalent taxonomy relation hint. The helper inherits context weight.',screenshot:'taxonomy-topic-reference-'+width+'.png'};
-        await form.screenshot({path:path.join(out,reference.screenshot)});
+        await captureEvidenceScreenshot(form,{path:path.join(out,reference.screenshot)});
         const height=Math.max(210,Math.ceil(spacing.form.h-70));await page.setViewportSize({width,height});await scrollTaxonomyFixture(page,0);reference.initialSticky=await measureTaxonomySpacing(form);
         await scrollTaxonomyFixture(page,spacing.form.y+spacing.form.h+16-height);reference.bottom=await measureTaxonomySpacing(form);
         reference.sticky=[reference.initialSticky,reference.bottom].find(row=>Math.abs(row.sticky.viewportBottomGap-20)<1&&row.visible.every(button=>button.visible&&button.hit));
         await writeFile(path.join(out,'spacing-topic-reference-'+width+'.json'),JSON.stringify(reference,null,2));
         assert(reference.sticky,'The actual Topic Actions provide a genuinely pinned and hit-testable bottom-sticky reference');
         await scrollTaxonomyFixture(page,reference.sticky.scrollY);
-        await page.screenshot({path:path.join(out,'taxonomy-topic-reference-sticky-'+width+'.png')});
+        await captureEvidenceScreenshot(page,{path:path.join(out,'taxonomy-topic-reference-sticky-'+width+'.png')});
         taxonomyPresentationReference.set(width>=768?'desktop':'mobile',reference);references.push(reference);
     }
     return references;
@@ -475,11 +547,43 @@ async function inspectTaxonomyPanel(form, kind, mode, width) {
         const grid=card.querySelector('[data-admin-form-grid]'),style=getComputedStyle(card),headerStyle=getComputedStyle(header);
         return {dir:getComputedStyle(root).direction,overflow:root.scrollWidth>root.clientWidth+1,headers:root.querySelectorAll('[data-admin-tab-section-heading]').length,headerPresentation:header.dataset.adminTabSectionPresentation,card:rect(card),padding:[style.paddingTop,style.paddingRight,style.paddingBottom,style.paddingLeft],header:rect(header),headerPadding:[headerStyle.paddingTop,headerStyle.paddingInlineStart,headerStyle.paddingInlineEnd],charcoal:headerStyle.getPropertyValue('--admin-section-header-surface').trim(),title:title.textContent,titleSize:getComputedStyle(title).fontSize,titleWeight:getComputedStyle(title).fontWeight,frame:rect(frame),glyph:rect(glyph),accentCount:header.querySelectorAll('[data-admin-tab-section-accent="premium"]').length,gridPresentation:grid.dataset.adminFormGrid,columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,controlBoxes:[...grid.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]),button[role="combobox"]')].filter(e=>e.getBoundingClientRect().width>1).map(e=>({name:e.name||e.id,...rect(e)})),nativeSources:[...grid.querySelectorAll('select')].map(e=>({name:e.name,hidden:e.getAttribute('aria-hidden'),tabIndex:e.tabIndex,source:e.hasAttribute('data-admin-form-listbox-source')})),actions:root.querySelectorAll('[data-admin-form-action="save"]').length,closeActions:root.querySelectorAll('[data-admin-form-action="close"]').length,fields:[...root.querySelectorAll('[name]')].map(e=>e.name),bodyText:card.textContent};
     }, kind+'-basic-data');
+    paint.identityFields = await form.locator('[data-admin-form-grid]').first().evaluate(grid => {
+        const box = node => { const r=node.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}; };
+        return {grid:box(grid),gap:getComputedStyle(grid).columnGap,rowGap:getComputedStyle(grid).rowGap,fields:[...grid.children].map(field=>{
+            const control=field.querySelector('input:not([type="hidden"]):not([type="checkbox"]),button[role="combobox"],[data-admin-form-switch-surface]');
+            const label=field.querySelector('[data-admin-form-label-text]') ?? field.querySelector(':scope > span');
+            return {field:box(field),control:box(control),label:label?{text:label.textContent.trim(),...box(label)}:null,names:[...field.querySelectorAll('[name]')].map(input=>input.name)};
+        })};
+    });
     assert.equal(paint.dir,'rtl');assert.equal(paint.overflow,false);assert.equal(paint.headers,kind==='category'?2:1);assert.equal(paint.headerPresentation,'premium');
     assert.deepEqual(paint.padding,['12px','12px','12px','12px']);assert.deepEqual(paint.headerPadding,['12px','24px','12px']);
     assert.equal(paint.charcoal,'rgba(8,13,22,0.82)');assert.equal(paint.title,kind==='series'?'بيانات السلسلة':'بيانات التصنيف');
     assert.equal(paint.titleSize,'14px');assert.equal(paint.titleWeight,'600');assert.equal(paint.frame.w,40);assert.equal(paint.frame.h,40);assert.equal(paint.glyph.w,20);assert.equal(paint.glyph.h,20);assert.equal(paint.accentCount,1);
-    assert.equal(paint.gridPresentation,'aligned-fields');assert.equal(paint.columns,mode==='edit'?(width>=768?3:1):(width>=1280?4:width>=640?2:1));
+    assert.equal(paint.gridPresentation,'aligned-fields');assert.equal(paint.columns,mode==='edit'?(paint.identityFields.grid.w>=768?3:1):(width>=1280?4:width>=640?2:1));
+    const relationName = kind === 'series' ? 'category_id' : 'parent_id';
+    const excluded = mode === 'create' ? ['slug','is_published'] : ['is_published'];
+    const inlineFields = await inspectCanonicalInlineFieldRows(form, ['name',relationName], excluded);
+    if(mode==='edit'){
+        const widths=[360,180,160],identity=paint.identityFields,wide=identity.grid.w>=768;
+        assert.equal(identity.fields.length,3);assert.equal(identity.gap,'16px');assert.equal(identity.rowGap,'16px');
+        assert.deepEqual(identity.fields.map(field=>field.names.filter((name,index,names)=>names.indexOf(name)===index)),[['name'],[kind==='series'?'category_id':'parent_id'],['is_published']]);
+        for(const [index,field]of identity.fields.entries()){
+            const expected=Math.min(identity.grid.w,widths[index]);
+            assert(Math.abs(field.field.w-expected)<1,kind+' complete identity field width '+index+JSON.stringify(field));
+            assert(field.control.w>0 && field.control.x>=field.field.x-1 && field.control.right<=field.field.right+1,kind+' native control remains inside its capped field '+index);
+            if(index===2)assert(Math.abs(field.control.w-expected)<1,kind+' status control keeps its existing width');
+            assert.equal(field.control.h,44,kind+' retains native control height');
+            assert(field.label&&field.label.w>0&&field.label.h>0,kind+' visible complete label');
+            assert(field.label.x>=field.field.x-1&&field.label.right<=field.field.right+1,kind+' label stays inside its capped field');
+            if(wide){assert(Math.abs(field.field.y-identity.fields[0].field.y)<1);if(index)assert(Math.abs(identity.fields[index-1].field.x-field.field.right-16)<1);}
+            else{assert(Math.abs(field.field.right-identity.grid.right)<1);if(index)assert(field.field.y>identity.fields[index-1].field.y);}
+        }
+        assert(Math.abs(identity.fields[0].field.right-identity.grid.right)<1,kind+' aligns at logical RTL start');
+        if(wide)assert(Math.abs(identity.fields[2].field.x-identity.grid.x-(identity.grid.w-732))<1,kind+' leaves remaining space without stretching');
+    }else{
+        assert.equal(paint.identityFields.fields.length,4,'Create keeps its legitimate four-field/default layout');
+        assert.deepEqual(paint.identityFields.fields.flatMap(field=>field.names.filter((name,index,names)=>names.indexOf(name)===index)),kind==='series'?['name','slug','category_id','is_published']:['name','parent_id','slug','is_published'],'Create native field and Tab order is unchanged');
+    }
     assert(paint.controlBoxes.every(control=>control.h>=44&&control.x>=paint.card.x&&control.x+control.w<=paint.card.x+paint.card.w+1));
     assert.equal(paint.nativeSources.length,1);assert.equal(paint.nativeSources[0].name,kind==='series'?'category_id':'parent_id');assert.equal(paint.nativeSources[0].hidden,'true');assert.equal(paint.nativeSources[0].tabIndex,-1);assert.equal(paint.nativeSources[0].source,true);
     assert.equal(paint.actions,1);assert.equal(paint.closeActions,1);assert(!paint.bodyText.includes('BASIC DATA'));
@@ -498,7 +602,7 @@ async function inspectTaxonomyPanel(form, kind, mode, width) {
         if(kind==='category'){assert.equal(roles.color.independent,true);assert.equal(roles.color.after,true);assert.equal(roles.color.containsPicker,true);assert.deepEqual(roles.color.surface,roles.header.card);assert.deepEqual(roles.color.header,roles.header.surface);assert.deepEqual(sharedIdentity(roles.color.identity),sharedIdentity(reference.paint.header.identity));assert.equal(roles.color.legend.w,1);assert.equal(roles.color.legend.h,1);assert.equal(roles.color.legend.position,'absolute');assert.equal(roles.color.legend.clipPath,'inset(50%)');assert.equal(roles.color.buttons,11);}
         else assert.equal(roles.color,null);
     }
-    return {kind,mode,width,...paint,roles};
+    return {kind,mode,width,...paint,roles,inlineFields};
 }
 
 async function exerciseTaxonomyPanels(page) {
@@ -513,7 +617,7 @@ async function exerciseTaxonomyPanels(page) {
         await name.waitFor();await page.evaluate(()=>document.fonts.ready);
         const normal=await inspectTaxonomyPanel(form,kind,mode,width),initialName=await name.inputValue(),initialChecked=await toggle.isChecked();
         const initialRevision=mode==='edit'?await form.locator('[name="expected_updated_at"]').inputValue():null;
-        const screenshot=async state=>{const file='taxonomy-'+kind+'-'+mode+'-'+state+'-'+width+'.png';await form.screenshot({path:path.join(out,file)});return file;};
+        const screenshot=async state=>{const file='taxonomy-'+kind+'-'+mode+'-'+state+'-'+width+'.png';await captureEvidenceScreenshot(form,{path:path.join(out,file)});return file;};
         const screenshots=[await screenshot('normal')];
         await expect(form).toHaveAttribute('data-admin-form-dirty','false');
         await page.emulateMedia({reducedMotion:'reduce'});const reduced=await inspectTaxonomyPanel(form,kind,mode,width);assert.deepEqual(reduced.roles,normal.roles,'Reduced-motion media retains the approved resting presentation and geometry');await page.emulateMedia({reducedMotion:'no-preference'});
@@ -581,7 +685,7 @@ async function exerciseTaxonomyPanels(page) {
         const reloaded=page.locator('[data-family="consistency-'+kind+'"] form[data-admin-form-runtime]');
         await expect(reloaded).toHaveAttribute('data-admin-form-mode','edit');await expect(reloaded.locator('[name="name"]')).toHaveValue(retainedName);await expect(reloaded.locator('[name="id"]')).toHaveValue(String(saved.id));await expect(reloaded.locator('[name="expected_updated_at"]')).toHaveValue(saved.updated_at);await expect(reloaded.locator('select[name="'+relation+'"]')).toHaveValue('18');await expect(reloaded).toHaveAttribute('data-admin-form-dirty','false');
         if(kind==='category')await expect(reloaded.locator('[name="color_token"]')).toHaveValue(saved.color_token);
-        screenshots.push('taxonomy-'+kind+'-'+mode+'-local-reload-'+width+'.png');await reloaded.screenshot({path:path.join(out,screenshots.at(-1))});
+        screenshots.push('taxonomy-'+kind+'-'+mode+'-local-reload-'+width+'.png');await captureEvidenceScreenshot(reloaded,{path:path.join(out,screenshots.at(-1))});
         await reloaded.locator('[data-admin-form-action="close"]').click();assert.deepEqual(await page.evaluate(()=>window.fixtureNavigation),[{method:'push',href:expectedList}]);await expect(page.getByRole('dialog')).toHaveCount(0);
         cases.push({kind,mode,width,status:'PASS',normal,pending,reducedMotion:{restingRolesIdentical:true,media:'reduce'},colorPalette,keyboard:'Focus/name; searchable listbox filter/ArrowDown/Enter/Escape without submit; publication Space; dirty Close/Escape focus return',initialRevision,submitted,saved,transport,screenshots,proof:'Actual current taxonomy consumer and Form Runtime; native names, canonical taxonomy schema, local delayed/rejected/throw/relation/color/conflict/success ports and local saved-record remount. No hosted Action, Auth, SQL or database persistence claim.'});
     }
@@ -661,9 +765,9 @@ async function runPixelRefinement(page) {
     const headerTop=await header.evaluate(e=>e.getBoundingClientRect().y+scrollY);
     await page.evaluate(y=>scrollTo(0,y),headerTop-12);
     const screenshot=path.join(out,'content25-desktop.png');
-    if(pixelScreenshotEnabled){await page.screenshot({path:screenshot});console.log('PIXEL_DESKTOP_CAPTURE '+screenshot);}
+    if(pixelScreenshotEnabled){await captureEvidenceScreenshot(page,{path:screenshot});console.log('PIXEL_DESKTOP_CAPTURE '+screenshot);}
     else console.log('PIXEL_DESKTOP_CAPTURE skipped; approved PNG preserved');
-    if(process.env.ADMIN_FORM_LAYOUT_PREVIEW_PATH){await page.screenshot({path:process.env.ADMIN_FORM_LAYOUT_PREVIEW_PATH});console.log('PIXEL_TEMP_PREVIEW '+process.env.ADMIN_FORM_LAYOUT_PREVIEW_PATH);}
+    if(process.env.ADMIN_FORM_LAYOUT_PREVIEW_PATH){await captureEvidenceScreenshot(page,{path:path.join(out,path.basename(process.env.ADMIN_FORM_LAYOUT_PREVIEW_PATH))});console.log('PIXEL_TEMP_PREVIEW '+path.join(out,path.basename(process.env.ADMIN_FORM_LAYOUT_PREVIEW_PATH)));}
     const measurements=[];
     for(const width of [1681,1280,1024,768,390,375]){
         await page.setViewportSize({width,height:936});
@@ -686,7 +790,7 @@ async function runPixelRefinement(page) {
             const mobileSave=main.locator('button[type="submit"]');await mobileSave.scrollIntoViewIfNeeded();await expect(mobileSave).toBeInViewport({ratio:1});
             const painted=await mobileSave.evaluate(e=>{const r=e.getBoundingClientRect(),bar=e.closest('.sticky'),s=getComputedStyle(bar);return {box:{x:r.x,y:r.y,w:r.width,h:r.height},footerHeight:bar.getBoundingClientRect().height,visible:s.visibility,opacity:s.opacity,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===e};});
             assert.equal(painted.visible,'visible');assert.equal(painted.opacity,'1');assert.equal(painted.hit,true);assert(painted.box.w>=44&&painted.box.h>=44);console.log('MOBILE_FOOTER_PAINT '+JSON.stringify(painted));
-            if(process.env.ADMIN_FORM_LAYOUT_MOBILE_PREVIEW_PATH){await page.screenshot({path:process.env.ADMIN_FORM_LAYOUT_MOBILE_PREVIEW_PATH});console.log('PIXEL_TEMP_MOBILE_PREVIEW '+process.env.ADMIN_FORM_LAYOUT_MOBILE_PREVIEW_PATH);}
+            if(process.env.ADMIN_FORM_LAYOUT_MOBILE_PREVIEW_PATH){await captureEvidenceScreenshot(page,{path:path.join(out,path.basename(process.env.ADMIN_FORM_LAYOUT_MOBILE_PREVIEW_PATH))});console.log('PIXEL_TEMP_MOBILE_PREVIEW '+path.join(out,path.basename(process.env.ADMIN_FORM_LAYOUT_MOBILE_PREVIEW_PATH)));}
         }
         try{
             assert.equal(row.overflow,false);assert(row.panels.every(p=>!p.overflow));assert(row.cards.every(c=>!c.overflow));assert.equal(row.cards.length,4);
@@ -702,7 +806,7 @@ async function runPixelRefinement(page) {
             assert.equal(row.scale.footerTitle,'14px');assert.equal(row.scale.footerDescription,'12px');assert.equal(row.scale.save,'14px');assert(row.scale.bodyControls.every(size=>size==='14px'));
             assert(row.hitAreas.every(control=>control.box.w>=44&&control.box.h>=44),'Every body interaction retains a minimum44px hit area');
 
-        }catch(error){if(pixelScreenshotEnabled&&width<=390)await page.screenshot({path:path.join(out,'content25-mobile-discrepancy.png')});throw error;}
+        }catch(error){if(pixelScreenshotEnabled&&width<=390)await captureEvidenceScreenshot(page,{path:path.join(out,'content25-mobile-discrepancy.png')});throw error;}
     }
     console.log('PIXEL_GEOMETRY '+JSON.stringify(measurements.map(r=>({width:r.width,heading:r.heading,panels:r.panels,cards:r.cards.map(c=>({kind:c.kind,box:c.box})),footer:r.footer}))));
     console.log('STANDARD_SCALE '+JSON.stringify({baseline:{body:418,total:672},current:{body:measurements[0].panels[0].box.h,total:measurements[0].footer.y+measurements[0].footer.h-measurements[0].heading.y},scale:measurements[0].scale}));
@@ -737,7 +841,7 @@ async function runPixelRefinement(page) {
     await inspectLinkIcons(defaultLink);
     await runSharedPresentation(page);
     assert.deepEqual(errors,[]);
-    console.log('PASS pixel-refinement: actual ContentModuleEditClient CTA header and save footer; six RTL widths; paired control baselines; keyboard picker select/clear and focus return; hidden icon position; isolated serialization/remount and pending save; inactive-tab styling isolation; unchanged default link icons; no live persistence. Screenshot output obeys ADMIN_FORM_LAYOUT_SCREENSHOT; no report or bundle retained.');
+    terminalMessages.push('PASS pixel-refinement: actual ContentModuleEditClient CTA header and save footer; six RTL widths; paired control baselines; keyboard picker select/clear and focus return; hidden icon position; isolated serialization/remount and pending save; inactive-tab styling isolation; unchanged default link icons; no live persistence. Screenshot output obeys ADMIN_FORM_LAYOUT_SCREENSHOT; no report or bundle retained.');
 }
 
 async function runButtonRefinement(page) {
@@ -778,12 +882,12 @@ async function runButtonRefinement(page) {
             assert.deepEqual(row.cards.map(c=>c.fields),before.rows.find(r=>r.width===width).cards.map(c=>c.fields),'Target, alignment, icon and position retain exact control order');
         }
         linkEvidence.push({width,fields:await inspectLinkIcons(button.locator('[data-admin-link-field]'))});
-        await button.screenshot({path:path.join(out,'content-button-'+width+'.png')});
+        await captureEvidenceScreenshot(button,{path:path.join(out,'content-button-'+width+'.png')});
     }
     if(recoveryPhase==='button-refinement-after')await exerciseConsistencyButton(page);
     assert.deepEqual(errors,[]);
-    await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,rows,linkEvidence,errors,journeys:recoveryPhase==='button-refinement-after'?'Reused actual Story keyboard link picker focus trap/return, target/alignment/icon conditional visibility and position, anchor, isolated serialization/remount and clear-link state':null,scope:'Only actual AboutIntroModuleEditor home-story CTA; real existing CSS and link controls; controlled local transports; no authenticated live route, native server persistence or production writes'},null,2));
-    console.log('PASS '+recoveryPhase+' scoped actual Story button');
+    await stageLayoutReceipt(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,rows,linkEvidence,errors,journeys:recoveryPhase==='button-refinement-after'?'Reused actual Story keyboard link picker focus trap/return, target/alignment/icon conditional visibility and position, anchor, isolated serialization/remount and clear-link state':null,scope:'Only actual AboutIntroModuleEditor home-story CTA; real existing CSS and link controls; controlled local transports; no authenticated live route, native server persistence or production writes'},null,2));
+    terminalMessages.push('PASS '+recoveryPhase+' scoped actual Story button');
 }
 
 async function runConsistency(page) {
@@ -792,7 +896,7 @@ async function runConsistency(page) {
         const spacingBefore=recoveryPhase==='consistency-before',spacing=await captureTaxonomySpacing(page,spacingBefore);
         if(spacingBefore){
             assert.deepEqual(errors,[]);assert.deepEqual(await fingerprintTaxonomySources(),taxonomySourceHashes);
-            await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'EXPECTED_REGRESSION',phase:recoveryPhase,familyFilter:'taxonomy',sourceHashes:taxonomySourceHashes,sharedDefaults,presentationReferences,spacing,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'BEFORE causal reproduction: actual Category/Series Create/Edit at Desktop/Mobile RTL normal, genuine bottom-sticky and final-section scroll. The actual ContentEditorShell reference measures20px; affected consumers measure0px. Isolated components/CSS/transports only; no authenticated live-route observation or hosted writes.'},null,2));
+            await stageLayoutReceipt(path.join(out,'receipt.json'),JSON.stringify({status:'EXPECTED_REGRESSION',phase:recoveryPhase,familyFilter:'taxonomy',sourceHashes:taxonomySourceHashes,sharedDefaults,presentationReferences,spacing,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'BEFORE causal reproduction: actual Category/Series Create/Edit at Desktop/Mobile RTL normal, genuine bottom-sticky and final-section scroll. The actual ContentEditorShell reference measures20px; affected consumers measure0px. Isolated components/CSS/transports only; no authenticated live-route observation or hosted writes.'},null,2));
             console.log('EXPECTED_REGRESSION taxonomy spacing BEFORE: 4 actual Create/Edit consumers x Desktop/Mobile; missing20px cadence reproduced and preserved');
             return;
         }
@@ -804,14 +908,31 @@ async function runConsistency(page) {
             for(const kind of ['series','category']){
                 const form=page.locator('[data-family="consistency-'+kind+'"] form');
                 measurements.push(await inspectTaxonomyPanel(form,kind,'edit',width));
-                if([1440,390].includes(width))await form.screenshot({path:path.join(out,'taxonomy-'+kind+'-edit-normal-'+width+'.png')});
+                if([1440,390].includes(width))await captureEvidenceScreenshot(form,{path:path.join(out,'taxonomy-'+kind+'-edit-normal-'+width+'.png')});
             }
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
         }
+        await page.setViewportSize({width:1440,height:1100});
+        const narrowIdentity=[];
+        for(const kind of ['series','category']){
+            const form=page.locator('[data-family="consistency-'+kind+'"] form'),style=await form.getAttribute('style');
+            await form.evaluate(node=>{node.style.maxWidth='640px';node.style.width='100%';});
+            try{
+                const before=await inspectTaxonomyPanel(form,kind,'edit',1440),native=await form.evaluate(node=>[...new FormData(node)]);
+                assert(before.identityFields.grid.w<768,'Large viewport must exercise a genuinely narrow form container');
+                const name=form.locator('input[name="name"]'),trigger=form.getByRole('combobox'),toggle=form.getByRole('switch',{name:'منشور',exact:true});
+                await name.focus();await expect(name).toBeFocused();await name.press('Tab');await expect(trigger).toBeFocused();
+                await trigger.press('Enter');await expect(trigger).toHaveAttribute('aria-expanded','true');await page.keyboard.press('ArrowDown');await page.keyboard.press('Escape');await expect(trigger).toBeFocused();
+                await trigger.press('Tab');await expect(toggle).toBeFocused();const checked=await toggle.isChecked();await toggle.press('Space');await expect(toggle).toBeChecked({checked:!checked});await toggle.press('Space');await expect(toggle).toBeChecked({checked});
+                assert.deepEqual(await form.evaluate(node=>[...new FormData(node)]),native,'Narrow keyboard path preserves the complete original payload');
+                const after=await inspectTaxonomyPanel(form,kind,'edit',1440);assert.deepEqual(after.identityFields,before.identityFields,'Focus/select/switch keep complete field and control geometry');
+                narrowIdentity.push({kind,viewport:1440,...before.identityFields,nativeValuesPreserved:true,keyboard:'Name→Select(open/ArrowDown/Escape)→Switch(Space roundtrip)'});
+            }finally{await form.evaluate((node,original)=>{if(original===null)node.removeAttribute('style');else node.setAttribute('style',original);},style);}
+        }
         const taxonomyCreate=await captureTaxonomyCreate(page),taxonomyPanelJourneys=await exerciseTaxonomyPanels(page);
         assert.deepEqual(errors,[]);assert.deepEqual(await fingerprintTaxonomySources(),taxonomySourceHashes,'Taxonomy source must remain stable throughout the existing fixture run');
-        await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,familyFilter:'taxonomy',...(selectedProfile?{executionProfile:selectedProfile.name}:{}),sourceHashes:taxonomySourceHashes,sharedDefaults,presentationReferences,spacing,measurements,taxonomyCreate,taxonomyPanelJourneys,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'Affected Category/Series Create/Edit and shared opt-in default protection only, selected within the existing consistency runner/fixture. Actual ContentEditorShell cadence, Topic Panel identity/label/Actions and canonical helper hint comparisons; Desktop/Mobile normal/sticky/final-section geometry with removed/misplaced-token negative controls; actual canonical components, current CSS, shared taxonomy schema and isolated local transports/read-back; default seven-family consistency and its retained CTA failure are not relabelled PASS. No authenticated live-route, hosted Server Action, Auth, SQL or database persistence proof.'},null,2));
-        console.log('PASS consistency-after taxonomy family: 4 actual Create/Edit consumers, 5 RTL widths, 8 Desktop/Mobile lifecycle journeys; no hosted writes');
+        await stageLayoutReceipt(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,familyFilter:'taxonomy',...(selectedProfile?{executionProfile:selectedProfile.name}:{}),sourceHashes:taxonomySourceHashes,sharedDefaults,presentationReferences,spacing,measurements,narrowIdentity,taxonomyCreate,taxonomyPanelJourneys,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'Affected Category/Series Create/Edit and shared opt-in default protection only, selected within the existing consistency runner/fixture. Actual ContentEditorShell cadence, Topic Panel identity/label/Actions and canonical helper hint comparisons; Desktop/Mobile normal/sticky/final-section geometry with removed/misplaced-token negative controls; actual canonical components, current CSS, shared taxonomy schema and isolated local transports/read-back; default seven-family consistency and its retained CTA failure are not relabelled PASS. No authenticated live-route, hosted Server Action, Auth, SQL or database persistence proof.'},null,2));
+        terminalMessages.push('PASS consistency-after taxonomy family: 4 actual Create/Edit consumers, 5 RTL widths, 8 Desktop/Mobile lifecycle journeys; no hosted writes');
         return;
     }
     await page.goto('http://127.0.0.1:48199/?scope=consistency');
@@ -851,7 +972,11 @@ async function runConsistency(page) {
                 const [data,appearance]=d.button.items;assert(data.box.x>appearance.box.x);assert(near(data.box.y,appearance.box.y));assert(near(appearance.box.w,2*data.box.w+16),JSON.stringify(d.button));
                 assert(d.button.controls.every((f,i,all)=>near(f.label.y,all[Math.floor(i/2)*2].label.y)&&near(f.control.y,all[Math.floor(i/2)*2].control.y)),JSON.stringify(d.button.controls));
                 for(const t of d.topics) for(const g of t.grids){assert(g.fields.every(f=>f.control.x>=f.box.x-1&&f.control.x+f.control.w<=f.box.x+f.box.w+1),JSON.stringify(t));assert(g.fields.every(f=>near(f.control.y,g.fields[0].control.y)),JSON.stringify(t));}
-                for(const t of d.taxonomy){assert(t.fields.every(f=>near(f.label.y,t.fields[0].label.y)),JSON.stringify(t));assert(near(t.fields[0].control.y,t.fields[1].control.y));}
+                for(const t of d.taxonomy){
+                    assert(t.fields.every(f=>near(f.box.y,t.fields[0].box.y)),JSON.stringify(t));
+                    const form=page.locator('[data-family="consistency-'+t.kind+'"] form');
+                    await inspectCanonicalInlineFieldRows(form,['name',t.kind==='series'?'category_id':'parent_id'],['is_published']);
+                }
                 assert(d.existing.every(f=>near(f.control.y,d.existing[0].control.y)),JSON.stringify(d.existing));
             }
             if(width<768){assert(d.button.items[1].box.y>=d.button.items[0].box.y+d.button.items[0].box.h+8);}
@@ -860,7 +985,7 @@ async function runConsistency(page) {
         }
         if ([1440,390].includes(width)) for (const family of families) {
             const target=page.locator('[data-family="'+family+'"]');
-            await target.screenshot({path:path.join(out,family+'-'+width+'.png')});
+            await captureEvidenceScreenshot(target,{path:path.join(out,family+'-'+width+'.png')});
         }
         linkEvidence.push({width,fields:await inspectLinkIcons(page.locator('[data-family="consistency-button"] [data-admin-link-field]'))});
     }
@@ -869,8 +994,8 @@ async function runConsistency(page) {
     const taxonomyPanelJourneys=recoveryPhase==='consistency-after'?await exerciseTaxonomyPanels(page):null;
     assert.deepEqual(errors, []);
     assert.deepEqual(await fingerprintTaxonomySources(),taxonomySourceHashes,'Taxonomy source must remain stable throughout the existing fixture run');
-    await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,sourceHashes:taxonomySourceHashes,measurements,journeys,taxonomyCreate,taxonomyPanelJourneys,linkEvidence,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'Actual FeaturedModuleEditClient, AboutIntroModuleEditor CTA, ContentBasicDataPanel with real AdminFormRuntime, SeriesForm and CategoryForm; current CSS; isolated link/media/taxonomy transports, canonical taxonomy schema and disposable localStorage read-back; no live Admin, native Server Action, Auth, SQL or DB persistence proof'},null,2));
-    console.log('PASS '+recoveryPhase+' actual-component visual capture');
+    await stageLayoutReceipt(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',phase:recoveryPhase,sourceHashes:taxonomySourceHashes,measurements,journeys,taxonomyCreate,taxonomyPanelJourneys,linkEvidence,errors,hostedDatabaseWrites:0,productionMutations:0,scope:'Actual FeaturedModuleEditClient, AboutIntroModuleEditor CTA, ContentBasicDataPanel with real AdminFormRuntime, SeriesForm and CategoryForm; current CSS; isolated link/media/taxonomy transports, canonical taxonomy schema and disposable localStorage read-back; no live Admin, native Server Action, Auth, SQL or DB persistence proof'},null,2));
+    terminalMessages.push('PASS '+recoveryPhase+' actual-component visual capture');
 }
 
 async function settingsPaint(page, family = 'settings-family') {
@@ -900,19 +1025,19 @@ async function runMetaManager(page){
             await tab(id).click();await natural(width);const paint=await settingsPaint(page,'meta-manager'),normal=await measureTaxonomySpacing(form),reference=taxonomyPresentationReference.get(width>=768?'desktop':'mobile');assert.equal(paint.direction,'rtl');assert.equal(paint.overflow,false);assert.equal(paint.headers.length,1);assert.equal(paint.headers[0].id,'global-seo-'+id);assert.equal(paint.headers[0].presentation,'premium');assert.equal(paint.headers[0].charcoal,'rgba(8,13,22,0.82)');assert.equal(normal.preActionsGap,20);assert.equal(normal.previousMarginEnd,'20px');assert.equal(normal.stack.tag,'DIV');assert.equal(normal.stack.runtimeToken,false);assert.equal(normal.stack.insidePendingFields,true);for(const label of paint.labels)for(const key of ['size','weight','lineHeight','color','inset'])assert.equal(label.paint[key],reference.label[key]);
             const roles=await form.evaluate(root=>{const box=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height};},bar=root.querySelector('[data-admin-form-action="save"]').closest('.sticky'),notes=[...root.querySelectorAll('[data-seo-effective-source]')].filter(e=>e.getBoundingClientRect().width);return{requiredMarkers:[...root.querySelectorAll('[data-admin-form-label-text]')].filter(e=>e.getBoundingClientRect().width&&e.querySelector('.text-red-400')).length,requiredInputs:root.querySelectorAll('input[required],textarea[required],select[required]').length,insidePanel:[...root.querySelectorAll('[data-admin-tab-section-heading]')].some(header=>header.parentElement.contains(bar)),nativeFormOwner:[...bar.querySelectorAll('button')].every(e=>e.form===root),actions:box(bar),notes:notes.map(e=>{const style=getComputedStyle(e);return{id:e.id,tag:e.tagName,source:e.dataset.seoEffectiveSource,context:e.closest('label')?'label':'standalone',size:style.fontSize,lineHeight:style.lineHeight,weight:style.fontWeight,color:style.color,inset:style.paddingInlineStart,display:style.display};})};});assert.equal(roles.requiredMarkers,0);assert.equal(roles.requiredInputs,0);assert.equal(roles.insidePanel,false);assert(roles.nativeFormOwner);for(const note of roles.notes){const expected=reference.hints[note.context];assert.equal(note.tag,'SPAN');for(const key of ['size','lineHeight','weight','color','inset'])assert.equal(note[key],expected[key],'Source note uses its current canonical contextual hint '+key);assert.equal(note.display,'block');}
             if(id==='defaults'){for(const field of ['defaultRobotsIndex','defaultRobotsFollow']){await expect(form.locator('#'+field)).toHaveAttribute('aria-describedby',field+'-source-note');await expect(form.locator('#'+field+'-source-note')).toBeVisible();}await expect(form.locator('[name="site_name"]')).toHaveValue('');await expect(form.locator('[name="site_name"]')).toHaveAttribute('placeholder','اسم بيئة محلية');await expect(form.locator('[name="default_title"]')).toHaveValue('عنوان محفوظ محليًا');}if(id==='preview')assert.equal(await form.locator('[role="tabpanel"]:visible input,[role="tabpanel"]:visible textarea,[role="tabpanel"]:visible select').count(),0);
-            const ownerPaint=await taxonomyRolePaint(form,'global-seo-'+id);const {descriptionCount,...actionIdentity}=ownerPaint.actions.identity,{descriptionCount:referenceDescriptionCount,...referenceIdentity}=reference.paint.actions.identity;assert.equal(descriptionCount,1,'Meta retains its existing optional Actions description');assert.equal(referenceDescriptionCount,0,'Reused Topic reference omits the optional Actions description');assert.deepEqual(actionIdentity,referenceIdentity,'Meta Actions retain actual Topic icon frame/glyph/divider/title typography');assert.deepEqual(ownerPaint.actions.surface,reference.paint.actions.surface);assert(ownerPaint.actions.outside&&ownerPaint.actions.after);assert.deepEqual(ownerPaint.actions.buttons.map(row=>[row.action,row.type]),[['save','submit'],['close','button']]);const prefix=id+'-'+width,normalShot=prefix+'-normal.png';await form.screenshot({path:path.join(out,normalShot)});const height=Math.max(210,Math.ceil(normal.form.h-60));await page.setViewportSize({width,height});const samples=[];for(const scroll of [0,normal.form.y,Math.max(0,normal.form.y+normal.form.h-height-30)]){await scrollTaxonomyFixture(page,scroll);samples.push(await measureTaxonomySpacing(form));}const sticky=samples.find(row=>Math.abs(row.sticky.viewportBottomGap-20)<1&&row.preActionsGap<19.5&&row.visible.every(e=>e.visible&&e.hit));assert(sticky,'MetaManager Actions require a genuinely pinned controlled state');assert.equal(sticky.previousMarginEnd,'20px');await scrollTaxonomyFixture(page,sticky.scrollY);const stickyShot=prefix+'-sticky.png';await page.screenshot({path:path.join(out,stickyShot)});matrix.push({id,width,normal,paint,roles,ownerPaint,sticky,normalShot,stickyShot});
+            const ownerPaint=await taxonomyRolePaint(form,'global-seo-'+id);const {descriptionCount,...actionIdentity}=ownerPaint.actions.identity,{descriptionCount:referenceDescriptionCount,...referenceIdentity}=reference.paint.actions.identity;assert.equal(descriptionCount,1,'Meta retains its existing optional Actions description');assert.equal(referenceDescriptionCount,0,'Reused Topic reference omits the optional Actions description');assert.deepEqual(actionIdentity,referenceIdentity,'Meta Actions retain actual Topic icon frame/glyph/divider/title typography');assert.deepEqual(ownerPaint.actions.surface,reference.paint.actions.surface);assert(ownerPaint.actions.outside&&ownerPaint.actions.after);assert.deepEqual(ownerPaint.actions.buttons.map(row=>[row.action,row.type]),[['save','submit'],['close','button']]);const prefix=id+'-'+width,normalShot=prefix+'-normal.png';await captureEvidenceScreenshot(form,{path:path.join(out,normalShot)});const height=Math.max(210,Math.ceil(normal.form.h-60));await page.setViewportSize({width,height});const samples=[];for(const scroll of [0,normal.form.y,Math.max(0,normal.form.y+normal.form.h-height-30)]){await scrollTaxonomyFixture(page,scroll);samples.push(await measureTaxonomySpacing(form));}const sticky=samples.find(row=>Math.abs(row.sticky.viewportBottomGap-20)<1&&row.preActionsGap<19.5&&row.visible.every(e=>e.visible&&e.hit));assert(sticky,'MetaManager Actions require a genuinely pinned controlled state');assert.equal(sticky.previousMarginEnd,'20px');await scrollTaxonomyFixture(page,sticky.scrollY);const stickyShot=prefix+'-sticky.png';await captureEvidenceScreenshot(page,{path:path.join(out,stickyShot)});matrix.push({id,width,normal,paint,roles,ownerPaint,sticky,normalShot,stickyShot});
         }
         await tab('defaults').click();await natural(width);await expect(form.locator('select[name="default_robots_index"]')).toHaveValue('false');await expect(form.locator('select[name="default_robots_follow"]')).toHaveValue('inherit');await form.locator('[name="site_name"]').fill('اسم محلي معدّل');await form.locator('[name="default_title"]').fill('عنوان غير محفوظ');await expect(form).toHaveAttribute('data-admin-form-dirty','true');await form.locator('[data-admin-form-action="close"]').click();await expect(page.getByRole('dialog')).toBeVisible();await page.locator('[data-admin-confirm-cancel]').click();await expect(form.locator('[data-admin-form-action="close"]')).toBeFocused();
         for(const [field,name,value] of [['defaultRobotsIndex','default_robots_index','inherit'],['defaultRobotsFollow','default_robots_follow','false']]){const label=await form.locator('select[name="'+name+'"] option[value="'+value+'"]').textContent();await form.locator('#'+field).press('Enter');await page.getByRole('option',{name:label,exact:true}).click();await expect(form.locator('select[name="'+name+'"]').first()).toHaveValue(value);}
         const imageCases=await form.locator('[data-admin-media-image-field]').evaluateAll(owners=>owners.map(owner=>{const input=owner.querySelector('input[name]'),panel=owner.closest('[role="tabpanel"]'),tab=[...owner.closest('form').querySelectorAll('[role="tab"]')].find(tab=>tab.getAttribute('aria-controls')===panel.id);return{field:input.id,name:input.name,tab:tab.dataset.adminTabId,initialValue:input.value,placeholder:input.placeholder};}));assert.equal(imageCases.length,3);const images=[];
         for(const item of imageCases){await tab(item.tab).click();await natural(width);const owner=form.locator('[data-admin-media-image-field="'+item.name+'"]'),input=owner.locator('[name="'+item.name+'"]');await expect(input).toHaveCount(1);await expect(input).toHaveAttribute('type','text');await expect(input).toHaveAttribute('dir','ltr');await expect(input).toHaveAttribute('aria-describedby',item.field+'-source-note');assert.equal(await owner.locator('input,textarea,select').count(),1);await input.fill('https://');await expect(input).toHaveValue('https://');await expect(owner.getByText('أدخل مسار صورة أو رابطًا كاملًا للمعاينة',{exact:true})).toBeVisible();await expect(owner.locator('img')).toHaveCount(0);const external='https://local.example.test/seo.png';await input.fill(external);await expect(owner.locator('img')).toHaveAttribute('src',external);await expect(owner.locator('[data-media-original]')).toContainText(/400\s*×\s*600/u);await owner.locator('[data-admin-media-image-preview-trigger]').click();const preview=page.getByRole('dialog');await expect(preview).toBeVisible();await expect(preview.locator('img')).toHaveAttribute('src',external);await preview.getByRole('button',{name:'إغلاق',exact:true}).click();await owner.getByRole('button',{name:'استبدال',exact:true}).click();await page.getByRole('button',{name:'Select fixture media',exact:true}).click();await expect(input).toHaveValue('/wide.png');await owner.getByRole('button',{name:'إزالة',exact:true}).click();await expect(input).toHaveValue('');await expect(owner.locator('[data-admin-media-image-card="add"]')).toBeVisible();images.push({...item,singleNativeValue:true,partialDraftRetained:true,completeExternalPreview:true,expandedPreview:true,pickerSelection:'local stub only',replaceAndRemove:true,clearMeansInheritance:true});}
         await tab('identity').click();await form.locator('#organizationKnowsAbout').fill('  موضوع أول \nموضوع ثان,موضوع أول  ');await form.locator('[name="social_label"]').first().fill('منصة معدلة');await form.locator('[name="social_href"]').first().fill('https://local.example.test/changed');await tab('crawl').click();await form.locator('#robotsTxtAllow').fill('/one/\n/two/,/one/');await tab('preview').click();await expect(form.locator('[role="tabpanel"]:visible h3')).toHaveText('عنوان محفوظ محليًا');
-        await tab('defaults').click();await natural(width);await setTransport('siteName',true);const before=await count();await form.locator('[data-admin-form-action="save"]').click();await expect(form.locator('[data-admin-form-action="save"]')).toBeDisabled();await expect.poll(count).toBe(before+1);assert(await form.evaluate(root=>[...root.querySelectorAll('input,textarea,select')].every(e=>e.matches(':disabled'))));await form.locator('[data-admin-form-action="save"]').evaluate(e=>e.click());assert.equal(await count(),before+1);const pendingShot='pending-'+width+'.png';await form.screenshot({path:path.join(out,pendingShot)});await page.evaluate(()=>{const qa=window.metaTransport;qa.hold=false;qa.release?.();delete qa.release;});await expect(form.locator('[data-admin-form-action="save"]')).toBeEnabled();await expect(form.locator('#siteName')).toBeFocused();await expect(form.locator('#siteName')).toHaveValue('اسم محلي معدّل');
+        await tab('defaults').click();await natural(width);await setTransport('siteName',true);const before=await count();await form.locator('[data-admin-form-action="save"]').click();await expect(form.locator('[data-admin-form-action="save"]')).toBeDisabled();await expect.poll(count).toBe(before+1);assert(await form.evaluate(root=>[...root.querySelectorAll('input,textarea,select')].every(e=>e.matches(':disabled'))));await form.locator('[data-admin-form-action="save"]').evaluate(e=>e.click());assert.equal(await count(),before+1);const pendingShot='pending-'+width+'.png';await captureEvidenceScreenshot(form,{path:path.join(out,pendingShot)});await page.evaluate(()=>{const qa=window.metaTransport;qa.hold=false;qa.release?.();delete qa.release;});await expect(form.locator('[data-admin-form-action="save"]')).toBeEnabled();await expect(form.locator('#siteName')).toBeFocused();await expect(form.locator('#siteName')).toHaveValue('اسم محلي معدّل');
         const captured=await page.evaluate(()=>window.metaTransport.calls.at(-1));assert.equal(captured.inherit.index,true);assert.equal(captured.payload.defaultRobotsFollow,false);assert.equal(captured.payload.defaultDescription,undefined);for(const item of images)assert.equal(captured.payload[item.field],undefined,'Cleared native image URL inherits instead of silently persisting Effective');assert.deepEqual(captured.payload.organizationKnowsAbout,['موضوع أول','موضوع ثان']);assert.deepEqual(captured.payload.robotsTxtAllow,['/one/','/two/']);assert.deepEqual(captured.payload.organizationSocialLinks,[{label:'منصة معدلة',href:'https://local.example.test/changed'},{label:'منصة ثانية',href:'https://local.example.test/second'}]);
-        const focus=[];for(const [field,id] of [['siteName','defaults'],['organizationName','identity'],['siteUrl','crawl'],['organizationKnowsAbout','identity'],['robotsTxtAllow','crawl'],['organizationSocialLinks','identity'],['defaultRobotsIndex','defaults'],...imageCases.map(item=>[item.field,item.tab])]){await tab('preview').click();await setTransport(field);await form.locator('[data-admin-form-action="save"]').click();await expect(tab(id)).toHaveAttribute('aria-selected','true');const target=form.locator('#'+field);await expect(target).toBeFocused();await expect(target).toHaveAttribute('aria-invalid','true');if(field==='organizationSocialLinks')await expect(form.locator('[role="group"][aria-labelledby="organization-social-links-heading"]')).toHaveAttribute('aria-describedby',field+'-source-note '+field+'-error');const described=(await target.getAttribute('aria-describedby')).split(' ');assert(described.includes(field+'-source-note'));assert(described.includes(field+(field==='defaultRobotsIndex'?'-status':'-error')));await expect(form.locator('#'+field+'-source-note')).toBeVisible();focus.push({field,tab:id,focus:true,described});if(['organizationSocialLinks','defaultRobotsIndex','defaultOgImage'].includes(field)){await natural(width);await form.screenshot({path:path.join(out,'error-'+field+'-'+width+'.png')});}}
+        const focus=[];for(const [field,id] of [['siteName','defaults'],['organizationName','identity'],['siteUrl','crawl'],['organizationKnowsAbout','identity'],['robotsTxtAllow','crawl'],['organizationSocialLinks','identity'],['defaultRobotsIndex','defaults'],...imageCases.map(item=>[item.field,item.tab])]){await tab('preview').click();await setTransport(field);await form.locator('[data-admin-form-action="save"]').click();await expect(tab(id)).toHaveAttribute('aria-selected','true');const target=form.locator('#'+field);await expect(target).toBeFocused();await expect(target).toHaveAttribute('aria-invalid','true');if(field==='organizationSocialLinks')await expect(form.locator('[role="group"][aria-labelledby="organization-social-links-heading"]')).toHaveAttribute('aria-describedby',field+'-source-note '+field+'-error');const described=(await target.getAttribute('aria-describedby')).split(' ');assert(described.includes(field+'-source-note'));assert(described.includes(field+(field==='defaultRobotsIndex'?'-status':'-error')));await expect(form.locator('#'+field+'-source-note')).toBeVisible();focus.push({field,tab:id,focus:true,described});if(['organizationSocialLinks','defaultRobotsIndex','defaultOgImage'].includes(field)){await natural(width);await captureEvidenceScreenshot(form,{path:path.join(out,'error-'+field+'-'+width+'.png')});}}
         journeys.push({width,dirtyCloseCancelFocus:true,nativeBooleanInheritance:true,images,actualParserPayload:captured,pendingNativeLock:true,duplicateBlocked:true,rejectedValuesRetained:true,effectivePreviewUnchanged:true,focus,pendingShot,transport:'deferred local rejection only; no save owner/Auth/SQL/provider executed'});
     }
-    assert.deepEqual(errors,[]);assert.deepEqual(await fingerprint(),sourceHashes,'MetaManager inputs stay frozen throughout the isolated run');await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',...settingsProgress,hostedDatabaseWrites:0,productionMutations:0,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false},null,2));console.log('PASS MetaManager four-tab Desktop/Mobile RTL presentation, controlled Sticky, truthful inheritance/native parser and local dirty/error/pending/focus workflows');
+    assert.deepEqual(errors,[]);assert.deepEqual(await fingerprint(),sourceHashes,'MetaManager inputs stay frozen throughout the isolated run');await stageLayoutReceipt(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',...settingsProgress,hostedDatabaseWrites:0,productionMutations:0,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false},null,2));terminalMessages.push('PASS MetaManager four-tab Desktop/Mobile RTL presentation, controlled Sticky, truthful inheritance/native parser and local dirty/error/pending/focus workflows');
 }
 
 async function runSettingsLayoutRefinement(page) {
@@ -934,11 +1059,11 @@ async function runSettingsLayoutRefinement(page) {
         assert.equal(layout.direction,'rtl');assert(layout.directSibling&&layout.nativeFormOwner);if(kind!=='sessions'){assert.equal(layout.gap,'16px');assert.equal(layout.alignItems,'stretch');assert(layout.barOutsideGrid);}assert.equal(layout.barWidth,layout.formWidth);assert(layout.actionsTitle.includes('إجراءات النموذج'));
         if(kind!=='sessions'&&width>=768){assert(Math.abs(layout.columns[0].w/(layout.columns[0].w+layout.columns[1].w)-0.6)<0.001);assert(layout.columns[0].x>layout.columns[1].x);assert(Math.abs(layout.columns[0].y-layout.columns[1].y)<1);assert(Math.abs(layout.columns[0].h-layout.columns[1].h)<1);}else if(kind==='general'){assert(Math.abs(layout.columns[0].w-layout.columns[1].w)<1);assert(layout.columns[1].y>=layout.columns[0].y+layout.columns[0].h+15.5);}
         if(kind==='general'){assert(layout.panelsInRightColumn&&layout.logosInLeftColumn);assert.equal(layout.panelGap,20);assert.deepEqual(layout.fields.map(e=>e.name),['key','name','adminLabel','cmsLabel','publicWebsiteUrl']);assert.deepEqual(layout.logos.map(e=>e.name),['logoUrl','compactLogoUrl']);assert(layout.fields.every(e=>Math.abs(e.x-layout.fields[0].x)<1));assert(layout.fields.slice(1).every((e,index)=>e.y>=layout.fields[index].y+layout.fields[index].h));assert.equal(layout.cards[1].y-layout.cards[0].y-layout.cards[0].h,20);assert.deepEqual(layout.tabOrder.slice(0,5),layout.fields.map(e=>e.name));assert(layout.tabOrder.indexOf('logoUrl')>=5&&layout.tabOrder.indexOf('compactLogoUrl')>layout.tabOrder.indexOf('logoUrl'));assert.equal(layout.closeActions,1);}else if(kind==='sessions'){assert(layout.barOutsidePanel);assert.equal(layout.genericSaveActions,0);assert.equal(layout.commandLabel,'إلغاء جميع الجلسات');assert.equal(layout.fields,1);assert.equal(layout.closeActions,0);}else{assert(layout.barOutsidePanel);assert.equal(layout.fields.length,layout.expectedFields);assert(layout.fields.every(e=>Math.abs(e.x-layout.fields[0].x)<1));assert(layout.fields.slice(1).every((e,index)=>e.y>=layout.fields[index].y+layout.fields[index].h));assert.equal(layout.closeActions,0);assert.equal(layout.empty.ariaHidden,'true');assert.equal(layout.empty.text,'');assert.equal(layout.empty.focusable,0);if(width<768){assert.equal(layout.empty.display,'none');assert.equal(layout.empty.w,0);assert.equal(layout.empty.h,0);assert(Math.abs(layout.ratio.h-layout.columns[0].h)<1);}else{assert.equal(layout.empty.display,'grid');assert(Math.abs(layout.empty.card.h-layout.panel.h)<1);}}
-        const prefix=kind+'-'+width,normalShot=prefix+'-normal.png';await form.screenshot({path:path.join(out,normalShot)});await page.setViewportSize({width,height:Math.max(210,Math.ceil(normal.form.h-60))});const candidates=[];for(const scroll of [0,normal.form.y,Math.max(0,normal.form.y+normal.form.h-Math.max(210,Math.ceil(normal.form.h-60))-30)]){await scrollTaxonomyFixture(page,scroll);candidates.push(await measureTaxonomySpacing(form,actionSelector));}const sticky=candidates.find(row=>Math.abs(row.sticky.viewportBottomGap-20)<1&&row.preActionsGap<19.5&&row.visible.every(e=>e.visible&&e.hit));assert(sticky,'A genuine controlled Sticky state with hit-testable native actions is required');assert.equal(sticky.previousMarginEnd,'20px');await scrollTaxonomyFixture(page,sticky.scrollY);const stickyShot=prefix+'-sticky.png';await page.screenshot({path:path.join(out,stickyShot)});matrix.push({kind,width,normal,paint,layout,sticky,normalShot,stickyShot});
+        const prefix=kind+'-'+width,normalShot=prefix+'-normal.png';await captureEvidenceScreenshot(form,{path:path.join(out,normalShot)});await page.setViewportSize({width,height:Math.max(210,Math.ceil(normal.form.h-60))});const candidates=[];for(const scroll of [0,normal.form.y,Math.max(0,normal.form.y+normal.form.h-Math.max(210,Math.ceil(normal.form.h-60))-30)]){await scrollTaxonomyFixture(page,scroll);candidates.push(await measureTaxonomySpacing(form,actionSelector));}const sticky=candidates.find(row=>Math.abs(row.sticky.viewportBottomGap-20)<1&&row.preActionsGap<19.5&&row.visible.every(e=>e.visible&&e.hit));assert(sticky,'A genuine controlled Sticky state with hit-testable native actions is required');assert.equal(sticky.previousMarginEnd,'20px');await scrollTaxonomyFixture(page,sticky.scrollY);const stickyShot=prefix+'-sticky.png';await captureEvidenceScreenshot(page,{path:path.join(out,stickyShot)});matrix.push({kind,width,normal,paint,layout,sticky,normalShot,stickyShot});
         if(kind==='sessions'&&width===1440){try{await form.locator('input[type="password"]').fill('local-private-value');}catch{throw Error('A masked local Sessions interaction failed; its value is excluded from diagnostics.');}const trigger=form.locator('button[type="submit"]');await trigger.click();await expect(page.getByRole('dialog')).toBeVisible();await page.locator('[data-admin-confirm-cancel]').click();await expect(trigger).toBeFocused();assert.equal(await page.evaluate(()=>window.settingsTransport?.calls.length??0),0);matrix.at(-1).confirmation={openCancelFocus:true,commandExecutions:0,privateValuesRecorded:false};}
 
     }
-    assert.deepEqual(errors,[]);assert.deepEqual(await fingerprint(),sourceHashes);await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',...settingsProgress,hostedDatabaseWrites:0,productionMutations:0,businessJourneysRerun:false,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false},null,2));console.log('PASS final General/password/account/Sessions presentation: Desktop/Mobile RTL,60/40 equal-height, responsive empty panels and standalone20px save/command Actions with controlled Sticky');
+    assert.deepEqual(errors,[]);assert.deepEqual(await fingerprint(),sourceHashes);await stageLayoutReceipt(path.join(out,'receipt.json'),JSON.stringify({status:'PASS',...settingsProgress,hostedDatabaseWrites:0,productionMutations:0,businessJourneysRerun:false,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false},null,2));terminalMessages.push('PASS final General/password/account/Sessions presentation: Desktop/Mobile RTL,60/40 equal-height, responsive empty panels and standalone20px save/command Actions with controlled Sticky');
 }
 
 async function runSettingsFamily(page) {
@@ -946,13 +1071,13 @@ async function runSettingsFamily(page) {
     const hashes=async()=>Object.fromEntries(await Promise.all(sourceFiles.map(async file=>[file,createHash('sha256').update(await fixtureSource(path.join(root,file))).digest('hex')])));
     const sourceHashes=await hashes(),references=await captureTaxonomyReference(page),matrix=[],journeys=[];
     settingsProgress={scope:'settings-family',sourceHashes,references,matrix,journeys,boundary:'Partial completed isolated cases only; an incomplete attempt remains FAIL and cannot imply live or family completion.'};
-    const surfaces=['general','security','media','integrations','connection','server-configuration','theme','appearance'];
+    const surfaces=settingsInlineFields ? ['general','media'] : ['general','security','media','integrations','connection','server-configuration','theme','appearance'];
     const navigate=async(surface,state)=>{await page.goto('http://127.0.0.1:48199/?scope=settings-family&surface='+surface+(state?'&state='+state:''));await page.locator('[data-settings-surface="'+surface+'"]').waitFor();await page.evaluate(()=>document.fonts.ready);await scrollTaxonomyFixture(page,0);};
-    const saveShot=async(name)=>{await page.locator('[data-family="settings-family"]').screenshot({path:path.join(out,name+'.png')});return name+'.png';};
+    const saveShot=async(name)=>{await captureEvidenceScreenshot(page.locator('[data-family="settings-family"]'),{path:path.join(out,name+'.png')});return name+'.png';};
     const panelShots=async(prefix)=>{
         const descriptors=await page.locator('[data-family="settings-family"]').evaluate(root=>{for(const node of root.querySelectorAll('[data-settings-qa-panel]'))node.removeAttribute('data-settings-qa-panel');const nodes=[...new Set([...root.querySelectorAll('form,article'),...[...root.querySelectorAll('[data-admin-tab-section-heading]')].map(header=>header.parentElement)])].filter(e=>e.getBoundingClientRect().width>0);return nodes.map((node,index)=>{node.dataset.settingsQaPanel=String(index);return{index,role:node.dataset.adminFormEntity??node.querySelector('[data-admin-tab-section-heading]')?.dataset.adminTabSectionHeading??node.tagName};});});
-        for(const row of descriptors){row.screenshot=prefix+'-panel-'+row.index+'.png';await page.locator('[data-settings-qa-panel="'+row.index+'"]').screenshot({path:path.join(out,row.screenshot)});}
-        await scrollTaxonomyFixture(page,'end');const bottom=prefix+'-bottom.png';await page.screenshot({path:path.join(out,bottom)});await scrollTaxonomyFixture(page,0);return{panels:descriptors,bottom};
+        for(const row of descriptors){row.screenshot=prefix+'-panel-'+row.index+'.png';await captureEvidenceScreenshot(page.locator('[data-settings-qa-panel="'+row.index+'"]'),{path:path.join(out,row.screenshot)});}
+        await scrollTaxonomyFixture(page,'end');const bottom=prefix+'-bottom.png';await captureEvidenceScreenshot(page,{path:path.join(out,bottom)});await scrollTaxonomyFixture(page,0);return{panels:descriptors,bottom};
     };
     const transport=async(behavior,hold=false)=>page.evaluate(({behavior,hold})=>{window.settingsTransport??={calls:[]};Object.assign(window.settingsTransport,{behavior,hold});},{behavior,hold});
     const release=async()=>page.evaluate(()=>{const qa=window.settingsTransport;qa.hold=false;qa.release?.();delete qa.release;});
@@ -966,12 +1091,16 @@ async function runSettingsFamily(page) {
             for(const panel of panels){if(surface==='security')await page.locator('[data-admin-tab-id="'+panel+'"]').click();else if(panel)await navigate(surface,panel);await scrollTaxonomyFixture(page,0);const normal=await settingsPaint(page);assert.equal(normal.direction,'rtl');assert.equal(normal.overflow,false);
                 if(!settingsBefore){if(!['theme','appearance'].includes(surface))assert(normal.headers.length>0,'Applicable settings sections must be visibly mounted');for(const header of normal.headers){assert.equal(header.presentation,'premium','Every adopted settings Section uses the current approved panel header: '+header.id);assert.equal(header.charcoal,'rgba(8,13,22,0.82)');}const reference=taxonomyPresentationReference.get(width>=768?'desktop':'mobile').label;for(const label of normal.labels){for(const key of ['size','weight','lineHeight','color','inset'])assert.equal(label.paint[key],reference[key],'Applicable settings field title '+key+' matches the actual Topic panel');}}
                 const prefix=surface+(panel?'-'+panel:'')+'-'+width;
-                matrix.push({surface,panel,width,normal,screenshot:await saveShot(prefix),panelEvidence:await panelShots(prefix),liveStatus:'OWNER_REVIEW_PENDING'});
+                const inlineFields = settingsInlineFields ? surface==='general'
+                    ? await inspectCanonicalInlineFieldRows(page.locator('form[data-admin-form-entity="admin-company-identity"]'), ['key','name','adminLabel','cmsLabel','publicWebsiteUrl'], ['accentColor'])
+                    : await inspectCanonicalInlineFieldRows(page.locator('form[data-admin-form-entity="media-settings"]'), ['maxImageMb','maxDocumentMb'], ['mimeVerification'])
+                    : undefined;
+                matrix.push({surface,panel,width,normal,inlineFields,screenshot:await saveShot(prefix),panelEvidence:await panelShots(prefix),liveStatus:'OWNER_REVIEW_PENDING'});
                 if(!settingsBefore&&surface==='security'&&panel!=='sessions'){
                     const form=page.locator('form:visible').filter({has:page.locator('[data-admin-form-action="save"]')});await expect(form).toHaveCount(1);assert.equal(await form.locator('[data-admin-form-action="close"]').count(),0);
                     const measure=()=>form.evaluate(root=>{const save=root.querySelector('[data-admin-form-action="save"]'),bar=save.closest('.sticky'),previous=bar.previousElementSibling,box=e=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height};},header=bar.querySelector('[data-admin-form-control-header]'),frame=header.firstElementChild,glyph=frame.querySelector('svg');return{form:box(root),bar:box(bar),previous:box(previous),gap:box(bar).y-box(previous).y-box(previous).h,reserved:getComputedStyle(previous).marginBlockEnd,position:getComputedStyle(bar).position,bottom:getComputedStyle(bar).bottom,viewportBottom:innerHeight-box(bar).y-box(bar).h,identity:{frame:[box(frame).w,box(frame).h],glyph:[box(glyph).w,box(glyph).h],divider:[box(header.children[1]).w,box(header.children[1]).h]},save:box(save),hit:document.elementFromPoint(box(save).x+box(save).w/2,box(save).y+box(save).h/2)?.closest('button')===save};});
                     const resting=await measure();assert.equal(resting.gap,20);assert(Math.abs(resting.bar.w-resting.form.w)<1,'Security Save Bar fills its native form');const reference=taxonomyPresentationReference.get(width>=768?'desktop':'mobile').paint.actions.identity;assert.deepEqual(resting.identity.frame,reference.frame);assert.deepEqual(resting.identity.glyph,reference.glyph);assert.deepEqual(resting.identity.divider,reference.divider);
-                    await page.setViewportSize({width,height:Math.max(210,Math.ceil(resting.form.h-60))});await scrollTaxonomyFixture(page,resting.form.y);const sticky=await measure();assert.equal(sticky.position,'sticky');assert.equal(sticky.bottom,'20px');assert(Math.abs(sticky.viewportBottom-20)<1);assert(sticky.hit);assert.equal(sticky.reserved,'20px');const screenshot=prefix+'-sticky.png';await page.screenshot({path:path.join(out,screenshot)});matrix.at(-1).saveBar={resting,sticky,screenshot,pendingOwner:'Existing Security transition; no generic Form Runtime'};await page.setViewportSize({width,height:1600});await scrollTaxonomyFixture(page,0);
+                    await page.setViewportSize({width,height:Math.max(210,Math.ceil(resting.form.h-60))});await scrollTaxonomyFixture(page,resting.form.y);const sticky=await measure();assert.equal(sticky.position,'sticky');assert.equal(sticky.bottom,'20px');assert(Math.abs(sticky.viewportBottom-20)<1);assert(sticky.hit);assert.equal(sticky.reserved,'20px');const screenshot=prefix+'-sticky.png';await captureEvidenceScreenshot(page,{path:path.join(out,screenshot)});matrix.at(-1).saveBar={resting,sticky,screenshot,pendingOwner:'Existing Security transition; no generic Form Runtime'};await page.setViewportSize({width,height:1600});await scrollTaxonomyFixture(page,0);
                 }
             }
             if(settingsBefore||['theme','appearance'].includes(surface))continue;
@@ -982,7 +1111,7 @@ async function runSettingsFamily(page) {
                 const errorShot=await saveShot('general-error-'+width);
                 for(const [behavior,target] of [['logo-error','logoUrl'],['compact-logo-error','compactLogoUrl']]){await transport(behavior);await form.locator('[data-admin-form-action="save"]').click();await expect(form.locator('#'+target)).toBeFocused();await expect(form.locator('[data-admin-media-image-field="'+target+'"][role="group"]')).toHaveAttribute('aria-invalid','true');await expect(form.locator('#'+target)).toHaveAttribute('aria-describedby',target+'-error');await expect(form.locator('#'+target+'-error')).toBeVisible();}
                 await transport('warning');await form.locator('[data-admin-form-action="save"]').click();await expect(form).toHaveAttribute('data-admin-form-dirty','false');
-                const normal=await measureTaxonomySpacing(form);assert.equal(normal.preActionsGap,20);assert(normal.sectionGaps.every(gap=>gap===20),'Both General panels retain the actual reference rhythm');await page.setViewportSize({width,height:Math.max(250,Math.ceil(normal.form.h-80))});await scrollTaxonomyFixture(page,0);const sticky=await measureTaxonomySpacing(form);assert(Math.abs(sticky.sticky.viewportBottomGap-20)<1);assert(sticky.visible.every(row=>row.hit&&row.visible));const stickyShot='general-sticky-'+width+'.png';await page.screenshot({path:path.join(out,stickyShot)});await page.setViewportSize({width,height:1600});
+                const normal=await measureTaxonomySpacing(form);assert.equal(normal.preActionsGap,20);assert(normal.sectionGaps.every(gap=>gap===20),'Both General panels retain the actual reference rhythm');await page.setViewportSize({width,height:Math.max(250,Math.ceil(normal.form.h-80))});await scrollTaxonomyFixture(page,0);const sticky=await measureTaxonomySpacing(form);assert(Math.abs(sticky.sticky.viewportBottomGap-20)<1);assert(sticky.visible.every(row=>row.hit&&row.visible));const stickyShot='general-sticky-'+width+'.png';await captureEvidenceScreenshot(page,{path:path.join(out,stickyShot)});await page.setViewportSize({width,height:1600});
                 await navigate('general');const maintenance=page.getByRole('button',{name:'تشغيل الصيانة',exact:true});await maintenance.click();await page.locator('[data-admin-confirm-cancel]').click();await expect(maintenance).toBeFocused();await expect(maintenance).toHaveAttribute('aria-pressed','false');await transport('error',true);await maintenance.click();await page.locator('[data-admin-confirm-submit]').click();await expect(page.locator('[data-admin-confirm-submit]')).toBeDisabled();await release();await expect(page.locator('[data-admin-confirm-submit]')).toBeEnabled();await expect(page.locator('[data-admin-feedback-entry][data-admin-feedback-channel="settings-general-maintenance"]')).toBeVisible();await page.locator('[data-admin-confirm-cancel]').click();await transport('warning');await maintenance.click();await page.locator('[data-admin-confirm-submit]').click();await expect(page.getByRole('button',{name:'إيقاف الصيانة',exact:true})).toHaveAttribute('aria-pressed','true');
                 await navigate('general','unavailable');await expect(page.getByRole('alert')).toBeVisible();await expect(page.getByRole('button',{name:'الحالة غير متاحة',exact:true})).toBeDisabled();journeys.push({surface,width,dirtyCancel:true,pendingDuplicateBlocked:true,rejectedInputFocusPreserved:true,warningClean:true,maintenanceCancelFailureWarning:true,unavailableGuard:true,normalGap:normal.preActionsGap,sticky,errorShot,stickyShot});
             }else if(surface==='security'){
@@ -992,7 +1121,14 @@ async function runSettingsFamily(page) {
                 await page.locator('[data-admin-tab-id="sessions"]').click();await fillPrivate(page.locator('form:visible').getByPlaceholder('كلمة المرور الحالية',{exact:true}),'local-private-value');const trigger=page.getByRole('button',{name:'إلغاء جميع الجلسات',exact:true});await trigger.click();await page.locator('[data-admin-confirm-cancel]').click();await expect(trigger).toBeFocused();await transport('throw',true);await trigger.click();await page.locator('[data-admin-confirm-submit]').click();await expect(page.locator('[data-admin-confirm-submit]')).toBeDisabled();await release();await expect(page.locator('[data-admin-confirm-submit]')).toBeEnabled();await expect(page.locator('[data-admin-feedback-entry][data-admin-feedback-channel="settings-security"][data-admin-feedback-variant="danger"]')).toBeVisible();await page.locator('[data-admin-confirm-cancel]').click();await expect(trigger).toBeFocused();journeys.push({surface,width,mismatchRejected:true,pendingSettles:true,rejectedPrivateInputRetained:true,passwordSuccessClears:true,accountValidationPendingDuplicateFailureSuccess:true,confirmationCancelFocus:true,revokePendingFailure:true,privateValuesRecorded:false});
             }else if(surface==='media'){
                 const form=page.locator('form[data-admin-form-entity="media-settings"]'),input=form.locator('[name="maxImageMb"]');assert.equal(await form.locator('[data-admin-form-action="close"]').count(),0,'Media settings remain Save only');await input.fill('3');await transport('error',true);await form.locator('button[type="submit"]').click();await expect(input).toBeDisabled();await release();await expect(input).toBeEnabled();await expect(input).toHaveValue('3');await transport('warning');await form.locator('button[type="submit"]').click();await expect(form).toHaveAttribute('data-admin-form-dirty','false');
-                await scrollTaxonomyFixture(page,0);const normal=await measureTaxonomySpacing(form);assert.equal(normal.preActionsGap,20);await page.setViewportSize({width,height:Math.max(250,Math.ceil(normal.form.h-80))});await scrollTaxonomyFixture(page,normal.form.y);const sticky=await measureTaxonomySpacing(form);assert(Math.abs(sticky.sticky.viewportBottomGap-20)<1);assert(sticky.visible.every(row=>row.hit&&row.visible));const stickyShot='media-sticky-'+width+'.png';await page.screenshot({path:path.join(out,stickyShot)});await page.setViewportSize({width,height:1600});await scrollTaxonomyFixture(page,0);
+                await scrollTaxonomyFixture(page,0);
+                const restingProbe=await measureTaxonomySpacing(form);
+                await page.setViewportSize({width,height:Math.max(1600,Math.ceil(restingProbe.form.y+restingProbe.form.h+80))});
+                await scrollTaxonomyFixture(page,0);
+                const normal=await measureTaxonomySpacing(form);assert.equal(normal.preActionsGap,20);
+                await page.setViewportSize({width,height:Math.max(250,Math.ceil(normal.form.h-80))});await scrollTaxonomyFixture(page,normal.form.y);
+                const sticky=await measureTaxonomySpacing(form);assert(Math.abs(sticky.sticky.viewportBottomGap-20)<1);assert(sticky.visible.every(row=>row.hit&&row.visible));
+                const stickyShot='media-sticky-'+width+'.png';await captureEvidenceScreenshot(page,{path:path.join(out,stickyShot)});await page.setViewportSize({width,height:1600});await scrollTaxonomyFixture(page,0);
                 const recovery=page.getByRole('button',{name:'إلغاء حجز الحذف',exact:true});await recovery.click();await page.locator('[data-admin-confirm-cancel]').click();await expect(recovery).toBeFocused();await transport('error',true);await recovery.click();await page.locator('[data-admin-confirm-submit]').click();await expect(page.locator('[data-admin-confirm-submit]')).toBeDisabled();await release();await expect(page.locator('[data-admin-confirm-submit]')).toBeEnabled();await expect(page.locator('[data-admin-feedback-entry][data-admin-feedback-channel="media-settings-recovery"]')).toBeVisible();await page.locator('[data-admin-confirm-cancel]').click();
                 await navigate('media','unavailable');await expect(page.getByRole('button',{name:'تنفيذ الفحص والمزامنة',exact:true})).toBeDisabled();journeys.push({surface,width,saveOnly:true,pendingAndFailurePreserved:true,warningClean:true,normalGap:normal.preActionsGap,sticky,stickyShot,recoveryConfirmationCancelFocus:true,recoveryPendingFailure:true,reconciliationEligibility:true});
             }else if(surface==='integrations'){
@@ -1007,8 +1143,8 @@ async function runSettingsFamily(page) {
         }
     }
     assert.deepEqual(errors,[]);if(!settingsBefore)assert.deepEqual(await hashes(),sourceHashes,'Settings family sources remain stable during the targeted run');
-    await writeFile(path.join(out,'receipt.json'),JSON.stringify({status:settingsBefore?'BASELINE_CAPTURED':'PASS',scope:'settings-family',phase:recoveryPhase,sourceHashes,snapshotSources:Object.fromEntries(settingsReadSources),references,matrix,journeys,errors,hostedDatabaseWrites:0,productionMutations:0,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false,boundary:'Actual eight-route settings consumer family and current shared owners; server loaders replaced by fixed safe props, deferred local Action/fetch transports, no external provider/Auth/SQL/readiness proof. Standards-mode controlled native root only; no authenticated live route or real document Sticky claim. Default fixture scopes unchanged.'},null,2));
-    console.log('PASS settings-family '+(settingsBefore?'immutable BEFORE snapshot':'targeted actual components, presentation and local journeys'));
+    await stageLayoutReceipt(path.join(out,'receipt.json'),JSON.stringify({status:settingsBefore?'BASELINE_CAPTURED':'PASS',scope:settingsInlineFields?'settings-canonical-inline-fields':'settings-family',phase:recoveryPhase,sourceHashes,snapshotSources:Object.fromEntries(settingsReadSources),references,matrix,journeys,errors,hostedDatabaseWrites:0,productionMutations:0,liveStatus:'OWNER_FUNCTIONAL_VISUAL_REVIEW_PENDING',globalClosed:false,boundary:'Actual '+surfaces.length+' settings surfaces and current shared owners; server loaders replaced by fixed safe props and deferred local Action/fetch transports. Standards-mode controlled native root only; no authenticated live route, external provider/Auth/SQL/readiness proof or real document Sticky claim.'},null,2));
+    terminalMessages.push('PASS settings-family '+(settingsBefore?'immutable BEFORE snapshot':'targeted actual components, presentation and local journeys'));
 }
 
 const browser = await chromium.launch({ headless: true });
@@ -1116,13 +1252,13 @@ try {
             for (const family of [...new Set(result.links.map(link => link.family))]) {
                 const fields = page.locator(`[data-family="${family}"] [data-admin-link-field]`);
                 for (let index = 0; index < await fields.count(); index++) {
-                    await fields.nth(index).screenshot({ path: path.join(out, `link-${family}-${index}-${width}.png`) });
+                    await captureEvidenceScreenshot(fields.nth(index),{path:path.join(out, `link-${family}-${index}-${width}.png`)});
                 }
             }
         }
         if ([1440, 390].includes(width))
             for (const family of (finalVisualScope ? ['image-position', 'featured-projects', 'gallery-fields', 'gallery-failure', 'intro-textareas', 'single', 'media-states', 'compact-gallery', 'hero'] : ['home-projects', 'shared-labels', 'media-states', 'single', 'story', 'hero-cta', 'gallery', 'hero', 'footer', 'menu', 'breadcrumb', 'cta-module', 'cards-module', 'about-cta', 'home-contact', 'about-cta-contacts', 'home-contact-contacts', 'footer-text', 'footer-media']))
-                await page.locator(`[data-family="${family}"]${family === 'hero-cta' ? ' [data-module-editor-cta-grid]' : ''}`).screenshot({ path: path.join(out, `${family}-${width}.png`) });
+                await captureEvidenceScreenshot(page.locator(`[data-family="${family}"]${family === 'hero-cta' ? ' [data-module-editor-cta-grid]' : ''}`),{path:path.join(out, `${family}-${width}.png`)});
     }
     if (finalVisualScope) {
         let journeys = null;
@@ -1197,8 +1333,8 @@ try {
             }
         }
         assert.deepEqual(errors, []);
-        await writeFile(path.join(out, 'receipt.json'), JSON.stringify({ status: 'PASS', phase: recoveryPhase, geometry, finalVisualGeometry, journeys, errors, scope: 'Targeted final visual geometry; existing UI source and CSS; no live server or DB persistence' }, null, 2));
-        console.log('PASS targeted final visual geometry');
+        await stageLayoutReceipt(path.join(out, 'receipt.json'), JSON.stringify({ status: 'PASS', phase: recoveryPhase, geometry, finalVisualGeometry, journeys, errors, scope: 'Targeted final visual geometry; existing UI source and CSS; no live server or DB persistence' }, null, 2));
+        terminalMessages.push('PASS targeted final visual geometry');
     } else {
     // Footer manual links render in a portal and must be opened through the real row action.
     for (const width of [1440, 390]) {
@@ -1210,7 +1346,7 @@ try {
         assert.equal(fields.length, 1);
         assert.equal(fields[0].actions.length, 2);
         linkEvidence.push({ width, family: 'footer-links-modal', fields });
-        await modal.screenshot({ path: path.join(out, `footer-links-modal-${width}.png`) });
+        await captureEvidenceScreenshot(modal,{path:path.join(out, `footer-links-modal-${width}.png`)});
         await modal.getByRole('button', { name: 'إغلاق', exact: true }).click();
     }
     if (boundedImages) {
@@ -1225,7 +1361,7 @@ try {
             await expect.poll(() => modal.getByRole('img').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
             const frame = await modal.locator('[data-admin-media-image-expanded]').boundingBox();
             assert(frame.width <= width && frame.height === 700);
-            await modal.screenshot({ path: path.join(out, `single-expanded-${width}.png`) });
+            await captureEvidenceScreenshot(modal,{path:path.join(out, `single-expanded-${width}.png`)});
             await modal.getByRole('button', { name: 'إغلاق', exact: true }).press('Tab');
             await expect.poll(() => modal.evaluate(element => element.contains(document.activeElement))).toBe(true);
             await modal.getByRole('button', { name: 'إغلاق', exact: true }).press('Enter');
@@ -1394,7 +1530,7 @@ try {
     await footer.getByText('لم يتم اختيار رابط بعد.', { exact: true }).waitFor();
     await footer.getByRole('button', { name: 'اختيار الرابط', exact: true }).click();
     await page.getByRole('dialog').waitFor();
-    await page.screenshot({ path: path.join(out, 'picker-mobile.png') });
+    await captureEvidenceScreenshot(page,{path:path.join(out, 'picker-mobile.png')});
     await page.getByRole('dialog').getByRole('button', { name: 'إغلاق', exact: true }).click();
     const consumerJourneys = [];
     for (const family of ['home-projects', 'story', 'hero-cta', 'cta-module', 'cards-module', 'about-cta', 'home-contact', 'about-cta-contacts', 'home-contact-contacts', 'breadcrumb', 'menu', 'footer-text', 'footer-media']) {
@@ -1413,7 +1549,7 @@ try {
             for (const width of [1440, 390]) {
                 await page.setViewportSize({ width, height: 1000 });
                 linkEvidence.push({ width, state: 'selected-after-empty', fields: await inspectLinkIcons(field) });
-                await field.screenshot({ path: path.join(out, `link-selected-${family}-${index}-${width}.png`) });
+                await captureEvidenceScreenshot(field,{path:path.join(out, `link-selected-${family}-${index}-${width}.png`)});
             }
             consumerJourneys.push({ family, index, clear: true, select: true, keyboard: true, focusReturn: true });
         }
@@ -1442,8 +1578,8 @@ try {
         await expect(field.locator(`[name="state_${state}_alt"]`)).toHaveValue('وصف محفوظ');
     }
     assert.deepEqual(errors, []);
-    await writeFile(path.join(out, 'receipt.json'), JSON.stringify({ status: 'PASS', geometry, linkEvidence, mediaZoom, consumerJourneys, errors, ctaSaved: savedCta, homeSaved, scope: 'Actual components and CSS, controlled transport only; six RTL viewport geometries, computed SVG/stroke/sr-only clip-path evidence and cropped icons for every Page Blocks link consumer, actual Footer modal, image zoom with keyboard/pointer and focus return, accessible icon controls, keyboard picker focus/return, CTA select/clear and canonical FormData/remount, synchronized formatting, controlled Footer callback and inherited disabled state; Home Projects keyboard alignment/Bold/Visibility and FormData/parser/remount; media reference active/deleted/missing/unavailable/empty, replacement and clear; no native DB/storage proof or writes' }, null, 2));
-    console.log('PASS Admin form layout: six RTL widths; CTA cards, shared icon links, long paths, keyboard picker focus/return, select/clear, formatting, serialization/remount, disabled state and representative consumers');
+    await stageLayoutReceipt(path.join(out, 'receipt.json'), JSON.stringify({ status: 'PASS', geometry, linkEvidence, mediaZoom, consumerJourneys, errors, ctaSaved: savedCta, homeSaved, scope: 'Actual components and CSS, controlled transport only; six RTL viewport geometries, computed SVG/stroke/sr-only clip-path evidence and cropped icons for every Page Blocks link consumer, actual Footer modal, image zoom with keyboard/pointer and focus return, accessible icon controls, keyboard picker focus/return, CTA select/clear and canonical FormData/remount, synchronized formatting, controlled Footer callback and inherited disabled state; Home Projects keyboard alignment/Bold/Visibility and FormData/parser/remount; media reference active/deleted/missing/unavailable/empty, replacement and clear; no native DB/storage proof or writes' }, null, 2));
+    terminalMessages.push('PASS Admin form layout: six RTL widths; CTA cards, shared icon links, long paths, keyboard picker focus/return, select/clear, formatting, serialization/remount, disabled state and representative consumers');
     }
     }
 }
@@ -1454,3 +1590,6 @@ catch (error) {
 finally {
     await browser.close();
 }
+
+if (terminalReceipt) await writeFile(terminalReceipt.file, terminalReceipt.data);
+for (const message of terminalMessages) console.log(message);

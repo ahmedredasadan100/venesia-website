@@ -1,17 +1,19 @@
 import { defineConfig, devices } from "playwright/test";
+import { allocateEvidenceRun } from "./scripts/lib/verification-evidence.mjs";
 
 const localBaseUrl = "http://127.0.0.1:3000";
 const baseURL = process.env.E2E_BASE_URL?.replace(/\/$/u, "") || localBaseUrl;
 const usesExternalServer = Boolean(process.env.E2E_BASE_URL);
+const evidence = allocateEvidenceRun("playwright");
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  outputDir: ".tmp-qa/playwright/results",
+  outputDir: `${evidence.directory}/results`,
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   workers: process.env.CI ? 1 : undefined,
-  reporter: [["list"], ["html", { outputFolder: ".tmp-qa/playwright/report", open: "never" }]],
+  reporter: [["list"], ["html", { outputFolder: `${evidence.directory}/report`, open: "never" }]],
   use: {
     baseURL,
     locale: "ar-EG",

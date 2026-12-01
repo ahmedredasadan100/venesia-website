@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { DEPRECATED_BLOCK_MODULE_CATALOG } from "../../../../lib/page-blocks/deprecated-block-modules";
+import type { PageModuleKind } from "../../../../lib/page-blocks/types";
+import { REGISTERED_SLOT_MODULE_KINDS } from "../../../../lib/page-composition/slot-module-registry";
 import {
   AdminActionButton,
   AdminCard,
@@ -16,51 +18,69 @@ type BlockModule = {
   examples: string[];
 };
 
-const modules: BlockModule[] = [
-  {
-    key: "hero",
+const activeModuleMetadata = {
+  hero: {
     titleAr: "الهيرو",
-    href: "/admin/pages-blocks/blocks/hero",
-    status: "active",
     description:
       "إدارة كل قوالب الهيرو كموديولات مستقلة قابلة للربط بأكثر من صفحة.",
     examples: ["Hero الرئيسية", "Hero من نحن", "Hero المركز الإعلامي"],
   },
-  {
-    key: "content",
+  content: {
     titleAr: "محتوى حر",
-    href: "/admin/pages-blocks/blocks/content",
-    status: "active",
     description:
       "بلوك محتوى منظم للمقدمات، النصوص، الرسائل التوعوية، أو أجزاء الصفحة الثابتة.",
     examples: ["مقدمة الصفحة", "رسالة مبدأ", "محتوى تعليمي"],
   },
-  {
-    key: "cta",
+  cta: {
     titleAr: "دعوات الإجراء",
-    href: "/admin/pages-blocks/blocks/cta",
-    status: "active",
     description:
       "بلوكات الدعوة للإجراء التي تظهر داخل الصفحات أو قبل الفوتر.",
     examples: ["احجز استشارة", "تواصل معنا", "تابع التنفيذ"],
   },
-  {
-    key: "cards",
+  cards: {
     titleAr: "الكروت",
-    href: "/admin/pages-blocks/blocks/cards",
-    status: "active",
     description:
       "مجموعات كروت عامة لأي محتوى متكرر: مزايا، خدمات، خطوات تنفيذ، أو روابط داخلية.",
     examples: ["مزايا المشروع", "خطوات التنفيذ", "خدمات فينيسيا"],
   },
-  {
-    key: "breadcrumb",
+  breadcrumb: {
     titleAr: "مسار التنقل",
-    href: "/admin/pages-blocks/blocks/breadcrumb",
-    status: "active",
     description: "موديول مستقل لمسار التنقل داخل الصفحات — منفصل تمامًا عن Hero.",
     examples: ["من نحن", "مواضيع تهمك", "تواصل معنا"],
   },
+  featured: {
+    titleAr: "Featured",
+    description:
+      "قسم محتوى مميز مستقل بمصدر واختيار منفصلين عن Presentation، وقابل للربط بأي صفحة.",
+    examples: ["Hero", "Editorial", "بطاقة كبيرة", "3 بطاقات", "Carousel"],
+  },
+  feed: {
+    titleAr: "خلاصة المحتوى",
+    description:
+      "موديول موضوعات يدعم أحدث الموضوعات والأكثر قراءة والتصنيفات والسلاسل، مع تعدد التصنيفات وفلترة السلسلة.",
+    examples: ["أحدث الموضوعات", "الأكثر قراءة", "مواضيع تهمك", "سلاسل المحتوى"],
+  },
+  "media-sidebar": {
+    titleAr: "الشريط الجانبي الإعلامي",
+    description:
+      "إدارة قوالب الشريط الجانبي الإعلامي وربطها بالصفحات ومواضع العرض المتاحة.",
+    examples: ["أقسام المركز الإعلامي", "الأحدث", "الأكثر قراءة"],
+  },
+  "media-hub": {
+    titleAr: "المركز الإعلامي",
+    description:
+      "إدارة أقسام المركز الإعلامي وقوائم المحتوى وربط ظهورها بالصفحات.",
+    examples: ["الأخبار", "الفيديوهات", "معارض الصور"],
+  },
+} satisfies Record<PageModuleKind, Pick<BlockModule, "titleAr" | "description" | "examples">>;
+
+const modules: BlockModule[] = [
+  ...REGISTERED_SLOT_MODULE_KINDS.map((kind) => ({
+    key: kind,
+    ...activeModuleMetadata[kind],
+    href: `/admin/pages-blocks/blocks/${kind}`,
+    status: "active" as const,
+  })),
   {
     key: "gallery",
     titleAr: "معرض الصور",
@@ -69,24 +89,6 @@ const modules: BlockModule[] = [
     description:
       "بلوكات صور قابلة للربط بوسائط أو مشاريع أو مصادر يدوية، مع أنماط مختلفة للعرض.",
     examples: ["صور المشروع", "صور الموقع", "قبل وبعد"],
-  },
-  {
-    key: "featured",
-    titleAr: "Featured",
-    href: "/admin/pages-blocks/blocks/featured",
-    status: "active",
-    description:
-      "قسم محتوى مميز مستقل بمصدر واختيار منفصلين عن Presentation، وقابل للربط بأي صفحة.",
-    examples: ["Hero", "Editorial", "بطاقة كبيرة", "3 بطاقات", "Carousel"],
-  },
-  {
-    key: "feed",
-    titleAr: "خلاصة المحتوى",
-    href: "/admin/pages-blocks/blocks/feed",
-    status: "active",
-    description:
-      "موديول موضوعات يدعم أحدث الموضوعات والأكثر قراءة والتصنيفات والسلاسل، مع تعدد التصنيفات وفلترة السلسلة.",
-    examples: ["أحدث الموضوعات", "الأكثر قراءة", "مواضيع تهمك", "سلاسل المحتوى"],
   },
   {
     key: "faq",

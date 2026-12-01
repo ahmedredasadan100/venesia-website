@@ -308,7 +308,7 @@ export default function MediaSettingsPanel({
               label="نتيجة حفظ إعدادات الميديا"
             />
 
-            <AdminFormGrid>
+            <AdminFormGrid fieldRows="inline">
               <AdminFormField label="أقصى حجم للصورة — MB" required presentation="panel">
                 <input
                   name="maxImageMb"

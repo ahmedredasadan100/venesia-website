@@ -1,8 +1,9 @@
+import { allocateEvidenceRun, writeEvidenceFile } from "./lib/verification-evidence.mjs";
 import { normalizeVerificationText } from "./lib/verification-text.mjs";
 import assert from "node:assert/strict";
 import ts from "typescript";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
@@ -482,9 +483,7 @@ for (const forbidden of [
     `Hero owner must not contain ${forbidden}`,
   );
 }
-assert.ok(heroOwner.includes('source_type: "manual"'));
-assert.ok(heroOwner.includes("source_id: null"));
-assert.ok(heroOwner.includes("source_slug: null"));
+assert.match(heroOwner, /source_type:\s*\(template\.variant === "projects-hub" \? "domain-backed" : "manual"\) satisfies HeroSourceType,\s*source_id:\s*null,\s*source_slug:\s*template\.variant === "projects-hub" \? "projects" : null/u);
 
 const dynamicHero = read("src/components/sections/DynamicHeroSection.tsx");
 assert.ok(dynamicHero.includes("resolveDistinctHeroDescription"));
@@ -523,7 +522,7 @@ assert.match(
   /source_type:\s*isDomainBackedHeroTemplateVariant\(variant\)\s*\?\s*"domain-backed"\s*:\s*"manual"/,
   "Hero template writes must classify domain-backed variants without reviving Media Center content sourcing",
 );
-assert.equal(heroActions.match(/source_type: "manual"/g)?.length, 1);
+assert.equal(heroActions.match(/source_type:\s*isDomainBackedHeroTemplateVariant\((?:hero\.)?variant\)\s*\?\s*"domain-backed"\s*:\s*"manual",\s*source_id:\s*null,\s*source_slug:\s*null/gu)?.length, 3);
 assert.equal(heroActions.match(/source_id: null/g)?.length, 3);
 assert.equal(heroActions.match(/source_slug: null/g)?.length, 3);
 
@@ -870,7 +869,9 @@ assert.equal(
 assert.ok(editor.includes("CollectionModuleDisplayFormattingFields"));
 assert.ok(editor.includes('name="presentation_description"'));
 assert.ok(editor.includes('aria-label="وصف السكشن"'));
-assert.ok(editor.includes('className={fieldClassName("h-11 min-w-0")}'));
+assert.match(editor, /<input\s+name="presentation_description"\s+aria-label="وصف السكشن"\s+value=\{description\}\s+onChange=\{\(event\) => setDescription\(event\.target\.value\)\}\s+className=\{fieldClassName\("min-w-0"\)\}/u);
+assert.equal(actionUtils.fieldClassName("min-w-0"), actionUtils.fieldClassName("min-w-0", "compact"));
+assert.doesNotMatch(actionUtils.fieldClassName("min-w-0"), /(?:^|\s)min-h-11(?:\s|$)/u, "The Hub description must not regress to default-height input geometry");
 assert.ok(!editor.includes('<textarea\n                              name="presentation_description"'));
 assert.ok(!editor.includes('className={fieldClassName("h-[72px]'));
 for (const retiredField of [
@@ -982,7 +983,8 @@ function hasCanonicalLayoutSelection(input: string) {
   return Boolean(canonical("AdminFormListboxSelect") && canonical("AdminFormControlHeader") && controls.length === 1 && headers.length === 1 &&
     control && header && label && ts.isJsxExpression(label) && label.expression === header && text(header, "title") === '"طريقة العرض"' &&
     text(header, "presentation") === '"compact-inline"' && text(control, "name") === '"collection_layout"' &&
-    text(control, "value") === "{activeLayout}" && text(control, "sizing") === '"full"' &&
+    text(control, "value") === "{activeLayout}" && text(control, "sizing") === '"content"' && text(control, "layout") === '"inline"' &&
+    text(control, "inlineControlWidth") === '"intrinsic"' && text(control, "controlSize") === '"compact"' &&
     text(control, "options")?.includes("capabilities.layouts.map") && text(control, "options")?.includes("LAYOUT_LABELS[layout]") &&
     changeExpression && ts.isArrowFunction(changeExpression) && ts.isCallExpression(changeExpression.body) && changeExpression.body.expression.getText(tree) === "onLayoutChange" &&
     order.join("|") === "CollectionLayoutField|CollectionItemLimitField|CollectionViewVariantFields|CollectionContentHierarchyFields");
@@ -1276,8 +1278,15 @@ async function verifyHubPremiumPreservation() {
   const baselineArg = process.argv.find(value => value.startsWith("--baseline-file=")), overrides = new Map<string, string>();
   if (baselineArg) {
     const snapshot = JSON.parse(readFileSync(baselineArg.slice(16), "utf8")) as { entries: { path: string; hash: string; content: string }[] };
-    for (const file of [editorFile, collectionFile]) {
-      const entry = snapshot.entries.find(value => value.path.replaceAll("\\", "/") === file); assert.ok(entry, "Captured before source required: " + file);
+    const requiredFiles = [editorFile, collectionFile];
+    for (const file of [
+      ...requiredFiles,
+      "src/components/admin/page-blocks/ModuleEditorPresentation.tsx",
+      "src/lib/page-composition/module-registry-metadata.ts",
+    ]) {
+      const entry = snapshot.entries.find(value => value.path.replaceAll("\\", "/") === file);
+      if (!entry && !requiredFiles.includes(file)) continue;
+      assert.ok(entry, "Captured before source required: " + file);
       const bytes = Buffer.from(entry.content, "base64"); assert.equal(createHash("sha256").update(bytes).digest("hex"), entry.hash.toLowerCase()); overrides.set(file, bytes.toString("utf8"));
     }
   } else {
@@ -1285,8 +1294,9 @@ async function verifyHubPremiumPreservation() {
     for (const file of [editorFile, collectionFile]) overrides.set(file, execFileSync("git", ["show", "HEAD:" + file], { cwd: ROOT, windowsHide: true, encoding: "utf8" }));
   }
   const noTransport = async () => { throw Error("Unexpected Hub static transport"); };
+  let requestedTab = "content";
   const ports: Ports = new Map<string, unknown>([
-    ["next/navigation", { useRouter: () => ({ push() {}, replace() {}, refresh() {} }), usePathname: () => "/admin/pages-blocks/blocks/media-hub/11", useSearchParams: () => new URLSearchParams("tab=content"), redirect: noTransport }],
+    ["next/navigation", { useRouter: () => ({ push() {}, replace() {}, refresh() {} }), usePathname: () => "/admin/pages-blocks/blocks/media-hub/11", useSearchParams: () => new URLSearchParams({ tab: requestedTab }), redirect: noTransport }],
     ["next/link", { __esModule: true, default: ({ href, children }: { href: string; children: import("react").ReactNode }) => React.createElement("a", { href }, children) }],
     ["next/image", { __esModule: true, default: (input: Record<string, unknown>) => { const props = { ...input }; for (const key of ["fill", "priority", "unoptimized", "quality", "loader"]) delete props[key]; return React.createElement("img", props); } }],
   ]);
@@ -1319,10 +1329,14 @@ async function verifyHubPremiumPreservation() {
     const dataFor = (fields: Field[]) => { const data = new FormData(); for (const field of fields) if (field.submitted) data.append(field.name, field.value); return data; };
     const stable = (fields: Field[]) => fields.map(({ visible, ...field }) => { void visible; return field; }).sort((a, b) => a.name.localeCompare(b.name) || a.type.localeCompare(b.type) || a.value.localeCompare(b.value));
     const assignmentContext = { pages: [{ id: 1, title: "Home", slug: "home", path: "/" }], assignments: [{ id: 11, page_id: 1, template_id: 11, slot: "main", sort_order: 20, is_visible: true, page_title: "Home", page_slug: "home", page_path: "/" }] };
-    const render = (harness: Harness, section: string, config: unknown, listing = false) => {
+    const render = (harness: Harness, section: string, config: unknown, listing = false, tab = "content") => {
       const Editor = harness.load(resolve(ROOT, editorFile)).default as import("react").ElementType, Feedback = harness.load(resolve(ROOT, "src/components/admin/AdminFeedbackProvider.tsx")).default as import("react").ElementType;
-      return renderToStaticMarkup(React.createElement(Feedback, null, React.createElement(Editor, { block: { id: 11, name: "Isolated Hub", slug: listing && section === "featured" ? "media-listing-presentation-news" : "fixture-hub-" + section, description: "Retained internal note", status: "unpublished", section_key: section, config }, assignmentContext, updateAction: noTransport })));
+      const slug = listing ? "media-listing-presentation-" + (section === "featured" ? "news" : section) : "fixture-hub-" + section;
+      requestedTab = tab;
+      return renderToStaticMarkup(React.createElement(Feedback, null, React.createElement(Editor, { block: { id: 11, name: "Isolated Hub", slug, description: "Retained internal note", status: "unpublished", section_key: section, config }, assignmentContext, updateAction: noTransport })));
     };
+    const tabIds = (html: string) => Array.from(html.matchAll(/data-admin-tab-id="([^"]+)"/gu), ([, id]) => id);
+    const sectionHeadingIds = (html: string) => Array.from(html.matchAll(/data-admin-tab-section-heading="([^"]+)"/gu), ([, id]) => id);
     const cases: Record<string, unknown>[] = [], forms: FormData[] = [];
     const sections = ["site-updates", "videos", "gallery", "press"] as const;
     for (const section of sections) {
@@ -1330,7 +1344,9 @@ async function verifyHubPremiumPreservation() {
       for (const layout of capabilities.view.layouts) for (const show of [true, false]) {
         const input = parseMediaHubModuleConfig({ placement: "hub", itemLimit: 9, contentHierarchy: { mode: getMediaHubPresentationVariantCapabilities(section, layout).contentHierarchyMode, secondaryItemCount: 3 }, display: { title: false, image: true, category: false, series: true, excerpt: false, date: true }, presentation: { eyebrow: "Retained eyebrow", title: "Retained title", description: "Retained description", ctaText: "Retained CTA", showEyebrow: show, showTitle: show, showDescription: show, showCta: show, titleBold: true, titleAlignment: "left", descriptionBold: true, descriptionAlignment: "center", collectionView: { layout, itemsPerRow: 3, cardVariant: "compact" } } }, section);
         assert.equal(input.presentation.collectionView.layout, layout, "Requested layout reaches the actual editor without legacy hierarchy remapping");
-        const original = native(render(before, section, input)), current = native(render(after, section, input));
+        const beforeHtml = render(before, section, input), afterHtml = render(after, section, input);
+        const original = native(beforeHtml), current = native(afterHtml);
+        assert.deepEqual(tabIds(afterHtml), tabIds(beforeHtml), "Hub placement retains its existing tab IDs and order");
         assert.deepEqual(stable(current), stable(original), section + "/" + layout + ": before/after fields, values, limits and successful-control semantics");
         const data = dataFor(current), saved = await validateAndBuild(data), expected = await validateAndBuild(dataFor(original));
         assert.deepEqual(saved.config, expected.config); assert.deepEqual((await validateAndBuild(dataFor(native(render(after, section, saved.config))))).config, saved.config, "Actual client/parser remount parity");
@@ -1346,10 +1362,24 @@ async function verifyHubPremiumPreservation() {
     }
     for (const section of ["featured", ...sections] as const) for (const presentation of ["grid", "list"] as const) {
       const config = parseMediaHubModuleConfig({ placement: "listing", type: section === "featured" ? "news" : section === "videos" ? "video" : section === "site-updates" ? "site_update" : section, listing: { presentation, itemsPerRow: 3, itemLimit: 6, display: { title: false, image: true, details: { visible: false, text: "Retained details", bold: true, alignment: "left" } } } }, section);
-      const original = native(render(before, section, config, true)), current = native(render(after, section, config, true));
+      const html = render(after, section, config, true);
+      const original = native(render(before, section, config, true)), current = native(html);
+      assert.deepEqual(tabIds(html), ["content", "presentation", "pages"], "All listings share settings, formatting and assignment tab order");
+      assert.deepEqual(sectionHeadingIds(html), ["content", "collection-display-formatting", "pages"], "Each listing tab owns one section header");
+      for (const title of ["إعدادات العرض", "تنسيق عناصر المحتوى"]) {
+        assert.equal(html.split(`>${title}</span>`).length - 1, 2, "Each canonical title appears in its tab and once as a heading");
+      }
+      assert.equal(current.find(field => field.name === "content_type")?.visible, true);
+      assert.equal(current.find(field => field.name === "details_text")?.visible, false);
+      const formatting = native(render(after, section, config, true, "presentation"));
+      assert.equal(formatting.find(field => field.name === "module_editor_tab")?.value, "presentation", "Existing formatting deep link stays active");
+      assert.equal(formatting.find(field => field.name === "content_type")?.visible, false);
+      assert.equal(formatting.find(field => field.name === "details_text")?.visible, true);
       assert.deepEqual(stable(current), stable(original), "Listing consumer native regression: " + section + "/" + presentation);
+      assert.deepEqual([...dataFor(current)], [...dataFor(original)], "Default listing tab retains ordered native FormData");
+      assert.deepEqual([...dataFor(formatting)].filter(([name]) => name !== "module_editor_tab"), [...dataFor(current)].filter(([name]) => name !== "module_editor_tab"), "Tab navigation changes only its own field");
       assert.deepEqual((await validateAndBuild(dataFor(current))).config, (await validateAndBuild(dataFor(original))).config);
-      cases.push({ section, presentation, placement: "listing", nativeParity: true, canonicalParity: true, fieldCount: current.length });
+      cases.push({ section, presentation, placement: "listing", nativeParity: true, canonicalParity: true, fieldCount: current.length, tabs: tabIds(html), headers: sectionHeadingIds(html) });
     }
     // Execute the actual action with only its external transactional write port isolated.
     let writes = 0, failWrite = false, persisted: unknown;
@@ -1379,10 +1409,10 @@ async function verifyHubPremiumPreservation() {
     assert.equal(defaultOwner(after), defaultOwner(before), "Existing Collection owner default rendered HTML is unchanged");
     const routeFile = "src/app/admin/pages-blocks/blocks/media-hub/[id]/page.tsx", route = ts.createSourceFile(routeFile, read(routeFile), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     let bound = false; const visit = (node: ts.Node) => { if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(route) === "MediaHubModuleEditClient") bound = node.attributes.properties.some(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(route) === "updateAction" && attribute.initializer?.getText(route) === "{updateMediaHubModule}"); ts.forEachChild(node, visit); }; visit(route); assert.ok(bound, "Actual edit route binds the actual tested update action");
-    const outputArg = process.argv.find(value => value.startsWith("--output-dir=")), outputDir = resolve(ROOT, outputArg?.slice(13) ?? ".tmp-qa/media-hub-premium/current"); assert.ok(outputDir.startsWith(resolve(ROOT, ".tmp-qa") + "/") || outputDir.startsWith(resolve(ROOT, ".tmp-qa") + "\\"));
+    const outputArg = process.argv.find(value => value.startsWith("--output-dir=")), outputDir = allocateEvidenceRun("media-hub-preservation", {root: ROOT, requested: outputArg?.slice(13)}).directory; assert.ok(outputDir.startsWith(resolve(ROOT, ".tmp-qa") + "/") || outputDir.startsWith(resolve(ROOT, ".tmp-qa") + "\\"));
     const files = new Set([...after.files, ...mutation.files, editorFile, collectionFile, routeFile, "scripts/verify-media-center-product-review.mts"]);
     const sourceHashes = Object.fromEntries([...files].sort().map(file => [file, createHash("sha256").update(readFileSync(resolve(ROOT, file))).digest("hex")]));
-    await mkdir(outputDir, { recursive: true }); await writeFile(resolve(outputDir, "media-hub-preservation.json"), JSON.stringify({ status: "PASS", baseline: baselineArg?.slice(16) ?? "git HEAD", cases, sourceHashes, lifecycle: { active: sections, retiredFeatured: "excluded; actual mutation denial retained" }, sharedDefaultHtmlParity: true, actualMutationSuccesses: writes, actualMutationFailuresRetainPrior: writes, negativeProof: ["retired Featured rejected before write", "real rendered ancestor hidden+disabled descendants are not successful", "removed native field fails baseline comparison and changes real saved payload", "existing invalid section/source/type/identity and unauthorized action-prefix probes"], nativeStates: "Mounted/HTML-hidden/ancestor-disabled/successful fields observed; computed visibility and user-event transitions need Browser", savePath: "actual route -> updateMediaHubModule -> real config builders -> real parsePageIdsFromForm -> in-memory external transactional write port", acceptance: { functional: "PASS", technicalVisual: "pending Browser", ownerApproval: "pending" }, boundary: { browser: false, network: false, database: false, realAuth: false, publicRendering: false } }, null, 2) + "\n");
+    writeEvidenceFile(resolve(outputDir, "media-hub-preservation.json"), JSON.stringify({ status: "PASS", baseline: baselineArg?.slice(16) ?? "git HEAD", cases, sourceHashes, lifecycle: { active: sections, retiredFeatured: "excluded; actual mutation denial retained" }, sharedDefaultHtmlParity: true, actualMutationSuccesses: writes, actualMutationFailuresRetainPrior: writes, negativeProof: ["retired Featured rejected before write", "real rendered ancestor hidden+disabled descendants are not successful", "removed native field fails baseline comparison and changes real saved payload", "existing invalid section/source/type/identity and unauthorized action-prefix probes"], nativeStates: "Mounted/HTML-hidden/ancestor-disabled/successful fields observed; computed visibility and user-event transitions need Browser", savePath: "actual route -> updateMediaHubModule -> real config builders -> real parsePageIdsFromForm -> in-memory external transactional write port", acceptance: { functional: "PASS", technicalVisual: "pending Browser", ownerApproval: "pending" }, boundary: { browser: false, network: false, database: false, realAuth: false, publicRendering: false } }, null, 2) + "\n");
     console.log("PASS Media Hub Premium preservation: " + cases.length + " actual-client states, four actual-action successes/failures, listing regression, unchanged default HTML.");
   } finally { globalThis.fetch = previousFetch; sessionAllowed = previousSessionAllowed; }
 }

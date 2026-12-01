@@ -6,6 +6,7 @@ import {
   type TopicsListingCollection,
   type TopicsListingPresentation,
 } from "../../../../lib/page-blocks/configs";
+import { CONTENT_ITEM_FORMATTING_LABEL_AR } from "../../../../lib/page-composition/module-registry-metadata";
 import CollectionModuleEditor, { CollectionModuleDisplayFormattingFields } from "./CollectionModuleEditor";
 
 type TopicsListingModuleEditorProps = {
@@ -61,7 +62,7 @@ export default function TopicsListingModuleEditor({
   }
 
   if (section === "display") {
-    return <CollectionModuleDisplayFormattingFields display={config.display} />;
+    return <CollectionModuleDisplayFormattingFields display={config.display} heading={CONTENT_ITEM_FORMATTING_LABEL_AR} />;
   }
 
   return (

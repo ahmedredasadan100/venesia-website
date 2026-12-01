@@ -49,6 +49,40 @@ const editorOptions = read("src/lib/featured-modules/load-editor-options.ts");
 const editor = read(
   "src/components/admin/page-blocks/FeaturedModuleEditClient.tsx",
 );
+const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+assertFeaturedQuantitySource(editor);
+check("CMS source and count fields adopt shared inline rows and retain native quantity policies and controlled callbacks", true);
+const styleField = featuredElements(tree, "AdminFormListboxSelect").find(node => featuredAttribute(node, "name", tree) === "presentation_variant");
+assert.ok(styleField);
+const styleSource = styleField.getText(tree);
+for (const [name, source] of [
+  ["missing numeric Field label", editor.replace(/(<AdminFormField\b[^>]*?)\blabel="العناصر الظاهرة"(?=[^>]*\brequired\b)/u, "$1")],
+  ["stacked numeric field", editor.replace(/(<AdminFormField\b(?=[^>]*\blabel="العناصر الظاهرة")(?=[^>]*\brequired\b)[^>]*\blayout=)"inline-compact-control"/u, '$1"stack"')],
+  ["stacked source field", editor.replace(/(<AdminFormListboxSelect\b(?=[^>]*\bname="source_kind")[^>]*\blayout=)"inline"/u, '$1"stack"')],
+  ["local source row override", editor.replace('name="source_kind"', 'name="source_kind" className="flex flex-col"')],
+  ["old selection-mode caption", editor.replace('label="النوع"', 'label="طريقة الاختيار"')],
+  ["wrong quantity callback", editor.replace("onChange(event.currentTarget.value)", 'onChange("wrong")')],
+  ["wrong item-limit callback", editor.replace("setItemLimit(input.value)", 'setItemLimit("wrong")')],
+  ["normalizing invalid native edits", editor.replace("if (input.validity.valid)", "if (true)")],
+  ["lost native item-limit name", editor.replace('name="item_limit"', 'name="parallel_item_limit"')],
+  ["local item-limit height", editor.replace(' [color-scheme:dark]`, "compact")', ' h-11 [color-scheme:dark]`, "compact")')],
+  ["default-height quantity", editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME)')],
+  ["default-height item limit", editor.replace(' [color-scheme:dark]`, "compact")', ' [color-scheme:dark]`)')],
+  ["quantity browser spinners", editor.replace('adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME, "compact")', 'adminFormFieldClassName("", "compact")')],
+  ["item-limit browser spinners", editor.replace('`${ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME} [color-scheme:dark]`', '"[color-scheme:dark]"')],
+  ["default-height readonly quantity", editor.replace('adminFormFieldClassName("block", "compact")', 'adminFormFieldClassName("block")')],
+  ["default-height Style Listbox", editor.replace(styleSource, styleSource.replace('controlSize="compact"', 'controlSize="default"'))],
+] as const) {
+  assert.notEqual(source, editor, "Effective negative " + name);
+  assert.throws(() => assertFeaturedQuantitySource(source), name);
+  check("Featured quantity source rejects " + name, true);
+}
+verifyFeaturedQuantitySource(editor, tree);
+if (process.argv.includes("--system1-featured-fields")) {
+  assertFeaturedPresentationSource(editor);
+  console.log(`Featured scoped presentation verification passed (${passed} checks; source and callback proof).`);
+  process.exit(0);
+}
 const component = read("src/components/featured/FeaturedModuleSection.tsx");
 const contentCard = read("src/components/featured/FeaturedContentCard.tsx");
 const carousel = read("src/components/featured/FeaturedCarousel.tsx");
@@ -279,14 +313,26 @@ check(
   "Featured navigation controls drive arrows, dots, and autoplay in the one public presenter",
   component.includes('presentation.variant === "carousel"') &&
     component.includes('? "legacy"') &&
-    carousel.includes("onClick={goToPrevious}") &&
-    carousel.includes("onClick={goToNext}") &&
+    carousel.includes('from "../feed-modules/FeedCarouselNavigation"') &&
+    carousel.includes('placement="image-edges"') &&
+    carousel.includes("onPrevious={goToPrevious}") &&
+    carousel.includes("onNext={goToNext}") &&
     carousel.includes("navigation.showArrows") &&
     carousel.includes("navigation.showDots") &&
     carousel.includes("navigation.autoplay") &&
     carousel.includes("<FeedCarouselDots"),
 );
 
+check(
+  "Featured arrows sit at the slide image edges and editorial introduction stays outside the card surface",
+  carousel.includes('data-featured-image-navigation=""') &&
+    carousel.includes('placement="image-edges"') &&
+    !carousel.includes("<button") &&
+    carousel.includes("{!isEditorial ? arrows : null}") &&
+    carousel.includes("{canAdvance && navigation.showDots ? (") &&
+    component.indexOf("<CollectionSectionHeader presentation={presentation} />") <
+      component.indexOf('className="min-w-0 overflow-hidden'),
+);
 check(
   "Featured owns compact navigation and following-module spacing without changing Page Composition",
   carousel.includes(
@@ -357,8 +403,8 @@ check(
   editor.includes('data-featured-manual-items-scroll=""') &&
     editor.includes('<legend className="sr-only">') &&
     editor.includes('data-featured-manual-heading=""') &&
-    editor.includes('<AdminFormControlHeader') &&
-    editor.includes('title="العناصر اليدوية"') &&
+    editor.includes('<AdminModuleSectionHeader') &&
+    editor.includes('sectionHeading="العناصر اليدوية"') &&
     editor.includes("VENESIA_SCROLLBAR_VISUAL_CLASSES") &&
     editor.includes("max-h-[28rem]") &&
     editor.includes("overflow-y-auto") &&
@@ -943,7 +989,7 @@ const featuredDisplayCardIndexes = [
 ].map((token) => editor.indexOf(token, featuredDisplaySettingsIndex));
 assert.ok(
   [
-    '<AdminCard presentation="premium"',
+    'id="featured-manual-selection-panel"',
     "<AdminFormControlHeader",
     "embedded",
     "<AdminFormGrid columns={4}",
@@ -951,7 +997,6 @@ assert.ok(
     "طريقة العرض",
     "العدد المسموح به",
     "إعدادات النمط المختار",
-    "تنسيق عناصر المحتوى",
     'name="presentation_variant"',
     'data-featured-variant-settings={presentationVariant}',
     'data-featured-items-per-view-control={',
@@ -988,7 +1033,6 @@ assert.ok(
     'alignmentName="display_excerpt_alignment"',
     'boldName="display_date_bold"',
     'alignmentName="display_date_alignment"',
-    '<AdminFormGrid columns={1} className="mt-4">',
     "<ModuleEditorVisibilityAlignRow",
     'name="eyebrow"',
     'name="title"',
@@ -1013,17 +1057,140 @@ assert.ok(
 );
   const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   for (const [owner, names] of [
-    ["../ui", ["AdminFormField", "AdminFormGrid", "AdminFormSwitch"]],
-    ["./ModuleEditorPresentation", ["ModuleEditorSection", "ModuleEditorVisibilityAlignRow"]],
+    ["../ui", ["AdminCard", "AdminFormField", "AdminFormGrid", "AdminFormListboxSelect", "AdminFormSwitch"]],
+    ["./ModuleEditorPresentation", ["ModuleEditorSection", "ModuleEditorTabs", "ModuleEditorVisibilityAlignRow"]],
     ["../ui/AdminModuleTabs", ["AdminModuleSectionHeader"]],
+    ["../../../lib/page-composition/module-registry-metadata", ["CONTENT_ITEM_FORMATTING_LABEL_AR"]],
   ] as const) for (const name of names) assert.ok(tree.statements.filter(ts.isImportDeclaration).some(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === owner && node.importClause?.namedBindings && ts.isNamedImports(node.importClause.namedBindings) && node.importClause.namedBindings.elements.some(binding => !binding.isTypeOnly && !binding.propertyName && binding.name.text === name)), "Canonical Featured owner " + name);
+  const [styleSection, extraStyleSection] = featuredElements(featuredVariable(tree, "styleField"), "ModuleEditorSection");
+  assert.ok(styleSection && ts.isJsxElement(styleSection) && !extraStyleSection);
+  assert.equal(featuredAttribute(styleSection, "id", tree), "featured-style-selection-panel");
+  const [styleHeader, extraStyleHeader] = featuredElements(styleSection, "AdminModuleSectionHeader");
+  assert.ok(styleHeader && !extraStyleHeader && ts.isJsxExpression(styleHeader.parent) &&
+    ts.isJsxAttribute(styleHeader.parent.parent) && styleHeader.parent.parent.name.getText(tree) === "header" &&
+    styleHeader.parent.parent.parent === styleSection.openingElement.attributes);
+  for (const [key, value] of Object.entries({ id: "featured-style-selection", sectionHeading: "طريقة العرض", icon: "layout-grid", standalone: "false" })) {
+    assert.equal(featuredAttribute(styleHeader, key, tree), value);
+  }
+  assert.equal(featuredAttribute(styleHeader, "sectionDescription", tree), undefined);
+  const [styleGrid, extraStyleGrid] = featuredElements(styleSection, "AdminFormGrid");
+  assert.ok(styleGrid && ts.isJsxElement(styleGrid) && styleGrid.parent === styleSection && !extraStyleGrid);
+  for (const [key, value] of Object.entries({
+    columns: "1", presentation: "aligned-fields", fieldContainers: "true", density: "sections", className: "w-56 max-w-full",
+  })) {
+    assert.equal(featuredAttribute(styleGrid, key, tree), value, `The 224px Style field card uses the shared framed Grid ${key}`);
+  }
+  const [variantField, extraVariantField] = featuredElements(styleGrid, "AdminFormListboxSelect");
+  assert.ok(variantField && variantField.parent === styleGrid && !extraVariantField);
+  const styleSlots = styleGrid.children.filter(child => !ts.isJsxText(child) || child.getText(tree).trim());
+  assert.ok(styleSlots.length === 1 && styleSlots[0] === variantField);
+  assert.equal(featuredElements(styleSection, "AdminCard").length, 0, "The Style Grid owns the frame without a parallel Card");
+  assert.equal(featuredAttribute(variantField, "name", tree), "presentation_variant");
+  assert.equal(featuredAttribute(variantField, "presentation", tree), "panel");
+  assert.equal(featuredAttribute(variantField, "label", tree), "طريقة العرض");
+  assert.equal(featuredAttribute(variantField, "labelClassName", tree), "sr-only", "The Style field keeps its accessible name without duplicating the visible heading");
+  assert.equal(featuredAttribute(variantField, "sizing", tree), "full", "The Listbox fills the field card's padded content area");
+  assert.equal(featuredAttribute(variantField, "value", tree), "presentationVariant");
+
+  const sourceFields = featuredVariable(tree, "sourceFields");
+  assert.deepEqual(featuredElements(sourceFields, "ModuleEditorSection").map(node => featuredAttribute(node, "id", tree)), ["featured-source-settings-panel", "featured-manual-selection-panel"], "Source fields contain only the two authorized canonical Sections");
+  const [sourceSection, extraSourceSection] = featuredElements(sourceFields, "ModuleEditorSection").filter(node => featuredAttribute(node, "id", tree) === "featured-source-settings-panel");
+  assert.ok(sourceSection && !extraSourceSection);
+  assert.equal(featuredAttribute(sourceSection, "id", tree), "featured-source-settings-panel");
+  assert.deepEqual(featuredElements(sourceSection, "AdminModuleSectionHeader").map(node => featuredAttribute(node, "id", tree)), ["content", "featured-manual-selection"], "Source Sections contain only their two authorized canonical Headers");
+  const [sourceHeader, extraSourceHeader] = featuredElements(sourceSection, "AdminModuleSectionHeader").filter(node => featuredAttribute(node, "id", tree) === "content");
+  assert.ok(sourceHeader && !extraSourceHeader);
+  for (const [key, value] of Object.entries({ id: "content", sectionHeading: "مصدر المحتوى المميز", icon: "content", standalone: "false" })) {
+    assert.equal(featuredAttribute(sourceHeader, key, tree), value);
+  }
+  assert.equal(featuredAttribute(sourceHeader, "sectionDescription", tree), undefined);
+  const [sourceGrid, extraSourceGrid] = featuredElements(sourceSection, "AdminFormGrid");
+  assert.ok(sourceGrid && !extraSourceGrid);
+  assert.deepEqual(featuredElements(sourceGrid, "AdminFormListboxSelect").map(field => featuredAttribute(field, "name", tree)), [
+    "source_kind", "category_slug", "content_type", "selection_mode",
+  ]);
+  assert.deepEqual(featuredElements(sourceGrid, "input").map(field => featuredAttribute(field, "name", tree)), ["item_limit"]);
+  assert.equal(featuredElements(sourceGrid, "AdminCard").length, 0, "The Source Grid owns the field frames without a parallel Card");
+  const manualSections = featuredElements(sourceSection, "ModuleEditorSection").filter(node => featuredAttribute(node, "id", tree) === "featured-manual-selection-panel");
+  assert.equal(manualSections.length, 1, "Manual selection keeps its own canonical Section inside the conditional fieldset");
+  const manualHeaders = featuredElements(manualSections[0], "AdminModuleSectionHeader");
+  assert.equal(manualHeaders.length, 1);
+  assert.equal(featuredAttribute(manualHeaders[0], "sectionHeading", tree), "العناصر اليدوية");
+  assert.equal(featuredAttribute(manualHeaders[0], "icon", tree), "section");
+  assert.equal(featuredAttribute(manualHeaders[0], "standalone", tree), "false");
+  const remove = featuredElements(manualSections[0], "AdminActionButton").filter(node => featuredAttribute(node, "data-featured-manual-remove", tree) === "entry.id");
+  assert.equal(remove.length, 1); assert.equal(featuredAttribute(remove[0], "variant", tree), "danger"); assert.equal(featuredAttribute(remove[0], "type", tree), "button");
+
   const variantFields = featuredVariable(tree, "variantFields"), displayFields = featuredVariable(tree, "displayFields");
   const sections = featuredElements(variantFields, "ModuleEditorSection").filter(node => featuredAttribute(node, "id", tree) === "featured-variant-settings-panel");
   assert.equal(sections.length, 1);
   const headers = featuredElements(sections[0], "AdminModuleSectionHeader").filter(node => featuredAttribute(node, "sectionHeading", tree) === "إعدادات النمط المختار" && featuredAttribute(node, "id", tree) === "featured-variant-settings");
   assert.equal(headers.length, 1, "Actual selected-style Section owns its shared Header");
-  assert.equal(featuredAttribute(featuredGrid(sections[0], "variantControls", "4", tree), "presentation", tree), "aligned-fields");
-  featuredGrid(displayFields, "displayControls", "3", tree);
+  const variantGrid = featuredGrid(sections[0], "variantControls", "4", tree);
+  assert.equal(featuredElements(sections[0], "p").length, 0, "The Selected Style Section omits profile summary copy");
+  for (const grid of [sourceGrid, variantGrid]) {
+    for (const [key, value] of Object.entries({ columns: "4", presentation: "aligned-fields", fieldContainers: "true", density: "sections" })) {
+      assert.equal(featuredAttribute(grid, key, tree), value, `Shared four-column framed Grid ${key}`);
+    }
+  }
+  const [formattingPanel, extraFormattingPanel] = featuredElements(displayFields, "ModuleEditorSection");
+  assert.ok(formattingPanel && ts.isJsxElement(formattingPanel) && !extraFormattingPanel);
+  assert.equal(featuredAttribute(formattingPanel, "id", tree), "featured-display-formatting-panel");
+  const [formattingHeader, extraFormattingHeader] = featuredElements(formattingPanel, "AdminModuleSectionHeader");
+  assert.ok(formattingHeader && !extraFormattingHeader && ts.isJsxExpression(formattingHeader.parent) &&
+    ts.isJsxAttribute(formattingHeader.parent.parent) && formattingHeader.parent.parent.name.getText(tree) === "header" &&
+    formattingHeader.parent.parent.parent === formattingPanel.openingElement.attributes);
+  for (const [name, value] of Object.entries({ id: "featured-display-formatting", sectionHeading: "CONTENT_ITEM_FORMATTING_LABEL_AR", icon: "settings", standalone: "false" })) {
+    assert.equal(featuredAttribute(formattingHeader, name, tree), value);
+  }
+  const displayGrid = featuredGrid(formattingPanel, "displayControls", "3", tree);
+  assert.equal(featuredAttribute(displayGrid, "density", tree), "sections");
+  const [tabs] = featuredElements(tree, "ModuleEditorTabs");
+  const formattingTab = featuredNodes(tabs, ts.isObjectLiteralExpression).find(node => node.properties.some(property =>
+    ts.isPropertyAssignment(property) && property.name.getText(tree) === "id" && ts.isStringLiteral(property.initializer) && property.initializer.text === "presentation"));
+  assert.ok(formattingTab);
+  const tabProperty = (name: string) => formattingTab.properties.find(property => ts.isPropertyAssignment(property) && property.name.getText(tree) === name);
+  const surface = tabProperty("contentSurface");
+  const content = tabProperty("content");
+  assert.ok(surface && ts.isPropertyAssignment(surface) && ts.isStringLiteral(surface.initializer) && surface.initializer.text === "neutral");
+  assert.ok(content && ts.isPropertyAssignment(content) && ts.isIdentifier(content.initializer) && content.initializer.text === "displayFields");
+
+  const textSection = featuredVariable(tree, "textFields");
+  const textGrids = featuredElements(textSection, "AdminFormGrid");
+  assert.equal(textGrids.length, 1);
+  const [textGrid] = textGrids;
+  assert.ok(ts.isJsxElement(textGrid));
+  assert.equal(featuredAttribute(textGrid, "className", tree), undefined, "Text grid uses only the shared section spacing");
+  const [titleField, extraTitleField] = featuredElements(textSection, "ModuleEditorVisibilityAlignRow").filter(row => featuredAttribute(row, "showName", tree) === "show_title");
+  assert.ok(titleField && !extraTitleField);
+  assert.equal(featuredAttribute(titleField, "label", tree), "MODULE_EDITOR_TERMINOLOGY.sectionTitle.labelAr");
+  assert.equal(featuredAttribute(textGrid, "columns", tree), "3");
+  assert.equal(featuredAttribute(textGrid, "density", tree), "sections");
+  assert.equal(featuredAttribute(textGrid, "presentation", tree), undefined, "Text panels retain the plain shared grid");
+  const textRows = textGrid.children.filter(ts.isJsxElement);
+  assert.deepEqual(textRows.map((row) => row.openingElement.tagName.getText(tree)), [
+    "ModuleEditorVisibilityAlignRow", "ModuleEditorVisibilityAlignRow", "ModuleEditorVisibilityAlignRow",
+  ]);
+  const textFields = [
+    ["eyebrow", "eyebrow", 'config.presentation.eyebrow??""'],
+    ["title", "title", "config.presentation.title"],
+    ["description", "presentation_description", "config.presentation.description"],
+  ] as const;
+  for (const [index, [field, inputName, defaultValue]] of textFields.entries()) {
+    const row = textRows[index];
+    const bindings = {
+      showName: `show_${field}`, boldName: `${field}_bold`, alignmentName: `${field}_alignment`,
+      showDefault: `${field}Format.visible`, boldDefault: `${field}Format.bold`, alignmentDefault: `${field}Format.alignment`,
+    };
+    for (const [name, value] of Object.entries(bindings)) {
+      assert.equal(featuredAttribute(row, name, tree), value, `Text panel ${field} ${name}`);
+    }
+    assert.equal(featuredAttribute(row, "description", tree), undefined, `Text panel ${field} omits helper copy`);
+    const inputs = featuredElements(row, "input");
+    assert.equal(inputs.length, 1);
+    assert.equal(featuredAttribute(inputs[0], "name", tree), inputName);
+    assert.equal(featuredAttribute(inputs[0], "defaultValue", tree), defaultValue);
+  }
   const controls = featuredVariable(tree, "displayControls"), rows = featuredElements(controls, "ModuleEditorVisibilityAlignRow");
   const expected = [
     ["show_title_on_page", "عنوان العنصر", "config.display.title", "display_title_bold", "display_title_alignment", "config.displayFormatting.titleBold", "config.displayFormatting.titleAlignment"],
@@ -1044,31 +1211,67 @@ assert.ok(
   assert.equal(navigation.length, 1);
   const switches = featuredElements(navigation[0].whenTrue, "AdminFormSwitch"), hidden = featuredElements(navigation[0].whenFalse, "input");
   const names = ["show_navigation_arrows", "show_navigation_dots", "navigation_autoplay"];
+  const labels = ["إظهار أسهم التنقل", "إظهار نقاط التنقل", "تشغيل التنقل تلقائيًا"];
   assert.deepEqual(switches.map(node => featuredAttribute(node, "name", tree)), names);
   assert.deepEqual(hidden.map(node => featuredAttribute(node, "name", tree)), names);
-  for (const [index, node] of switches.entries()) for (const [name, value] of Object.entries({ value: "true", uncheckedValue: "false", embedded: "true", defaultChecked: ["navigation.showArrows", "navigation.showDots", "navigation.autoplay"][index] })) assert.equal(featuredAttribute(node, name, tree), value);
+  for (const [index, node] of switches.entries()) {
+    assert.equal(featuredAttribute(node, "label", tree), labels[index]);
+    assert.equal(featuredAttribute(node, "labelTextInset", tree), "true");
+    for (const [name, value] of Object.entries({ value: "true", uncheckedValue: "false", embedded: "true", embeddedLayout: "inline", defaultChecked: ["navigation.showArrows", "navigation.showDots", "navigation.autoplay"][index] })) {
+      assert.equal(featuredAttribute(node, name, tree), value);
+    }
+  }
   for (const node of hidden) { assert.equal(featuredAttribute(node, "type", tree), "hidden"); assert.equal(featuredAttribute(node, "value", tree), "false"); }
 }
 assertFeaturedPresentationSource(editor);
-check("CMS editor separates canonical profile Section/Header/Grid, module heading, and seven ordered payload controls", true);
+check("CMS editor uses shared Style, Source and Selected Style surfaces while retaining ordered text and payload controls", true);
+const styleFieldSource = editor.slice(editor.indexOf("const styleField ="), editor.indexOf("const variantFields ="));
 for (const [name, source] of [
   ["parallel Section owner", editor.replace('from "./ModuleEditorPresentation";', 'from "./ParallelPresentation";')],
-  ["missing selected-style Section", editor.replace("<ModuleEditorSection", "<AdminCard").replace("</ModuleEditorSection>", "</AdminCard>")],
+  ["wrong Style header glyph", editor.replace('icon="layout-grid"', 'icon="settings"')],
+  ["restored Style header helper copy", editor.replace('sectionHeading="طريقة العرض"', 'sectionHeading="طريقة العرض" sectionDescription="helper"')],
+  ["duplicate visible Style field label", editor.replace('labelClassName="sr-only"', 'labelClassName=""')],
+  ["unframed Style field", editor.replace(styleFieldSource, styleFieldSource.replace(" fieldContainers", ""))],
+  ["full-width Style field card", editor.replace(styleFieldSource, styleFieldSource.replace("w-56 max-w-full", "w-full max-w-full"))],
+  ["default-sized Style Listbox inside the card", editor.replace(styleFieldSource, styleFieldSource.replace('sizing="full"', ""))],
+  ["missing selected-style Section", editor.replace(/<ModuleEditorSection\b(?=[^>]*\bid="featured-variant-settings-panel")[\s\S]*?<\/ModuleEditorSection>/u, (section) => section.replace("<ModuleEditorSection", "<AdminCard").replace("</ModuleEditorSection>", "</AdminCard>"))],
   ["disconnected variant controls", editor.replace("{variantControls}", "{null}")],
   ["lost aligned field presentation", editor.replace(' presentation="aligned-fields"', "")],
+  ["lost shared field frames", editor.replace(" fieldContainers", "")],
+  ["restored profile summary", editor.replace("{variantControls}", "<p>{presentationProfile.summaryAr}</p>{variantControls}")],
+  ["duplicate source heading copy", editor.replace('sectionHeading="مصدر المحتوى المميز"', 'sectionHeading="مصدر المحتوى المميز" sectionDescription="helper"')],
+  ["lost manual Section", editor.replace('id="featured-manual-selection-panel"', 'id="parallel-selection-panel"')],
+  ["lost manual Header", editor.replace('sectionHeading="العناصر اليدوية"', 'sectionHeading="parallel-heading"')],
+  ["standalone manual Header", editor.replace(/(id="featured-manual-selection"\s+standalone=)\{false\}/u, "$1{true}")],
+  ["lost manual danger Action", editor.replace('variant="danger"', 'variant="ghost"')],
+  ["extra unregistered source Section", editor.replace(/(<ModuleEditorSection\s+id="featured-manual-selection-panel")/u, '<ModuleEditorSection id="parallel-source" />$1')],
+  ["extra unregistered source Header", editor.replace(/(<AdminModuleSectionHeader\s+id="featured-manual-selection")/u, '<AdminModuleSectionHeader id="parallel-source-header" />$1')],
+  ["vertical text panel layout", editor.replace('columns={3} density="sections"', 'columns={1} density="sections"')],
+  ["extra text grid inset", editor.replace(/(const textFields = \(\s*<AdminFormGrid)\b/u, '$1 className="mt-4"')],
+  ["duplicate formatting tab panel", editor.replace(/(id: "presentation",\s+contentSurface: )"neutral"/u, '$1"panel"')],
+  ["standalone formatting header", editor.replace('id="featured-display-formatting" standalone={false}', 'id="featured-display-formatting" standalone={true}')],
+  ["text panel helper copy", editor.replace('showName="show_eyebrow"', 'description="helper" showName="show_eyebrow"')],
   ["wrong payload order", editor.replace('showName="show_title_on_page"', 'showName="temporary"').replace('showName="show_image_on_page"', 'showName="show_title_on_page"').replace('showName="temporary"', 'showName="show_image_on_page"')],
   ["wrong payload visibility default", editor.replace("showDefault={config.display.title}", "showDefault={config.display.image}")],
   ["wrong native format name", editor.replace('boldName="display_category_bold"', 'boldName="title_bold"')],
   ["lost image visibility-only mode", editor.replace('controlMode="visibility-only"', 'controlMode="format-only"')],
   ["wrong navigation default", editor.replace("defaultChecked={navigation.showDots}", "defaultChecked={navigation.showArrows}")],
+  ["stacked navigation label", editor.replace('embeddedLayout="inline"', 'embeddedLayout="stacked"')],
+  ["lost navigation label inset owner", editor.replace("labelTextInset", "")],
   ["wrong unsupported navigation value", editor.replace('name="show_navigation_arrows"\n          value="false"', 'name="show_navigation_arrows"\n          value="true"')],
   ["disconnected items-per-view callback", editor.replace("onChange={setItemsPerView}", "onChange={setItemLimit}")],
 ] as const) { assert.notEqual(source, editor, "Effective negative " + name); assert.throws(() => assertFeaturedPresentationSource(source), name); check("Featured presentation source rejects " + name, true); }
+const { getModuleEditorSectionMetadata } = await jiti.import<typeof import("../src/lib/page-composition/module-registry-metadata.ts")>("../src/lib/page-composition/module-registry-metadata.ts");
 check(
-  "Featured presentation metadata removes the duplicate outer heading and internal terminology",
-  /featured:[\s\S]*?presentation:\s*\{[\s\S]*?sectionHeadingAr: null,[\s\S]*?sectionDescriptionAr: null,[\s\S]*?sectionChrome: "implicit"/u.test(
-    moduleEditorMetadata,
-  ) &&
+  "Featured generic and media-news metadata retain one canonical heading per applicable section",
+  [undefined, "media-featured-content-news"].every(slug => {
+    const text = getModuleEditorSectionMetadata("featured", "text", slug);
+    return text?.sectionHeadingAr === "النصوص" && text.navigationLabelAr === text.sectionHeadingAr && text.sectionChrome !== "implicit" &&
+      ["content", "presentation"].every(id => {
+        const metadata = getModuleEditorSectionMetadata("featured", id, slug);
+        return metadata?.sectionHeadingAr === null && metadata.sectionDescriptionAr === null && metadata.sectionChrome === "implicit";
+      });
+  }) &&
     !moduleEditorMetadata.includes('sectionHeadingAr: "Presentation"'),
 );
 check(
@@ -1143,14 +1346,17 @@ function assertFeaturedQuantitySource(editor: string) {
 assert.ok(
   editor.includes("العناصر الظاهرة") &&
     editor.includes("العدد المسموح به") &&
-    editor.includes('<AdminFormField label="العناصر الظاهرة"') &&
     editor.includes("[color-scheme:dark]") &&
-    editor.includes('<AdminFormField label="العدد المسموح به"') &&
     !editor.includes("العناصر الظاهرة في كل مرة") &&
     !editor.includes("يحدد حد الاختيار من المصدر") &&
     !editor.includes("هذه الحقول تخص حمولة الخبر أو المادة نفسها"),
 );
   const tree = ts.createSourceFile("FeaturedModuleEditClient.tsx", editor, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const styleImport = tree.statements.filter(ts.isImportDeclaration).find(node => ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === "../../../lib/admin/admin-ui-styles");
+  assert.ok(styleImport?.importClause?.namedBindings && ts.isNamedImports(styleImport.importClause.namedBindings));
+  for (const owner of ["adminFormFieldClassName", "adminFormLabelClassName", "ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME"]) {
+    assert.ok(styleImport.importClause.namedBindings.elements.some(binding => !binding.propertyName && binding.name.text === owner), `Featured delegates ${owner} to the shared token owner`);
+  }
   const quantity = tree.statements.filter(ts.isFunctionDeclaration).find(node => node.name?.text === "FeaturedItemsPerViewControl");
   assert.ok(quantity);
   const configurable = featuredElements(quantity, "input").filter(node => featuredAttribute(node, "name", tree) === "items_per_view" && featuredAttribute(node, "type", tree) === "number");
@@ -1159,6 +1365,9 @@ assert.ok(
   assert.ok(native.parent && ts.isJsxElement(native.parent) && native.parent.openingElement.tagName.getText(tree) === "AdminFormField");
   assert.equal(featuredAttribute(native.parent, "label", tree), "العناصر الظاهرة");
   assert.equal(featuredAttribute(native.parent, "required", tree), "true");
+  assert.equal(featuredAttribute(native.parent, "layout", tree), "inline-compact-control");
+  assert.equal(featuredAttribute(native.parent, "labelClassName", tree), "adminFormLabelClassName()");
+  assert.equal(featuredAttribute(native, "className", tree), 'adminFormFieldClassName(ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME,"compact")');
   for (const [name, value] of Object.entries({ required: "true", value: "value", min: "resolveFeaturedItemsPerView(variant,policy.min,itemLimit)", max: "resolveFeaturedItemsPerView(variant,policy.max,itemLimit)" })) assert.equal(featuredAttribute(native, name, tree), value);
   const hidden = featuredElements(quantity, "input").filter(node => featuredAttribute(node, "name", tree) === "items_per_view" && featuredAttribute(node, "type", tree) === "hidden");
   assert.equal(hidden.length, 1); assert.equal(featuredAttribute(hidden[0], "value", tree), "value");
@@ -1166,6 +1375,9 @@ assert.ok(
   assert.equal(staticOutputs.length, 1);
   assert.ok(staticOutputs[0].parent && ts.isJsxElement(staticOutputs[0].parent));
   assert.equal(featuredAttribute(staticOutputs[0].parent, "label", tree), "العناصر الظاهرة");
+  assert.equal(featuredAttribute(staticOutputs[0].parent, "layout", tree), "inline-compact-control");
+  assert.equal(featuredAttribute(staticOutputs[0].parent, "labelClassName", tree), "adminFormLabelClassName()");
+  assert.equal(featuredAttribute(staticOutputs[0], "className", tree), 'adminFormFieldClassName("block","compact")');
   const callback = (node: FeaturedJsx, bindings: Record<string, unknown>) => {
     const opening = ts.isJsxElement(node) ? node.openingElement : node;
     const attribute = opening.attributes.properties.find((value): value is ts.JsxAttribute => ts.isJsxAttribute(value) && value.name.getText(tree) === "onChange")?.initializer;
@@ -1182,6 +1394,9 @@ assert.ok(
   assert.ok(limit.parent && ts.isJsxElement(limit.parent) && limit.parent.openingElement.tagName.getText(tree) === "AdminFormField");
   assert.equal(featuredAttribute(limit.parent, "label", tree), "العدد المسموح به");
   assert.equal(featuredAttribute(limit.parent, "required", tree), "true");
+  assert.equal(featuredAttribute(limit.parent, "layout", tree), "inline-compact-control");
+  assert.equal(featuredAttribute(limit.parent, "labelClassName", tree), "adminFormLabelClassName()");
+  assert.equal(featuredAttribute(limit, "className", tree), 'adminFormFieldClassName(`${ADMIN_FORM_NUMBER_INPUT_NO_SPINNERS_CLASS_NAME}[color-scheme:dark]`,"compact")');
   for (const [name, value] of Object.entries({ type: "number", min: "1", max: "12", required: "true", value: "itemLimit" })) assert.equal(featuredAttribute(limit, name, tree), value);
   const raw: unknown[] = [], counts: unknown[] = [];
   const onLimit = callback(limit, { setItemLimit: (value: unknown) => raw.push(value), setItemsPerView: (update: (current: string) => string) => counts.push(update("7")), resolveFeaturedItemsPerView, presentationVariant: "three-cards" });
@@ -1189,16 +1404,57 @@ assert.ok(
   assert.deepEqual(raw, ["4"]); assert.deepEqual(counts, [String(resolveFeaturedItemsPerView("three-cards", "7", 4))]);
   onLimit({ currentTarget: { value: "-", valueAsNumber: NaN, validity: { valid: false } } });
   assert.deepEqual(raw, ["4", "-"]); assert.equal(counts.length, 1, "Invalid native edits do not normalize the dependent quantity");
+  const sourceNames = ["source_kind", "category_slug", "content_type", "selection_mode"];
+  const sourceFields = featuredElements(tree, "AdminFormListboxSelect").filter(node => sourceNames.includes(featuredAttribute(node, "name", tree) ?? ""));
+  assert.deepEqual(sourceFields.map(node => featuredAttribute(node, "name", tree)), sourceNames);
+  const selectionField = sourceFields.find(field => featuredAttribute(field, "name", tree) === "selection_mode");
+  assert.ok(selectionField);
+  assert.equal(featuredAttribute(selectionField, "label", tree), "النوع", "The selection-mode field retains its approved visible caption and native name");
+  for (const field of sourceFields) {
+    assert.equal(featuredAttribute(field, "layout", tree), "inline");
+    assert.equal(featuredAttribute(field, "sizing", tree), "content", "Source fields retain the natural width of their current selected value");
+    assert.equal(featuredAttribute(field, "inlineControlWidth", tree), "intrinsic", "Source fields delegate available caption space and RTL control alignment to the shared owner");
+    assert.equal(featuredAttribute(field, "controlSize", tree), "compact", "Source fields inherit the same 36px control token as Collection settings");
+    assert.equal(featuredAttribute(field, "labelClassName", tree), "adminFormLabelClassName()", "Source captions retain the reference label owner's natural inset");
+    assert.equal(featuredAttribute(field, "className", tree), undefined, "The shared listbox owns the field layout");
+  }
+  const styleFields = featuredElements(tree, "AdminFormListboxSelect").filter(node => featuredAttribute(node, "name", tree) === "presentation_variant");
+  assert.equal(styleFields.length, 1);
+  assert.equal(featuredAttribute(styleFields[0], "controlSize", tree), "compact");
+  assert.equal(featuredAttribute(styleFields[0], "sizing", tree), "full");
 }
-assertFeaturedQuantitySource(editor);
-check("CMS editor keeps concise canonical Field labels, native quantity policies and controlled callbacks", true);
-for (const [name, source] of [
-  ["missing numeric Field label", editor.replace('<AdminFormField label="العناصر الظاهرة" required>', "<AdminFormField required>")],
-  ["wrong quantity callback", editor.replace("onChange(event.currentTarget.value)", 'onChange("wrong")')],
-  ["wrong item-limit callback", editor.replace("setItemLimit(input.value)", 'setItemLimit("wrong")')],
-  ["normalizing invalid native edits", editor.replace("if (input.validity.valid)", "if (true)")],
-  ["lost native item-limit name", editor.replace('name="item_limit"', 'name="parallel_item_limit"')],
-] as const) { assert.notEqual(source, editor, "Effective negative " + name); assert.throws(() => assertFeaturedQuantitySource(source), name); check("Featured quantity source rejects " + name, true); }
+function verifyFeaturedQuantitySource(editor: string, tree: ts.SourceFile) {
+  const names = ["source_kind", "category_slug", "content_type", "selection_mode"];
+  const fields = featuredElements(tree, "AdminFormListboxSelect").filter(node => names.includes(featuredAttribute(node, "name", tree) ?? ""));
+  assert.equal(fields.length, names.length);
+  for (const field of fields) {
+    const original = field.getText(tree);
+    const name = featuredAttribute(field, "name", tree);
+    for (const [description, replacement] of [
+      ["stretched source sizing", original.replace('sizing="content"', 'sizing="full"')],
+      ["missing intrinsic source adoption", original.replace('inlineControlWidth="intrinsic"', "")],
+      ["default-height source control", original.replace('controlSize="compact"', 'controlSize="default"')],
+      ["lost shared source caption port", original.replace('labelClassName={adminFormLabelClassName()}', "")],
+    ] as const) {
+      assert.notEqual(replacement, original);
+      const mutant = editor.replace(original, replacement);
+      assert.notEqual(mutant, editor);
+      assert.throws(() => assertFeaturedQuantitySource(mutant), assert.AssertionError);
+      check(`Featured quantity source rejects ${description} for ${name}`, true);
+    }
+  }
+  const numericFields = featuredElements(tree, "AdminFormField").filter(field => ["العناصر الظاهرة", "العدد المسموح به"].includes(featuredAttribute(field, "label", tree) ?? ""));
+  assert.equal(numericFields.length, 3);
+  for (const [index, field] of numericFields.entries()) {
+    const original = field.getText(tree);
+    const replacement = original.replace('labelClassName={adminFormLabelClassName()}', "");
+    assert.notEqual(replacement, original);
+    const mutant = editor.replace(original, replacement);
+    assert.notEqual(mutant, editor);
+    assert.throws(() => assertFeaturedQuantitySource(mutant), assert.AssertionError);
+    check(`Featured quantity source rejects lost shared numeric caption port in branch ${index + 1}`, true);
+  }
+}
 check(
   "Cards and list expose a real per-view count while list remains intentionally static",
   /"three-cards":\s*\{[\s\S]*?itemsPerView:\s*\{[\s\S]*?mode:\s*"configurable"[\s\S]*?min:\s*1,[\s\S]*?max:\s*4,/u.test(
