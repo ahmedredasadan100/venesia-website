@@ -116,12 +116,14 @@ controls; name, age, size, or an import edge alone never justifies retirement.
 
 Constitution Section 25.4 and ADR-028 define the Owner-approved sequence:
 
-`Local Implementation -> Impact-Based Targeted QA -> Owner Visual Approval -> Local Commits -> Risk-Selected Batch Local Verification -> Push -> PR -> Required GitHub CI -> Ready -> Standard Merge -> Automatic Production`
+`Local Implementation -> Basic Checks and Owner Work Protection -> Local Commit -> Authorized Push and Draft PR -> Qualification and Required GitHub CI -> Authorized Ready -> Separately Approved Standard Merge -> Automatic Production`
 
 Development Verification and Batch Release Verification are distinct. A small
 change does not trigger the full release suite. Vercel Preview is not required
 for Local development or Owner Visual Approval. Existing CI and branch
 protection remain mandatory at release; this policy changes no platform setting.
+
+An authorized Draft PR starts qualification. Before uploading, check the outgoing commits for secrets, temporary files and protected local work, run the basic checks applicable to the change, and verify the branch and Draft PR cannot trigger a Production deployment or mutation. Admission, approved fingerprints and Full Local Gate are not upload prerequisites. Record failing and pending checks on the Draft PR. Ready requires complete candidate-bound qualification, current required GitHub CI and applicable Owner approvals. Standard Merge requires separate Owner authorization. Only the approved merge triggers automatic Production deployment.
 
 ## 3.1 Architecture review sequence
 
@@ -146,7 +148,7 @@ For each bounded change:
 3. Run targeted TypeScript, lint, and guards according to impact. Use existing supported commands; do not invent a parallel QA system or narrow a check so that affected shared consumers escape coverage.
 4. Prove changed behavior, save/reload parity, and failure paths where relevant. For UI changes, select proof by impact on Desktop, Mobile, RTL, and relevant keyboard/focus behavior; reuse valid unaffected evidence under Section 3.4.
 5. Correct actual defects and rerun only affected checks. Apply Section 3.1 where architecture is in scope.
-6. Obtain Owner Visual Approval of appearance and function on Local, then create the authorized local commit after targeted checks pass.
+6. Create the authorized local commit after basic checks and protection of local work. Obtain applicable Owner Visual Approval of appearance and function on Local before Ready.
 
 Local Product Review follows Source Proof and targeted verification, without
 waiting for remote CI. Local commits retain their evidence and approval; they
@@ -475,9 +477,9 @@ Documentation-only work uses the applicable consistency checks in Section 15.
 At completion of the group of changes:
 
 1. Freeze the committed Final HEAD and inventory the combined release scope, including QA fixes already in the branch.
-2. Complete the risk-selected local release profile under Constitution Section 25.4 and Section 3.3.1 below. Bounded A/B do not automatically require Full Local Gate; C/D require Full Local Gate plus affected specialized proof, and unresolved/unbounded E requires Full Local Gate. Use existing commands and owners. Include Final Build, Product Surface, Platform Contracts, Public E2E, and cleanup for A/B Product batches; when the selected gate already runs a required step, do not run it again. `package.json` and the existing CI contract remain the executable authorities.
-3. Prove cleanup of owned fixtures/processes, preservation of original resources, and environment integrity; retain evidence under Section 8.
-4. Perform authorized Push, prove branch alignment, and create the authorized PR with the evidence.
+2. After basic checks and outgoing-commit review, perform authorized Push, prove branch alignment, and create the Draft PR with the available evidence and open failures.
+3. Complete the risk-selected local release profile before Ready under Constitution Section 25.4 and Section 3.3.1 below. Bounded A/B do not automatically require Full Local Gate; C/D require Full Local Gate plus affected specialized proof, and unresolved/unbounded E requires Full Local Gate. Use existing commands and owners. Include Final Build, Product Surface, Platform Contracts, Public E2E, and cleanup for A/B Product batches; when the selected gate already runs a required step, do not run it again. `package.json` and the existing CI contract remain the executable authorities.
+4. Prove cleanup of owned fixtures/processes, preservation of original resources, and environment integrity; retain evidence under Section 8.
 5. Require complete existing GitHub CI, including Admin Runtime verification, on Exact HEAD before Ready. Required checks, Branch Protection, Post-Merge CI, and Vercel deployment policy remain unchanged; do not skip or weaken a required check to obtain PASS.
 6. Obtain separate Ready and Standard Merge authorizations. Standard Merge Commit retains Expected Head SHA protection. The existing integration deploys Production automatically after merge; Section 12 governs Production closure.
 
@@ -554,8 +556,8 @@ check the existing typed batch record against current bytes. A valid record can
 return `PASS_SOURCE_CONSISTENCY` (exit 0) only with positive affected-verification
 bindings and maintained obligations; malformed/unsafe input is blocked (exit 1),
 and drift remains exit 2. This manual mode has `checksExecuted=0` and
-`releaseEvidence=false`. Run it as part of the existing reviewed impact workflow
-before an authorized push. It cannot authorize a gate, mutate a contract or
+`releaseEvidence=false`. Run it when applicable during technical qualification
+before Ready. It cannot authorize a gate, mutate a contract or
 substitute for execution. No mandatory local pre-push hook is installed.
 
 The existing `quality-gate` job also invokes the same owner with
@@ -685,7 +687,7 @@ fragments, packages or runtime changes reject qualification; a success marker or
 caller-supplied hash cannot replace it. This is a bounded current-owner effect
 contract, not a resolver for arbitrary generated code. Executable Governance
 retains its separately reviewed closure.
-Qualification must match the release environment before Push. The primary
+Qualification must match the release environment before Ready. The primary
 quality-gate job pins Node `22.23.4` before `npm ci`; the existing Infrastructure
 guard rejects a floating, changed, conditional or bypassed runtime setup. A
 qualification from another Linux distribution or a Windows-mounted dependency

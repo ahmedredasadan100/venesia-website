@@ -296,7 +296,7 @@ F05/F06's broader authenticated consumer/domain parity remains governed by the c
 - **Previous Final Quality Gate:** **Stopped by Owner — Not Passed**. R3 stopped during Admin Core Closure after 6/69 quality-prefix steps; Final Build/Public E2E and remote CI were not reached. The next completed batch still requires its release gate.
 - **Evidence and cleanup:** `.tmp-qa/hero-ui-01/owner-stop-handoff.md` and `.tmp-qa/hero-ui-01/owner-stop.json` preserve the stop decision and receipts. Prior cleanup reports 10 owned resources removed, zero remaining, and original resources unchanged; this is historical cleanup proof, not a new environment inspection.
 - **Current scope:** Existing governing documents and targeted documentation consistency checks only; one local policy commit on the same branch. No Product Code, QA-script, CI, branch-protection, Vercel-setting, Auth/Permission, Database, or Migration change.
-- **Next session:** Apply Constitution Section 25.4 / ADR-028 and `QA_RELEASE_CLOSURE.md`: targeted verification and Local Owner approval per change, local commits, then one batch release gate before authorized Push/PR and required CI. Ready and Merge retain separate authorization.
+- **Release workflow:** Constitution Section 25.4 / ADR-028 and `QA_RELEASE_CLOSURE.md` allow authorized candidate Push and Draft PR after basic checks and protected-work review. Complete risk-selected qualification and required CI before Ready. Ready and Standard Merge retain separate authorization.
 
 ## Current architecture truth
 
