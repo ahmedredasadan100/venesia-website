@@ -14,6 +14,7 @@ await mkdir(out, { recursive: true });
 const entry = String.raw`
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import AdminFeedbackProvider, { useAdminFeedback } from "@src/components/admin/AdminFeedbackProvider";
 import AdminFormRuntime from "@src/components/admin/ui/AdminFormRuntime";
@@ -118,7 +119,7 @@ function BrochureFixture({href=null,hidden=false}) {
 window.mount = (kind, options={}) => {
   window.options=options;
   const Component={form:FormFixture,date:DateFixture,dateFilters:DateFilterFixture,rows:RowsFixture,preview:PreviewFixture,brochure:BrochureFixture}[kind];
-  root.render(<QueryClientProvider client={client}><AdminFeedbackProvider><Component key={options.savedDate} {...options}/></AdminFeedbackProvider></QueryClientProvider>);
+  flushSync(() => root.render(<QueryClientProvider client={client}><AdminFeedbackProvider><Component key={options.savedDate} {...options}/></AdminFeedbackProvider></QueryClientProvider>));
 };
 window.mount('date');
 `;
