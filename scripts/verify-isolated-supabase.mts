@@ -15,6 +15,7 @@ import ts from "typescript";
 import sharp from "sharp";
 import { verifyIsolatedApplicationCliPulse } from "./verify-isolated-application-cli-pulse.mjs";
 import { verifyApplicationClosureCheckpointsOffline } from "./verify-application-closure-checkpoints.mts";
+import { inspectVerificationEnvelope } from "./lib/isolated-public-verification.mts";
 import { selectSourceInventory, sourceIncluded } from "./lib/verification-source-inventory.mts";
 import { collectExecutableSourceGraph } from "./lib/typescript-executable-graph.mts";
 import { normalizeVerificationText } from "./lib/verification-text.mjs";
@@ -2258,6 +2259,15 @@ function orderedSourceFloorControlSource(tree: ts.SourceFile) {
 
 /** Bounded ports execute the actual source floor without starting a process, Browser, Docker or database. */
 async function verifyOrderedLocalVerificationControls() {
+  check("Verification envelope binds the current Git candidate and rejects invalid baselines", () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", timeout: 30_000, windowsHide: true }).trim();
+    const head = git("rev-parse", "HEAD"), parent = git("rev-parse", "HEAD^1");
+    assert.throws(() => inspectVerificationEnvelope("HEAD"), /immutable comparison baseline/u);
+    assert.throws(() => inspectVerificationEnvelope(head), /strict ancestor/u);
+    assert.throws(() => inspectVerificationEnvelope("0".repeat(40)));
+    const envelope = inspectVerificationEnvelope(parent);
+    assert.deepEqual([envelope.head, envelope.baseline], [head, parent]);
+  });
   const source = readSource("scripts/lib/isolated-public-verification.mts");
   const tree = ts.createSourceFile("owner.mts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const code = ts.transpileModule(orderedSourceFloorControlSource(tree), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
