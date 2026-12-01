@@ -10770,8 +10770,12 @@ export function launch(ports: {sourceDirectory: string}, args: string[], env: Re
     assert.equal(original.generated?.fragments.filter(row => row.selector === "actual_assertion_statement").length, 4);
     assert.ok(original.generated?.fragments.some(row => row.selector === "actual_controlled_fixture_loop"));
     assert.ok(original.generated?.runtimePackages.some(row => row.root === "node_modules/js-yaml" && row.files > 0));
-    assert.equal(original.generated?.fragments.find(row => row.selector === "read_only_adopter_source" && row.file === "scripts/verify-isolated-application-cli-pulse.mjs")?.sha256,
-      "0f6c7d258f8acb1c43e6e3c84c6b826ba6d224b20d20467cd9d401967d315b94", "The reviewed observer diagnostic port must remain bound to its actual Infrastructure input.");
+    const observer = "scripts/verify-isolated-application-cli-pulse.mjs";
+    assert.equal(original.generated?.fragments.find(row => row.selector === "read_only_adopter_source" && row.file === observer)?.sha256,
+      sha256(sources.get(observer)!.toString().replaceAll("\r\n", "\n")), "The observer diagnostic port must remain bound to the candidate's actual Infrastructure input.");
+    const changedObserver = new Map(sources);
+    changedObserver.set(observer, Buffer.concat([sources.get(observer)!, Buffer.from("\n// controlled observer input change\n")]));
+    assert.notEqual(effects(entry, changedObserver, runtime, lock).fingerprint, original.fingerprint);
     for (const [file, mutate] of [
       ["scripts/lib/verification-module-loader.mjs", (source: string) => source.replace('createRequire(file)(dependency.target)', 'createRequire(file)("unreviewed-package")')],
       ["scripts/fixtures/verification-text-contract.mjs", (source: string) => source.replace("const guard = new Function(", "const guard = Reflect.construct(Function, [")],
