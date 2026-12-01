@@ -11888,19 +11888,24 @@ function verifyRetainedPublicControlEligibility(source: string) {
     const workerNames = ["RETAINED_QUALITY_WORKER_REQUEST_LIMIT_MS", "RETAINED_QUALITY_WORKER_SOURCE", "loadRetainedFinalQualityAdmissionAsync"];
     // This controlled source fixture exercises the historical async correction,
     // whose finite authority predates Native application ownership, cleanup and archive preservation.
-    const currentRunSource = text("runOwnedPublicVerification");
-    const run = declaration("runOwnedPublicVerification"); assert.ok(ts.isFunctionDeclaration(run) && run.body);
+    const historicalSource = (file: string) => execFileSync("git", ["show", "3c9cbda1acacfe3b2a83431e4a04f7e996f9821b:" + file], {
+      cwd: root, encoding: "utf8", timeout: 30_000, windowsHide: true,
+    });
+    const historicFile = ts.createSourceFile(p, historicalSource(p), ts.ScriptTarget.Latest, true);
+    const run = historicFile.statements.find(node => nodeName(node) === "runOwnedPublicVerification");
+    assert.ok(run && ts.isFunctionDeclaration(run) && run.body);
+    const currentRunSource = run.getText(historicFile).replace(/\r\n/gu, "\n");
     const runTries = run.body.statements.filter(ts.isTryStatement); assert.equal(runTries.length, 1);
     const nativeFinally = runTries[0].finallyBlock; assert.ok(nativeFinally); assert.equal(nativeFinally.statements.length, 1);
     const cleanupTry = nativeFinally.statements[0]; assert.ok(ts.isTryStatement(cleanupTry) && cleanupTry.catchClause && !cleanupTry.finallyBlock);
     const cleanupStatements = cleanupTry.tryBlock.statements;
     const nativeCleanup = cleanupStatements.filter(node => ts.isVariableStatement(node)
-      && node.declarationList.declarations.some(value => value.name.getText(ownerFile) === "[workerCleanup, childCleanup, applicationCleanup]"));
+      && node.declarationList.declarations.some(value => value.name.getText(historicFile) === "[workerCleanup, childCleanup, applicationCleanup]"));
     assert.equal(nativeCleanup.length, 1);
-    assert.equal(nativeCleanup[0].getText(ownerFile).replace(/\r\n/gu, "\n"), 'const [workerCleanup, childCleanup, applicationCleanup] = await Promise.all([\n      Promise.allSettled(retainedAdmission ? [retainedAdmission.close()] : []),\n      Promise.allSettled([...children].filter(child => !nativeApplications.has(child)).map(child => stopChild(child, context.cleanEnvironment()))),\n      Promise.allSettled([...nativeApplications.values()].map(stopNativeApplication)),\n    ]);');
-    const applicationCleanup = cleanupStatements.filter(node => ts.isForOfStatement(node) && node.expression.getText(ownerFile) === "applicationCleanup");
+    assert.equal(nativeCleanup[0].getText(historicFile).replace(/\r\n/gu, "\n"), 'const [workerCleanup, childCleanup, applicationCleanup] = await Promise.all([\n      Promise.allSettled(retainedAdmission ? [retainedAdmission.close()] : []),\n      Promise.allSettled([...children].filter(child => !nativeApplications.has(child)).map(child => stopChild(child, context.cleanEnvironment()))),\n      Promise.allSettled([...nativeApplications.values()].map(stopNativeApplication)),\n    ]);');
+    const applicationCleanup = cleanupStatements.filter(node => ts.isForOfStatement(node) && node.expression.getText(historicFile) === "applicationCleanup");
     assert.equal(applicationCleanup.length, 1);
-    assert.equal(applicationCleanup[0].getText(ownerFile), 'for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;');
+    assert.equal(applicationCleanup[0].getText(historicFile), 'for (const settled of applicationCleanup) if (settled.status === "rejected") throw settled.reason;');
     const cleanupRule = transformations.filter(row => row.from === "    const childCleanup = await Promise.allSettled([...children].map(child => stopChild(child, context.cleanEnvironment())));");
     assert.equal(cleanupRule.length, 1);
     const archivePreservationStatements = [
@@ -11908,12 +11913,12 @@ function verifyRetainedPublicControlEligibility(source: string) {
       'try { await preserveClosedNativeArchives(); } catch (error) { preservationFailed = true; preservationFailure = error; }',
       'if (preservationFailed) throw preservationFailure;',
     ].map(source => {
-      const matches = cleanupStatements.filter(node => node.getText(ownerFile).replace(/\r\n/gu, "\n") === source);
+      const matches = cleanupStatements.filter(node => node.getText(historicFile).replace(/\r\n/gu, "\n") === source);
       assert.equal(matches.length, 1); return matches[0];
     });
     const historicalFinally = "{\n    " + cleanupStatements.filter(node => node !== applicationCleanup[0] && !archivePreservationStatements.includes(node)).map(node => node === nativeCleanup[0]
-      ? cleanupRule[0].to.trimStart() : node.getText(ownerFile).replace(/\r\n/gu, "\n")).join("\n    ") + "\n  }";
-    const nativeFinallySource = nativeFinally.getText(ownerFile).replace(/\r\n/gu, "\n");
+      ? cleanupRule[0].to.trimStart() : node.getText(historicFile).replace(/\r\n/gu, "\n")).join("\n    ") + "\n  }";
+    const nativeFinallySource = nativeFinally.getText(historicFile).replace(/\r\n/gu, "\n");
     assert.equal(currentRunSource.split(nativeFinallySource).length, 2);
     const historicalRunSource = currentRunSource.replace(nativeFinallySource, historicalFinally);
     assert.equal(historicalRunSource.split(cleanupRule[0].to).length, 2);
@@ -11931,7 +11936,7 @@ function verifyRetainedPublicControlEligibility(source: string) {
     const nextLifecycle = 'export function healthyLease() { return "reviewed exact retained eligibility"; }\n';
     // This finite fixture exercises the earlier exact CRLF correction. Reconstruct
     // its reviewed comparison shape without changing the current CLI proof owner.
-    const currentCliPulse = readSource(q).replace(/\r\n/gu, "\n");
+    const currentCliPulse = historicalSource(q).replace(/\r\n/gu, "\n");
     const normalizationImport = 'import { normalizeVerificationText } from "./lib/verification-text.mjs";\n';
     assert.equal(currentCliPulse.split(normalizationImport).length, 2);
     assert.equal(currentCliPulse.split("normalizeVerificationText(source)").length, 2);
@@ -11939,7 +11944,7 @@ function verifyRetainedPublicControlEligibility(source: string) {
       .replace("normalizeVerificationText(source)", "source.replace(/\\r\\n/gu,'\\n')");
     const priorCliPulse = undo(nextCliPulse);
     assert.notEqual(nextCliPulse, priorCliPulse);
-    const currentNavigation = readSource(n);
+    const currentNavigation = historicalSource(n);
     // Recover only the controlled old lifecycle seed; the current round still reads actual navigation bytes.
     const navigationReconciliationTransforms: Array<{ before: string; after: string }> = [
       {
@@ -11968,7 +11973,7 @@ function verifyRetainedPublicControlEligibility(source: string) {
     const priorNavigation = undo(nextNavigation);
     assert.notEqual(nextNavigation, priorNavigation);
     // Reconstruct the historical public-template fixture without newer checkout policy rules.
-    let nextInventory = readSource(i);
+    let nextInventory = historicalSource(i);
     const inventoryEol = nextInventory.includes("\r\n") ? "\r\n" : "\n";
     for (const addition of ['  if (file === ".gitattributes") return true;',
       '    assert.notEqual(file, ".gitattributes", "The root Git attributes file must be Git tracked.");']) {
@@ -11977,7 +11982,7 @@ function verifyRetainedPublicControlEligibility(source: string) {
       nextInventory = nextInventory.replace(line, "");
     }
     const priorInventory = undo(nextInventory.replace(/\r\n/gu, "\n"));
-    const nextInfrastructure = readSource(f), priorInfrastructure = undo(nextInfrastructure.replace(/\r\n/gu, "\n"));
+    const nextInfrastructure = historicalSource(f), priorInfrastructure = undo(nextInfrastructure.replace(/\r\n/gu, "\n"));
     assert.notEqual(nextInventory.replace(/\r\n/gu, "\n"), priorInventory);
     assert.notEqual(nextInfrastructure.replace(/\r\n/gu, "\n"), priorInfrastructure);
     const templatePath = ".env.example", gitSource = "# Public template fixture\nPUBLIC_EXAMPLE=example\n", workingTreeSource = gitSource.replace(/\n/gu, "\r\n");
@@ -12276,9 +12281,10 @@ const selectedVerification = process.argv.includes("--search-apply-clear-only") 
   : process.argv.includes("--admission-qualification-only") ? admissionQualificationOnly
   : process.argv.includes("--owned-child-controls-only") ? ownedChildControlsOnly : verification;
 (selectedVerification !== verifySearchApplyClearBrowser && process.argv.includes("--execute-qualified-impact") ? changeImpactOnly : selectedVerification)().catch((error: unknown) => {
-  if (process.argv.includes("--local-risk-verification-only") || process.argv.includes("--current-infrastructure-only") || selectedVerification === main && !process.argv.includes("--execute-qualified-impact")) {
+  if (process.argv.includes("--local-risk-verification-only") || process.argv.includes("--current-infrastructure-only") || process.argv.includes("--retained-final-quality-only") || selectedVerification === main && !process.argv.includes("--execute-qualified-impact")) {
     const currentInfrastructure = process.argv.includes("--current-infrastructure-only");
-    const scope = currentInfrastructure ? "current-infrastructure-only" : process.argv.includes("--local-risk-verification-only") ? "local-risk-verification-only" : "source/offline";
+    const scope = currentInfrastructure ? "current-infrastructure-only" : process.argv.includes("--local-risk-verification-only") ? "local-risk-verification-only"
+      : process.argv.includes("--retained-final-quality-only") ? "retained-final-quality-only" : "source/offline";
     if (!currentInfrastructure) console.error("FAIL isolated Supabase source/offline contract verification; raw error details suppressed.");
     // Keep the original rejection and the first failing location. Never print
     // arbitrary messages, stack text, actual/expected strings or connection data.
