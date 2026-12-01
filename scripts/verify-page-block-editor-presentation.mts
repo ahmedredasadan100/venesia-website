@@ -4431,8 +4431,17 @@ async function verifyOwnerReviewGridAndFooter() {
     </grid.AdminDataGrid></div>;
   }`, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 } }).outputText)({ createElement }, grid) as () => ReactNode;
   const markup = renderToStaticMarkup(createElement(renderGridProbe));
-  check("Actual shared Grid renders accessible RTL scroll containment and matching content-sized Header/Row tracks without hidden mobile header", markup.includes('aria-label="جدول الاختبار"') &&
-    (markup.match(/w-max min-w-full/gu) ?? []).length === 2 && markup.includes("overflow-x-auto") && !markup.includes("max-xl:hidden"));
+  const trackStyle = 'grid-template-columns:320px 160px 96px 198px';
+  const preservesGrid = (value: string) => {
+    const region = value.match(/<div[^>]*data-admin-data-grid-scroll=""[^>]*>/u)?.[0] ?? "";
+    const fixedTracks = [...value.matchAll(/<(?:div|article)\b[^>]*data-admin-grid-(?:header|row)=""[^>]*>/gu)].map(match => match[0]);
+    return ['dir="rtl"', 'role="region"', 'aria-label="جدول الاختبار"', 'tabindex="0"', 'overflow-x-auto'].every(attribute => region.includes(attribute)) &&
+      fixedTracks.length === 2 && fixedTracks.every(track => track.includes(trackStyle) && track.includes("w-full min-w-min") && !track.includes("max-xl:hidden"));
+  };
+  check("Actual shared Grid renders accessible RTL scrolling and matching fixed Header/Row tracks", preservesGrid(markup) &&
+    !preservesGrid(markup.replace(trackStyle, "grid-template-columns:10px")) &&
+    !preservesGrid(markup.replace("w-full min-w-min", "max-xl:hidden")) &&
+    !preservesGrid(markup.replace("overflow-x-auto", "overflow-x-hidden")));
   check("Footer manual and read-only menu tables retain canonical Primary/Center/Status/Actions cells", files.slice(-2).every(path => {
     const ast = pageCompositionAst(read(path));
     return ["AdminDataGridPrimaryCell", "AdminDataGridCenterCell", "AdminDataGridStatusCell", "AdminDataGridActionsCell", "AdminDataGridActionsHeaderCell"].every(name => ast.owned(name).length > 0);
